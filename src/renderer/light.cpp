@@ -21,17 +21,21 @@ bool Light::operator==(const Light &o) const
     }
     switch (type)
     {
-        case LightType::kAmbient: return color == o.color && strength == o.strength;
-        case LightType::kDirectional: return direction == o.direction && color == o.color && strength == o.strength;
-        case LightType::kPoint: return position == o.position && color == o.color && strength == o.strength && a == o.a && b == o.b;
+        case LightType::kAmbient:
+            return color == o.color && strength == o.strength;
+        case LightType::kDirectional:
+            return direction == o.direction && color == o.color && strength == o.strength;
+        case LightType::kPoint:
+            return position == o.position && color == o.color && strength == o.strength && a == o.a && b == o.b;
         case LightType::kSpot:
-            return position == o.position && direction == o.direction && color == o.color && strength == o.strength && outerCone == o.outerCone &&
-                   innerCone == o.innerCone && a == o.a && b == o.b;
+            return position == o.position && direction == o.direction && color == o.color && strength == o.strength &&
+                   outerCone == o.outerCone && innerCone == o.innerCone && a == o.a && b == o.b;
         case LightType::kRect:
         case LightType::kDisk:
-            return position == o.position && direction == o.direction && color == o.color && strength == o.strength && a == o.a && b == o.b &&
-                   axis == o.axis && halfWidth == o.halfWidth && halfHeight == o.halfHeight && twoSided == o.twoSided;
-        case LightType::kNone: return true;
+            return position == o.position && direction == o.direction && color == o.color && strength == o.strength && a == o.a &&
+                   b == o.b && axis == o.axis && halfWidth == o.halfWidth && halfHeight == o.halfHeight && twoSided == o.twoSided;
+        case LightType::kNone:
+            return true;
     }
     return false;
 }
@@ -58,8 +62,8 @@ Light pointLight(const glm::vec3 &position, const glm::vec3 &color, float streng
     return l;
 }
 
-Light spotLight(const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &color, float strength, float outerCone, float innerCone,
-                float a, float b)
+Light spotLight(const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &color, float strength, float outerCone,
+                float innerCone, float a, float b)
 {
     Light l;
     l.type = LightType::kSpot;
@@ -131,13 +135,16 @@ glm::vec3 lightDirection(const Light &light) noexcept
 {
     switch (light.type)
     {
-        case LightType::kDirectional: return -light.direction;
+        case LightType::kDirectional:
+            return -light.direction;
         case LightType::kSpot:
         case LightType::kRect:
-        case LightType::kDisk: return light.direction;
+        case LightType::kDisk:
+            return light.direction;
         case LightType::kNone:
         case LightType::kAmbient:
-        case LightType::kPoint: return glm::vec3(0.0f);
+        case LightType::kPoint:
+            return glm::vec3(0.0f);
     }
     return glm::vec3(0.0f);
 }
@@ -187,8 +194,8 @@ core::Result<> LightManager::setLight(std::size_t index, const Light &light)
 {
     if (index >= lights_.size())
     {
-        return core::makeError(core::ErrorCode::kOutOfRange, "LightManager::setLight: index " + std::to_string(index) + " >= " +
-                                                                 std::to_string(lights_.size()) + " lights");
+        return core::makeError(core::ErrorCode::kOutOfRange, "LightManager::setLight: index " + std::to_string(index) +
+                                                                 " >= " + std::to_string(lights_.size()) + " lights");
     }
     lights_[index] = light;
     dirty_ = true;

@@ -59,7 +59,10 @@ class RenderContext
     bool ownsResources() const noexcept { return ownedLibrary_ != nullptr; }
 
   private:
-    RenderContext(rhi::Device &device, std::filesystem::path shaderDirectory) : device_(&device), shaderDirectory_(std::move(shaderDirectory)) {}
+    RenderContext(rhi::Device &device, std::filesystem::path shaderDirectory)
+        : device_(&device), shaderDirectory_(std::move(shaderDirectory))
+    {
+    }
 
     rhi::Device *device_ = nullptr;
     ShaderLibrary *library_ = nullptr;

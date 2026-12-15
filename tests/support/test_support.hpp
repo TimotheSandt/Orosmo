@@ -48,13 +48,13 @@ inline bool fastTests()
 inline int measuredFrames(int normal, int fast) { return fastTests() ? fast : normal; }
 
 // Échec explicite si un test sans GPU s'apprête à créer un périphérique (voir gpuForbidden).
-#define REQUIRE_GPU_ALLOWED()                                                                                                      \
-    do                                                                                                                             \
-    {                                                                                                                              \
-        if (tests::gpuForbidden())                                                                                                 \
-        {                                                                                                                          \
-            FAIL("graphics device created by a test outside GPU_TEST_SUITES (ENGINE_TEST_NO_GPU): move it to a GPU suite");        \
-        }                                                                                                                          \
+#define REQUIRE_GPU_ALLOWED()                                                                                                              \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (tests::gpuForbidden())                                                                                                         \
+        {                                                                                                                                  \
+            FAIL("graphics device created by a test outside GPU_TEST_SUITES (ENGINE_TEST_NO_GPU): move it to a GPU suite");                \
+        }                                                                                                                                  \
     } while (0)
 
 inline void Assert(bool condition, const std::string &message) { REQUIRE_MESSAGE(condition, message); }
@@ -76,16 +76,16 @@ template <typename T, typename U> void AssertEqual(const T &actual, const U &exp
 // Sans pilote ni affichage, un test GPU/fenêtre s'arrête avec un avertissement. Si ENGINE_TEST_REQUIRE_GPU est posée (CI Linux
 // sous xvfb, où OpenGL 4.3 est garanti), l'absence est un ÉCHEC : une régression de création ne passe plus pour un environnement
 // sans affichage (G100).
-#define SKIP_TEST_IF_NULL(pointer, reason)                                                              \
-    do                                                                                                  \
-    {                                                                                                   \
-        if ((pointer) == nullptr)                                                                       \
-        {                                                                                               \
-            if (tests::gpuRequired())                                                                   \
-            {                                                                                           \
-                FAIL("Required by ENGINE_TEST_REQUIRE_GPU but unavailable: " reason);                   \
-            }                                                                                           \
-            WARN_MESSAGE(false, "Skipped (no driver): " reason);                                        \
-            return;                                                                                     \
-        }                                                                                               \
+#define SKIP_TEST_IF_NULL(pointer, reason)                                                                                                 \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if ((pointer) == nullptr)                                                                                                          \
+        {                                                                                                                                  \
+            if (tests::gpuRequired())                                                                                                      \
+            {                                                                                                                              \
+                FAIL("Required by ENGINE_TEST_REQUIRE_GPU but unavailable: " reason);                                                      \
+            }                                                                                                                              \
+            WARN_MESSAGE(false, "Skipped (no driver): " reason);                                                                           \
+            return;                                                                                                                        \
+        }                                                                                                                                  \
     } while (0)

@@ -31,12 +31,12 @@ inline const char *backendName(orosmo::rhi::Backend backend) noexcept
 {
     switch (backend)
     {
-    case orosmo::rhi::Backend::kVulkan:
-        return "vulkan";
-    case orosmo::rhi::Backend::kOpenGL:
-        return "opengl";
-    case orosmo::rhi::Backend::kMetal:
-        return "metal";
+        case orosmo::rhi::Backend::kVulkan:
+            return "vulkan";
+        case orosmo::rhi::Backend::kOpenGL:
+            return "opengl";
+        case orosmo::rhi::Backend::kMetal:
+            return "metal";
     }
     return "unknown";
 }
@@ -47,7 +47,7 @@ namespace detail
 struct BackendProbe
 {
     std::vector<orosmo::rhi::Backend> available;
-    std::vector<orosmo::rhi::Backend> requested;   // désignés par ENGINE_TEST_BACKENDS (vide : aucune désignation)
+    std::vector<orosmo::rhi::Backend> requested;     // désignés par ENGINE_TEST_BACKENDS (vide : aucune désignation)
     std::map<orosmo::rhi::Backend, std::string> why; // raison de l'indisponibilité d'un backend
 };
 
@@ -94,8 +94,9 @@ inline const BackendProbe &backendProbe()
             result.requested = parseBackendList(env);
         }
         const std::vector<orosmo::rhi::Backend> candidates =
-            result.requested.empty() ? std::vector{orosmo::rhi::Backend::kOpenGL, orosmo::rhi::Backend::kVulkan, orosmo::rhi::Backend::kMetal}
-                                     : result.requested;
+            result.requested.empty()
+                ? std::vector{orosmo::rhi::Backend::kOpenGL, orosmo::rhi::Backend::kVulkan, orosmo::rhi::Backend::kMetal}
+                : result.requested;
         for (const orosmo::rhi::Backend backend : candidates)
         {
             if (!orosmo::rhi::isBackendCompiled(backend))
@@ -162,8 +163,8 @@ inline std::vector<orosmo::rhi::Backend> backendsToRun()
             if (!isBackendAvailable(backend))
             {
                 const auto it = probe.why.find(backend);
-                FAIL("Required by ENGINE_TEST_REQUIRE_GPU but unavailable: " << backendName(backend) << " backend ("
-                                                                             << (it != probe.why.end() ? it->second : std::string("unknown")) << ")");
+                FAIL("Required by ENGINE_TEST_REQUIRE_GPU but unavailable: "
+                     << backendName(backend) << " backend (" << (it != probe.why.end() ? it->second : std::string("unknown")) << ")");
             }
         }
     }
@@ -181,6 +182,6 @@ inline std::vector<orosmo::rhi::Backend> backendsToRun()
 } // namespace tests
 
 // Répète le corps pour chaque backend disponible : `FOR_EACH_BACKEND(backend) { Gpu gpu(backend); ... }`.
-#define FOR_EACH_BACKEND(backendVar) \
-    for (const orosmo::rhi::Backend backendVar : tests::backendsToRun()) \
-        DOCTEST_SUBCASE(tests::backendName(backendVar))
+#define FOR_EACH_BACKEND(backendVar)                                                                                                       \
+    for (const orosmo::rhi::Backend backendVar : tests::backendsToRun())                                                                   \
+    DOCTEST_SUBCASE(tests::backendName(backendVar))

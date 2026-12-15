@@ -108,7 +108,8 @@ std::array<std::uint8_t, 4> sampleCenter(Gpu &gpu, const rd::Texture &texture)
 layout(set = 0, binding = 0) uniform sampler2D tex;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = texture(tex, gl_FragCoord.xy / 8.0); })";
-    const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+    const PipelineHandle pipe =
+        gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
     BindGroupDesc bd;
     bd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = texture.handle(), .sampler = texture.sampler()}};
     auto group = gpu->createBindGroup(bd);
@@ -159,17 +160,18 @@ TEST_SUITE("assets/ktx2")
         const Format f = Format::kBC7Unorm;
         CHECK(blockAligned(f, 0, 0, 8, 8, 8, 8));
         CHECK(blockAligned(f, 4, 4, 4, 4, 8, 8));
-        CHECK_FALSE(blockAligned(f, 2, 0, 4, 4, 8, 8));  // décalage hors bloc
-        CHECK_FALSE(blockAligned(f, 0, 0, 3, 4, 8, 8));  // largeur hors bloc, pas au bord
+        CHECK_FALSE(blockAligned(f, 2, 0, 4, 4, 8, 8)); // décalage hors bloc
+        CHECK_FALSE(blockAligned(f, 0, 0, 3, 4, 8, 8)); // largeur hors bloc, pas au bord
         CHECK_FALSE(blockAligned(f, 0, 2, 4, 4, 8, 8));
-        CHECK(blockAligned(f, 4, 0, 3, 4, 7, 8));        // jusqu'au bord du niveau
-        CHECK(blockAligned(f, 0, 0, 2, 2, 2, 2));        // niveau plus petit qu'un bloc
+        CHECK(blockAligned(f, 4, 0, 3, 4, 7, 8)); // jusqu'au bord du niveau
+        CHECK(blockAligned(f, 0, 0, 2, 2, 2, 2)); // niveau plus petit qu'un bloc
         CHECK(blockAligned(Format::kRGBA8Unorm, 1, 3, 5, 7, 100, 100));
     }
 
     TEST_CASE("isKtx2 recognises the header, not PNG")
     {
-        auto encoded = as::encodeKtx2(solid(4, 4, 1, 2, 3), {.role = as::TextureRole::kColor, .mips = false, .basis = false, .uastcLevel = 1, .zstd = true});
+        auto encoded = as::encodeKtx2(solid(4, 4, 1, 2, 3),
+                                      {.role = as::TextureRole::kColor, .mips = false, .basis = false, .uastcLevel = 1, .zstd = true});
         REQUIRE(encoded.has_value());
         CHECK(as::isKtx2(*encoded));
         CHECK_FALSE(as::isKtx2({}));
@@ -238,7 +240,8 @@ TEST_SUITE("assets/ktx2")
 
     TEST_CASE("decodeKtx2 refuses a bottom-left origin and a channel order other than RGBA")
     {
-        auto encoded = as::encodeKtx2(gradient(4, 4), {.role = as::TextureRole::kData, .mips = false, .basis = false, .uastcLevel = 1, .zstd = false});
+        auto encoded =
+            as::encodeKtx2(gradient(4, 4), {.role = as::TextureRole::kData, .mips = false, .basis = false, .uastcLevel = 1, .zstd = false});
         REQUIRE(encoded.has_value());
         REQUIRE(as::decodeKtx2(*encoded, capsWith(false, false), "ok.ktx2").has_value());
 
@@ -272,7 +275,8 @@ TEST_SUITE("assets/ktx2")
         snorm[12] = static_cast<std::byte>(38);
         auto signedResult = as::decodeKtx2(snorm, capsWith(false, false), "snorm.ktx2");
         REQUIRE_FALSE(signedResult.has_value());
-        // libktx 4.4 refuse déjà ce fichier à la lecture (kParse) ; la garde de storedFormat double ce refus (kUnsupported) si libktx l'acceptait.
+        // libktx 4.4 refuse déjà ce fichier à la lecture (kParse) ; la garde de storedFormat double ce refus (kUnsupported) si libktx
+        // l'acceptait.
         auto swapped = as::decodeKtx2(bgra, capsWith(false, false), "bgra.ktx2");
         REQUIRE_FALSE(swapped.has_value());
         CHECK((swapped.error().code == orosmo::core::ErrorCode::kUnsupported));
@@ -367,7 +371,8 @@ TEST_SUITE("assets/ktx2")
             Gpu gpu(backend);
             REQUIRE(gpu.device);
             tests::TempDir dir("engine_ktx");
-            auto encoded = as::encodeKtx2(solid(8, 8, 200, 100, 50), {.role = as::TextureRole::kData, .mips = true, .basis = true, .uastcLevel = 1, .zstd = true});
+            auto encoded = as::encodeKtx2(solid(8, 8, 200, 100, 50),
+                                          {.role = as::TextureRole::kData, .mips = true, .basis = true, .uastcLevel = 1, .zstd = true});
             REQUIRE(encoded.has_value());
             writeBytes(dir.path / "solid.ktx2", *encoded);
 
@@ -398,7 +403,8 @@ TEST_SUITE("assets/ktx2")
                 MESSAGE("no BC7 on ", tests::backendName(backend));
                 continue;
             }
-            for (const TextureUsage usage : {TextureUsage::kSampled | TextureUsage::kRenderTarget, TextureUsage::kSampled | TextureUsage::kStorage})
+            for (const TextureUsage usage :
+                 {TextureUsage::kSampled | TextureUsage::kRenderTarget, TextureUsage::kSampled | TextureUsage::kStorage})
             {
                 TextureDesc d;
                 d.format = Format::kBC7Unorm;
@@ -565,7 +571,8 @@ TEST_SUITE("assets/ktx2")
             REQUIRE(gpu.device);
             tests::TempDir dir("engine_ktx");
             const auto file = dir.path / "t.ktx2";
-            auto linear = as::encodeKtx2(solid(8, 8, 200, 20, 20), {.role = as::TextureRole::kData, .mips = false, .basis = false, .uastcLevel = 1, .zstd = false});
+            auto linear = as::encodeKtx2(solid(8, 8, 200, 20, 20),
+                                         {.role = as::TextureRole::kData, .mips = false, .basis = false, .uastcLevel = 1, .zstd = false});
             REQUIRE(linear.has_value());
             writeBytes(file, *linear);
             as::TextureCache cache(*gpu.device);

@@ -101,7 +101,7 @@ TEST_SUITE("rhi/vulkan/transfer")
         const vk::TransferCounters after = device.transferCounters();
         CHECK(after.ringUploads - before.ringUploads == kFrames);
         CHECK(after.dedicatedStaging == before.dedicatedStaging); // avant l'anneau : un tampon de transfert par mise à jour
-        CHECK(after.stagingBlocks - before.stagingBlocks <= 1);     // 300 Kio en tout : un bloc, recyclé
+        CHECK(after.stagingBlocks - before.stagingBlocks <= 1);   // 300 Kio en tout : un bloc, recyclé
         auto read = gpu->readBuffer(buffer, 0, expected.size());
         REQUIRE(read.has_value());
         CHECK(*read == expected);
@@ -215,7 +215,7 @@ TEST_SUITE("rhi/vulkan/transfer")
         REQUIRE(values.has_value());
         CHECK((*values)[1] >= (*values)[0]);
         CHECK(device.transferCounters().submits == submits); // avant : readTimestamps soumettait le lot en attente
-        auto read = gpu->readBuffer(buffer, 0, 64);              // le lot part ici, avec la lecture
+        auto read = gpu->readBuffer(buffer, 0, 64);          // le lot part ici, avec la lecture
         REQUIRE(read.has_value());
         CHECK(*read == pattern(64, 3));
         CHECK(device.transferCounters().submits == submits + 1);
@@ -339,7 +339,12 @@ TEST_SUITE("rhi/vulkan/transfer")
         {
             REQUIRE(gpu->beginFrame().has_value());
             for (int i = 0; i < 3; ++i)
-                gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(target)); e.endRenderPass(); });
+                gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        e.beginRenderPass(passOn(target));
+                        e.endRenderPass();
+                    });
             {
                 auto dropped = gpu->createCommandEncoder(); // abandonné : rendu à sa réserve sans soumission
                 dropped->beginRenderPass(passOn(target));

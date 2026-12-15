@@ -24,7 +24,8 @@ void GamepadNavigator::apply(const platform::GamepadState *pad, InputFrame &fram
         down[kNext] = pad->pressed(GamepadButton::kRightBumper);
         down[kPrevious] = pad->pressed(GamepadButton::kLeftBumper);
     }
-    static constexpr std::array<int, kCommandCount> kKeys = {kKeyUp, kKeyDown, kKeyLeft, kKeyRight, kKeyEnter, kKeyEscape, kKeyTab, kKeyTab};
+    static constexpr std::array<int, kCommandCount> kKeys = {kKeyUp,    kKeyDown,   kKeyLeft, kKeyRight,
+                                                             kKeyEnter, kKeyEscape, kKeyTab,  kKeyTab};
     for (std::size_t i = 0; i < kCommandCount; ++i)
     {
         if (!down[i])

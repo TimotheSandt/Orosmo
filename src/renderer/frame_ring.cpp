@@ -18,7 +18,8 @@ core::Result<bool> FrameRing::reserve(rhi::Device &device, std::uint64_t bytes)
     if (framesInFlight_ < device.framesInFlight())
     {
         return core::makeError(core::ErrorCode::kInvalidArgument, "FrameRing::reserve: framesInFlight (" + std::to_string(framesInFlight_) +
-                                                                      ") is below the device's (" + std::to_string(device.framesInFlight()) + ")");
+                                                                      ") is below the device's (" +
+                                                                      std::to_string(device.framesInFlight()) + ")");
     }
     if (slots_.size() != framesInFlight_)
     {

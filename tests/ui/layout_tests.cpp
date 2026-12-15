@@ -34,7 +34,7 @@ TEST_SUITE("ui/layout")
         h.ui.layout(h.viewport);
         CHECK(sameRect(v.rect(), {0, 0}, {20, 10 + 4 + 10 + 4 + 10}));
         CHECK(sameRect(a.rect(), {0, 0}, {20, 10}));
-        CHECK(sameRect(b.rect(), {0, 14}, {20, 10})); // étiré
+        CHECK(sameRect(b.rect(), {0, 14}, {20, 10}));  // étiré
         CHECK(sameRect(c.rect(), {10, 28}, {10, 10})); // aligné à droite
     }
 

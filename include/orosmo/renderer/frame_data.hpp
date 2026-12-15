@@ -26,7 +26,7 @@ struct alignas(16) FrameData // std140
     glm::mat4 invView{1.0f};
     glm::mat4 invProj{1.0f};
     glm::mat4 invViewProj{1.0f};
-    glm::mat4 prevViewProj{1.0f}; // vecteurs de mouvement, TAA ; égale à viewProj à la première image
+    glm::mat4 prevViewProj{1.0f};         // vecteurs de mouvement, TAA ; égale à viewProj à la première image
     glm::vec4 cameraRelativeOrigin{0.0f}; // xyz : position de la caméra vue par les shaders (0 en rendu relatif à la caméra)
     glm::vec4 cameraWorldHigh{0.0f};      // position monde (double) scindée en deux float : haute...
     glm::vec4 cameraWorldLow{0.0f};       // ...et basse (high + low = position en double)
@@ -42,13 +42,15 @@ struct alignas(16) FrameData // std140
 };
 
 static_assert(sizeof(glm::mat4) == 64 && sizeof(glm::vec4) == 16, "glm sans alignement ni remplissage (GLM_FORCE_* non pris en charge)");
-static_assert(std::is_standard_layout_v<FrameData> && std::is_trivially_copyable_v<FrameData>, "FrameData est copié tel quel dans le tampon");
+static_assert(std::is_standard_layout_v<FrameData> && std::is_trivially_copyable_v<FrameData>,
+              "FrameData est copié tel quel dans le tampon");
 static_assert(sizeof(FrameData) == 640, "FrameData : 7 mat4 + 12 vec4 (std140)");
 // Offsets std140, dans l'ordre de shaders/rhi/frame_data.glsl (un mat4 = 64 octets, un vec4 = 16, aucun remplissage).
 static_assert(offsetof(FrameData, view) == 0 && offsetof(FrameData, proj) == 64 && offsetof(FrameData, viewProj) == 128);
 static_assert(offsetof(FrameData, invView) == 192 && offsetof(FrameData, invProj) == 256 && offsetof(FrameData, invViewProj) == 320);
 static_assert(offsetof(FrameData, prevViewProj) == 384 && offsetof(FrameData, cameraRelativeOrigin) == 448);
-static_assert(offsetof(FrameData, cameraWorldHigh) == 464 && offsetof(FrameData, cameraWorldLow) == 480 && offsetof(FrameData, jitter) == 496);
+static_assert(offsetof(FrameData, cameraWorldHigh) == 464 && offsetof(FrameData, cameraWorldLow) == 480 &&
+              offsetof(FrameData, jitter) == 496);
 static_assert(offsetof(FrameData, viewport) == 512 && offsetof(FrameData, time) == 528 && offsetof(FrameData, sunDirection) == 544);
 static_assert(offsetof(FrameData, sunColor) == 560 && offsetof(FrameData, planet) == 576 && offsetof(FrameData, scatteringRayleigh) == 592);
 static_assert(offsetof(FrameData, scatteringMie) == 608 && offsetof(FrameData, exposure) == 624, "exposure est le dernier vec4 du bloc");

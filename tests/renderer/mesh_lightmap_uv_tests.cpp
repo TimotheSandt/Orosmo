@@ -33,7 +33,8 @@ std::vector<glm::vec2> pairs(const std::vector<float> &flat)
 
 TEST_SUITE("renderer/mesh")
 {
-    TEST_CASE("M10-L7c1 MeshBuilder lightmap UVs: cube 3 x 2, plane, sphere bands, shapes together: in [0,1]², no overlap, packMargin texels apart")
+    TEST_CASE("M10-L7c1 MeshBuilder lightmap UVs: cube 3 x 2, plane, sphere bands, shapes together: in [0,1]², no overlap, packMargin "
+              "texels apart")
     {
         struct Shape
         {

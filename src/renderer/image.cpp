@@ -30,8 +30,9 @@ core::Result<Image> readImage(rhi::Device &device, rhi::TextureHandle texture)
     if (desc->dimension != rhi::TextureDimension::k2D ||
         (desc->format != rhi::Format::kRGBA8Unorm && desc->format != rhi::Format::kRGBA8Srgb && !bgra && !half))
     {
-        return makeError(ErrorCode::kUnsupported, std::string("readImage: only 2D RGBA8/BGRA8/RGBA16F textures can be read as an image, got ") +
-                                                      rhi::toString(desc->format));
+        return makeError(ErrorCode::kUnsupported,
+                         std::string("readImage: only 2D RGBA8/BGRA8/RGBA16F textures can be read as an image, got ") +
+                             rhi::toString(desc->format));
     }
     auto raw = device.readTexture(texture);
     if (!raw)
@@ -102,7 +103,8 @@ core::Result<Image> loadPng(const std::filesystem::path &path)
     int w = 0, h = 0, channels = 0;
     // Pas de stbi_set_flip_vertically_on_load : le réglage est global (non synchronisé) ; personne ne le modifie plus, il reste à
     // sa valeur par défaut (pas de retournement).
-    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data(stbi_load(path.string().c_str(), &w, &h, &channels, 4), &stbi_image_free);
+    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data(stbi_load(path.string().c_str(), &w, &h, &channels, 4),
+                                                                    &stbi_image_free);
     if (!data)
     {
         return makeError(ErrorCode::kIo, "loadPng: cannot read " + path.generic_string() + ": " + stbi_failure_reason());
@@ -128,7 +130,8 @@ core::Result<ImageDiff> compareImages(const Image &a, const Image &b, std::uint8
         std::uint8_t pixelMax = 0;
         for (std::size_t c = 0; c < 4; ++c)
         {
-            const auto d = static_cast<std::uint8_t>(a.rgba[i + c] > b.rgba[i + c] ? a.rgba[i + c] - b.rgba[i + c] : b.rgba[i + c] - a.rgba[i + c]);
+            const auto d =
+                static_cast<std::uint8_t>(a.rgba[i + c] > b.rgba[i + c] ? a.rgba[i + c] - b.rgba[i + c] : b.rgba[i + c] - a.rgba[i + c]);
             pixelMax = std::max(pixelMax, d);
             sum += d;
         }

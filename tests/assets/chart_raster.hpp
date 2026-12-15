@@ -28,7 +28,8 @@ inline ChartRaster rasterCharts(std::span<const glm::vec2> uv, std::span<const s
                                 std::uint32_t limit)
 {
     ChartRaster out;
-    out.inside = std::all_of(uv.begin(), uv.end(), [](const glm::vec2 &p) { return p.x >= 0.0f && p.x <= 1.0f && p.y >= 0.0f && p.y <= 1.0f; });
+    out.inside =
+        std::all_of(uv.begin(), uv.end(), [](const glm::vec2 &p) { return p.x >= 0.0f && p.x <= 1.0f && p.y >= 0.0f && p.y <= 1.0f; });
     std::vector<std::uint32_t> parent(uv.size());
     std::iota(parent.begin(), parent.end(), 0u);
     const auto root = [&](std::uint32_t i)

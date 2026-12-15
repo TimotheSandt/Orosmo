@@ -35,7 +35,7 @@ class Widget;
 // UI-08 : état d'interaction d'un widget gardé d'un arbre à l'autre (`Widget::saveRetained`). Champs vides : rien à garder.
 struct RetainedState
 {
-    std::optional<float> scroll{}; // défilement vertical, en pixels (borné à la mise en page suivante)
+    std::optional<float> scroll{};  // défilement vertical, en pixels (borné à la mise en page suivante)
     std::optional<bool> expanded{}; // section ouverte
     std::optional<int> selected{};  // onglet choisi
 };
@@ -287,21 +287,58 @@ class Widget
     int columnSpan = 1; // nombre de colonnes occupées dans une grille
     Overflow overflow = Overflow::kVisible;
 
-    Widget &setWidth(SizeSpec s) { width = s; return *this; }
-    Widget &setHeight(SizeSpec s) { height = s; return *this; }
-    Widget &setMargin(Insets m) { margin = m; return *this; }
-    Widget &setAlign(Align x, Align y) { alignX = x; alignY = y; return *this; }
+    Widget &setWidth(SizeSpec s)
+    {
+        width = s;
+        return *this;
+    }
+    Widget &setHeight(SizeSpec s)
+    {
+        height = s;
+        return *this;
+    }
+    Widget &setMargin(Insets m)
+    {
+        margin = m;
+        return *this;
+    }
+    Widget &setAlign(Align x, Align y)
+    {
+        alignX = x;
+        alignY = y;
+        return *this;
+    }
 
     // ── État ──
-    Widget &setEnabled(bool enabled) { enabled_ = enabled; return *this; }
-    Widget &setVisible(bool visible) { visible_ = visible; return *this; }
+    Widget &setEnabled(bool enabled)
+    {
+        enabled_ = enabled;
+        return *this;
+    }
+    Widget &setVisible(bool visible)
+    {
+        visible_ = visible;
+        return *this;
+    }
     // Visible / actif selon une expression lue à chaque image (en plus de setVisible / setEnabled).
-    Widget &bindVisible(std::function<bool()> f) { visibleIf_ = std::move(f); return *this; }
-    Widget &bindEnabled(std::function<bool()> f) { enabledIf_ = std::move(f); return *this; }
+    Widget &bindVisible(std::function<bool()> f)
+    {
+        visibleIf_ = std::move(f);
+        return *this;
+    }
+    Widget &bindEnabled(std::function<bool()> f)
+    {
+        enabledIf_ = std::move(f);
+        return *this;
+    }
     bool visible() const;
     // Actif : lui et tous ses parents.
     bool enabled() const;
-    Widget &setTooltip(std::string text) { tooltip_ = std::move(text); return *this; }
+    Widget &setTooltip(std::string text)
+    {
+        tooltip_ = std::move(text);
+        return *this;
+    }
     const std::string &tooltip() const noexcept { return tooltip_; }
     WidgetState state() const;
     bool hovered() const noexcept { return hovered_; }
@@ -311,10 +348,18 @@ class Widget
     // ── Navigation au clavier et à la manette (UI-09) ──
     // Ordre de tabulation (Ui::focusNext) : positif d'abord, par valeur croissante ; 0 (défaut) dans l'ordre de l'arbre ; négatif
     // hors de l'ordre de tabulation (le clic et les flèches l'atteignent encore).
-    Widget &setTabIndex(int index) noexcept { tabIndex_ = index; return *this; }
+    Widget &setTabIndex(int index) noexcept
+    {
+        tabIndex_ = index;
+        return *this;
+    }
     int tabIndex() const noexcept { return tabIndex_; }
     // Faux : le widget ne prend jamais le focus (ni Tab, ni flèches, ni clic), même s'il le pourrait (`focusable`).
-    Widget &setFocusable(bool allowed) noexcept { focusAllowed_ = allowed; return *this; }
+    Widget &setFocusable(bool allowed) noexcept
+    {
+        focusAllowed_ = allowed;
+        return *this;
+    }
     bool canTakeFocus() const { return focusAllowed_ && focusable(); }
     // Vrai si le widget et tous ses parents sont visibles (`visible` ne regarde que le widget).
     bool visibleInTree() const
@@ -326,10 +371,26 @@ class Widget
     }
 
     // ── Événements ──
-    Widget &onClick(Handler h) { handlers_[0] = std::move(h); return *this; }
-    Widget &onChange(Handler h) { handlers_[1] = std::move(h); return *this; }
-    Widget &onHover(Handler h) { handlers_[2] = std::move(h); return *this; }
-    Widget &onFocus(Handler h) { handlers_[3] = std::move(h); return *this; }
+    Widget &onClick(Handler h)
+    {
+        handlers_[0] = std::move(h);
+        return *this;
+    }
+    Widget &onChange(Handler h)
+    {
+        handlers_[1] = std::move(h);
+        return *this;
+    }
+    Widget &onHover(Handler h)
+    {
+        handlers_[2] = std::move(h);
+        return *this;
+    }
+    Widget &onFocus(Handler h)
+    {
+        handlers_[3] = std::move(h);
+        return *this;
+    }
 
     // ── Résultat de la mise en page ──
     const Rect &rect() const noexcept { return rect_; }
@@ -352,7 +413,7 @@ class Widget
     // Fait défiler ce conteneur au minimum pour rendre `target` (en coordonnées de la dernière mise en page) visible, puis met à
     // jour `target` pour ses propres ancêtres ; vrai si le défilement a changé (ScrollView, UI-09).
     virtual bool scrollChildIntoView(Rect &target);
-    virtual bool acceptsText() const { return false; }  // reçoit la saisie de texte (l'application ne doit pas lire les touches)
+    virtual bool acceptsText() const { return false; } // reçoit la saisie de texte (l'application ne doit pas lire les touches)
     // Reçoit les commandes d'édition (Ctrl+A / C / X / V / Z / Y) : un éditeur en lecture seule garde la sélection et la copie.
     virtual bool handlesEditCommands() const { return acceptsText(); }
     virtual void onPress(Ui &ui, glm::vec2 mouse);

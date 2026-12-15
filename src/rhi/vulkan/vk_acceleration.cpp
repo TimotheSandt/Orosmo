@@ -34,9 +34,11 @@ VkBuildAccelerationStructureFlagsKHR buildFlags(AccelerationStructureFlags flags
 }
 
 // Géométrie de triangles d'une BLAS. `vertexAddress` et `indexAddress` nuls : calcul des tailles (vkGetAccelerationStructureBuildSizesKHR).
-VkAccelerationStructureGeometryKHR triangles(const AccelerationStructureGeometry &g, VkDeviceAddress vertexAddress, VkDeviceAddress indexAddress)
+VkAccelerationStructureGeometryKHR triangles(const AccelerationStructureGeometry &g, VkDeviceAddress vertexAddress,
+                                             VkDeviceAddress indexAddress)
 {
-    auto data = makeStruct<VkAccelerationStructureGeometryTrianglesDataKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR);
+    auto data =
+        makeStruct<VkAccelerationStructureGeometryTrianglesDataKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR);
     data.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT;
     data.vertexData.deviceAddress = vertexAddress;
     data.vertexStride = g.vertexStride;
@@ -52,7 +54,8 @@ VkAccelerationStructureGeometryKHR triangles(const AccelerationStructureGeometry
 
 VkAccelerationStructureGeometryKHR instancesGeometry(VkDeviceAddress address)
 {
-    auto data = makeStruct<VkAccelerationStructureGeometryInstancesDataKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR);
+    auto data =
+        makeStruct<VkAccelerationStructureGeometryInstancesDataKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR);
     data.arrayOfPointers = VK_FALSE;
     data.data.deviceAddress = address;
     auto geometry = makeStruct<VkAccelerationStructureGeometryKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR);
@@ -67,8 +70,8 @@ bool rangeFits(std::uint64_t offset, std::uint64_t required, std::uint64_t size)
 
 // ── Création et destruction ──────────────────────────────────────────────────
 
-Result<> VulkanDevice::createInternalBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, const std::string &name, VkBuffer &buffer,
-                                            VmaAllocation &allocation, VkDeviceAddress *address)
+Result<> VulkanDevice::createInternalBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, const std::string &name,
+                                            VkBuffer &buffer, VmaAllocation &allocation, VkDeviceAddress *address)
 {
     auto info = makeStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     info.size = std::max<VkDeviceSize>(size, 4);
@@ -125,8 +128,10 @@ Result<AccelerationStructureHandle> VulkanDevice::createAccelerationStructure(co
     for (const AccelerationStructureGeometry &g : desc.geometries)
         primitives += triangleCount(g);
     if (top && desc.maxInstances > caps_.maxAccelerationStructureInstances)
-        return makeError(ErrorCode::kOutOfRange, "createAccelerationStructure: maxInstances exceeds Capabilities::maxAccelerationStructureInstances" + name);
-    if (!top && (desc.geometries.size() > caps_.maxAccelerationStructureGeometries || primitives > caps_.maxAccelerationStructurePrimitives))
+        return makeError(ErrorCode::kOutOfRange,
+                         "createAccelerationStructure: maxInstances exceeds Capabilities::maxAccelerationStructureInstances" + name);
+    if (!top &&
+        (desc.geometries.size() > caps_.maxAccelerationStructureGeometries || primitives > caps_.maxAccelerationStructurePrimitives))
         return makeError(ErrorCode::kOutOfRange, "createAccelerationStructure: too many geometries or triangles for the device" + name);
     collectReleases();
 
@@ -170,15 +175,16 @@ Result<AccelerationStructureHandle> VulkanDevice::createAccelerationStructure(co
     const VkDeviceSize scratchSize = hasFlag(desc.flags, AccelerationStructureFlags::kAllowUpdate)
                                          ? std::max(sizes.buildScratchSize, sizes.updateScratchSize)
                                          : sizes.buildScratchSize;
-    if (auto r = createInternalBuffer(scratchSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, asScratchAlignment_, desc.debugName + " (scratch)", res.scratch,
-                                      res.scratchAllocation, &res.scratchAddress);
+    if (auto r = createInternalBuffer(scratchSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, asScratchAlignment_, desc.debugName + " (scratch)",
+                                      res.scratch, res.scratchAllocation, &res.scratchAddress);
         !r)
         return fail(r);
     if (top)
     {
         const VkDeviceSize bytes = VkDeviceSize{desc.maxInstances} * sizeof(VkAccelerationStructureInstanceKHR);
-        if (auto r = createInternalBuffer(bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                          kInstanceAlignment, desc.debugName + " (instances)", res.instances, res.instancesAllocation, &res.instancesAddress);
+        if (auto r = createInternalBuffer(
+                bytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                kInstanceAlignment, desc.debugName + " (instances)", res.instances, res.instancesAllocation, &res.instancesAddress);
             !r)
             return fail(r);
     }
@@ -192,7 +198,8 @@ Result<AccelerationStructureHandle> VulkanDevice::createAccelerationStructure(co
         return fail(r);
     }
     setObjectName(VK_OBJECT_TYPE_ACCELERATION_STRUCTURE_KHR, reinterpret_cast<std::uint64_t>(res.structure), desc.debugName);
-    auto addressInfo = makeStruct<VkAccelerationStructureDeviceAddressInfoKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR);
+    auto addressInfo =
+        makeStruct<VkAccelerationStructureDeviceAddressInfoKHR>(VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR);
     addressInfo.accelerationStructure = res.structure;
     res.address = vkGetAccelerationStructureDeviceAddressKHR(device_, &addressInfo);
     return accelerationStructures_.add(std::move(res));
@@ -218,20 +225,23 @@ Result<> VulkanDevice::setTopLevelInstances(AccelerationStructureHandle handle, 
     if (tlas->desc.type != AccelerationStructureType::kTopLevel)
         return makeError(ErrorCode::kInvalidArgument, "setTopLevelInstances: not a TLAS (" + tlas->desc.debugName + ")");
     if (instances.size() > tlas->desc.maxInstances)
-        return makeError(ErrorCode::kOutOfRange, "setTopLevelInstances: " + std::to_string(instances.size()) + " instances, maxInstances is " +
-                                                     std::to_string(tlas->desc.maxInstances) + " (" + tlas->desc.debugName + ")");
+        return makeError(ErrorCode::kOutOfRange, "setTopLevelInstances: " + std::to_string(instances.size()) +
+                                                     " instances, maxInstances is " + std::to_string(tlas->desc.maxInstances) + " (" +
+                                                     tlas->desc.debugName + ")");
     std::vector<VkAccelerationStructureInstanceKHR> out(instances.size());
     std::vector<AccelerationStructureHandle> blasList;
     for (std::size_t i = 0; i < instances.size(); ++i)
     {
         const AccelerationStructureInstance &in = instances[i];
         if (auto valid = validateAccelerationStructureInstance(in); !valid)
-            return makeError(valid.error().code, valid.error().message + " (instance " + std::to_string(i) + ", " + tlas->desc.debugName + ")");
+            return makeError(valid.error().code,
+                             valid.error().message + " (instance " + std::to_string(i) + ", " + tlas->desc.debugName + ")");
         const AccelerationStructureRes *blas = accelerationStructures_.get(in.blas);
         if (blas == nullptr)
             return makeError(ErrorCode::kNotFound, "setTopLevelInstances: instance " + std::to_string(i) + " refers to a stale BLAS");
         if (blas->desc.type != AccelerationStructureType::kBottomLevel)
-            return makeError(ErrorCode::kInvalidArgument, "setTopLevelInstances: instance " + std::to_string(i) + " refers to a TLAS, not a BLAS");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "setTopLevelInstances: instance " + std::to_string(i) + " refers to a TLAS, not a BLAS");
         VkAccelerationStructureInstanceKHR &v = out[i];
         std::memcpy(&v.transform, in.transform.data(), sizeof(v.transform));
         v.instanceCustomIndex = in.instanceId;
@@ -290,7 +300,8 @@ void VkEncoder::buildAccelerationStructure(AccelerationStructureHandle handle, A
         {
             const AccelerationStructureRes *b = device_.get(blas);
             if (!check(b != nullptr, ErrorCode::kNotFound, "buildAccelerationStructure: an instance refers to a destroyed BLAS" + name) ||
-                !check(b->built, ErrorCode::kInvalidArgument, "buildAccelerationStructure: an instance refers to a BLAS never built" + name))
+                !check(b->built, ErrorCode::kInvalidArgument,
+                       "buildAccelerationStructure: an instance refers to a BLAS never built" + name))
                 return;
         }
         count = as->instanceCount;
@@ -317,8 +328,10 @@ void VkEncoder::buildAccelerationStructure(AccelerationStructureHandle handle, A
                        "buildAccelerationStructure: a geometry buffer was destroyed" + where) ||
                 !check(hasFlag(vb->desc.usage, BufferUsage::kAccelerationStructureInput) &&
                            (ib == nullptr || hasFlag(ib->desc.usage, BufferUsage::kAccelerationStructureInput)),
-                       ErrorCode::kInvalidArgument, "buildAccelerationStructure: geometry buffers need BufferUsage::kAccelerationStructureInput" + where) ||
-                !check(rangeFits(g.vertexOffset, vertexBytes, vb->desc.size) && (ib == nullptr || rangeFits(g.indexOffset, indexBytes, ib->desc.size)),
+                       ErrorCode::kInvalidArgument,
+                       "buildAccelerationStructure: geometry buffers need BufferUsage::kAccelerationStructureInput" + where) ||
+                !check(rangeFits(g.vertexOffset, vertexBytes, vb->desc.size) &&
+                           (ib == nullptr || rangeFits(g.indexOffset, indexBytes, ib->desc.size)),
                        ErrorCode::kOutOfRange, "buildAccelerationStructure: vertices or indices exceed their buffer" + where))
                 return;
             auto addressOf = [&](VkBuffer buffer)
@@ -327,7 +340,8 @@ void VkEncoder::buildAccelerationStructure(AccelerationStructureHandle handle, A
                 info.buffer = buffer;
                 return vkGetBufferDeviceAddress(device_.device(), &info);
             };
-            geometries.push_back(triangles(g, addressOf(vb->buffer) + g.vertexOffset, ib != nullptr ? addressOf(ib->buffer) + g.indexOffset : 0));
+            geometries.push_back(
+                triangles(g, addressOf(vb->buffer) + g.vertexOffset, ib != nullptr ? addressOf(ib->buffer) + g.indexOffset : 0));
             ranges.push_back({triangleCount(g), 0, 0, 0});
             count += triangleCount(g);
         }

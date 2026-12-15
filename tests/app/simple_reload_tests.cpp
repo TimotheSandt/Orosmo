@@ -207,7 +207,7 @@ TEST_SUITE("app/simple")
             game.addScene("level", [] { return std::make_unique<Scene>(); });
             CHECK(game.hotReload() == HotReload::Manual);
             CHECK(game.run("level") != EXIT_SUCCESS);
-            CHECK(game.hotReload() == HotReload::Auto);         // l'option gagne sur le code
+            CHECK(game.hotReload() == HotReload::Auto); // l'option gagne sur le code
             CHECK(game.reloadScene() == ReloadScene::Restart);
             game.setHotReload(HotReload::Off);
             CHECK(game.hotReload() == HotReload::Auto);
@@ -272,16 +272,16 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(d.reload());
             d.frame();
             CHECK(p.version == 2);
-            CHECK(p.counter == 13);  // 3 gardé, +10 : la nouvelle logique
-            CHECK(p.starts == 1);    // pas redémarrée
+            CHECK(p.counter == 13); // 3 gardé, +10 : la nouvelle logique
+            CHECK(p.starts == 1);   // pas redémarrée
             CHECK(p.stops == 0);
-            CHECK(p.reloaded == 1);  // `reloaded()` du nouveau code
+            CHECK(p.reloaded == 1);                 // `reloaded()` du nouveau code
             CHECK(p.speed == doctest::Approx(1.5)); // float -> double
-            CHECK(p.extra == 7);     // nouveau : sa valeur par défaut
-            CHECK(p.hits == 4);      // le vecteur gardé, un de plus
-            CHECK(p.inner == 4 + 1000); // la structure gardée (OROSMO_KEEP à l'intérieur), son vecteur de Vec3 aussi
-            CHECK(p.beats == 4);     // std::atomic
-            CHECK(p.ball == ball);   // le même objet, toujours lié à sa scène
+            CHECK(p.extra == 7);                    // nouveau : sa valeur par défaut
+            CHECK(p.hits == 4);                     // le vecteur gardé, un de plus
+            CHECK(p.inner == 4 + 1000);             // la structure gardée (OROSMO_KEEP à l'intérieur), son vecteur de Vec3 aussi
+            CHECK(p.beats == 4);                    // std::atomic
+            CHECK(p.ball == ball);                  // le même objet, toujours lié à sa scène
             CHECK(p.ballExists);
             CHECK(p.monitorVersion == 2);
             CHECK(p.monitorTicks == 13); // le moniteur aussi : gardé, +10
@@ -313,7 +313,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-31 a reload drops the waits of after (API-35 : and repeat), the onEnd of the sounds (API-39 : and of the animations) ; reloaded() sets them again")
+    TEST_CASE("API-31 a reload drops the waits of after (API-35 : and repeat), the onEnd of the sounds (API-39 : and of the animations) ; "
+              "reloaded() sets them again")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {

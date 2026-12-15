@@ -122,7 +122,8 @@ template <typename R> ErrorCode errorOf(const R &result)
 
 TEST_SUITE("anim/layers")
 {
-    TEST_CASE("API-39 layers: replace on the bones the clip animates, over the base ; additive from its first picture, with a weight ; by number")
+    TEST_CASE(
+        "API-39 layers: replace on the bones the clip animates, over the base ; additive from its first picture, with a weight ; by number")
     {
         const as::Model model = body();
         const std::vector<an::Clip> clips = clipsOf(model);
@@ -140,7 +141,8 @@ TEST_SUITE("anim/layers")
         CHECK(layers.time(1) == doctest::Approx(0.5f));
 
         // Additif par-dessus (couche 2), poids 0,5 : le dos reçoit la moitié de la différence à la première image.
-        REQUIRE(layers.play(2, "breathe", 0.0f, {.blend = an::LayerBlend::kAdditive, .weight = 0.5f, .bones = an::LayerBones::kAnimated}).has_value());
+        REQUIRE(layers.play(2, "breathe", 0.0f, {.blend = an::LayerBlend::kAdditive, .weight = 0.5f, .bones = an::LayerBones::kAnimated})
+                    .has_value());
         layers.advance(0.4f);
         near(xs(layers), {10, 20.0f + 0.5f * 0.4f, 0.9f, 0.9f, 50});
         CHECK(layers.playing() == std::vector<int>{1, 2});
@@ -170,7 +172,8 @@ TEST_SUITE("anim/layers")
         CHECK((errorOf(layers.apply(wrong)) == ErrorCode::kInvalidArgument));
     }
 
-    TEST_CASE("API-39 layers: fade in from nothing, a fade inside a layer without the base, fade out then free ; an interrupted fade does not jump")
+    TEST_CASE("API-39 layers: fade in from nothing, a fade inside a layer without the base, fade out then free ; an interrupted fade does "
+              "not jump")
     {
         const as::Model model = body();
         const std::vector<an::Clip> clips = clipsOf(model);
@@ -257,7 +260,8 @@ TEST_SUITE("anim/layers")
         CHECK(layers.time(1) == doctest::Approx(0.2f));
 
         // L'état porté, fondu compris, sur une autre pile ; puis sur un modèle sans « wave » : couche inerte, gardée par son nom.
-        REQUIRE(layers.play(2, "breathe", 0.5f, {.blend = an::LayerBlend::kAdditive, .weight = 2.0f, .bones = an::LayerBones::kAnimated}).has_value());
+        REQUIRE(layers.play(2, "breathe", 0.5f, {.blend = an::LayerBlend::kAdditive, .weight = 2.0f, .bones = an::LayerBones::kAnimated})
+                    .has_value());
         layers.advance(0.25f);
         const std::vector<an::LayerPlayback> state = layers.playback();
         REQUIRE(state.size() == 2);
@@ -280,7 +284,7 @@ TEST_SUITE("anim/layers")
         CHECK_FALSE(level.finished(1));
         const std::vector<float> withWave = xs(layers);
         const std::vector<float> without = xs(level);
-        CHECK(without[2] == doctest::Approx(30.0f)); // le bras : la base
+        CHECK(without[2] == doctest::Approx(30.0f));       // le bras : la base
         CHECK(without[1] == doctest::Approx(withWave[1])); // le dos : « breathe » s'applique
         level.advance(0.5f);
         an::LayerStack back(model, clips);

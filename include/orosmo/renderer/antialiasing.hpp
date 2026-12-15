@@ -173,7 +173,7 @@ class TaaFeature final : public PostEffect
     std::array<rhi::TextureHandle, 2> color_{};
     std::array<rhi::TextureHandle, 2> info_{};
     rhi::Extent2D size_{};
-    std::uint32_t last_ = 0;        // tampon écrit par la dernière image exécutée (si historyValid_)
+    std::uint32_t last_ = 0; // tampon écrit par la dernière image exécutée (si historyValid_)
     bool historyValid_ = false;
     bool resetRequested_ = true;
     std::uint64_t prepared_ = 0;     // images préparées (prepare est appelé à chaque image, plugin activé ou non)

@@ -222,7 +222,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(gi->enabled());
             CHECK(gi->settings().probesPerFrame == 16);
             CHECK(d.game.globalIllumination());
-            const auto on = d.picture(40); // 75 probes, 16 per picture : several sweeps (bounces)
+            const auto on = d.picture(40);    // 75 probes, 16 per picture : several sweeps (bounces)
             REQUIRE(gi->volume() != nullptr); // given by the scene at its first picture
             CHECK(gi->volume()->counts() == glm::uvec3(5, 3, 5));
             CHECK(gi->reflectionProbeCount() == 1);
@@ -328,7 +328,7 @@ TEST_SUITE("app/simple/gpu")
                     ProbeL6 &s = static_cast<ProbeL6 &>(scene);
                     s.irradianceVolume({-1.0f, 0.0f, -1.0f}, {1.0f, 1.5f, 1.0f}, 0.5f); // une autre boîte : ajoutée
                     s.irradianceVolume({-3.0f, 0.0f, -3.0f}, {3.0f, 3.0f, 3.0f}, 1.0f); // la même boîte : son écart
-                    for (int i = 0; i < 7; ++i) // six de plus (8 en tout), la septième refusée
+                    for (int i = 0; i < 7; ++i)                                         // six de plus (8 en tout), la septième refusée
                     {
                         const float x = static_cast<float>(i) * 0.5f - 2.0f;
                         s.irradianceVolume({x, 0.0f, 1.5f}, {x + 0.4f, 0.4f, 1.9f}, 0.4f);

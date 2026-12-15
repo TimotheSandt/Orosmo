@@ -61,8 +61,8 @@ struct Light
 // cosinus. Préférer les fabriques à descripteur ci-dessous.
 Light directionalLight(const glm::vec3 &direction, const glm::vec3 &color, float strength);
 Light pointLight(const glm::vec3 &position, const glm::vec3 &color, float strength, float a, float b);
-Light spotLight(const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &color, float strength, float outerCone, float innerCone,
-                float a, float b);
+Light spotLight(const glm::vec3 &position, const glm::vec3 &direction, const glm::vec3 &color, float strength, float outerCone,
+                float innerCone, float a, float b);
 Light ambientLight(const glm::vec3 &color, float strength);
 
 // A75.10 : une seule convention et des unités lisibles. `direction` est toujours le sens de PROPAGATION de la lumière (du soleil
@@ -82,7 +82,8 @@ struct PointLightDesc
     glm::vec3 color{1.0f};
     float intensity = 1.0f;
     // Distance (m) où la lumière s'éteint (`lightRange`) : atténuation en carré inverse, ramenée à 0 à la portée. Infinie : sans
-    // atténuation (NaN aussi). Une portée finie est bornée à [1 mm, kLightMaxRange]. Elle dépend de la couleur et de l'intensité : changer l'une ensuite change la portée.
+    // atténuation (NaN aussi). Une portée finie est bornée à [1 mm, kLightMaxRange]. Elle dépend de la couleur et de l'intensité : changer
+    // l'une ensuite change la portée.
     float range = 10.0f;
 };
 

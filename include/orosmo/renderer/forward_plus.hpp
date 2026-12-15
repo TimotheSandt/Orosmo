@@ -33,8 +33,8 @@ namespace orosmo::renderer
 
 class SceneRenderer;
 
-inline constexpr std::uint32_t kClusterGridBinding = 3;   // groupe 0 : en-tête + nombre de lumières par cluster
-inline constexpr std::uint32_t kClusterLightsBinding = 4; // groupe 0 : indices de lumières, `maxLightsPerCluster` par cluster
+inline constexpr std::uint32_t kClusterGridBinding = 3;    // groupe 0 : en-tête + nombre de lumières par cluster
+inline constexpr std::uint32_t kClusterLightsBinding = 4;  // groupe 0 : indices de lumières, `maxLightsPerCluster` par cluster
 inline constexpr std::uint32_t kClusterWorkgroupSize = 64; // local_size_x de light_clusters.comp
 
 // Mêmes constantes que shaders/include/orosmo/lights.glsl.
@@ -60,8 +60,8 @@ struct ForwardPlusSettings
     std::uint32_t gridZ = 24; // tranches de profondeur de vue exponentielles
     std::uint32_t maxLightsPerCluster = 128;
     std::uint32_t maxLights = 65536;
-    float nearDepth = 0.1f;   // début de la tranche 1 (la tranche 0 va de l'œil à near × (far / near)^(1 / Z))
-    float farDepth = 500.0f;  // fin de l'avant-dernière tranche ; la dernière va à l'infini
+    float nearDepth = 0.1f;  // début de la tranche 1 (la tranche 0 va de l'œil à near × (far / near)^(1 / Z))
+    float farDepth = 500.0f; // fin de l'avant-dernière tranche ; la dernière va à l'infini
 
     std::uint32_t clusterCount() const noexcept { return gridX * gridY * gridZ; }
 };
@@ -86,10 +86,10 @@ struct ClusterStats
 {
     std::uint32_t clusters = 0;
     std::uint32_t emptyClusters = 0;
-    std::uint32_t maxLightsInCluster = 0;   // avant le budget
-    std::uint32_t overflowingClusters = 0;  // plus de lumières que `maxLightsPerCluster`
-    std::uint64_t lightReferences = 0;      // somme des listes (après le budget)
-    double averageLightsPerCluster = 0.0;   // après le budget
+    std::uint32_t maxLightsInCluster = 0;  // avant le budget
+    std::uint32_t overflowingClusters = 0; // plus de lumières que `maxLightsPerCluster`
+    std::uint64_t lightReferences = 0;     // somme des listes (après le budget)
+    double averageLightsPerCluster = 0.0;  // après le budget
 };
 ClusterStats summarizeClusterCounts(std::span<const std::uint32_t> counts, std::uint32_t maxLightsPerCluster) noexcept;
 

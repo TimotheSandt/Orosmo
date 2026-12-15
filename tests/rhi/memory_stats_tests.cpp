@@ -157,8 +157,8 @@ TEST_SUITE("rhi/backend/memory")
                 CHECK(targetBytes == textureBytes(colorDesc) + textureBytes(depthDesc));
                 CHECK(bytesOf(live, MemoryCategory::kStaging) == 0); // le pilote OpenGL gère ses transferts
             }
-            CHECK(live.totalBytes() == bufferBytes + textureBytesLive + bytesOf(live, MemoryCategory::kRenderTarget) +
-                                           bytesOf(live, MemoryCategory::kStaging));
+            CHECK(live.totalBytes() ==
+                  bufferBytes + textureBytesLive + bytesOf(live, MemoryCategory::kRenderTarget) + bytesOf(live, MemoryCategory::kStaging));
             CHECK(live[MemoryCategory::kBuffer].peakBytes >= bufferBytes);
 
             // Un envoi de texels : Vulkan passe par ses tampons de transfert (catégorie staging), gardés pour les envois suivants.

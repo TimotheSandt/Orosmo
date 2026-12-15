@@ -73,10 +73,7 @@ struct TransparentScene
         REQUIRE(program.has_value());
         meshProgram = *program;
     }
-    ~TransparentScene()
-    {
-        renderer.reset();
-    }
+    ~TransparentScene() { renderer.reset(); }
 
     // Carré de côté `side` (plan z = 0, normale +Z), couleur des sommets donnée ; placé à (x, 0, z).
     rd::Mesh quad(float side, const Color &c, float x, float z, const char *name)
@@ -139,7 +136,10 @@ bool close(const Rgb &a, const Rgb &b, int tolerance = 2)
 {
     return std::abs(a[0] - b[0]) <= tolerance && std::abs(a[1] - b[1]) <= tolerance && std::abs(a[2] - b[2]) <= tolerance;
 }
-Rgb byte(float r, float g, float b) { return {static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f)}; }
+Rgb byte(float r, float g, float b)
+{
+    return {static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f)};
+}
 
 // Référence CPU du mélange d'un mode : source (r, g, b) d'opacité `a` sur le fond `dst`.
 std::array<float, 3> blendReference(rd::BlendMode mode, const Color &src, float a, const Color &dst)
@@ -149,11 +149,19 @@ std::array<float, 3> blendReference(rd::BlendMode mode, const Color &src, float 
     {
         switch (mode)
         {
-        case rd::BlendMode::kBlend:
-        case rd::BlendMode::kTransmission: out[i] = src[i] * a + dst[i] * (1.0f - a); break;
-        case rd::BlendMode::kAdditive: out[i] = std::min(1.0f, src[i] * a + dst[i]); break;
-        case rd::BlendMode::kPremultiplied: out[i] = src[i] * a + dst[i] * (1.0f - a); break; // le shader prémultiplie : src * a + dst * (1 - a)
-        default: out[i] = src[i]; break;
+            case rd::BlendMode::kBlend:
+            case rd::BlendMode::kTransmission:
+                out[i] = src[i] * a + dst[i] * (1.0f - a);
+                break;
+            case rd::BlendMode::kAdditive:
+                out[i] = std::min(1.0f, src[i] * a + dst[i]);
+                break;
+            case rd::BlendMode::kPremultiplied:
+                out[i] = src[i] * a + dst[i] * (1.0f - a);
+                break; // le shader prémultiplie : src * a + dst * (1 - a)
+            default:
+                out[i] = src[i];
+                break;
         }
     }
     return out;
@@ -237,7 +245,8 @@ TEST_SUITE("renderer/transparency")
                     {
                         const Rgb want = x < 4 ? byte(expected[0], expected[1], expected[2]) : byte(0, 0, 1);
                         const Rgb got = scene.at(out, x, y);
-                        INFO("pixel ", x, ",", y, " = ", got[0], " ", got[1], " ", got[2], ", expected ", want[0], " ", want[1], " ", want[2]);
+                        INFO("pixel ", x, ",", y, " = ", got[0], " ", got[1], " ", got[2], ", expected ", want[0], " ", want[1], " ",
+                             want[2]);
                         CHECK(close(got, want));
                     }
                 }
@@ -271,9 +280,9 @@ TEST_SUITE("renderer/transparency")
             TransparentScene scene(backend);
             REQUIRE(scene.gpu.device);
             const Color black{0, 0, 0};
-            auto far = scene.quad(8.0f, {1, 0, 0}, 0.0f, -6.0f, "far");     // rouge, le plus loin
-            auto mid = scene.quad(8.0f, {0, 1, 0}, 0.0f, -4.5f, "mid");     // vert
-            auto near = scene.quad(8.0f, {0, 0, 1}, 0.0f, -3.0f, "near");    // bleu, le plus proche
+            auto far = scene.quad(8.0f, {1, 0, 0}, 0.0f, -6.0f, "far");   // rouge, le plus loin
+            auto mid = scene.quad(8.0f, {0, 1, 0}, 0.0f, -4.5f, "mid");   // vert
+            auto near = scene.quad(8.0f, {0, 0, 1}, 0.0f, -3.0f, "near"); // bleu, le plus proche
             const rd::TransparentMaterial half{.mode = rd::BlendMode::kBlend, .alpha = 0.5f};
 
             // Déposés dans le désordre (proche, loin, milieu) : dessinés loin, milieu, proche.
@@ -293,7 +302,8 @@ TEST_SUITE("renderer/transparency")
 
             // Les additifs passent après les mélangés, même plus loin que ceux-ci et déposés avant.
             auto glow = scene.quad(8.0f, {0, 1, 0}, 0.0f, -8.0f, "glow");
-            const TextureHandle mixed = scene.render(black, {{&glow, {.mode = rd::BlendMode::kAdditive, .alpha = 0.5f}}, {&near, {.mode = rd::BlendMode::kBlend, .alpha = 0.5f}}});
+            const TextureHandle mixed = scene.render(black, {{&glow, {.mode = rd::BlendMode::kAdditive, .alpha = 0.5f}},
+                                                             {&near, {.mode = rd::BlendMode::kBlend, .alpha = 0.5f}}});
             CHECK(scene.feature->drawOrder() == std::vector<std::uint32_t>{1, 0});
             CHECK(close(scene.at(mixed, 4, 4), byte(0.0f, 0.5f, 0.5f)));
             CHECK(scene.feature->stats().additive == 1);
@@ -313,8 +323,8 @@ TEST_SUITE("renderer/transparency")
             auto front = scene.quad(8.0f, {0, 0, 1}, 0.0f, -2.0f, "front");
             const rd::TransparentMaterial half{.mode = rd::BlendMode::kBlend, .alpha = 0.5f};
             const TextureHandle out = scene.render({0, 0, 0}, {{&behind, half}}, {&wall});
-            CHECK(close(scene.at(out, 1, 1), byte(0, 1, 0)));       // derrière le mur : invisible
-            CHECK(close(scene.at(out, 6, 1), byte(0.5f, 0, 0)));    // à côté du mur : visible sur le fond
+            CHECK(close(scene.at(out, 1, 1), byte(0, 1, 0)));    // derrière le mur : invisible
+            CHECK(close(scene.at(out, 6, 1), byte(0.5f, 0, 0))); // à côté du mur : visible sur le fond
             const TextureHandle through = scene.render({0, 0, 0}, {{&front, half}}, {&wall});
             CHECK(close(scene.at(through, 1, 1), byte(0, 0.5f, 0.5f))); // devant le mur : le mur se voit à travers
             CHECK(close(scene.at(through, 6, 1), byte(0, 0, 0.5f)));

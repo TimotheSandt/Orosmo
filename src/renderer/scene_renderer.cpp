@@ -93,10 +93,10 @@ std::uint64_t lightsSignature(const LightManager &lights) noexcept
     const auto mixLight = [](std::uint64_t s, const Light &l)
     {
         s = mixPassSignature(s, static_cast<std::uint64_t>(l.type));
-        const std::array<float, 20> values{l.position.x, l.position.y, l.position.z, l.direction.x, l.direction.y,
+        const std::array<float, 20> values{l.position.x,  l.position.y, l.position.z, l.direction.x, l.direction.y,
                                            l.direction.z, l.color.r,    l.color.g,    l.color.b,     l.strength,
-                                           l.outerCone,  l.innerCone,  l.a,          l.b,           l.axis.x,
-                                           l.axis.y,     l.axis.z,     l.halfWidth,  l.halfHeight,  l.twoSided ? 1.0f : 0.0f};
+                                           l.outerCone,   l.innerCone,  l.a,          l.b,           l.axis.x,
+                                           l.axis.y,      l.axis.z,     l.halfWidth,  l.halfHeight,  l.twoSided ? 1.0f : 0.0f};
         s = mixFloats(s, values);
         s = mixPassSignature(s, static_cast<std::uint64_t>(l.mobility));
         return mixPassSignature(s, static_cast<std::uint64_t>(l.shadowMode));
@@ -318,7 +318,8 @@ core::Result<RenderFeature *> SceneRenderer::addFeature(std::unique_ptr<RenderFe
     {
         // Revue PR #37 : les définitions des programmes sont figées à beginFrame ; un plugin ajouté ensuite (forward+) préparerait
         // des données que les dessins de l'image ne liraient pas.
-        return makeError(ErrorCode::kBusy, "SceneRenderer::addFeature: refused during a frame (between beginFrame and the end of endFrame)");
+        return makeError(ErrorCode::kBusy,
+                         "SceneRenderer::addFeature: refused during a frame (between beginFrame and the end of endFrame)");
     }
     if (!feature->supports(device_.capabilities()))
     {
@@ -328,13 +329,16 @@ core::Result<RenderFeature *> SceneRenderer::addFeature(std::unique_ptr<RenderFe
     {
         if (existing->name() == feature->name())
         {
-            return makeError(ErrorCode::kAlreadyExists, "SceneRenderer::addFeature: a feature named '" + feature->name() + "' is registered");
+            return makeError(ErrorCode::kAlreadyExists,
+                             "SceneRenderer::addFeature: a feature named '" + feature->name() + "' is registered");
         }
     }
-    if (const std::uint32_t needed = (activeAovs() | feature->requiredAovs()).count() + 1; needed > device_.capabilities().maxColorAttachments)
+    if (const std::uint32_t needed = (activeAovs() | feature->requiredAovs()).count() + 1;
+        needed > device_.capabilities().maxColorAttachments)
     {
         return makeError(ErrorCode::kUnsupported, "SceneRenderer::addFeature: '" + feature->name() + "' needs " + std::to_string(needed) +
-                                                      " color attachments, the device has " + std::to_string(device_.capabilities().maxColorAttachments));
+                                                      " color attachments, the device has " +
+                                                      std::to_string(device_.capabilities().maxColorAttachments));
     }
     features_.push_back(std::move(feature));
     ++pluginsRevision_; // A61 C : nouveau plugin, graphe reconstruit
@@ -390,7 +394,8 @@ core::Result<> SceneRenderer::setSceneColorFormat(rhi::Format format)
 {
     if (format != rhi::Format::kRGBA8Unorm && format != rhi::Format::kRGBA16Float && format != rhi::Format::kRGBA32Float)
     {
-        return makeError(ErrorCode::kInvalidArgument, std::string("SceneRenderer::setSceneColorFormat: unsupported format ") + rhi::toString(format));
+        return makeError(ErrorCode::kInvalidArgument,
+                         std::string("SceneRenderer::setSceneColorFormat: unsupported format ") + rhi::toString(format));
     }
     sceneColorFormat_ = format;
     return {};
@@ -447,7 +452,10 @@ bool SceneRenderer::setActiveUpscaleMode(const std::string &name)
     return true;
 }
 
-std::string SceneRenderer::activeUpscaleMode() const { return activeUpscaleMode_ == nullptr ? std::string("disabled") : activeUpscaleMode_->name(); }
+std::string SceneRenderer::activeUpscaleMode() const
+{
+    return activeUpscaleMode_ == nullptr ? std::string("disabled") : activeUpscaleMode_->name();
+}
 
 std::vector<std::string> SceneRenderer::registeredUpscaleModes() const
 {
@@ -500,7 +508,8 @@ core::Result<> SceneRenderer::setFrameGenerationMode(std::unique_ptr<IFrameGener
     {
         if (!mode->isSupported(device_.capabilities()))
         {
-            return makeError(ErrorCode::kUnsupported, "setFrameGenerationMode: '" + mode->description().name + "' is not supported by this device");
+            return makeError(ErrorCode::kUnsupported,
+                             "setFrameGenerationMode: '" + mode->description().name + "' is not supported by this device");
         }
         if (!mode->initialize(device_))
         {
@@ -525,7 +534,8 @@ bool SceneRenderer::needsJitter() const noexcept
 
 bool SceneRenderer::needsHistory() const noexcept
 {
-    return (modeRuns() && activeUpscaleMode_->requirements().needsHistory) || (frameGenMode_ != nullptr && frameGenMode_->description().needsHistory);
+    return (modeRuns() && activeUpscaleMode_->requirements().needsHistory) ||
+           (frameGenMode_ != nullptr && frameGenMode_->description().needsHistory);
 }
 
 namespace
@@ -560,7 +570,8 @@ core::Result<> SceneRenderer::rebuildFrameGroup(LightManager &lights, bool featu
     desc.entries.push_back(
         {.binding = 0, .type = rhi::BindingType::kUniformBuffer, .buffer = buffer, .offset = cameraOffset_, .size = sizeof(CameraData)});
     desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kStorageBuffer, .buffer = lights.buffer().handle()});
-    desc.entries.push_back({.binding = kFrameDataBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = buffer, .offset = 0, .size = sizeof(FrameData)});
+    desc.entries.push_back(
+        {.binding = kFrameDataBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = buffer, .offset = 0, .size = sizeof(FrameData)});
     desc.entries.insert(desc.entries.end(), featureFrameBindings_.begin(), featureFrameBindings_.end());
     desc.debugName = "scene.frame[" + std::to_string(ring_.slot()) + "]";
     auto group = device_.createBindGroup(desc);
@@ -588,7 +599,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     {
         // Appelé depuis un dessin ou une passe de l'image en cours d'exécution (endFrame) : vider les dessins invaliderait celui
         // qui s'exécute.
-        return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::beginFrame: the previous frame is still executing (called from endFrame)");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "SceneRenderer::beginFrame: the previous frame is still executing (called from endFrame)");
     }
     if (outputWidth_ <= 0 || outputHeight_ <= 0)
     {
@@ -746,7 +758,8 @@ core::Result<> SceneRenderer::ensureTransmissionColor(rhi::Extent2D size, rhi::F
         }
         transmissionSampler_ = *sampler;
     }
-    if (!transmissionColor_.isNull() && transmissionSize_.width == size.width && transmissionSize_.height == size.height && transmissionFormat_ == format)
+    if (!transmissionColor_.isNull() && transmissionSize_.width == size.width && transmissionSize_.height == size.height &&
+        transmissionFormat_ == format)
     {
         return {};
     }
@@ -771,7 +784,8 @@ core::Result<> SceneRenderer::ensureTransmissionColor(rhi::Extent2D size, rhi::F
 core::Result<> SceneRenderer::copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor)
 {
     // Copie 1:1 (texels au centre : échantillonneur au plus proche), puis la chaîne de mips (filtre linéaire du backend).
-    if (auto r = blit_->copy(ctx.encoder(), ctx.texture(sceneColor), blit_->nearestSampler(), transmissionColor_, transmissionFormat_, "transmission.copy");
+    if (auto r = blit_->copy(ctx.encoder(), ctx.texture(sceneColor), blit_->nearestSampler(), transmissionColor_, transmissionFormat_,
+                             "transmission.copy");
         !r)
     {
         return r;
@@ -807,10 +821,10 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     // M10 L7c-1 : vue des UV2, variante qui lit le second flux pour un maillage qui en a un.
     const bool lightmapView = debugView_ == DebugView::kLightmapUv && mesh.hasLightmapUvs() && debugViewLightmapProgram_;
     const ShaderProgram &program = !replacesMeshProgram() || !debugViewProgram_ ? drawProgram
-                                   : lightmapView && textured                  ? *debugViewLightmapTexturedProgram_
-                                   : lightmapView                              ? *debugViewLightmapProgram_
-                                   : textured && debugViewTexturedProgram_     ? *debugViewTexturedProgram_
-                                                                               : *debugViewProgram_;
+                                   : lightmapView && textured                   ? *debugViewLightmapTexturedProgram_
+                                   : lightmapView                               ? *debugViewLightmapProgram_
+                                   : textured && debugViewTexturedProgram_      ? *debugViewTexturedProgram_
+                                                                                : *debugViewProgram_;
     // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
     // M10 L7c-6 : la variante avec lightmap du dessin (`lightmapped`) le lit aussi.
     const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
@@ -854,7 +868,8 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     if (pushSize > 0)
     {
         draw.pushConstants.assign(pushSize, std::byte{0});
-        if (const std::size_t n = std::min<std::size_t>(pushSize, mesh.pushConstants().size()); n > 0) // memcpy(…, nullptr, 0) est un comportement indéfini
+        if (const std::size_t n = std::min<std::size_t>(pushSize, mesh.pushConstants().size());
+            n > 0) // memcpy(…, nullptr, 0) est un comportement indéfini
         {
             std::memcpy(draw.pushConstants.data(), mesh.pushConstants().data(), n);
         }
@@ -910,7 +925,10 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
 }
 
 // Ancienne signature : comportement d'avant M8 (programme imposé obligatoire), fil de fer de la caméra donnée.
-core::Result<> SceneRenderer::drawMesh(Mesh &mesh, const Camera &camera) { return drawMeshWith(mesh, camera.wireframe() || wireframe_, false); }
+core::Result<> SceneRenderer::drawMesh(Mesh &mesh, const Camera &camera)
+{
+    return drawMeshWith(mesh, camera.wireframe() || wireframe_, false);
+}
 
 core::Result<> SceneRenderer::drawMesh(Mesh &mesh) { return drawMeshWith(mesh, cameraWireframe_ || wireframe_, true); }
 
@@ -1044,7 +1062,8 @@ core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo() const
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::sceneDrawInfo: no frame is open");
     }
-    return SceneDrawInfo{sceneTarget_.info().colorFormats, rhi::Format::kD32Float, cameraOrigin_, aovActive_, resolvedDefines_, motionHistory(), debugView_};
+    return SceneDrawInfo{
+        sceneTarget_.info().colorFormats, rhi::Format::kD32Float, cameraOrigin_, aovActive_, resolvedDefines_, motionHistory(), debugView_};
 }
 
 TransformHistory SceneRenderer::motionHistory() const noexcept
@@ -1310,10 +1329,11 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     const rhi::Extent2D renderSize{static_cast<std::uint32_t>(frameWidth_), static_cast<std::uint32_t>(frameHeight_)};
     // A63 : la scène va droit dans la sortie quand la copie 1:1 serait la seule chose entre les deux (voir setRenderIntoOutput).
     // La couleur de scène et la sortie sont alors UNE ressource du graphe : l'ordre des passes qui écrivent la sortie est gardé.
-    const bool intoOutput = renderIntoOutput_ && !output.texture.isNull() && !scaled() && !modeRuns() && !needsHistory() && frameGenMode_ == nullptr &&
-                            postProcessPasses_.empty() && aovLayout_.set().list().empty() && output.format == sceneTarget_.info().colorFormats[0] &&
-                            output.size.width == renderSize.width && output.size.height == renderSize.height &&
-                            std::ranges::none_of(features_, [](const auto &f) { return f->postProcessesScene(); }) && outputSampled(output.texture);
+    const bool intoOutput =
+        renderIntoOutput_ && !output.texture.isNull() && !scaled() && !modeRuns() && !needsHistory() && frameGenMode_ == nullptr &&
+        postProcessPasses_.empty() && aovLayout_.set().list().empty() && output.format == sceneTarget_.info().colorFormats[0] &&
+        output.size.width == renderSize.width && output.size.height == renderSize.height &&
+        std::ranges::none_of(features_, [](const auto &f) { return f->postProcessesScene(); }) && outputSampled(output.texture);
     renderedIntoOutput_ = intoOutput;
 
     // ── Historique en double tampon : lecture de l'image précédente, copie de l'image courante dans l'autre tampon ──────
@@ -1472,13 +1492,15 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     }
     else
     {
-        known.sceneColor = graph_.importTexture("scene.color", sceneTarget_.color(0), {.format = sceneTarget_.info().colorFormats[0], .size = renderSize});
+        known.sceneColor =
+            graph_.importTexture("scene.color", sceneTarget_.color(0), {.format = sceneTarget_.info().colorFormats[0], .size = renderSize});
     }
     for (const Aov aov : aovLayout_.set().list())
     {
         const AovInfo &info = aovInfo(aov);
-        const RgTexture texture = graph_.importTexture(aov == Aov::kMotion ? std::string("scene.motion") : "scene.aov." + std::string(info.name),
-                                                       sceneTarget_.color(*aovLayout_.index(aov)), {.format = info.format, .size = renderSize});
+        const RgTexture texture =
+            graph_.importTexture(aov == Aov::kMotion ? std::string("scene.motion") : "scene.aov." + std::string(info.name),
+                                 sceneTarget_.color(*aovLayout_.index(aov)), {.format = info.format, .size = renderSize});
         known.aovs[static_cast<std::size_t>(aov)] = texture;
         if (aov == Aov::kMotion)
         {
@@ -1487,7 +1509,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     }
     if (!sceneTarget_.depth().isNull())
     {
-        known.sceneDepth = graph_.importTexture("scene.depth", sceneTarget_.depth(), {.format = rhi::Format::kD32Float, .size = renderSize});
+        known.sceneDepth =
+            graph_.importTexture("scene.depth", sceneTarget_.depth(), {.format = rhi::Format::kD32Float, .size = renderSize});
     }
     if (!output.texture.isNull() && !intoOutput)
     {
@@ -1504,7 +1527,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     const bool prepass = prepassThisFrame_ && known.sceneDepth.valid();
     if (prepass)
     {
-        auto depth = graph_.addPass("depth-prepass", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), true); });
+        auto depth =
+            graph_.addPass("depth-prepass", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), true); });
         depth.writeColor(known.sceneColor, rhi::LoadOp::kClear, frameOptions_.clearColor);
         for (const Aov aov : aovLayout_.set().list()) // mêmes attachements que la scène ; la pré-passe n'écrit AUCUN AOV (masque nul)
         {
@@ -1539,15 +1563,20 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
         {
             return r;
         }
-        const RgTexture copy = graph_.importTexture("scene.transmission", transmissionColor_,
-                                                    {.format = transmissionFormat_, .size = renderSize,
-                                                     .mipLevels = static_cast<std::uint32_t>(std::bit_width(std::max(renderSize.width, renderSize.height))),
-                                                     .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget});
+        const RgTexture copy =
+            graph_.importTexture("scene.transmission", transmissionColor_,
+                                 {.format = transmissionFormat_,
+                                  .size = renderSize,
+                                  .mipLevels = static_cast<std::uint32_t>(std::bit_width(std::max(renderSize.width, renderSize.height))),
+                                  .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget});
         const RgTexture sceneColor = known.sceneColor;
-        graph_.addPass("transmission.copy", PassType::kGeneric, [this, sceneColor](RenderPassContext &ctx) { return copyTransmissionColor(ctx, sceneColor); })
+        graph_
+            .addPass("transmission.copy", PassType::kGeneric,
+                     [this, sceneColor](RenderPassContext &ctx) { return copyTransmissionColor(ctx, sceneColor); })
             .read(sceneColor)
             .write(copy);
-        auto pass = graph_.addPass("transmission", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), false, true); });
+        auto pass = graph_.addPass("transmission", PassType::kRaster,
+                                   [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), false, true); });
         pass.read(copy);
         pass.writeColor(known.sceneColor, rhi::LoadOp::kLoad);
         for (const Aov aov : aovLayout_.set().list()) // mêmes attachements que la scène (les pipelines sont construits pour eux)
@@ -1586,56 +1615,57 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
         {
             return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::endFrame: the output texture is null");
         }
-        auto upscale = graph_.addPass(
-            "upscale", PassType::kGeneric,
-            [this](RenderPassContext &ctx) -> core::Result<>
-            {
-                const UpscaleTarget &output = passOutput_;
-                FrameContext context{device_, ctx.encoder(), *blit_};
-                if (!modeRuns())
-                {
-                    // Sans mise à l'échelle (ou sans mode), l'ancien rendu allait droit à l'écran : on garde une copie 1:1.
-                    return blit_->copy(ctx.encoder(), sceneTarget_.color(0), blit_->nearestSampler(), output.texture, output.format, "present");
-                }
-                if (activeUpscaleMode_->advanced())
-                {
-                    auto *advanced = static_cast<IAdvancedUpscaleMode *>(activeUpscaleMode_); // advanced() : pas de RTTI
-                    UpscaleInput input;
-                    input.color = sceneTarget_.color(0);
-                    input.depth = sceneTarget_.depth();
-                    input.motionVectors = aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
-                    input.historyColor = passPreviousHistory_;
-                    input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
-                    // Taille de la texture de sortie (celle que le mode écrit), comme l'adaptateur `upscale()` : elle peut différer
-                    // de `setOutputResolution` (`endFrame(rhi::TextureHandle)` étire la scène sur la texture).
-                    input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
-                    input.jitter = currentJitter_;
-                    input.deltaTimeSeconds = deltaTime_;
-                    // A147 : un mode qui garde son propre historique (TAAU, à la taille de sortie) reçoit la demande de l'application,
-                    // et une réinitialisation s'il n'a pas tourné à l'image précédente (mise à l'échelle coupée une image, image
-                    // ratée) : les matrices « précédentes » ont avancé sans lui, son historique ne leur correspond plus. Le choix
-                    // se fait sur le mode lui-même : un générateur d'images peut demander l'historique du renderer (revue
-                    // CodeRabbit de #126).
-                    const bool ownHistory = !advanced->requirements().needsHistory;
-                    const bool continuous = advancedRan_ && advancedRunFrame_ + 1 == frameIndex_;
-                    input.resetHistory = ownHistory ? (passResetRequested_ || !continuous) : passResetHistory_;
-                    UpscaleOutput out;
-                    out.output = output.texture;
-                    advancedRan_ = false; // seule une exécution réussie garde la continuité
-                    if (auto r = advanced->execute(context, input, out); !r)
-                    {
-                        return r;
-                    }
-                    advancedRan_ = true;
-                    advancedRunFrame_ = frameIndex_;
-                    if (ownHistory)
-                    {
-                        resetHistoryNextFrame_ = false; // demande transmise (sans passe « history » pour la consommer)
-                    }
-                    return core::Result<>{};
-                }
-                return activeUpscaleMode_->upscale(context, sceneTarget_, output);
-            });
+        auto upscale =
+            graph_.addPass("upscale", PassType::kGeneric,
+                           [this](RenderPassContext &ctx) -> core::Result<>
+                           {
+                               const UpscaleTarget &output = passOutput_;
+                               FrameContext context{device_, ctx.encoder(), *blit_};
+                               if (!modeRuns())
+                               {
+                                   // Sans mise à l'échelle (ou sans mode), l'ancien rendu allait droit à l'écran : on garde une copie 1:1.
+                                   return blit_->copy(ctx.encoder(), sceneTarget_.color(0), blit_->nearestSampler(), output.texture,
+                                                      output.format, "present");
+                               }
+                               if (activeUpscaleMode_->advanced())
+                               {
+                                   auto *advanced = static_cast<IAdvancedUpscaleMode *>(activeUpscaleMode_); // advanced() : pas de RTTI
+                                   UpscaleInput input;
+                                   input.color = sceneTarget_.color(0);
+                                   input.depth = sceneTarget_.depth();
+                                   input.motionVectors = aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
+                                   input.historyColor = passPreviousHistory_;
+                                   input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
+                                   // Taille de la texture de sortie (celle que le mode écrit), comme l'adaptateur `upscale()` : elle peut
+                                   // différer de `setOutputResolution` (`endFrame(rhi::TextureHandle)` étire la scène sur la texture).
+                                   input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
+                                   input.jitter = currentJitter_;
+                                   input.deltaTimeSeconds = deltaTime_;
+                                   // A147 : un mode qui garde son propre historique (TAAU, à la taille de sortie) reçoit la demande de
+                                   // l'application, et une réinitialisation s'il n'a pas tourné à l'image précédente (mise à l'échelle
+                                   // coupée une image, image ratée) : les matrices « précédentes » ont avancé sans lui, son historique ne
+                                   // leur correspond plus. Le choix se fait sur le mode lui-même : un générateur d'images peut demander
+                                   // l'historique du renderer (revue CodeRabbit de #126).
+                                   const bool ownHistory = !advanced->requirements().needsHistory;
+                                   const bool continuous = advancedRan_ && advancedRunFrame_ + 1 == frameIndex_;
+                                   input.resetHistory = ownHistory ? (passResetRequested_ || !continuous) : passResetHistory_;
+                                   UpscaleOutput out;
+                                   out.output = output.texture;
+                                   advancedRan_ = false; // seule une exécution réussie garde la continuité
+                                   if (auto r = advanced->execute(context, input, out); !r)
+                                   {
+                                       return r;
+                                   }
+                                   advancedRan_ = true;
+                                   advancedRunFrame_ = frameIndex_;
+                                   if (ownHistory)
+                                   {
+                                       resetHistoryNextFrame_ = false; // demande transmise (sans passe « history » pour la consommer)
+                                   }
+                                   return core::Result<>{};
+                               }
+                               return activeUpscaleMode_->upscale(context, sceneTarget_, output);
+                           });
         // readFinal : les post-traitements des plugins, déclarés plus tard, s'exécutent avant la mise à l'échelle.
         upscale.readFinal(known.sceneColor).write(known.output);
         if (known.sceneDepth.valid())
@@ -1655,30 +1685,30 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     // ── Génération d'images ───────────────────────────────────────────────────────────────────────────────────────────
     if (frameGenMode_ != nullptr)
     {
-        auto generation = graph_.addPass("frame-generation", PassType::kGeneric,
-                                         [this](RenderPassContext &ctx) -> core::Result<>
-                                         {
-                                             const UpscaleTarget &output = passOutput_;
-                                             FrameContext context{device_, ctx.encoder(), *blit_};
-                                             FrameGenerationInput input;
-                                             input.currentColor = sceneTarget_.color(0);
-                                             input.previousColor = passPreviousHistory_;
-                                             input.depth = sceneTarget_.depth();
-                                             input.motionVectors =
-                                                 aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
-                                             input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
-                                             input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
-                                             input.jitter = currentJitter_;
-                                             input.deltaTimeSeconds = deltaTime_;
-                                             input.resetHistory = passResetHistory_;
-                                             FrameGenerationOutput out;
-                                             if (auto r = frameGenMode_->generateFrame(context, input, out); !r)
-                                             {
-                                                 return r;
-                                             }
-                                             generatedFrame_ = out.generatedFrame;
-                                             return core::Result<>{};
-                                         });
+        auto generation =
+            graph_.addPass("frame-generation", PassType::kGeneric,
+                           [this](RenderPassContext &ctx) -> core::Result<>
+                           {
+                               const UpscaleTarget &output = passOutput_;
+                               FrameContext context{device_, ctx.encoder(), *blit_};
+                               FrameGenerationInput input;
+                               input.currentColor = sceneTarget_.color(0);
+                               input.previousColor = passPreviousHistory_;
+                               input.depth = sceneTarget_.depth();
+                               input.motionVectors = aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
+                               input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
+                               input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
+                               input.jitter = currentJitter_;
+                               input.deltaTimeSeconds = deltaTime_;
+                               input.resetHistory = passResetHistory_;
+                               FrameGenerationOutput out;
+                               if (auto r = frameGenMode_->generateFrame(context, input, out); !r)
+                               {
+                                   return r;
+                               }
+                               generatedFrame_ = out.generatedFrame;
+                               return core::Result<>{};
+                           });
         generation.readFinal(known.sceneColor).sideEffect(); // son image appartient au mode : effet hors du graphe
         if (previousHistory.valid())
         {
@@ -1857,8 +1887,9 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
         {
             if (draw.lights != frameLights)
             {
-                return makeError(ErrorCode::kUnsupported, "SceneRenderer::endFrame: plugin frame bindings (forward+ clusters) are built for the lights "
-                                                          "active at endFrame; a draw was recorded with another LightManager");
+                return makeError(ErrorCode::kUnsupported,
+                                 "SceneRenderer::endFrame: plugin frame bindings (forward+ clusters) are built for the lights "
+                                 "active at endFrame; a draw was recorded with another LightManager");
             }
         }
     }
@@ -1882,8 +1913,9 @@ core::Result<> SceneRenderer::saveColorPng(const std::filesystem::path &path) co
     }
     if (renderedIntoOutput_)
     {
-        return makeError(ErrorCode::kUnsupported, "SceneRenderer::saveColorPng: the last frame was drawn into the output (setRenderIntoOutput), "
-                                                  "the scene target was not written");
+        return makeError(ErrorCode::kUnsupported,
+                         "SceneRenderer::saveColorPng: the last frame was drawn into the output (setRenderIntoOutput), "
+                         "the scene target was not written");
     }
     return savePng(device_, sceneTarget_.color(0), path);
 }

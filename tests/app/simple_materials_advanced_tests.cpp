@@ -194,15 +194,22 @@ TEST_SUITE("app/simple/gpu")
         REQUIRE(orosmo::renderer::savePng(bands, root / "props" / "bands.png").has_value());
         // Mêmes formes, l'une avec la couche, l'autre avec une couche presque sans effet (même chemin de dessin, seul le réglage
         // diffère ; une couche tout à fait nulle garde le chemin des formes ordinaires, cas suivant).
-        write("props/coat.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"clearcoat":{"factor":1,"roughnessFactor":0.1}}})");
-        write("props/nocoat.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"sheen":{"colorFactor":[0.001,0.001,0.001]}}})");
-        write("props/velvet.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.05,0.05,0.3,1],"sheen":{"colorFactor":[1,0.4,0.4],"roughnessFactor":0.4}}})");
-        write("props/novelvet.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.05,0.05,0.3,1],"clearcoat":{"factor":0.001}}})");
-        write("props/relief.object.json",
-              R"({"version":1,"shape":"plane","material":{"texture":"bands.png","parallax":{"heightMap":"bands.png","heightScale":0.08}}})");
+        write("props/coat.object.json",
+              R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"clearcoat":{"factor":1,"roughnessFactor":0.1}}})");
+        write("props/nocoat.object.json",
+              R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"sheen":{"colorFactor":[0.001,0.001,0.001]}}})");
+        write(
+            "props/velvet.object.json",
+            R"({"version":1,"shape":"sphere","material":{"tint":[0.05,0.05,0.3,1],"sheen":{"colorFactor":[1,0.4,0.4],"roughnessFactor":0.4}}})");
+        write("props/novelvet.object.json",
+              R"({"version":1,"shape":"sphere","material":{"tint":[0.05,0.05,0.3,1],"clearcoat":{"factor":0.001}}})");
+        write(
+            "props/relief.object.json",
+            R"({"version":1,"shape":"plane","material":{"texture":"bands.png","parallax":{"heightMap":"bands.png","heightScale":0.08}}})");
         write("props/flat.object.json",
               R"({"version":1,"shape":"plane","material":{"texture":"bands.png","parallax":{"heightMap":"bands.png","heightScale":0}}})");
-        write("props/ballsheen.object.json", R"({"version":1,"mesh":"ball.glb","material":{"sheen":{"colorFactor":[1,0.4,0.4],"roughnessFactor":0.4}}})");
+        write("props/ballsheen.object.json",
+              R"({"version":1,"mesh":"ball.glb","material":{"sheen":{"colorFactor":[1,0.4,0.4],"roughnessFactor":0.4}}})");
         write("props/ball.object.json", R"({"version":1,"mesh":"ball.glb"})");
         orosmo::assets::BuildOptions options;
         options.root = root;
@@ -237,7 +244,8 @@ TEST_SUITE("app/simple/gpu")
                         DrivenL8 h(backend);
                         h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out);
                         Entity made{};
-                        h.game.data<StepsL8>().start = [&](Scene &scene) {
+                        h.game.data<StepsL8>().start = [&](Scene &scene)
+                        {
                             ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                             s.placeCamera(pair.camera, {0.0f, 0.0f, 0.0f});
                             s.sunLight({-0.5f, -0.4f, -1.0f});
@@ -248,11 +256,13 @@ TEST_SUITE("app/simple/gpu")
                         REQUIRE(h.game.error().empty());
                         REQUIRE(made.exists());
                         images[i] = h.picture();
-                        dump(images[i], std::string(rhi::toString(backend)) + "-" + (i == 0 ? pair.with : pair.without) + (files == AssetFiles::Sources ? "-src" : "-asset"));
+                        dump(images[i], std::string(rhi::toString(backend)) + "-" + (i == 0 ? pair.with : pair.without) +
+                                            (files == AssetFiles::Sources ? "-src" : "-asset"));
                         CHECK(h.application->device().validationErrorCount() == 0);
                     }
                     const int diff = difference(images[0], images[1]);
-                    MESSAGE(std::string(rhi::toString(backend)), " ", std::string(pair.with), std::string(files == AssetFiles::Sources ? " (JSON)" : " (.asset)"), ": max difference ", diff, "/255");
+                    MESSAGE(std::string(rhi::toString(backend)), " ", std::string(pair.with),
+                            std::string(files == AssetFiles::Sources ? " (JSON)" : " (.asset)"), ": max difference ", diff, "/255");
                     CHECK(diff > 20);
                 }
     }
@@ -285,12 +295,14 @@ TEST_SUITE("app/simple/gpu")
             std::filesystem::create_directories(root / "props");
             REQUIRE(orosmo::renderer::savePng(bands(8), root / "props" / "bands.png").has_value());
             REQUIRE(orosmo::renderer::savePng(bands(period), root / "props" / "height.png").has_value());
-            write(root / "props" / "relief.object.json",
-                  R"({"version":1,"shape":"plane","material":{"texture":"bands.png","parallax":{"heightMap":"height.png","heightScale":0.08}}})");
+            write(
+                root / "props" / "relief.object.json",
+                R"({"version":1,"shape":"plane","material":{"texture":"bands.png","parallax":{"heightMap":"height.png","heightScale":0.08}}})");
         }
         write(a / "props" / "plain.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1]}})");
-        write(a / "props" / "zero.object.json",
-              R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"clearcoat":{"factor":0,"roughnessFactor":0.3},"sheen":{"colorFactor":[0,0,0],"roughnessFactor":0.5}}})");
+        write(
+            a / "props" / "zero.object.json",
+            R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"clearcoat":{"factor":0,"roughnessFactor":0.3},"sheen":{"colorFactor":[0,0,0],"roughnessFactor":0.5}}})");
         const auto setRoughnessWarnings = []
         {
             std::size_t count = 0;
@@ -309,7 +321,8 @@ TEST_SUITE("app/simple/gpu")
                 DrivenL8 h(backend);
                 h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(a);
                 Entity made{};
-                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                h.game.data<StepsL8>().start = [&](Scene &scene)
+                {
                     ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                     s.placeCamera(camera, {0.0f, 0.0f, 0.0f});
                     s.sunLight({-0.5f, -0.4f, -1.0f});
@@ -371,17 +384,22 @@ TEST_SUITE("app/simple/gpu")
             for (std::uint32_t x = 0; x < 64; ++x)
             {
                 const bool on = (x / 4) % 2 == 0;
-                stripes.rgba.insert(stripes.rgba.end(), {std::uint8_t(on ? 240 : 20), std::uint8_t(on ? 200 : 40), std::uint8_t(on ? 40 : 160), 255});
+                stripes.rgba.insert(stripes.rgba.end(),
+                                    {std::uint8_t(on ? 240 : 20), std::uint8_t(on ? 200 : 40), std::uint8_t(on ? 40 : 160), 255});
             }
         REQUIRE(orosmo::renderer::savePng(stripes, root / "props" / "stripes.png").has_value());
         write("props/floor.object.json", R"({"version":1,"shape":"plane","scale":[3,3,3],"material":{"texture":"stripes.png"}})");
-        write("props/glass.object.json",
-              R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5},"ior":1.5}})");
-        write("props/tinted.object.json",
-              R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5,"attenuationDistance":0.3,"attenuationColor":[0.2,0.9,0.3]},"ior":1.3}})");
-        write("props/zero.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"transmission":{"factor":0}}})");
+        write(
+            "props/glass.object.json",
+            R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5},"ior":1.5}})");
+        write(
+            "props/tinted.object.json",
+            R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5,"attenuationDistance":0.3,"attenuationColor":[0.2,0.9,0.3]},"ior":1.3}})");
+        write("props/zero.object.json",
+              R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"transmission":{"factor":0}}})");
         write("props/plain.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1]}})");
-        write("props/glassball.object.json", R"({"version":1,"mesh":"ball.glb","material":{"transmission":{"factor":1},"volume":{"thicknessFactor":0.4},"ior":1.5}})");
+        write("props/glassball.object.json",
+              R"({"version":1,"mesh":"ball.glb","material":{"transmission":{"factor":1},"volume":{"thicknessFactor":0.4},"ior":1.5}})");
         write("props/ball.object.json", R"({"version":1,"mesh":"ball.glb"})");
         orosmo::assets::BuildOptions options;
         options.root = root;
@@ -406,7 +424,8 @@ TEST_SUITE("app/simple/gpu")
                     DrivenL8 h(backend);
                     h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out);
                     Entity made{};
-                    h.game.data<StepsL8>().start = [&](Scene &scene) {
+                    h.game.data<StepsL8>().start = [&](Scene &scene)
+                    {
                         ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                         s.placeCamera({0.0f, 1.8f, 0.5f}, {0.0f, 0.0f, 0.0f});
                         s.sunLight({-0.3f, -1.0f, -0.4f});
@@ -420,7 +439,8 @@ TEST_SUITE("app/simple/gpu")
                     REQUIRE(h.game.error().empty());
                     REQUIRE(made.exists());
                     auto image = h.picture();
-                    dump(image, std::string(rhi::toString(backend)) + "-l9-" + std::string(object).substr(6) + (files == AssetFiles::Sources ? "-src" : "-asset"));
+                    dump(image, std::string(rhi::toString(backend)) + "-l9-" + std::string(object).substr(6) +
+                                    (files == AssetFiles::Sources ? "-src" : "-asset"));
                     CHECK(h.application->device().validationErrorCount() == 0);
                     const auto order = h.application->scene().renderGraph().executionOrder();
                     CHECK(hasPass(order, "transmission") == transmissive);
@@ -435,8 +455,8 @@ TEST_SUITE("app/simple/gpu")
                 const auto ball = shoot("props/ball", false);
                 const auto glassBall = shoot("props/glassball", true);
                 const int dGlass = difference(glass, plain), dTint = difference(tinted, glass), dBall = difference(glassBall, ball);
-                MESSAGE(std::string(rhi::toString(backend)), std::string(files == AssetFiles::Sources ? " (JSON)" : " (.asset)"), ": glass vs plain ", dGlass,
-                        "/255, tinted vs glass ", dTint, "/255, glass ball vs ball ", dBall, "/255");
+                MESSAGE(std::string(rhi::toString(backend)), std::string(files == AssetFiles::Sources ? " (JSON)" : " (.asset)"),
+                        ": glass vs plain ", dGlass, "/255, tinted vs glass ", dTint, "/255, glass ball vs ball ", dBall, "/255");
                 CHECK(dGlass > 20);
                 CHECK(dTint > 20);
                 CHECK(dBall > 20);
@@ -463,7 +483,8 @@ TEST_SUITE("app/simple/gpu")
             }
         REQUIRE(orosmo::renderer::savePng(stripes, root / "props" / "stripes.png").has_value());
         // Masques de transmission : tout blanc (transmissif) et tout noir (opaque).
-        const auto flat = [](std::uint8_t v) {
+        const auto flat = [](std::uint8_t v)
+        {
             orosmo::renderer::Image image;
             image.width = image.height = 4;
             for (int i = 0; i < 16; ++i)
@@ -483,10 +504,10 @@ TEST_SUITE("app/simple/gpu")
             R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5,"attenuationDistance":0.3,"attenuationColor":[0.2,0.9,0.3]},"ior":1.3}})");
         write("props/glassball.object.json",
               R"({"version":1,"mesh":"ball.glb","material":{"transmission":{"factor":1},"volume":{"thicknessFactor":0.4},"ior":1.5}})");
-        const auto hasPass = [](const std::vector<std::string> &order, const std::string &name) {
-            return std::find(order.begin(), order.end(), name) != order.end();
-        };
-        const auto warnings = [](const char *text) {
+        const auto hasPass = [](const std::vector<std::string> &order, const std::string &name)
+        { return std::find(order.begin(), order.end(), name) != order.end(); };
+        const auto warnings = [](const char *text)
+        {
             std::size_t count = 0;
             for (const auto &r : orosmo::core::Logger::RecordsSince(0))
                 if (r.level == orosmo::core::LogLevel::L_WARNING && r.message.find(text) != std::string::npos)
@@ -498,11 +519,13 @@ TEST_SUITE("app/simple/gpu")
             const std::string api(rhi::toString(backend));
             CAPTURE(api);
             // Une image : le sol rayé et l'objet fait par `make` (rayon 0,25 m, à 0,35 m au-dessus du sol), vus d'en haut.
-            const auto shoot = [&](const std::string &name, const std::function<Entity(ProbeL8 &)> &make, std::uint32_t transmissive) {
+            const auto shoot = [&](const std::string &name, const std::function<Entity(ProbeL8 &)> &make, std::uint32_t transmissive)
+            {
                 DrivenL8 h(backend);
                 h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(root);
                 Entity made{};
-                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                h.game.data<StepsL8>().start = [&](Scene &scene)
+                {
                     ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                     s.placeCamera({0.0f, 1.8f, 0.5f}, {0.0f, 0.0f, 0.0f});
                     s.sunLight({-0.3f, -1.0f, -0.4f});
@@ -548,11 +571,8 @@ TEST_SUITE("app/simple/gpu")
             const auto blackMask = shoot(
                 "black-mask", [&](ProbeL8 &s) { return sphere(s).setTransmission(1.0f).setVolume(0.5f).setTransmissionTexture(black); }, 1);
             const auto unmasked = shoot(
-                "unmasked",
-                [&](ProbeL8 &s) {
-                    return sphere(s).setTransmission(1.0f).setVolume(0.5f).setTransmissionTexture(black).setTransmissionTexture("");
-                },
-                1);
+                "unmasked", [&](ProbeL8 &s)
+                { return sphere(s).setTransmission(1.0f).setVolume(0.5f).setTransmissionTexture(black).setTransmissionTexture(""); }, 1);
             const int dWhite = difference(whiteMask, glass), dBlack = difference(blackMask, glass), dUnmasked = difference(unmasked, glass);
             CHECK(dWhite <= 1);
             CHECK(dBlack > 20);
@@ -570,7 +590,8 @@ TEST_SUITE("app/simple/gpu")
             CHECK(dBallFile <= 1);
             const auto ballBlack = shoot(
                 "glassball-black",
-                [&](ProbeL8 &s) {
+                [&](ProbeL8 &s)
+                {
                     return s.model((root / "props" / "ball.glb").string())
                         .setTransmission(1.0f)
                         .setVolume(0.4f)
@@ -587,7 +608,8 @@ TEST_SUITE("app/simple/gpu")
                 warnings("only the shapes and models") + warnings("finite numbers") + warnings("setTransmissionTexture: ");
             (void)shoot(
                 "refused",
-                [&](ProbeL8 &s) {
+                [&](ProbeL8 &s)
+                {
                     s.pointLight({0.0f, 2.0f, 0.0f}).setTransmission(1.0f);
                     const float nan = std::numeric_limits<float>::quiet_NaN();
                     return sphere(s).setTransmission(nan).setVolume(nan).setTransmissionTexture((root / "missing.png").string());
@@ -631,7 +653,8 @@ TEST_SUITE("app/simple/gpu")
                                     {std::uint8_t(on ? 240 : 20), std::uint8_t(on ? 200 : 40), std::uint8_t(on ? 40 : 160), 255});
             }
         REQUIRE(orosmo::renderer::savePng(stripes, root / "props" / "stripes.png").has_value());
-        const auto flat = [](std::uint8_t v) {
+        const auto flat = [](std::uint8_t v)
+        {
             orosmo::renderer::Image image;
             image.width = image.height = 4;
             for (int i = 0; i < 16; ++i)
@@ -650,11 +673,13 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(api);
             // `check` lit le modèle fait (nul pour une forme) après la première image.
             const auto shoot = [&](const std::string &name, const std::function<Entity(ProbeL8 &)> &make, std::uint32_t transmissive,
-                                   const std::function<void(const orosmo::anim::AnimatedModel &)> &check = {}) {
+                                   const std::function<void(const orosmo::anim::AnimatedModel &)> &check = {})
+            {
                 DrivenL8 h(backend);
                 h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(root);
                 Entity made{};
-                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                h.game.data<StepsL8>().start = [&](Scene &scene)
+                {
                     ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                     s.placeCamera({0.0f, 1.8f, 0.5f}, {0.0f, 0.0f, 0.0f});
                     s.sunLight({-0.3f, -1.0f, -0.4f});
@@ -700,14 +725,16 @@ TEST_SUITE("app/simple/gpu")
             const auto ball = shoot("ball", [&](ProbeL8 &s) { return s.model(ballFile); }, 0);
             const auto ballOff = shoot(
                 "ball-volume-off", [&](ProbeL8 &s) { return s.model(ballFile).setVolume(0.4f).setTransmissionTexture(""); }, 0,
-                [&](const orosmo::anim::AnimatedModel &model) {
+                [&](const orosmo::anim::AnimatedModel &model)
+                {
                     REQUIRE(model.model().materials[0].transmission.has_value() == false);
                     CHECK(model.model().textures.size() == ownTextures);
                 });
             CHECK(difference(ballOff, ball) == 0);
             const auto ballZero = shoot(
                 "ball-zero-mask", [&](ProbeL8 &s) { return s.model(ballFile).setTransmission(0.0f).setTransmissionTexture(white); }, 0,
-                [](const orosmo::anim::AnimatedModel &model) {
+                [](const orosmo::anim::AnimatedModel &model)
+                {
                     REQUIRE(model.model().materials[0].transmission.has_value());
                     CHECK(model.model().materials[0].transmission->factor == 0.0f);
                     CHECK(model.model().materials[0].transmission->texture.valid());
@@ -718,7 +745,8 @@ TEST_SUITE("app/simple/gpu")
                 shoot("ball-glass", [&](ProbeL8 &s) { return s.model(ballFile).setTransmission(1.0f).setVolume(0.4f); }, 1);
             const auto alternated = shoot(
                 "ball-alternated",
-                [&](ProbeL8 &s) {
+                [&](ProbeL8 &s)
+                {
                     Entity e = s.model(ballFile).setTransmission(1.0f).setVolume(0.4f);
                     for (int i = 0; i < 3; ++i)
                         e.setTransmissionTexture(black).setTransmissionTexture(white);
@@ -732,14 +760,16 @@ TEST_SUITE("app/simple/gpu")
                 shoot("halves-glass", [&](ProbeL8 &s) { return s.model(halvesFile).setTransmission(1.0f).setVolume(0.4f); }, 2);
             const auto halvesRefused = shoot(
                 "halves-refused",
-                [&](ProbeL8 &s) {
+                [&](ProbeL8 &s)
+                {
                     return s.model(halvesFile)
                         .setTransmission(1.0f)
                         .setVolume(0.4f)
                         .setTransmissionTexture((root / "missing.png").string());
                 },
                 2,
-                [&](const orosmo::anim::AnimatedModel &model) {
+                [&](const orosmo::anim::AnimatedModel &model)
+                {
                     REQUIRE(model.model().materials.size() == 2);
                     for (const auto &material : model.model().materials)
                     {
@@ -782,10 +812,12 @@ TEST_SUITE("app/simple/gpu")
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             const std::string api(rhi::toString(backend));
-            const auto shoot = [&](const std::string &name, const std::function<void(Entity)> &glass) {
+            const auto shoot = [&](const std::string &name, const std::function<void(Entity)> &glass)
+            {
                 DrivenL8 h(backend, 384);
                 h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(root);
-                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                h.game.data<StepsL8>().start = [&](Scene &scene)
+                {
                     ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                     s.placeCamera({0.0f, 1.4f, 1.2f}, {0.0f, 0.2f, 0.0f});
                     s.sunLight({-0.3f, -1.0f, -0.4f});

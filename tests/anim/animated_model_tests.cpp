@@ -285,7 +285,8 @@ TEST_SUITE("anim/animated-model")
             CHECK((*arm)->currentTime() == doctest::Approx(0.5f));
             CHECK((*arm)->clips().size() == 2);
             CHECK((*arm)->skinnedVertexCount() == 8);
-            CHECK((*arm)->skinningPath() == (an::SkinnedModel::supportedBy(s.gpu->capabilities()) ? an::SkinningPath::kGpu : an::SkinningPath::kCpu));
+            CHECK((*arm)->skinningPath() ==
+                  (an::SkinnedModel::supportedBy(s.gpu->capabilities()) ? an::SkinningPath::kGpu : an::SkinningPath::kCpu));
             CHECK_FALSE(((*arm)->pose().nodes[2].rotation == an::restPose((*arm)->model()).nodes[2].rotation));
             CHECK(litPixels(image) > 0);
             CHECK((errorOf((*arm)->play("absent")) == ErrorCode::kNotFound));
@@ -447,7 +448,8 @@ TEST_SUITE("anim/animated-model")
             auto reference = an::CrowdRenderer::create(*s.context, (*arm)->model(), *render);
             REQUIRE(reference.has_value());
 
-            const std::vector<glm::mat4> worlds{glm::translate(glm::mat4(1.0f), Vec3(-1.2f, 0.0f, 0.0f)), glm::translate(glm::mat4(1.0f), Vec3(1.2f, 0.0f, 0.0f)),
+            const std::vector<glm::mat4> worlds{glm::translate(glm::mat4(1.0f), Vec3(-1.2f, 0.0f, 0.0f)),
+                                                glm::translate(glm::mat4(1.0f), Vec3(1.2f, 0.0f, 0.0f)),
                                                 glm::translate(glm::mat4(1.0f), Vec3(0.0f, -1.0f, -2.0f))};
             const std::vector<std::uint32_t> clips{0, 1, 0};
             const std::vector<float> times{0.25f, 0.6f, 1.75f}; // 1,75 s bouclé sur un clip d'1 s : 0,75 s
@@ -492,8 +494,16 @@ TEST_SUITE("anim/animated-model")
             REQUIRE(b.has_value());
             CHECK_FALSE((*a)->texturesStale());
             CHECK_FALSE((*b)->texturesStale());
-            auto drawB = [&] { return s.frame([&](CommandEncoder &e) { REQUIRE((*b)->dispatch(e).has_value()); }, [&] { REQUIRE((*b)->draw(*s.renderer, s.camera).has_value()); }); };
-            auto drawA = [&] { return s.frame([&](CommandEncoder &e) { REQUIRE((*a)->dispatch(e).has_value()); }, [&] { REQUIRE((*a)->draw(*s.renderer, s.camera).has_value()); }); };
+            auto drawB = [&]
+            {
+                return s.frame([&](CommandEncoder &e) { REQUIRE((*b)->dispatch(e).has_value()); },
+                               [&] { REQUIRE((*b)->draw(*s.renderer, s.camera).has_value()); });
+            };
+            auto drawA = [&]
+            {
+                return s.frame([&](CommandEncoder &e) { REQUIRE((*a)->dispatch(e).has_value()); },
+                               [&] { REQUIRE((*a)->draw(*s.renderer, s.camera).has_value()); });
+            };
             CHECK(litPixels(drawB()) > 0);
             CHECK(litPixels(drawA()) > 0);
 
@@ -718,7 +728,7 @@ TEST_SUITE("anim/animated-model")
         CHECK_FALSE((*arm)->finished());
         REQUIRE((*arm)->play("bend").has_value());
         REQUIRE((*arm)->update(3.0f).has_value());
-        CHECK_FALSE((*arm)->finished()); // loops
+        CHECK_FALSE((*arm)->finished());      // loops
         (*arm)->setLoop(an::LoopMode::kOnce); // in place : time kept
         CHECK((*arm)->playOptions().loop == an::LoopMode::kOnce);
         REQUIRE((*arm)->update(0.5f).has_value());
@@ -799,12 +809,14 @@ TEST_SUITE("anim/animated-model")
         REQUIRE(other.has_value());
         const an::Pose rest = an::restPose((*arm)->model());
         const auto &clips = (*arm)->clips();
-        const auto sampled = [&](std::size_t clip, float time) {
+        const auto sampled = [&](std::size_t clip, float time)
+        {
             an::Pose pose = rest;
             REQUIRE(clips[clip].sample(time, pose).has_value());
             return pose;
         };
-        const auto same = [](const an::Pose &a, const an::Pose &b) {
+        const auto same = [](const an::Pose &a, const an::Pose &b)
+        {
             REQUIRE(a.nodes.size() == b.nodes.size());
             for (std::size_t n = 0; n < a.nodes.size(); ++n)
             {
@@ -865,7 +877,8 @@ TEST_SUITE("anim/animated-model")
         CHECK((*arm)->playback().from.empty());
     }
 
-    TEST_CASE("API-39 layers on the player: layer 0 is crossFade, layers over the base, stop(seconds) fades them, setPose and stop() clear them")
+    TEST_CASE(
+        "API-39 layers on the player: layer 0 is crossFade, layers over the base, stop(seconds) fades them, setPose and stop() clear them")
     {
         tests::TempDir dir("animated_model");
         const std::vector<Backend> backends = tests::backendsToRun();
@@ -883,13 +896,15 @@ TEST_SUITE("anim/animated-model")
         REQUIRE(other.has_value());
         const an::Pose rest = an::restPose((*arm)->model());
         const auto &clips = (*arm)->clips();
-        const auto sampled = [&](std::size_t clip, float time) {
+        const auto sampled = [&](std::size_t clip, float time)
+        {
             an::Pose pose = rest;
             REQUIRE(clips[clip].sample(time, pose).has_value());
             return pose;
         };
         // Une couche pose son clip par `blend` (slerp normalisé) : égal à 1e-5 près, pas au bit.
-        const auto close = [](const glm::quat &a, const glm::quat &b) {
+        const auto close = [](const glm::quat &a, const glm::quat &b)
+        {
             return std::abs(a.x - b.x) < 1e-5f && std::abs(a.y - b.y) < 1e-5f && std::abs(a.z - b.z) < 1e-5f && std::abs(a.w - b.w) < 1e-5f;
         };
 

@@ -105,10 +105,7 @@ std::size_t differingPixels(const rd::Image &a, const rd::Image &b, std::uint8_t
     return static_cast<std::size_t>(diff->outOfTolerance);
 }
 
-std::size_t litPixels(const rd::Image &image, const rd::Image &background)
-{
-    return differingPixels(image, background, 8);
-}
+std::size_t litPixels(const rd::Image &image, const rd::Image &background) { return differingPixels(image, background, 8); }
 
 // ── Jeu de test lié dans l'exécutable (GameSource::fromApi) ───────────────────
 
@@ -138,9 +135,9 @@ bool counterInit(app::GameContext *ctx)
         return false;
     if (!ctx->addAction("ping", [](const orosmo::ui::Event &) {}))
         return false;
-    return ctx->addSystem({"count", orosmo::sim::Phase::kUpdate, 0, [type](orosmo::sim::StepContext &step) {
-                              step.world.view(type).each([](scn::Entity, Counter &c) { ++c.steps; });
-                          }})
+    return ctx
+        ->addSystem({"count", orosmo::sim::Phase::kUpdate, 0,
+                     [type](orosmo::sim::StepContext &step) { step.world.view(type).each([](scn::Entity, Counter &c) { ++c.steps; }); }})
         .has_value();
 }
 
@@ -162,10 +159,12 @@ std::shared_ptr<rd::Mesh> capturedMesh(app::Application &a)
     auto mesh = coloredCube().create(a.device());
     REQUIRE(mesh.has_value());
     ++gAliveCaptures;
-    return std::shared_ptr<rd::Mesh>(new rd::Mesh(std::move(*mesh)), [](rd::Mesh *m) {
-        --gAliveCaptures;
-        delete m;
-    });
+    return std::shared_ptr<rd::Mesh>(new rd::Mesh(std::move(*mesh)),
+                                     [](rd::Mesh *m)
+                                     {
+                                         --gAliveCaptures;
+                                         delete m;
+                                     });
 }
 
 // Application dont le périphérique peut faire échouer beginFrame / present.
@@ -294,8 +293,8 @@ void topDownShadowScene(app::Application &a)
 {
     receivingGround(a, 14.0f);
     REQUIRE_FALSE(a.spawn(app::LightComponent{.intensity = 1.0f, .direction = {1.0f, -1.0f, 0.0f}, .castShadows = true}).isNull());
-    REQUIRE_FALSE(a.spawn(app::CameraComponent{.forward = {0.0f, -1.0f, 0.0f}, .up = {0.0f, 0.0f, -1.0f}}, {.position = {0.0, 7.0, 0.0}})
-                      .isNull());
+    REQUIRE_FALSE(
+        a.spawn(app::CameraComponent{.forward = {0.0f, -1.0f, 0.0f}, .up = {0.0f, 0.0f, -1.0f}}, {.position = {0.0, 7.0, 0.0}}).isNull());
 }
 
 // Débogage : OROSMO_TEST_DUMP=<dossier> écrit chaque image lue sous `name`.png.
@@ -365,8 +364,8 @@ TEST_SUITE("app/application")
     TEST_CASE("parseArguments: API, strict backend, headless, size, frames, capture (made absolute), help, errors")
     {
         app::ApplicationSettings s;
-        const char *args[] = {"game", "--api", "opengl", "--strict-backend", "--headless", "--size", "320x200", "--frames", "5",
-                              "--capture", "out", "--capture-frames", "2"};
+        const char *args[] = {"game", "--api",     "opengl", "--strict-backend", "--headless", "--size", "320x200", "--frames",
+                              "5",    "--capture", "out",    "--capture-frames", "2"};
         auto parsed = app::parseArguments(s, static_cast<int>(std::size(args)), args);
         REQUIRE(parsed.has_value());
         CHECK(*parsed);
@@ -436,7 +435,8 @@ TEST_SUITE("app/application")
 
         // M10 bis L14 : --lightmapper cpu|gpu|auto (absent : vide, le réglage du programme garde la main ; défaut kCpu).
         CHECK_FALSE(s.lightmapper.has_value());
-        const char *lightmappers[][3] = {{"game", "--lightmapper", "cpu"}, {"game", "--lightmapper", "gpu"}, {"game", "--lightmapper", "auto"}};
+        const char *lightmappers[][3] = {
+            {"game", "--lightmapper", "cpu"}, {"game", "--lightmapper", "gpu"}, {"game", "--lightmapper", "auto"}};
         const orosmo::renderer::Lightmapper expected[] = {orosmo::renderer::Lightmapper::kCpu, orosmo::renderer::Lightmapper::kGpu,
                                                           orosmo::renderer::Lightmapper::kAuto};
         for (std::size_t i = 0; i < 3; ++i)
@@ -655,10 +655,12 @@ TEST_SUITE("app/application-gpu")
                 REQUIRE(application->frame().has_value());
             CHECK(seen == std::vector<int>{1, 2, 3});
             int replaced = 0;
-            application->onUpdate([&replaced](app::Application &a, const app::FrameTime &) {
-                a.onUpdate([&replaced](app::Application &, const app::FrameTime &) { replaced += 10; });
-                ++replaced;
-            });
+            application->onUpdate(
+                [&replaced](app::Application &a, const app::FrameTime &)
+                {
+                    a.onUpdate([&replaced](app::Application &, const app::FrameTime &) { replaced += 10; });
+                    ++replaced;
+                });
             for (int i = 0; i < 2; ++i)
                 REQUIRE(application->frame().has_value());
             CHECK(replaced == 11);
@@ -702,7 +704,8 @@ TEST_SUITE("app/application-gpu")
             auto lights = rd::LightManager::create(device);
             REQUIRE(lights.has_value());
             lights->setAmbientLight({1, 1, 1}, 0.3f);
-            lights->addLight(rd::directionalLight({.direction = glm::normalize(glm::vec3(-0.6f, -0.8f, -0.5f)), .color = {1.0f, 0.95f, 0.9f}, .intensity = 0.9f}));
+            lights->addLight(rd::directionalLight(
+                {.direction = glm::normalize(glm::vec3(-0.6f, -0.8f, -0.5f)), .color = {1.0f, 0.95f, 0.9f}, .intensity = 0.9f}));
             REQUIRE(lights->upload().has_value());
             (*renderer)->setLights(&*lights);
             auto mesh = coloredCube().create(device);
@@ -807,19 +810,25 @@ TEST_SUITE("app/application-gpu")
 
             std::vector<std::string> calls;
             std::vector<app::FrameTime> times;
-            a.onUpdate([&](app::Application &, const app::FrameTime &t) {
-                calls.push_back("update");
-                times.push_back(t);
-            });
-            a.onUi([&](app::Application &self, const app::FrameTime &) {
-                calls.push_back("ui");
-                CHECK(&self == &a);
-            });
-            a.onRender([&](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<> {
-                calls.push_back("render");
-                CHECK(frame.size.width == static_cast<std::uint32_t>(kSize));
-                return {};
-            });
+            a.onUpdate(
+                [&](app::Application &, const app::FrameTime &t)
+                {
+                    calls.push_back("update");
+                    times.push_back(t);
+                });
+            a.onUi(
+                [&](app::Application &self, const app::FrameTime &)
+                {
+                    calls.push_back("ui");
+                    CHECK(&self == &a);
+                });
+            a.onRender(
+                [&](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+                {
+                    calls.push_back("render");
+                    CHECK(frame.size.width == static_cast<std::uint32_t>(kSize));
+                    return {};
+                });
             REQUIRE(a.run());
             CHECK(calls == std::vector<std::string>{"update", "ui", "render", "update", "ui", "render", "update", "ui", "render"});
             REQUIRE(times.size() == 3);
@@ -846,9 +855,8 @@ TEST_SUITE("app/application-gpu")
             CHECK(a.simulation().stepIndex() == 3);
 
             // Un rendu qui échoue arrête la boucle avec une erreur.
-            a.onRender([](app::Application &, app::RenderFrame &) -> orosmo::core::Result<> {
-                return orosmo::core::makeError(ErrorCode::kInvalidArgument, "test render failure");
-            });
+            a.onRender([](app::Application &, app::RenderFrame &) -> orosmo::core::Result<>
+                       { return orosmo::core::makeError(ErrorCode::kInvalidArgument, "test render failure"); });
             auto failed = a.frame();
             REQUIRE_FALSE(failed.has_value());
             CHECK(failed.error().message.find("test render failure") != std::string::npos);
@@ -916,7 +924,7 @@ TEST_SUITE("app/application-gpu")
             CHECK(times[0].dt == doctest::Approx(0.0));
             CHECK(times[0].steps == 0);
             CHECK(times[1].dt == doctest::Approx(0.040));
-            CHECK(times[1].steps == 2); // 40 ms / 16,67 ms
+            CHECK(times[1].steps == 2);                   // 40 ms / 16,67 ms
             CHECK(times[2].dt == doctest::Approx(0.250)); // borné
             CHECK(times[2].steps == application->simulation().settings().maxStepsPerFrame);
             CHECK(times[2].alpha >= 0.0);
@@ -941,7 +949,8 @@ TEST_SUITE("app/application-gpu")
             std::vector<scn::Entity> cubes;
             for (int i = 0; i < 3; ++i)
             {
-                cubes.push_back(a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kSingle}, {.position = {-1.5 + 1.5 * i, 0.0, 0.0}}));
+                cubes.push_back(
+                    a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kSingle}, {.position = {-1.5 + 1.5 * i, 0.0, 0.0}}));
                 REQUIRE_FALSE(cubes.back().isNull());
             }
             a.camera().setPosition({0.0f, 0.5f, 5.0f});
@@ -986,7 +995,8 @@ TEST_SUITE("app/application-gpu")
                 REQUIRE_FALSE(a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = i, .time = 0.25f},
                                       {.position = {-1.0 + 2.0 * i, -1.0, -1.0}})
                                   .isNull());
-            REQUIRE_FALSE(a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = 9}).isNull()); // clip absent
+            REQUIRE_FALSE(
+                a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = 9}).isNull()); // clip absent
             const float before = a.animatedModel(*arm)->currentTime();
             REQUIRE(a.frame().has_value());
             CHECK(a.animatedModel(*arm)->currentTime() > before); // lecteur avancé une fois par image
@@ -1022,7 +1032,8 @@ TEST_SUITE("app/application-gpu")
             std::vector<scn::Entity> cubes;
             for (int i = 0; i < 2; ++i)
             {
-                cubes.push_back(a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kInstanced}, {.position = {-0.8 + 1.6 * i, 0.0, 0.0}}));
+                cubes.push_back(
+                    a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kInstanced}, {.position = {-0.8 + 1.6 * i, 0.0, 0.0}}));
                 REQUIRE_FALSE(cubes.back().isNull());
             }
             a.camera().setPosition({0.0f, 0.5f, 5.0f});
@@ -1074,7 +1085,8 @@ TEST_SUITE("app/application-gpu")
             REQUIRE(ground.has_value());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *cube, .castShadows = true}, {.position = {0.0, 0.8, 0.0}}).isNull());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *ground}).isNull());
-            REQUIRE_FALSE(a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            REQUIRE_FALSE(
+                a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
             REQUIRE(a.run());
             CHECK(a.sceneSystem().stats().shadowCasters == 1);
             CHECK(a.lights().lights().size() == 1);
@@ -1456,10 +1468,9 @@ TEST_SUITE("app/application-gpu")
                 const double wall = std::chrono::duration<double, std::milli>(wall1 - wall0).count() / kFrames;
                 const double cpu = 1000.0 * static_cast<double>(cpu1 - cpu0) / CLOCKS_PER_SEC / kFrames;
                 const std::string name = std::string(tests::backendName(backend)) + " " + label + ": ";
-                MESSAGE(name, wall, " ms/frame (wall), ", cpu, " ms/frame (process CPU), ",
-                        a.sceneSystem().stats().shadowCasters, " casters, ", a.shadows()->stats().views, " shadow views, ",
-                        a.shadows()->stats().viewsUpdated, " updated, ", a.shadows()->stats().drawCalls, " shadow draw calls, ",
-                        a.shadows()->stats().casterInstances, " caster instances");
+                MESSAGE(name, wall, " ms/frame (wall), ", cpu, " ms/frame (process CPU), ", a.sceneSystem().stats().shadowCasters,
+                        " casters, ", a.shadows()->stats().views, " shadow views, ", a.shadows()->stats().viewsUpdated, " updated, ",
+                        a.shadows()->stats().drawCalls, " shadow draw calls, ", a.shadows()->stats().casterInstances, " caster instances");
                 if (const char *folder = std::getenv("OROSMO_TEST_DUMP"))
                     if (auto image = a.readOutput())
                         (void)rd::savePng(*image, fs::path(folder) / ("l8b-cost-" + std::string(tests::backendName(backend)) + "-" +
@@ -1621,7 +1632,7 @@ TEST_SUITE("app/application-gpu")
             component()->clip = 1;
             CHECK(texel() == doctest::Approx(twist)); // le second « bend » : la pose du clip 1, pas celle du premier du même nom
             component()->model = *withRigid;
-            CHECK(texel() == doctest::Approx(twist)); // M10 L8c : la pièce rigide (pas dans la foule) n'élargit plus le cadre
+            CHECK(texel() == doctest::Approx(twist));          // M10 L8c : la pièce rigide (pas dans la foule) n'élargit plus le cadre
             CHECK(a.sceneSystem().stats().shadowCasters == 1); // le bras seul, comme la foule
             CHECK(a.device().validationErrorCount() == 0);
         }
@@ -1765,7 +1776,8 @@ TEST_SUITE("app/application-gpu")
             settings.frames = 2;
             auto application = createApp(settings);
             app::Application &a = *application;
-            const rd::PbrMaterialDesc stone{.name = "ground", .params = {.baseColorFactor = {0.55f, 0.55f, 0.5f, 1.0f}, .metallic = 0.0f, .roughness = 0.9f}};
+            const rd::PbrMaterialDesc stone{.name = "ground",
+                                            .params = {.baseColorFactor = {0.55f, 0.55f, 0.5f, 1.0f}, .metallic = 0.0f, .roughness = 0.9f}};
             auto ground = a.addMesh(rd::MeshBuilder().addPlane({8.0f, 8.0f}), stone);
             INFO((ground ? std::string() : ground.error().message));
             REQUIRE(ground.has_value());
@@ -1780,7 +1792,8 @@ TEST_SUITE("app/application-gpu")
             REQUIRE(cube.has_value());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *ground}).isNull());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *cube, .castShadows = true}, {.position = {0.0, 0.8, 0.0}}).isNull());
-            REQUIRE_FALSE(a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            REQUIRE_FALSE(
+                a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
             REQUIRE(a.run());
             CHECK(a.sceneSystem().stats().meshDraws == 2);
             CHECK(a.device().validationErrorCount() == 0);

@@ -32,9 +32,10 @@ namespace orosmo::assets
 // Mode alpha de glTF → mode de fusion du renderer (REN-37) : OPAQUE → kOpaque, MASK → kMask, BLEND → kBlend.
 renderer::BlendMode blendModeForAlpha(AlphaMode mode) noexcept;
 
-// Matériau glTF → description PBR ; les textures viennent de `textures` (clé des images incluses : `sourceKey#imageN#<taille>-<empreinte des octets>`, propre au contenu).
+// Matériau glTF → description PBR ; les textures viennent de `textures` (clé des images incluses : `sourceKey#imageN#<taille>-<empreinte
+// des octets>`, propre au contenu).
 core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, const MaterialData &material, TextureCache &textures,
-                                                       const std::string &sourceKey);
+                                                        const std::string &sourceKey);
 
 // Sommets entrelacés de `renderer::kPbrVertexAttributeSizes` (16 flottants). Normales absentes : calculées par face et lissées
 // par sommet ; tangentes absentes : calculées depuis les UV (repli (1, 0, 0, 1) sans UV) ; couleur absente : blanc.
@@ -50,9 +51,9 @@ std::optional<MeshPrimitive> flatShaded(const MeshPrimitive &primitive);
 struct RenderModelOptions
 {
     const renderer::ShadowFeature *shadows = nullptr; // récepteur d'ombres si non nul
-    std::vector<renderer::Define> extraDefines;        // ex. aovShaderDefines, forwardPlusDefines
-    std::string sourceKey = "model";                   // nom du modèle dans le cache de textures et les noms de debug
-    int scene = -1;                                    // -1 : scène par défaut (toutes les racines si le fichier n'en a pas)
+    std::vector<renderer::Define> extraDefines;       // ex. aovShaderDefines, forwardPlusDefines
+    std::string sourceKey = "model";                  // nom du modèle dans le cache de textures et les noms de debug
+    int scene = -1;                                   // -1 : scène par défaut (toutes les racines si le fichier n'en a pas)
     // ANIM-01 : les primitives qui ont des articulations reçoivent un tampon de sommets inscriptible par un compute (skinning GPU,
     // `anim::SkinnedModel`). Sans effet sur les autres primitives.
     bool skinnable = false;
@@ -61,8 +62,9 @@ struct RenderModelOptions
 class RenderModel
 {
   public:
-    static core::Result<RenderModel> create(rhi::Device &device, const Model &model, TextureCache &textures, renderer::PbrShaderCache &shaders,
-                                            std::shared_ptr<const renderer::PbrDefaults> defaults, const RenderModelOptions &options = {});
+    static core::Result<RenderModel> create(rhi::Device &device, const Model &model, TextureCache &textures,
+                                            renderer::PbrShaderCache &shaders, std::shared_ptr<const renderer::PbrDefaults> defaults,
+                                            const RenderModelOptions &options = {});
 
     // Matrice qui place tout le modèle dans le monde.
     void setRootTransform(const glm::mat4 &root) noexcept { root_ = root; }
@@ -150,9 +152,9 @@ class RenderModel
     std::vector<std::shared_ptr<renderer::PbrMaterial>> materials_;
     std::vector<Item> items_;
     std::vector<std::uint32_t> historySlots_; // par dessin : emplacement d'historique de mouvement de son maillage (Mesh::setHistorySlot)
-    std::vector<MeshSource> sources_; // un par maillage GPU
-    std::vector<std::size_t> meshMaterials_; // un par maillage GPU : indice dans materials_
-    std::vector<renderer::Define> extraDefines_; // RenderModelOptions::extraDefines (variantes recréées par rebuildMaterials)
+    std::vector<MeshSource> sources_;         // un par maillage GPU
+    std::vector<std::size_t> meshMaterials_;  // un par maillage GPU : indice dans materials_
+    std::vector<renderer::Define> extraDefines_;    // RenderModelOptions::extraDefines (variantes recréées par rebuildMaterials)
     std::vector<ItemLightmap> itemLightmaps_;       // M10 L7c-8 : un par dessin, ou vide
     std::vector<renderer::Define> lightmapDefines_; // M10 L7c-8 : vide : pas de variante avec lightmap
     std::vector<glm::mat4> world_;

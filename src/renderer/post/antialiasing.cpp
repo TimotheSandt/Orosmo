@@ -1,4 +1,5 @@
-// REN-19 : anticrénelage spatial (FXAA, SMAA 1x avec diagonales, coins et seuil prédiqué : M10 bis L6), noms des modes, enregistrement des plugins. Le TAA est dans taa.cpp.
+// REN-19 : anticrénelage spatial (FXAA, SMAA 1x avec diagonales, coins et seuil prédiqué : M10 bis L6), noms des modes, enregistrement des
+// plugins. Le TAA est dans taa.cpp.
 #include "orosmo/renderer/antialiasing.hpp"
 
 #include "orosmo/renderer/frame_data.hpp"
@@ -26,8 +27,9 @@ template <typename T> std::span<const std::byte> asBytes(const T &value) { retur
 
 bool equalsIgnoreCase(std::string_view a, std::string_view b) noexcept
 {
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](char x, char y)
-                                              { return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y)); });
+    return a.size() == b.size() &&
+           std::equal(a.begin(), a.end(), b.begin(), [](char x, char y)
+                      { return std::tolower(static_cast<unsigned char>(x)) == std::tolower(static_cast<unsigned char>(y)); });
 }
 
 glm::vec2 texelSize(rhi::Extent2D size)
@@ -41,14 +43,14 @@ const char *toString(AntiAliasingMode mode) noexcept
 {
     switch (mode)
     {
-    case AntiAliasingMode::kNone:
-        return "none";
-    case AntiAliasingMode::kFxaa:
-        return "fxaa";
-    case AntiAliasingMode::kSmaa:
-        return "smaa";
-    case AntiAliasingMode::kTaa:
-        return "taa";
+        case AntiAliasingMode::kNone:
+            return "none";
+        case AntiAliasingMode::kFxaa:
+            return "fxaa";
+        case AntiAliasingMode::kSmaa:
+            return "smaa";
+        case AntiAliasingMode::kTaa:
+            return "taa";
     }
     return "none";
 }
@@ -104,8 +106,10 @@ core::Result<> FxaaFeature::declare(RenderGraphBuilder &builder)
                          return std::unexpected(pipeline.error());
                      }
                      rhi::BindGroupDesc desc;
-                     desc.entries.push_back(
-                         {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(scene), .sampler = context_->linearSampler()});
+                     desc.entries.push_back({.binding = 0,
+                                             .type = rhi::BindingType::kSampledTexture,
+                                             .texture = ctx.texture(scene),
+                                             .sampler = context_->linearSampler()});
                      desc.debugName = "aa.fxaa";
                      auto group = frameGroup(desc);
                      if (!group)
@@ -145,7 +149,8 @@ core::Result<std::unique_ptr<SmaaFeature>> SmaaFeature::create(std::shared_ptr<P
     }
     // Variante du seuil prédiqué : profondeur de la scène en liaison 1.
     const std::filesystem::path &dir = feature->context_->shaderDirectory();
-    auto predicated = feature->context_->library().loadGraphics(dir / "blit.vert", dir / "post" / "smaa_edges.frag", {{"OROSMO_SMAA_PREDICATION", "1"}});
+    auto predicated =
+        feature->context_->library().loadGraphics(dir / "blit.vert", dir / "post" / "smaa_edges.frag", {{"OROSMO_SMAA_PREDICATION", "1"}});
     if (!predicated)
     {
         return std::unexpected(predicated.error());
@@ -180,13 +185,13 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
     const glm::vec4 predicationParams(std::max(settings_.predicationThreshold, 0.0f), std::max(settings_.predicationScale, 0.0f),
                                       std::clamp(settings_.predicationStrength, 0.0f, 1.0f), 0.0f);
     const glm::vec4 weightParams(static_cast<float>(std::clamp(settings_.maxSearchSteps, 1u, 64u)),
-                                 static_cast<float>(std::min(settings_.maxDiagonalSearchSteps, 20u)), std::clamp(settings_.cornerRounding, 0.0f, 1.0f),
-                                 0.0f);
+                                 static_cast<float>(std::min(settings_.maxDiagonalSearchSteps, 20u)),
+                                 std::clamp(settings_.cornerRounding, 0.0f, 1.0f), 0.0f);
     lastFramePredicated_ = false;
 
     // Une passe plein écran : `inputs` (liaisons 0, 1...) lus au plus proche, `push` en constantes poussées (vide : aucune).
-    auto fullscreen = [this](RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format, std::initializer_list<RgTexture> inputs,
-                             std::span<const std::byte> push, const char *name) -> core::Result<>
+    auto fullscreen = [this](RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format,
+                             std::initializer_list<RgTexture> inputs, std::span<const std::byte> push, const char *name) -> core::Result<>
     {
         auto pipeline = fullscreenPipeline(program, format);
         if (!pipeline)
@@ -197,8 +202,10 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
         std::uint32_t binding = 0;
         for (const RgTexture input : inputs)
         {
-            desc.entries.push_back(
-                {.binding = binding++, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(input), .sampler = context_->nearestSampler()});
+            desc.entries.push_back({.binding = binding++,
+                                    .type = rhi::BindingType::kSampledTexture,
+                                    .texture = ctx.texture(input),
+                                    .sampler = context_->nearestSampler()});
         }
         desc.debugName = name;
         auto group = frameGroup(desc);
@@ -238,14 +245,12 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
         edgePass.read(depth);
     }
     graph
-        .addPass("aa.smaa.weights", PassType::kRaster,
-                 [fullscreen, this, edges, weightParams](RenderPassContext &ctx)
+        .addPass("aa.smaa.weights", PassType::kRaster, [fullscreen, this, edges, weightParams](RenderPassContext &ctx)
                  { return fullscreen(ctx, *weights_, rhi::Format::kRGBA8Unorm, {edges}, asBytes(weightParams), "aa.smaa.weights"); })
         .read(edges)
         .writeColor(weights, rhi::LoadOp::kDontCare);
     graph
-        .addPass("aa.smaa.blend", PassType::kRaster,
-                 [this, fullscreen, scene, weights](RenderPassContext &ctx)
+        .addPass("aa.smaa.blend", PassType::kRaster, [this, fullscreen, scene, weights](RenderPassContext &ctx)
                  { return fullscreen(ctx, *blend_, kOutFormat, {scene, weights}, {}, "aa.smaa.blend"); })
         .read(scene)
         .read(weights)

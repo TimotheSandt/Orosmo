@@ -129,7 +129,8 @@ TEST_SUITE("ui/view_state")
     {
         tests::UiHarness h;
         int selected = 1;
-        auto build = [&] {
+        auto build = [&]
+        {
             auto tabs = std::make_unique<Tabs>(Binding<int>::ref(selected));
             tabs->setId("tabs");
             tabs->addPage("A", std::make_unique<Label>("a"));
@@ -160,7 +161,8 @@ TEST_SUITE("ui/view_state")
     TEST_CASE("the tab kept is the one shown, not a stale index")
     {
         tests::UiHarness h;
-        auto build = [](int pages) {
+        auto build = [](int pages)
+        {
             auto tabs = std::make_unique<Tabs>();
             tabs->setId("tabs");
             for (int i = 0; i < pages; ++i)
@@ -185,10 +187,12 @@ TEST_SUITE("ui/view_state")
         bool refused = false;
         auto root = std::make_unique<Button>("Swap");
         root->setId("swap");
-        root->onClick([&](const Event &) {
-            auto result = replaceRoot(h.ui, next);
-            refused = !result && result.error().code == orosmo::core::ErrorCode::kBusy && next != nullptr;
-        });
+        root->onClick(
+            [&](const Event &)
+            {
+                auto result = replaceRoot(h.ui, next);
+                refused = !result && result.error().code == orosmo::core::ErrorCode::kBusy && next != nullptr;
+            });
         Button *button = root.get();
         h.ui.setRoot(std::move(root));
         h.frame();

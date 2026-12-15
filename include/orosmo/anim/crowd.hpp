@@ -68,7 +68,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     // `render` donne les maillages (sommets au repos : ne pas le skinner en même temps par `SkinnedModel`) et les matériaux ; il
     // doit avoir été créé depuis `model` et survivre à l'objet, comme `library` et `pipelines`. Charge mesh_pbr_crowd.vert et
     // mesh_pbr.frag depuis `shaderDirectory`. kInvalidArgument si le modèle n'a aucune primitive skinnée dessinée.
-    static core::Result<std::unique_ptr<CrowdRenderer>> create(rhi::Device &device, renderer::ShaderLibrary &library, renderer::PipelineCache &pipelines,
+    static core::Result<std::unique_ptr<CrowdRenderer>> create(rhi::Device &device, renderer::ShaderLibrary &library,
+                                                               renderer::PipelineCache &pipelines,
                                                                const std::filesystem::path &shaderDirectory, const assets::Model &model,
                                                                const assets::RenderModel &render, const CrowdOptions &options = {});
     // A75.4 : même fabrique depuis un `renderer::RenderContext`.
@@ -128,7 +129,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     CrowdRenderer(rhi::Device &device, renderer::PipelineCache &pipelines) : device_(device), pipelines_(pipelines) {}
     core::Result<> setPoses(std::span<const core::Mat4> worlds, std::span<const Pose> poses);
     core::Result<> upload(std::span<const core::Mat4> worlds);
-    core::Result<> ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name, bool &recreated);
+    core::Result<> ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name,
+                                bool &recreated);
 
     struct Batch
     {

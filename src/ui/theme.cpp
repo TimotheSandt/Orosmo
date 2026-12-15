@@ -25,8 +25,8 @@ namespace
 {
 constexpr std::array<std::string_view, kWidgetStateCount> kStateNames = {"normal", "hover", "pressed", "disabled", "focus"};
 constexpr std::array<std::string_view, kStylePropertyCount> kPropertyNames = {
-    "background", "foreground", "border",  "accent",   "muted",      "shadowColor",  "borderWidth",
-    "radius",     "padding",    "spacing", "fontSize", "shadowSize", "shadowOffset", "width",       "image",       "imageTint", "font",
+    "background", "foreground", "border",     "accent",       "muted", "shadowColor", "borderWidth", "radius", "padding",
+    "spacing",    "fontSize",   "shadowSize", "shadowOffset", "width", "image",       "imageTint",   "font",
 };
 
 std::optional<WidgetState> stateFromName(std::string_view name)
@@ -131,7 +131,8 @@ core::Result<> mergeDocument(RawTheme &raw, std::string_view text, const std::fi
     {
         return makeError(ErrorCode::kParse, source + ": not a JSON object");
     }
-    auto fail = [&](const std::string &where, const std::string &what) { return makeError(ErrorCode::kParse, source + ": " + where + ": " + what); };
+    auto fail = [&](const std::string &where, const std::string &what)
+    { return makeError(ErrorCode::kParse, source + ": " + where + ": " + what); };
 
     // Le parent d'abord : ce fichier en surcharge les jetons et les propriétés.
     if (auto it = doc.find("extends"); it != doc.end())
@@ -303,12 +304,24 @@ void Style::set(StyleProperty property, const TokenValue &value) noexcept
         }
         switch (property)
         {
-        case StyleProperty::kBackground: background = *c; break;
-        case StyleProperty::kForeground: foreground = *c; break;
-        case StyleProperty::kBorder: border = *c; break;
-        case StyleProperty::kAccent: accent = *c; break;
-        case StyleProperty::kMuted: muted = *c; break;
-        default: shadowColor = *c; break;
+            case StyleProperty::kBackground:
+                background = *c;
+                break;
+            case StyleProperty::kForeground:
+                foreground = *c;
+                break;
+            case StyleProperty::kBorder:
+                border = *c;
+                break;
+            case StyleProperty::kAccent:
+                accent = *c;
+                break;
+            case StyleProperty::kMuted:
+                muted = *c;
+                break;
+            default:
+                shadowColor = *c;
+                break;
         }
         return;
     }
@@ -319,14 +332,30 @@ void Style::set(StyleProperty property, const TokenValue &value) noexcept
     }
     switch (property)
     {
-    case StyleProperty::kBorderWidth: borderWidth = *f; break;
-    case StyleProperty::kRadius: radius = *f; break;
-    case StyleProperty::kPadding: padding = *f; break;
-    case StyleProperty::kSpacing: spacing = *f; break;
-    case StyleProperty::kFontSize: fontSize = *f; break;
-    case StyleProperty::kShadowSize: shadowSize = *f; break;
-    case StyleProperty::kShadowOffset: shadowOffset = *f; break;
-    default: width = *f; break;
+        case StyleProperty::kBorderWidth:
+            borderWidth = *f;
+            break;
+        case StyleProperty::kRadius:
+            radius = *f;
+            break;
+        case StyleProperty::kPadding:
+            padding = *f;
+            break;
+        case StyleProperty::kSpacing:
+            spacing = *f;
+            break;
+        case StyleProperty::kFontSize:
+            fontSize = *f;
+            break;
+        case StyleProperty::kShadowSize:
+            shadowSize = *f;
+            break;
+        case StyleProperty::kShadowOffset:
+            shadowOffset = *f;
+            break;
+        default:
+            width = *f;
+            break;
     }
 }
 
@@ -363,7 +392,8 @@ struct ThemeBuilder
         Theme theme;
         theme.name_ = raw.name;
         theme.sources_ = std::move(raw.sources);
-        auto fail = [&](const std::string &where, const std::string &what) { return makeError(ErrorCode::kParse, source + ": " + where + ": " + what); };
+        auto fail = [&](const std::string &where, const std::string &what)
+        { return makeError(ErrorCode::kParse, source + ": " + where + ": " + what); };
 
         // Jetons : nombre, couleur, ou nom d'un autre jeton (profondeur bornée : un cycle est une erreur).
         for (const auto &[name, value] : raw.tokens)
@@ -434,7 +464,8 @@ struct ThemeBuilder
                 {
                     v.fill(slice->get<float>());
                 }
-                else if (slice->is_array() && slice->size() == 4 && std::all_of(slice->begin(), slice->end(), [](const Json &j) { return j.is_number(); }))
+                else if (slice->is_array() && slice->size() == 4 &&
+                         std::all_of(slice->begin(), slice->end(), [](const Json &j) { return j.is_number(); }))
                 {
                     for (std::size_t k = 0; k < 4; ++k)
                         v[k] = (*slice)[k].get<float>();
@@ -449,9 +480,11 @@ struct ThemeBuilder
                 style->bottom = v[3];
             }
             if (style->left < 0 || style->top < 0 || style->right < 0 || style->bottom < 0 ||
-                style->left + style->right > static_cast<float>(atlas->width) || style->top + style->bottom > static_cast<float>(atlas->height))
+                style->left + style->right > static_cast<float>(atlas->width) ||
+                style->top + style->bottom > static_cast<float>(atlas->height))
             {
-                return fail(path + ".slice", "the corners do not fit in the " + std::to_string(atlas->width) + "x" + std::to_string(atlas->height) + " image");
+                return fail(path + ".slice", "the corners do not fit in the " + std::to_string(atlas->width) + "x" +
+                                                 std::to_string(atlas->height) + " image");
             }
             auto fillOf = [&](const char *key, SliceFill &out) -> core::Result<>
             {
@@ -496,7 +529,8 @@ struct ThemeBuilder
                 return makeError(ErrorCode::kIo, source + ": fonts." + name + ": cannot read " + file.generic_string());
             }
             const auto written = std::filesystem::last_write_time(file, ec);
-            theme.fonts_[name] = std::make_shared<FontFace>(FontFace{name, file, ec ? 0 : static_cast<std::int64_t>(written.time_since_epoch().count())});
+            theme.fonts_[name] =
+                std::make_shared<FontFace>(FontFace{name, file, ec ? 0 : static_cast<std::int64_t>(written.time_since_epoch().count())});
             theme.sources_.push_back(file);
         }
 
@@ -531,9 +565,10 @@ struct ThemeBuilder
                     out.emplace_back(*property, TokenValue(i));
                     continue;
                 }
-                core::Result<TokenValue> resolved = value.is_number()   ? core::Result<TokenValue>(value.get<float>())
-                                                    : value.is_string() ? theme.resolve(value.get<std::string>())
-                                                                        : makeError(ErrorCode::kParse, "expected a token name, a color or a number");
+                core::Result<TokenValue> resolved = value.is_number() ? core::Result<TokenValue>(value.get<float>())
+                                                    : value.is_string()
+                                                        ? theme.resolve(value.get<std::string>())
+                                                        : makeError(ErrorCode::kParse, "expected a token name, a color or a number");
                 if (!resolved)
                 {
                     return fail(path, resolved.error().message);
@@ -546,7 +581,8 @@ struct ThemeBuilder
                 else
                 {
                     const bool isColor = std::holds_alternative<Color>(*resolved);
-                    if (std::holds_alternative<ImageRef>(*resolved) || std::holds_alternative<FontRef>(*resolved) || isColor != isColorProperty(*property))
+                    if (std::holds_alternative<ImageRef>(*resolved) || std::holds_alternative<FontRef>(*resolved) ||
+                        isColor != isColorProperty(*property))
                     {
                         return fail(path, isColorProperty(*property) ? "expects a color" : "expects a number");
                     }

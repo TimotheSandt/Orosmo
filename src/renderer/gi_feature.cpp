@@ -392,10 +392,7 @@ GiFeature::GridContent GiFeature::emptyContent(const Grid &grid)
     return content;
 }
 
-core::Result<> GiFeature::uploadGrid(const Grid &grid, const GridContent &content)
-{
-    return uploadGrid(data_, visibility_, grid, content);
-}
+core::Result<> GiFeature::uploadGrid(const Grid &grid, const GridContent &content) { return uploadGrid(data_, visibility_, grid, content); }
 
 core::Result<> GiFeature::uploadGrid(GpuBuffer &data, rhi::TextureHandle visibility, const Grid &grid, const GridContent &content)
 {
@@ -444,9 +441,9 @@ core::Result<> GiFeature::uploadGrid(GpuBuffer &data, rhi::TextureHandle visibil
                 }
             }
         }
-        const rhi::TextureCopy region{.offset = {static_cast<std::int32_t>(column * kGiVisibilityTile),
-                                                 static_cast<std::int32_t>(row * kGiVisibilityTile), 0},
-                                      .size = {width, height, 1}};
+        const rhi::TextureCopy region{
+            .offset = {static_cast<std::int32_t>(column * kGiVisibilityTile), static_cast<std::int32_t>(row * kGiVisibilityTile), 0},
+            .size = {width, height, 1}};
         if (auto r = device_.updateTexture(visibility, region, std::as_bytes(std::span(texels))); !r)
         {
             return r;
@@ -699,7 +696,8 @@ core::Result<IrradianceVolumeData> GiFeature::readGrid(const Grid &grid)
     for (std::uint32_t p = 0; p < layout.probeCount(); ++p)
     {
         const std::uint32_t global = grid.first + p;
-        const glm::uvec2 origin{(global % kGiVisibilityTilesPerRow) * kGiVisibilityTile, (global / kGiVisibilityTilesPerRow) * kGiVisibilityTile};
+        const glm::uvec2 origin{(global % kGiVisibilityTilesPerRow) * kGiVisibilityTile,
+                                (global / kGiVisibilityTilesPerRow) * kGiVisibilityTile};
         for (std::uint32_t j = 0; j < kGiVisibilityTexels; ++j)
         {
             for (std::uint32_t i = 0; i < kGiVisibilityTexels; ++i)
@@ -904,7 +902,8 @@ core::Result<std::vector<GiFeature::VolumeId>> GiFeature::setVolumesData(std::sp
 {
     if (volumes.size() > kMaxGiVolumes)
     {
-        return makeError(ErrorCode::kOutOfRange, "GiFeature::setVolumesData: at most " + std::to_string(kMaxGiVolumes) + " irradiance volumes");
+        return makeError(ErrorCode::kOutOfRange,
+                         "GiFeature::setVolumesData: at most " + std::to_string(kMaxGiVolumes) + " irradiance volumes");
     }
     for (const IrradianceVolumeData &data : volumes)
     {
@@ -1044,8 +1043,8 @@ core::Result<> GiFeature::setCascades(const GiCascadeSettings &settings)
     const GiCascadeSettings before = cascadeSettings_;
     const bool wasActive = cascadesActive();
     cascadeSettings_ = settings;
-    const bool layoutChanged = settings.count != before.count || settings.spacing != before.spacing ||
-                               settings.scale != before.scale || settings.probesPerAxis != before.probesPerAxis;
+    const bool layoutChanged = settings.count != before.count || settings.spacing != before.spacing || settings.scale != before.scale ||
+                               settings.probesPerAxis != before.probesPerAxis;
     if (!layoutChanged && wasActive == cascadesActive())
     {
         rebuildSchedule(); // seulement keepWithBakedData : cascades capturées ou non
@@ -1543,8 +1542,8 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
             for (std::uint32_t k = 0; k < n; ++k)
             {
                 const std::uint32_t index = scheduledProbes_[batch_[k]];
-                const auto grid = std::ranges::find_if(grids_, [index](const Grid &g)
-                                                       { return index >= g.first && index < g.first + g.probeCount(); });
+                const auto grid =
+                    std::ranges::find_if(grids_, [index](const Grid &g) { return index >= g.first && index < g.first + g.probeCount(); });
                 batchPositions_.push_back(relative(grid->probePosition(index - grid->first)));
                 block.probes[k / 4][k % 4] = index;
                 block.maxDistances[k / 4][k % 4] = grid->maxVisibilityDistance();
@@ -1930,8 +1929,7 @@ core::Result<> GiFeature::declarePasses(RenderGraphBuilder &builder)
     const RgBuffer data = graph.importBuffer("gi.data", data_.handle(), {.size = data_.size(), .usage = rhi::BufferUsage::kStorage});
     const glm::uvec2 atlasSize = visibilitySize_;
     const RgTexture visibility = graph.importTexture(
-        "gi.visibility", visibility_,
-        {.format = kCaptureFormat, .size = {atlasSize.x, atlasSize.y}, .usage = storageUsage()});
+        "gi.visibility", visibility_, {.format = kCaptureFormat, .size = {atlasSize.x, atlasSize.y}, .usage = storageUsage()});
     const RgTexture reflections = graph.importTexture("gi.reflections", reflections_,
                                                       {.format = kCaptureFormat,
                                                        .size = {settings_.reflectionSize, settings_.reflectionSize},

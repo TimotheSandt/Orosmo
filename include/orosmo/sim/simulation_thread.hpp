@@ -102,7 +102,7 @@ core::Mat4 relativeMatrix(const RenderTransform &transform, const core::WorldPos
 struct RenderComponentColumn
 {
     std::string name;
-    std::size_t size = 0; // 0 : type inconnu du monde au moment de l'instantané
+    std::size_t size = 0;      // 0 : type inconnu du monde au moment de l'instantané
     scene::ComponentDesc desc; // description enregistrée (taille, alignement, champs) : contrôle de `read<T>`
     std::vector<std::byte> bytes;
     std::vector<std::uint8_t> present; // 1 si l'entité a le composant
@@ -165,7 +165,7 @@ class SimulationThread
     // (`updateTransforms`) et publie tout de suite l'instantané de l'état présent. kInvalidArgument : `stepsPerFrame` hors de
     // [1, 64], capacité nulle, pas de durée nulle ; kBusy : le système refuse un thread de plus (rester en mono-thread).
     static core::Result<std::unique_ptr<SimulationThread>> start(Simulation &simulation, const core::IClock &clock,
-                                                                  ThreadSettings settings = {});
+                                                                 ThreadSettings settings = {});
     ~SimulationThread();
     SimulationThread(const SimulationThread &) = delete;
     SimulationThread &operator=(const SimulationThread &) = delete;
@@ -190,7 +190,8 @@ class SimulationThread
     // horloge relue et pas dus joués (kFixedRate), instantané publié. Tests et mode sans fenêtre.
     void sync();
     // Entrée datée par pas (voir `Simulation::queueInput`), livrée au thread avant son prochain pas. Faux si la file est
-    // pleine ou le thread arrêté, y compris sur une erreur pas encore rejointe (rien n'est ajouté). Une entrée d'un pas déjà joué quand le thread la reçoit est refusée et comptée
+    // pleine ou le thread arrêté, y compris sur une erreur pas encore rejointe (rien n'est ajouté). Une entrée d'un pas déjà joué quand le
+    // thread la reçoit est refusée et comptée
     // (`rejectedInputs`, avertissement au journal) : dater au moins à `stepIndex() + latence`.
     bool pushInput(Input input);
     // Dernier instantané publié, inchangé jusqu'au prochain `acquire`.

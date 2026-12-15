@@ -49,8 +49,8 @@ core::Result<rhi::PipelineHandle> PipelineCache::lookup(std::string key, const S
         // Rechargement qui ne se lie pas : on garde l'ancien pipeline (ShaderLibrary garde aussi ses anciens étages en cas d'échec).
         it->second.failedRevision = program.revision();
         lastError_ = pipeline.error();
-        LOG_ERROR(1, "Pipeline rebuild failed for '", program.name(), "' (revision ", program.revision(), "), keeping the previous one: ",
-                  pipeline.error().message);
+        LOG_ERROR(1, "Pipeline rebuild failed for '", program.name(), "' (revision ", program.revision(),
+                  "), keeping the previous one: ", pipeline.error().message);
         return it->second.pipeline;
     }
     if (it != entries_.end())
@@ -126,7 +126,8 @@ core::Result<rhi::PipelineHandle> PipelineCache::compute(const ShaderProgram &pr
 {
     if (!program.isCompute())
     {
-        return core::makeError(core::ErrorCode::kInvalidArgument, "PipelineCache::compute: '" + program.name() + "' is not a compute program");
+        return core::makeError(core::ErrorCode::kInvalidArgument,
+                               "PipelineCache::compute: '" + program.name() + "' is not a compute program");
     }
     std::string key = "c";
     put(key, program.id());

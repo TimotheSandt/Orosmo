@@ -90,56 +90,56 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
     renderer::Light light;
     switch (c.type)
     {
-    case renderer::LightType::kPoint:
-        light = renderer::pointLight({.position = position, .color = c.color, .intensity = c.intensity, .range = c.range});
-        break;
-    case renderer::LightType::kSpot:
-        light = renderer::spotLight({.position = position,
-                                     .direction = direction,
-                                     .color = c.color,
-                                     .intensity = c.intensity,
-                                     .range = c.range,
-                                     .outerAngleDegrees = c.outerAngleDegrees,
-                                     .innerAngleDegrees = c.innerAngleDegrees});
-        break;
-    case renderer::LightType::kRect:
-        light = renderer::rectLight({.position = position,
-                                     .direction = direction,
-                                     .widthAxis = rotated(t, c.widthAxis, {1.0f, 0.0f, 0.0f}),
-                                     .width = c.width,
-                                     .height = c.height,
-                                     .color = c.color,
-                                     .intensity = c.intensity,
-                                     .range = c.range,
-                                     .twoSided = c.twoSided});
-        break;
-    case renderer::LightType::kDisk:
-        light = renderer::diskLight({.position = position,
-                                     .direction = direction,
-                                     .radius = c.width * 0.5f,
-                                     .color = c.color,
-                                     .intensity = c.intensity,
-                                     .range = c.range,
-                                     .twoSided = c.twoSided});
-        break;
-    default:
-        light = renderer::directionalLight({.direction = direction, .color = c.color, .intensity = c.intensity});
-        break;
+        case renderer::LightType::kPoint:
+            light = renderer::pointLight({.position = position, .color = c.color, .intensity = c.intensity, .range = c.range});
+            break;
+        case renderer::LightType::kSpot:
+            light = renderer::spotLight({.position = position,
+                                         .direction = direction,
+                                         .color = c.color,
+                                         .intensity = c.intensity,
+                                         .range = c.range,
+                                         .outerAngleDegrees = c.outerAngleDegrees,
+                                         .innerAngleDegrees = c.innerAngleDegrees});
+            break;
+        case renderer::LightType::kRect:
+            light = renderer::rectLight({.position = position,
+                                         .direction = direction,
+                                         .widthAxis = rotated(t, c.widthAxis, {1.0f, 0.0f, 0.0f}),
+                                         .width = c.width,
+                                         .height = c.height,
+                                         .color = c.color,
+                                         .intensity = c.intensity,
+                                         .range = c.range,
+                                         .twoSided = c.twoSided});
+            break;
+        case renderer::LightType::kDisk:
+            light = renderer::diskLight({.position = position,
+                                         .direction = direction,
+                                         .radius = c.width * 0.5f,
+                                         .color = c.color,
+                                         .intensity = c.intensity,
+                                         .range = c.range,
+                                         .twoSided = c.twoSided});
+            break;
+        default:
+            light = renderer::directionalLight({.direction = direction, .color = c.color, .intensity = c.intensity});
+            break;
     }
     const renderer::ShadowMode mode = c.shadowCached ? renderer::ShadowMode::kCached : renderer::ShadowMode::kDynamic;
     light.shadowMode = c.castShadows ? mode : renderer::ShadowMode::kNone;
     // M10 L7 : mode de la lumière dans l'éclairage précalculé (rôle `renderer::lightBakeRole` rendu par mobilité et mode d'ombre).
     switch (c.lightMode)
     {
-    case renderer::LightBakeRole::kIndirect:
-        light.mobility = renderer::LightMobility::kStationary;
-        break;
-    case renderer::LightBakeRole::kFull:
-        light.mobility = renderer::LightMobility::kStatic;
-        light.shadowMode = renderer::ShadowMode::kBaked;
-        break;
-    case renderer::LightBakeRole::kNone:
-        break;
+        case renderer::LightBakeRole::kIndirect:
+            light.mobility = renderer::LightMobility::kStationary;
+            break;
+        case renderer::LightBakeRole::kFull:
+            light.mobility = renderer::LightMobility::kStatic;
+            light.shadowMode = renderer::ShadowMode::kBaked;
+            break;
+        case renderer::LightBakeRole::kNone:
+            break;
     }
     light.bakedPath = c.bakedPath && c.lightMode != renderer::LightBakeRole::kNone; // M10 L7d
     return light;
@@ -302,7 +302,7 @@ struct SceneRenderSystem::Impl
         bool dedicated = false; // une ombre dédiée a été donnée au plugin
     };
     std::unordered_map<std::uint64_t, EntityCaster> entityCasters; // par entité (entityKey)
-    std::vector<core::Handle<renderer::Mesh>> toPrepare; // préchauffage, au prochain `draw`
+    std::vector<core::Handle<renderer::Mesh>> toPrepare;           // préchauffage, au prochain `draw`
 
     void prepareQueued(renderer::SceneRenderer &scene)
     {
@@ -440,8 +440,8 @@ struct SceneRenderSystem::Impl
                       });
         for (auto it = instanced.begin(); it != instanced.end();)
         {
-            const renderer::Mesh *mesh = resources->meshes.get(core::Handle<renderer::Mesh>{static_cast<std::uint32_t>(it->first >> 32),
-                                                                                           static_cast<std::uint32_t>(it->first)});
+            const renderer::Mesh *mesh = resources->meshes.get(
+                core::Handle<renderer::Mesh>{static_cast<std::uint32_t>(it->first >> 32), static_cast<std::uint32_t>(it->first)});
             it = (mesh == it->second.source) ? std::next(it) : instanced.erase(it);
         }
         std::erase_if(crowdLods,
@@ -708,7 +708,8 @@ struct SceneRenderSystem::Impl
         const float scale = std::sqrt(stretch);
         if (!(radius * scale > 0.0f)) // objet réduit à un point : rien à cadrer
             return {};
-        return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)), radius * scale};
+        return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)),
+                radius * scale};
     }
 
     core::Result<> dedicateModel(std::uint64_t entity, core::Handle<anim::AnimatedModel> handle, const Dedicated &d)
@@ -945,7 +946,8 @@ core::Result<> SceneRenderSystem::update(float dt)
         if (model == nullptr)
             return false;
         for (const auto &material : model->renderModel().materials())
-            if (material && (material->params().emissive.x > 0.0f || material->params().emissive.y > 0.0f || material->params().emissive.z > 0.0f))
+            if (material &&
+                (material->params().emissive.x > 0.0f || material->params().emissive.y > 0.0f || material->params().emissive.z > 0.0f))
                 return true;
         return false;
     };
@@ -1215,7 +1217,8 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                             // Le modèle ou le niveau ont pu recevoir des clips depuis `setCrowdLod` (`useClipsOf`, niveau d'une
                             // autre foule) : la correspondance est refaite par nom ; sans ce clip, ou sans le niveau, le membre reste
                             // sur le modèle.
-                            if (reduced != nullptr && (chosen.clips.size() != model->clips().size() || chosen.levelClips != reduced->clips().size()))
+                            if (reduced != nullptr &&
+                                (chosen.clips.size() != model->clips().size() || chosen.levelClips != reduced->clips().size()))
                             {
                                 Impl::mapClips(chosen, *model, *reduced);
                             }
@@ -1235,7 +1238,8 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                     crowd.times.push_back(c.time);
                     // M10 L8c : ombre du membre, ordinaire ou dédiée, par le caster de la foule (castCrowd, après son setAgents).
                     crowd.casts.push_back(c.castShadows ? 1 : 0);
-                    crowd.groups.push_back(c.castShadows ? Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius).group : 0);
+                    crowd.groups.push_back(c.castShadows ? Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius).group
+                                                         : 0);
                     return;
                 }
                 if (c.castShadows)
@@ -1405,7 +1409,8 @@ core::Result<> SceneRenderSystem::setCrowdLod(core::Handle<anim::AnimatedModel> 
         const std::string which = "SceneRenderSystem::setCrowdLod: level " + std::to_string(i + 1);
         if (!std::isfinite(level.distance) || !(level.distance > previous))
         {
-            return core::makeError(core::ErrorCode::kInvalidArgument, which + ": distances must be finite and grow from one level to the next");
+            return core::makeError(core::ErrorCode::kInvalidArgument,
+                                   which + ": distances must be finite and grow from one level to the next");
         }
         previous = level.distance;
         const auto same = [&level](const CrowdLodLevel &other) { return keyOf(other.model) == keyOf(level.model); };
@@ -1440,7 +1445,8 @@ core::Result<> SceneRenderSystem::setCrowdLod(core::Handle<anim::AnimatedModel> 
                 {
                     continue; // la configuration remplacée
                 }
-                const bool used = key == mine || std::ranges::any_of(other.levels, [mine](const Impl::CrowdLevel &l) { return keyOf(l.model) == mine; });
+                const bool used =
+                    key == mine || std::ranges::any_of(other.levels, [mine](const Impl::CrowdLevel &l) { return keyOf(l.model) == mine; });
                 if (used)
                 {
                     return core::makeError(core::ErrorCode::kInvalidArgument,

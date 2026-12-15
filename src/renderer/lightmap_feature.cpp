@@ -91,7 +91,8 @@ core::Result<> LightmapFeature::setData(const LightmapData &data)
     for (std::uint32_t page = 0; page < data.pageCount; ++page)
     {
         // Ligne 0 de la page = v nul : envoyée telle quelle (la première ligne envoyée est lue à v = 0 sur tous les backends).
-        if (auto sent = device_.updateTexture(*texture, {.layer = page, .size = {data.pageSize, data.pageSize, 1}}, std::as_bytes(data.page(page)));
+        if (auto sent =
+                device_.updateTexture(*texture, {.layer = page, .size = {data.pageSize, data.pageSize, 1}}, std::as_bytes(data.page(page)));
             !sent)
         {
             device_.destroy(*texture);

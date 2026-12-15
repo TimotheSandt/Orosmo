@@ -17,9 +17,12 @@ renderer::BlendMode blendModeForAlpha(AlphaMode mode) noexcept
 {
     switch (mode)
     {
-        case AlphaMode::kMask: return renderer::BlendMode::kMask;
-        case AlphaMode::kBlend: return renderer::BlendMode::kBlend;
-        default: return renderer::BlendMode::kOpaque;
+        case AlphaMode::kMask:
+            return renderer::BlendMode::kMask;
+        case AlphaMode::kBlend:
+            return renderer::BlendMode::kBlend;
+        default:
+            return renderer::BlendMode::kOpaque;
     }
 }
 
@@ -30,9 +33,12 @@ rhi::AddressMode addressOf(WrapMode mode) noexcept
 {
     switch (mode)
     {
-        case WrapMode::kClampToEdge: return rhi::AddressMode::kClampToEdge;
-        case WrapMode::kMirroredRepeat: return rhi::AddressMode::kMirroredRepeat;
-        default: return rhi::AddressMode::kRepeat;
+        case WrapMode::kClampToEdge:
+            return rhi::AddressMode::kClampToEdge;
+        case WrapMode::kMirroredRepeat:
+            return rhi::AddressMode::kMirroredRepeat;
+        default:
+            return rhi::AddressMode::kRepeat;
     }
 }
 
@@ -60,8 +66,8 @@ std::string embeddedImageKey(const std::string &sourceKey, int image, std::span<
     return sourceKey + "#image" + std::to_string(image) + "#" + std::to_string(bytes.size()) + "-" + digest;
 }
 
-core::Result<std::shared_ptr<const renderer::Texture>> textureFor(const Model &model, const TextureRef &ref, TextureRole role, TextureCache &cache,
-                                                                  const std::string &sourceKey)
+core::Result<std::shared_ptr<const renderer::Texture>> textureFor(const Model &model, const TextureRef &ref, TextureRole role,
+                                                                  TextureCache &cache, const std::string &sourceKey)
 {
     if (!ref.valid())
     {
@@ -111,7 +117,7 @@ core::Result<std::shared_ptr<const renderer::Texture>> textureFor(const Model &m
 } // namespace
 
 core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, const MaterialData &material, TextureCache &textures,
-                                                       const std::string &sourceKey)
+                                                        const std::string &sourceKey)
 {
     renderer::PbrMaterialDesc desc;
     desc.name = material.name.empty() ? sourceKey + ".material" : material.name;
@@ -126,8 +132,9 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
     desc.doubleSided = material.doubleSided;
     desc.unlit = material.unlit;
     const std::pair<const TextureRef *, TextureRole> maps[renderer::kPbrCoreMapCount] = {
-        {&material.baseColor, TextureRole::kColor}, {&material.metallicRoughness, TextureRole::kData}, {&material.normal, TextureRole::kNormal},
-        {&material.occlusion, TextureRole::kData},  {&material.emissive, TextureRole::kColor},
+        {&material.baseColor, TextureRole::kColor}, {&material.metallicRoughness, TextureRole::kData},
+        {&material.normal, TextureRole::kNormal},   {&material.occlusion, TextureRole::kData},
+        {&material.emissive, TextureRole::kColor},
     };
     for (std::size_t i = 0; i < renderer::kPbrCoreMapCount; ++i)
     {
@@ -139,7 +146,8 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
         desc.maps[i] = std::move(*texture);
     }
     // M10 bis L8 (REN-12b) : vernis, tissu et parallaxe (G1020 résolu pour eux ; transmission et volume : L9).
-    const auto map = [&](renderer::PbrMap slot, const TextureRef &ref, TextureRole role) -> core::Result<> {
+    const auto map = [&](renderer::PbrMap slot, const TextureRef &ref, TextureRole role) -> core::Result<>
+    {
         auto texture = textureFor(model, ref, role, textures, sourceKey);
         if (!texture)
         {
@@ -150,7 +158,8 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
     };
     // Même texture glTF pour deux réglages (canaux partagés : facteur R et rugosité G du vernis, couleur RGB et rugosité A du
     // tissu) : la même texture du moteur, donc une seule liaison.
-    const auto sameTexture = [](const TextureRef &a, const TextureRef &b) { return a.valid() && a.texture == b.texture && a.texCoord == b.texCoord; };
+    const auto sameTexture = [](const TextureRef &a, const TextureRef &b)
+    { return a.valid() && a.texture == b.texture && a.texCoord == b.texCoord; };
     if (material.clearcoat && !material.unlit)
     {
         const ClearcoatData &c = *material.clearcoat;
@@ -160,7 +169,8 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
         desc.params.clearcoatNormalScale = c.normalTexture.scale;
         if (auto r = map(renderer::PbrMap::kClearcoat, c.texture, TextureRole::kData); !r)
             return std::unexpected(r.error());
-        if (auto r = map(renderer::PbrMap::kClearcoatRoughness, c.roughnessTexture, TextureRole::kData); !r) // même rôle : même entrée du cache
+        if (auto r = map(renderer::PbrMap::kClearcoatRoughness, c.roughnessTexture, TextureRole::kData);
+            !r) // même rôle : même entrée du cache
             return std::unexpected(r.error());
         if (auto r = map(renderer::PbrMap::kClearcoatNormal, c.normalTexture, TextureRole::kNormal); !r)
             return std::unexpected(r.error());
@@ -176,7 +186,8 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
         if (sameTexture(sh.roughnessTexture, sh.colorTexture))
         {
             // L'alpha d'une texture sRGB est linéaire : la rugosité se lit dans la texture de couleur.
-            desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenRoughness)] = desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenColor)];
+            desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenRoughness)] =
+                desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenColor)];
         }
         else if (auto r = map(renderer::PbrMap::kSheenRoughness, sh.roughnessTexture, TextureRole::kData); !r)
             return std::unexpected(r.error());
@@ -346,8 +357,9 @@ std::vector<float> pbrVertices(const MeshPrimitive &p)
     return out;
 }
 
-core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &model, TextureCache &textures, renderer::PbrShaderCache &shaders,
-                                              std::shared_ptr<const renderer::PbrDefaults> defaults, const RenderModelOptions &options)
+core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &model, TextureCache &textures,
+                                              renderer::PbrShaderCache &shaders, std::shared_ptr<const renderer::PbrDefaults> defaults,
+                                              const RenderModelOptions &options)
 {
     if (auto valid = model.validate(); !valid)
     {
@@ -415,7 +427,8 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
         }
         mesh->setProgram(*program);
         // M10 bis L9 (G1101) : un matériau mélangé est posé sur le maillage (le renderer en tire la variante OIT ; le programme imposé
-        // reste). Pas les autres : leur groupe reste celui de setMaterialGroup, qu'une instance (`PbrMaterial::instantiate`) peut remplacer.
+        // reste). Pas les autres : leur groupe reste celui de setMaterialGroup, qu'une instance (`PbrMaterial::instantiate`) peut
+        // remplacer.
         if (material->blend() == renderer::BlendMode::kBlend || material->blend() == renderer::BlendMode::kPremultiplied)
         {
             mesh->setMaterial(material);
@@ -537,7 +550,8 @@ core::Result<> RenderModel::setNodeMatrices(std::vector<glm::mat4> world)
 {
     if (world.size() != world_.size())
     {
-        return makeError(ErrorCode::kInvalidArgument, "RenderModel::setNodeMatrices: expected " + std::to_string(world_.size()) + " matrices");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "RenderModel::setNodeMatrices: expected " + std::to_string(world_.size()) + " matrices");
     }
     world_ = std::move(world);
     return {};

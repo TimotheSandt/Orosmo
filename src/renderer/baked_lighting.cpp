@@ -36,16 +36,16 @@ constexpr std::uint32_t kBakedFormatV1 = 1;
 constexpr std::uint32_t kBakedFormatVersion = 2; // M10 L7c-6 : conteneur à sections
 constexpr char kBakedTag[4] = {'O', 'G', 'B', 'L'};
 // Version 2 : magic du conteneur = « OGBL » puis l'entier 2 (petit-boutiste), à la place de la version du format 1.
-constexpr core::ContainerInfo kBakedContainer{.magic = {'O', 'G', 'B', 'L', 2, 0, 0, 0}, .formatVersion = kBakedFormatVersion,
-                                              .minReader = kBakedFormatVersion, .kind = 0};
+constexpr core::ContainerInfo kBakedContainer{
+    .magic = {'O', 'G', 'B', 'L', 2, 0, 0, 0}, .formatVersion = kBakedFormatVersion, .minReader = kBakedFormatVersion, .kind = 0};
 constexpr std::uint32_t kTagVolume = core::fourcc("OGIV");
 constexpr std::uint32_t kTagReflection = core::fourcc("OGIR");
 constexpr std::uint32_t kTagLightmapPage = core::fourcc("LMPG");
 constexpr std::uint32_t kTagLightmapObjects = core::fourcc("LMOB");
 constexpr std::uint32_t kTagSceneFingerprint = core::fourcc("SCNH");
 constexpr std::uint32_t kLightmapFormatRgba16f = 1;
-constexpr std::size_t kLightmapObjectBytes = 20;  // page, scaleOffset
-constexpr std::size_t kFingerprintBytes = 88;     // géométrie, sommets, index, transformation, échelle, résolution
+constexpr std::size_t kLightmapObjectBytes = 20; // page, scaleOffset
+constexpr std::size_t kFingerprintBytes = 88;    // géométrie, sommets, index, transformation, échelle, résolution
 // Taille du préambule : étiquette, version, grille présente, nombre de sondes de reflet.
 constexpr std::size_t kBakedHeaderBytes = 16;
 
@@ -443,7 +443,7 @@ core::Result<BakedLighting> decodeBakedContainer(std::span<const std::byte> byte
 core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes)
 {
     if (bytes.size() < kBakedHeaderBytes || !std::equal(std::begin(kBakedTag), std::end(kBakedTag), bytes.begin(),
-                                                         [](char c, std::byte b) { return static_cast<std::byte>(c) == b; }))
+                                                        [](char c, std::byte b) { return static_cast<std::byte>(c) == b; }))
     {
         return makeError(ErrorCode::kParse, "baked lighting: not an OGBL file");
     }
@@ -454,8 +454,9 @@ core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes
     }
     if (version != kBakedFormatV1)
     {
-        return makeError(ErrorCode::kVersionMismatch, "baked lighting: version " + std::to_string(version) + ", this engine reads versions " +
-                                                          std::to_string(kBakedFormatV1) + " and " + std::to_string(kBakedFormatVersion));
+        return makeError(ErrorCode::kVersionMismatch, "baked lighting: version " + std::to_string(version) +
+                                                          ", this engine reads versions " + std::to_string(kBakedFormatV1) + " and " +
+                                                          std::to_string(kBakedFormatVersion));
     }
     const auto hasVolume = static_cast<std::uint32_t>(getLittle(bytes, 8, 4));
     const auto reflections = static_cast<std::uint32_t>(getLittle(bytes, 12, 4));
@@ -643,7 +644,7 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
     bake.savedState_ = lights.bakedLighting();
     GiSettings s = bake.saved_;
     s.dynamicUpdates = true;
-    s.hysteresis = 0.0f; // chaque passe remplace la précédente : un rebond de plus, sans mémoire (déterministe)
+    s.hysteresis = 0.0f;                      // chaque passe remplace la précédente : un rebond de plus, sans mémoire (déterministe)
     s.updateMode = GiUpdateMode::kContinuous; // M10 L6b : passes complètes tour à tour, sans priorité caméra (mêmes octets)
     s.prioritizeCamera = false;
     s.captureResolution = settings.captureResolution;
@@ -709,8 +710,8 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
 
 GiBake::GiBake(GiBake &&other) noexcept
     : gi_(std::exchange(other.gi_, nullptr)), lights_(std::exchange(other.lights_, nullptr)), saved_(other.saved_),
-      savedCascades_(other.savedCascades_), savedEnabled_(other.savedEnabled_), savedState_(other.savedState_), phase_(other.phase_), probeTarget_(other.probeTarget_),
-      reflectionTarget_(other.reflectionTarget_), plannedFrames_(other.plannedFrames_)
+      savedCascades_(other.savedCascades_), savedEnabled_(other.savedEnabled_), savedState_(other.savedState_), phase_(other.phase_),
+      probeTarget_(other.probeTarget_), reflectionTarget_(other.reflectionTarget_), plannedFrames_(other.plannedFrames_)
 {
     other.phase_ = Phase::kFinished;
 }
@@ -963,8 +964,8 @@ core::Result<> blendBakedLighting(const BakedLighting &a, const BakedLighting &b
     }
     const BakedLighting &nearest = w < 0.5f ? a : b;
     const float keep = 1.0f - w;
-    const auto blendVolume = [&](const IrradianceVolumeData &va, const IrradianceVolumeData &vb, const IrradianceVolumeData &vn,
-                                 IrradianceVolumeData &v)
+    const auto blendVolume =
+        [&](const IrradianceVolumeData &va, const IrradianceVolumeData &vb, const IrradianceVolumeData &vn, IrradianceVolumeData &v)
     {
         v.layout = vn.layout;
         v.state = vn.state;
@@ -1016,8 +1017,7 @@ core::Result<> blendBakedLighting(const BakedLighting &a, const BakedLighting &b
             for (std::size_t t = 0; t < la.size(); ++t)
             {
                 // Texels égaux (la plupart, loin de la lumière) : copiés tels quels, sans conversion.
-                lo[t] = la[t] == lb[t] ? la[t]
-                                       : glm::packHalf1x16(glm::unpackHalf1x16(la[t]) * keep + glm::unpackHalf1x16(lb[t]) * w);
+                lo[t] = la[t] == lb[t] ? la[t] : glm::packHalf1x16(glm::unpackHalf1x16(la[t]) * keep + glm::unpackHalf1x16(lb[t]) * w);
             }
         }
     }
@@ -1042,8 +1042,9 @@ core::Result<std::vector<BakedLighting>> loadBakedLightingKeyframes(const std::f
         }
         if (!out.empty() && !compatibleBakedLighting(out.front(), *data))
         {
-            return makeError(ErrorCode::kInvalidArgument, bakedKeyframePath(file, k).string() +
-                                                              ": keyframe of another scene (volume or reflection probes differ from keyframe 0)");
+            return makeError(ErrorCode::kInvalidArgument,
+                             bakedKeyframePath(file, k).string() +
+                                 ": keyframe of another scene (volume or reflection probes differ from keyframe 0)");
         }
         out.push_back(std::move(*data));
     }
@@ -1055,7 +1056,8 @@ core::Result<> updateBakedLighting(GiFeature &gi, std::span<const GiFeature::Ref
     if (reflections.size() != data.reflections.size())
     {
         return makeError(ErrorCode::kInvalidArgument, "updateBakedLighting: " + std::to_string(data.reflections.size()) +
-                                                          " reflection probes in the data, " + std::to_string(reflections.size()) + " given");
+                                                          " reflection probes in the data, " + std::to_string(reflections.size()) +
+                                                          " given");
     }
     if (data.volume)
     {

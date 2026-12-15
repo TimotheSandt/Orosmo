@@ -1,6 +1,6 @@
 // --scene anim de la démo (M6, lot H ; M8-L12a) : le personnage généré passe par l'aller-retour glTF (saveGltf puis ModelLoader),
-// est joué par un `anim::AnimatedModel` (fondus entre ses clips) et déformé en compute ; mille agents tiennent en un draw call par primitive skinnée ; réécrire la texture sur
-// le disque la recharge (reloadChanged == 1). Sans erreur de validation, sur chaque backend.
+// est joué par un `anim::AnimatedModel` (fondus entre ses clips) et déformé en compute ; mille agents tiennent en un draw call par
+// primitive skinnée ; réécrire la texture sur le disque la recharge (reloadChanged == 1). Sans erreur de validation, sur chaque backend.
 // Mesure (ignorée par défaut, `--no-skip`) : coût GPU du skinning et de la foule pour un modèle d'environ 10 000 sommets.
 #include <doctest/doctest.h>
 
@@ -167,8 +167,8 @@ TEST_SUITE("apps/demo-anim")
         CHECK_FALSE((pose.nodes[2].rotation == an::restPose(*loaded).nodes[2].rotation));
     }
 
-    TEST_CASE("anim scene: model imported from glTF, 1000 agents in one draw call per skinned primitive, texture reloaded live"
-              * doctest::test_suite("apps/demo-anim/gpu"))
+    TEST_CASE("anim scene: model imported from glTF, 1000 agents in one draw call per skinned primitive, texture reloaded live" *
+              doctest::test_suite("apps/demo-anim/gpu"))
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -294,9 +294,10 @@ TEST_SUITE("apps/demo-anim")
             };
             const auto [skinMs, heroFrameMs] = measure(0);
             const auto [skinMs2, crowdFrameMs] = measure(1000);
-            MESSAGE(std::string(tests::backendName(backend)), ": figure ", vertices, " vertices, ", options.figure.joints, " joints ; compute skinning (1 figure) ",
-                    std::min(skinMs, skinMs2), " ms ; frame hero only ", heroFrameMs, " ms ; frame hero + 1000 agents (", f.scene.crowdStats().instances,
-                    " instances, ", f.scene.crowdStats().drawCalls, " draw calls, ", vertices * 1000, " vertices skinned in the vertex shader) ", crowdFrameMs,
+            MESSAGE(std::string(tests::backendName(backend)), ": figure ", vertices, " vertices, ", options.figure.joints,
+                    " joints ; compute skinning (1 figure) ", std::min(skinMs, skinMs2), " ms ; frame hero only ", heroFrameMs,
+                    " ms ; frame hero + 1000 agents (", f.scene.crowdStats().instances, " instances, ", f.scene.crowdStats().drawCalls,
+                    " draw calls, ", vertices * 1000, " vertices skinned in the vertex shader) ", crowdFrameMs,
                     " ms ; GPU at 1280x720, median of ", kRuns);
             f.gpu.expectNoValidationErrors();
         }

@@ -38,8 +38,8 @@ namespace orosmo::assets
 
 struct BakeOptions
 {
-    bool optimize = true;  // dédoublonnage, cache de sommets, surdessin, lecture mémoire
-    bool quantize = true;  // normales, tangentes et UV compressés (voir la disposition ci-dessus)
+    bool optimize = true;                      // dédoublonnage, cache de sommets, surdessin, lecture mémoire
+    bool quantize = true;                      // normales, tangentes et UV compressés (voir la disposition ci-dessus)
     std::vector<float> lodRatios{0.5f, 0.25f}; // part des indices du LOD 0 visée par LOD supplémentaire (décroissante)
     float lodError = 0.01f;                    // erreur maximale d'un LOD, relative à l'étendue du maillage
     bool generateLightmapUvs = false;          // M10 L7c-1 : UV2 générées si la primitive n'a pas de `uv1`
@@ -57,18 +57,18 @@ struct BakedPrimitive
 {
     bool quantized = true;
     std::vector<core::Vec3> positions;
-    std::vector<glm::i16vec4> normals;   // snorm16 (quantized)
-    std::vector<glm::i16vec4> tangents;  // snorm16 (quantized)
-    std::vector<glm::u16vec2> uv0;       // half (quantized)
-    std::vector<glm::u16vec2> uv1;       // unorm16 ou half selon `uv1Encoding` (quantized)
+    std::vector<glm::i16vec4> normals;          // snorm16 (quantized)
+    std::vector<glm::i16vec4> tangents;         // snorm16 (quantized)
+    std::vector<glm::u16vec2> uv0;              // half (quantized)
+    std::vector<glm::u16vec2> uv1;              // unorm16 ou half selon `uv1Encoding` (quantized)
     UvEncoding uv1Encoding = UvEncoding::kHalf; // comme uv0 et la version 1 ; bakePrimitive et readBakedMesh le règlent
-    std::vector<core::Vec3> normalsF;    // flottants (non quantized)
+    std::vector<core::Vec3> normalsF;           // flottants (non quantized)
     std::vector<core::Vec4> tangentsF;
     std::vector<core::Vec2> uv0F;
     std::vector<core::Vec2> uv1F;
-    std::vector<glm::u8vec4> colors;     // unorm8
+    std::vector<glm::u8vec4> colors; // unorm8
     std::vector<glm::u16vec4> joints;
-    std::vector<glm::u16vec4> weights;   // unorm16
+    std::vector<glm::u16vec4> weights;            // unorm16
     std::vector<std::vector<std::uint32_t>> lods; // lods[0] = maillage complet (optimisé), puis de plus en plus grossiers
     int material = -1;
     core::Vec3 boundsMin{0.0f};

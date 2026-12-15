@@ -103,8 +103,10 @@ TEST_SUITE("renderer/gi/grids")
               "its value alone; half a cell outside it the coarser one; between, the blend over half a cell; equal spacings: the first "
               "added wins")
     {
-        const rd::IrradianceVolumeData coarse = constantVolume({.boxMin = glm::vec3(-4.0f), .boxMax = glm::vec3(4.0f), .spacing = 1.0f}, kGreen);
-        const rd::IrradianceVolumeData fine = constantVolume({.boxMin = glm::vec3(-1.0f), .boxMax = glm::vec3(1.0f), .spacing = 0.5f}, kRed);
+        const rd::IrradianceVolumeData coarse =
+            constantVolume({.boxMin = glm::vec3(-4.0f), .boxMax = glm::vec3(4.0f), .spacing = 1.0f}, kGreen);
+        const rd::IrradianceVolumeData fine =
+            constantVolume({.boxMin = glm::vec3(-1.0f), .boxMax = glm::vec3(1.0f), .spacing = 0.5f}, kRed);
         constexpr float kNormalBias = 0.2f;
         constexpr float kViewBias = 0.3f;
         const glm::vec3 toEye(0.0f, 0.0f, 1.0f);
@@ -154,7 +156,8 @@ TEST_SUITE("renderer/gi/grids")
         CHECK(rd::sampleIrradianceVolumes(both, {9.0f, 0.0f, 0.0f}, kUp, toEye, kNormalBias, kViewBias).weight == 0.0f);
 
         // Même espacement : le premier ajouté l'emporte là où ils se chevauchent.
-        const rd::IrradianceVolumeData blue = constantVolume({.boxMin = glm::vec3(-1.0f), .boxMax = glm::vec3(1.0f), .spacing = 0.5f}, kBlue);
+        const rd::IrradianceVolumeData blue =
+            constantVolume({.boxMin = glm::vec3(-1.0f), .boxMax = glm::vec3(1.0f), .spacing = 0.5f}, kBlue);
         const std::vector<rd::IrradianceVolumeData> redFirst = {fine, blue};
         const std::vector<rd::IrradianceVolumeData> blueFirst = {blue, fine};
         CHECK(rd::sampleIrradianceVolumes(redFirst, {0.1f, 0.1f, 0.1f}, kUp, toEye, kNormalBias, kViewBias).irradiance.r ==
@@ -415,8 +418,8 @@ TEST_SUITE("renderer/gi/grids")
             positions.emplace_back(static_cast<float>(i), 0.0f, 0.0f);
         }
         const rd::ProbeScheduleView view{.position = {0.0f, 0.0f, 0.0f}, .forward = {1.0f, 0.0f, 0.0f}, .unit = 1.0f};
-        rd::ProbeScheduleSettings settings{.budget = 3, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 2,
-                                           .prioritizeCamera = false};
+        rd::ProbeScheduleSettings settings{
+            .budget = 3, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 2, .prioritizeCamera = false};
         rd::ProbeScheduler scheduler;
         scheduler.reset(positions, {});
         std::vector<std::uint32_t> batch;
@@ -456,8 +459,8 @@ TEST_SUITE("renderer/gi/grids")
         {
             rd::ProbeScheduler eight;
             eight.reset(std::span(positions).first(8), {});
-            const rd::ProbeScheduleSettings seven{.budget = 7, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 2,
-                                                  .prioritizeCamera = false};
+            const rd::ProbeScheduleSettings seven{
+                .budget = 7, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 2, .prioritizeCamera = false};
             for (int f = 0; f < 3 && eight.active(); ++f)
             {
                 eight.select(seven, view, batch);
@@ -507,8 +510,8 @@ TEST_SUITE("renderer/gi/grids")
                             CAPTURE(budget);
                             CAPTURE(passes);
                             CAPTURE(camera);
-                            const rd::ProbeScheduleSettings settings{.budget = budget, .mode = mode, .convergencePasses = passes,
-                                                                     .prioritizeCamera = camera};
+                            const rd::ProbeScheduleSettings settings{
+                                .budget = budget, .mode = mode, .convergencePasses = passes, .prioritizeCamera = camera};
                             rd::ProbeScheduler scheduler;
                             scheduler.reset(positions, {});
                             for (int frame = 0; frame < 40; ++frame)
@@ -606,7 +609,8 @@ TEST_SUITE("renderer/gi/grids")
         CHECK_FALSE(nine.consistent());
         CHECK_FALSE(rd::saveBakedLighting(file, nine).has_value());
         rd::BakedLighting huge;
-        huge.volume = constantVolume({.boxMin = glm::vec3(0.0f), .boxMax = glm::vec3(30.0f, 30.0f, 19.0f), .spacing = 1.0f}, kRed); // 31×31×20
+        huge.volume =
+            constantVolume({.boxMin = glm::vec3(0.0f), .boxMax = glm::vec3(30.0f, 30.0f, 19.0f), .spacing = 1.0f}, kRed); // 31×31×20
         huge.additionalVolumes.push_back(*huge.volume);
         CHECK(huge.volume->layout.probeCount() == 19220);
         CHECK_FALSE(huge.consistent());

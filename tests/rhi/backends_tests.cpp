@@ -52,7 +52,8 @@ TEST_SUITE("rhi/backends")
             caps.deviceName = name;
             CHECK(tests::isSoftwareRenderer(caps));
         }
-        for (const char *name : {"Mesa Intel(R) Arc(tm) Graphics (MTL)", "NVIDIA GeForce RTX 4070/PCIe/SSE2", "AMD Radeon RX 7800 XT", "Apple M2", ""})
+        for (const char *name :
+             {"Mesa Intel(R) Arc(tm) Graphics (MTL)", "NVIDIA GeForce RTX 4070/PCIe/SSE2", "AMD Radeon RX 7800 XT", "Apple M2", ""})
         {
             caps.deviceName = name;
             CHECK_FALSE(tests::isSoftwareRenderer(caps));

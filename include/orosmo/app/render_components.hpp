@@ -129,10 +129,10 @@ struct LightComponent
     float height = 1.0f;
     core::Vec3 widthAxis{1.0f, 0.0f, 0.0f};
     bool twoSided = false;
-    bool castShadows = false; // `ShadowMode::kDynamic` (ombres de l'application activées)
-    bool shadowCached = false;           // `ShadowMode::kCached` : casters fixes gardés en cache
-    std::uint32_t shadowResolution = 0;  // résolution maximale de ses ombres (0 : celle des réglages)
-    std::int32_t shadowPriority = 0;     // plus grand : servi d'abord (atlas et budget)
+    bool castShadows = false;           // `ShadowMode::kDynamic` (ombres de l'application activées)
+    bool shadowCached = false;          // `ShadowMode::kCached` : casters fixes gardés en cache
+    std::uint32_t shadowResolution = 0; // résolution maximale de ses ombres (0 : celle des réglages)
+    std::int32_t shadowPriority = 0;    // plus grand : servi d'abord (atlas et budget)
     // Deux résolutions : casters fixes gardés dans une image (`shadowResolution`), mobiles redessinés dans une autre.
     bool shadowSplit = false;
     std::uint32_t shadowMovingResolution = 0; // 0 : celle des réglages
@@ -249,17 +249,16 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
     static constexpr auto fields()
     {
         using T = orosmo::app::MeshRenderer;
-        return std::make_tuple(field("mesh", &T::mesh), field("mode", &T::mode), field("visible", &T::visible),
-                               field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow),
-                               field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
-                               field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows),
-                               field("size", &T::size), field("color", &T::color), field("glow", &T::glow),
-                               field("emissiveLighting", &T::emissiveLighting, {}, "its glow lights the other objects"),
-                               field("emissiveShape", &T::emissiveShape),
-                               field("contributeGI", &T::contributeGI, {}, "seen by the bake of the lightmaps"),
-                               field("receiveGI", &T::receiveGI, {}, "lightmaps or lightProbes"),
-                               field("lightmapScale", &T::lightmapScale, range(0.0, 1e6), "density of its lightmap (times)"),
-                               field("lightmapResolution", &T::lightmapResolution, {}, "side of its lightmap (texels) ; 0 : from its area"));
+        return std::make_tuple(
+            field("mesh", &T::mesh), field("mode", &T::mode), field("visible", &T::visible), field("castShadows", &T::castShadows),
+            field("staticShadow", &T::staticShadow), field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
+            field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows), field("size", &T::size),
+            field("color", &T::color), field("glow", &T::glow),
+            field("emissiveLighting", &T::emissiveLighting, {}, "its glow lights the other objects"),
+            field("emissiveShape", &T::emissiveShape), field("contributeGI", &T::contributeGI, {}, "seen by the bake of the lightmaps"),
+            field("receiveGI", &T::receiveGI, {}, "lightmaps or lightProbes"),
+            field("lightmapScale", &T::lightmapScale, range(0.0, 1e6), "density of its lightmap (times)"),
+            field("lightmapResolution", &T::lightmapResolution, {}, "side of its lightmap (texels) ; 0 : from its area"));
     }
 };
 
@@ -269,21 +268,22 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
     static constexpr auto fields()
     {
         using T = orosmo::app::LightComponent;
-        return std::make_tuple(field("type", &T::type), field("color", &T::color), field("intensity", &T::intensity, range(0.0, 1e6)),
-                               field("direction", &T::direction, {}, "propagation direction, rotated by the entity"),
-                               field("range", &T::range), field("outerAngleDegrees", &T::outerAngleDegrees, range(0.0, 180.0)),
-                               field("innerAngleDegrees", &T::innerAngleDegrees, range(0.0, 180.0)),
-                               field("width", &T::width, range(0.0, 1e6), "area light (m) ; a disk's diameter"),
-                               field("height", &T::height, range(0.0, 1e6), "rect light (m)"),
-                               field("widthAxis", &T::widthAxis, {}, "rect light, rotated by the entity"),
-                               field("twoSided", &T::twoSided), field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
-                               field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority),
-                               field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution),
-                               field("sourceRadius", &T::sourceRadius, {}, "soft shadows : radius of the light (m) ; < 0 : default"),
-                               field("sourceAngle", &T::sourceAngle, {}, "soft shadows : apparent diameter of the sun (degrees) ; < 0 : default"),
-                               field("enabled", &T::enabled),
-                               field("lightMode", &T::lightMode, {}, "baked lighting : realtime, mixed (bounces baked) or baked"),
-                               field("bakedPath", &T::bakedPath, {}, "follows a baked path (keyframed bake) : moves without warnings"));
+        return std::make_tuple(
+            field("type", &T::type), field("color", &T::color), field("intensity", &T::intensity, range(0.0, 1e6)),
+            field("direction", &T::direction, {}, "propagation direction, rotated by the entity"), field("range", &T::range),
+            field("outerAngleDegrees", &T::outerAngleDegrees, range(0.0, 180.0)),
+            field("innerAngleDegrees", &T::innerAngleDegrees, range(0.0, 180.0)),
+            field("width", &T::width, range(0.0, 1e6), "area light (m) ; a disk's diameter"),
+            field("height", &T::height, range(0.0, 1e6), "rect light (m)"),
+            field("widthAxis", &T::widthAxis, {}, "rect light, rotated by the entity"), field("twoSided", &T::twoSided),
+            field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached), field("shadowResolution", &T::shadowResolution),
+            field("shadowPriority", &T::shadowPriority), field("shadowSplit", &T::shadowSplit),
+            field("shadowMovingResolution", &T::shadowMovingResolution),
+            field("sourceRadius", &T::sourceRadius, {}, "soft shadows : radius of the light (m) ; < 0 : default"),
+            field("sourceAngle", &T::sourceAngle, {}, "soft shadows : apparent diameter of the sun (degrees) ; < 0 : default"),
+            field("enabled", &T::enabled),
+            field("lightMode", &T::lightMode, {}, "baked lighting : realtime, mixed (bounces baked) or baked"),
+            field("bakedPath", &T::bakedPath, {}, "follows a baked path (keyframed bake) : moves without warnings"));
     }
 };
 
@@ -313,6 +313,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
                                field("contributeGI", &T::contributeGI, {}, "seen by the bake of the lightmaps (static models)"),
                                field("receiveGI", &T::receiveGI, {}, "lightmaps or lightProbes"),
                                field("lightmapScale", &T::lightmapScale, range(0.0, 1e6), "density of its lightmaps (times)"),
-                               field("lightmapResolution", &T::lightmapResolution, {}, "side of the lightmap of each of its draws (texels) ; 0 : from its area"));
+                               field("lightmapResolution", &T::lightmapResolution, {},
+                                     "side of the lightmap of each of its draws (texels) ; 0 : from its area"));
     }
 };

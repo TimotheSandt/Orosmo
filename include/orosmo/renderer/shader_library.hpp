@@ -83,12 +83,15 @@ class ShaderLibrary
     ShaderLibrary &operator=(const ShaderLibrary &) = delete;
 
     // Fichiers GLSL 450, surveillés pour le rechargement à chaud (eux et leurs #include).
-    core::Result<std::shared_ptr<ShaderProgram>> loadGraphics(const std::filesystem::path &vertexFile, const std::filesystem::path &fragmentFile,
+    core::Result<std::shared_ptr<ShaderProgram>> loadGraphics(const std::filesystem::path &vertexFile,
+                                                              const std::filesystem::path &fragmentFile,
                                                               const std::vector<Define> &defines = {});
-    core::Result<std::shared_ptr<ShaderProgram>> loadCompute(const std::filesystem::path &computeFile, const std::vector<Define> &defines = {});
+    core::Result<std::shared_ptr<ShaderProgram>> loadCompute(const std::filesystem::path &computeFile,
+                                                             const std::vector<Define> &defines = {});
     // Sources en mémoire (pas de rechargement).
     core::Result<std::shared_ptr<ShaderProgram>> graphicsFromSource(const std::string &name, std::string_view vertexSource,
-                                                                    std::string_view fragmentSource, const std::vector<Define> &defines = {});
+                                                                    std::string_view fragmentSource,
+                                                                    const std::vector<Define> &defines = {});
 
     // À appeler une fois par image : recompile les fichiers modifiés. Les étages modifiés d'un même programme sont validés
     // ensemble puis installés ensemble ; si l'un d'eux ne compile pas, AUCUN n'est installé (pas d'état mixte). Renvoie le nombre
@@ -127,8 +130,8 @@ class ShaderLibrary
     };
 
     core::Result<std::shared_ptr<ShaderProgram>> newProgram(const std::string &name);
-    core::Result<rhi::CompiledShader> watch(const std::shared_ptr<ShaderProgram> &program, const std::filesystem::path &file, rhi::ShaderStage stage,
-                                            const std::vector<Define> &defines);
+    core::Result<rhi::CompiledShader> watch(const std::shared_ptr<ShaderProgram> &program, const std::filesystem::path &file,
+                                            rhi::ShaderStage stage, const std::vector<Define> &defines);
     void forget(std::uint64_t programId); // ne surveille plus les fichiers du programme
     core::Result<ShaderProgram::StageUpdate> compileStage(const StageSource &source);
     void reportFailure(const core::Error &error);

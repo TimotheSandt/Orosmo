@@ -42,8 +42,8 @@ inline constexpr std::uint32_t kBvhAllMask = 0xFFFFFFFFu;
 struct BvhTriangle
 {
     std::array<glm::vec3, 3> positions{};
-    std::uint32_t object = 0;          // identifiant libre (objet d'origine), rendu dans BvhHit
-    std::uint32_t mask = kBvhAllMask;  // vu par les rayons dont le masque le croise
+    std::uint32_t object = 0;         // identifiant libre (objet d'origine), rendu dans BvhHit
+    std::uint32_t mask = kBvhAllMask; // vu par les rayons dont le masque le croise
 };
 
 struct BvhNode

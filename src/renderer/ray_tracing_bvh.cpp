@@ -137,7 +137,8 @@ core::Result<> validateRayTracingGeometries(std::span<const RayTracingGeometry> 
             return makeError(ErrorCode::kInvalidArgument, "ray tracing mesh: geometry " + std::to_string(g) +
                                                               " has no triangle or a corner count that is not a multiple of 3");
         }
-        if (corners / 3 >= std::numeric_limits<std::uint32_t>::max() || geometry.positions.size() >= std::numeric_limits<std::uint32_t>::max())
+        if (corners / 3 >= std::numeric_limits<std::uint32_t>::max() ||
+            geometry.positions.size() >= std::numeric_limits<std::uint32_t>::max())
         {
             return makeError(ErrorCode::kInvalidArgument, "ray tracing mesh: geometry " + std::to_string(g) + " is too large");
         }
@@ -145,14 +146,16 @@ core::Result<> validateRayTracingGeometries(std::span<const RayTracingGeometry> 
         {
             if (index >= geometry.positions.size())
             {
-                return makeError(ErrorCode::kInvalidArgument, "ray tracing mesh: geometry " + std::to_string(g) + " has an index out of range");
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "ray tracing mesh: geometry " + std::to_string(g) + " has an index out of range");
             }
         }
         for (const glm::vec3 &p : geometry.positions)
         {
             if (!finite(p))
             {
-                return makeError(ErrorCode::kInvalidArgument, "ray tracing mesh: geometry " + std::to_string(g) + " has a non-finite position");
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "ray tracing mesh: geometry " + std::to_string(g) + " has a non-finite position");
             }
         }
     }
@@ -477,7 +480,8 @@ std::optional<RayTracingHit> RayTracingBvh::closestHit(const glm::vec3 &origin, 
     return best;
 }
 
-bool RayTracingBvh::anyHit(const glm::vec3 &origin, float tMin, const glm::vec3 &direction, float tMax, std::uint32_t cullMask) const noexcept
+bool RayTracingBvh::anyHit(const glm::vec3 &origin, float tMin, const glm::vec3 &direction, float tMax,
+                           std::uint32_t cullMask) const noexcept
 {
     if (instances_.empty())
     {

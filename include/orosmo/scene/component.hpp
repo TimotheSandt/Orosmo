@@ -41,7 +41,6 @@ struct ComponentDesc
     static constexpr std::size_t kMaxAlignment = 4096;
     static constexpr std::size_t kMaxSize = std::size_t{1} << 20; // 1 Mio : un composant est une petite donnée
 
-
     // Même disposition (nom, taille, alignement, version ; nom, type, décalage, taille et sous-champs de chaque champ ; les
     // textes d'aide et les plages n'en font pas partie) : un nouvel enregistrement met alors seulement la description à jour.
     bool sameLayout(const ComponentDesc &other) const;

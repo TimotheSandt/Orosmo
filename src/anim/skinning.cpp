@@ -33,21 +33,23 @@ core::Vec3 safeNormalize(const core::Vec3 &v)
 
 std::vector<core::Mat4> jointPalette(const assets::SkinData &skin, std::span<const core::Mat4> world, int meshNode)
 {
-    const core::Mat4 toMesh = meshNode >= 0 && static_cast<std::size_t>(meshNode) < world.size() ? glm::inverse(world[static_cast<std::size_t>(meshNode)])
-                                                                                                 : core::Mat4(1.0f);
+    const core::Mat4 toMesh = meshNode >= 0 && static_cast<std::size_t>(meshNode) < world.size()
+                                  ? glm::inverse(world[static_cast<std::size_t>(meshNode)])
+                                  : core::Mat4(1.0f);
     std::vector<core::Mat4> palette(skin.joints.size(), core::Mat4(1.0f));
     for (std::size_t j = 0; j < skin.joints.size(); ++j)
     {
         const int node = skin.joints[j];
-        const core::Mat4 jointWorld = node >= 0 && static_cast<std::size_t>(node) < world.size() ? world[static_cast<std::size_t>(node)] : core::Mat4(1.0f);
+        const core::Mat4 jointWorld =
+            node >= 0 && static_cast<std::size_t>(node) < world.size() ? world[static_cast<std::size_t>(node)] : core::Mat4(1.0f);
         const core::Mat4 inverseBind = j < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[j] : core::Mat4(1.0f);
         palette[j] = toMesh * jointWorld * inverseBind;
     }
     return palette;
 }
 
-core::Result<std::vector<float>> skinVertices(std::span<const float> rest, std::span<const glm::u16vec4> joints, std::span<const core::Vec4> weights,
-                                              std::span<const core::Mat4> palette)
+core::Result<std::vector<float>> skinVertices(std::span<const float> rest, std::span<const glm::u16vec4> joints,
+                                              std::span<const core::Vec4> weights, std::span<const core::Mat4> palette)
 {
     constexpr std::size_t kStride = renderer::kPbrVertexFloats;
     const std::size_t count = joints.size();
@@ -103,7 +105,8 @@ SkinnedModel::~SkinnedModel()
 }
 
 core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::ShaderLibrary &library, renderer::PipelineCache &pipelines,
-                                                const std::filesystem::path &shaderDirectory, const assets::Model &model, assets::RenderModel &render)
+                                                const std::filesystem::path &shaderDirectory, const assets::Model &model,
+                                                assets::RenderModel &render)
 {
     if (!supportedBy(device.capabilities()))
     {
@@ -148,8 +151,9 @@ core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::S
             {
                 if (prim.joints[v][k] >= skinData.joints.size())
                 {
-                    return makeError(ErrorCode::kInvalidArgument, "SkinnedModel: " + name + " vertex " + std::to_string(v) + " uses joint " +
-                                                                      std::to_string(prim.joints[v][k]) + " beyond its skin");
+                    return makeError(ErrorCode::kInvalidArgument, "SkinnedModel: " + name + " vertex " + std::to_string(v) +
+                                                                      " uses joint " + std::to_string(prim.joints[v][k]) +
+                                                                      " beyond its skin");
                 }
                 influences[v].joints[k] = prim.joints[v][k];
                 influences[v].weights[k] = prim.weights[v][k];
@@ -160,7 +164,8 @@ core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::S
         {
             return makeError(ErrorCode::kInvalidArgument, "SkinnedModel: " + name + " vertex buffer does not match its primitive");
         }
-        auto makeBuffer = [&](std::span<const std::byte> bytes, rhi::BufferUsage usage, const char *suffix) -> core::Result<renderer::GpuBuffer>
+        auto makeBuffer = [&](std::span<const std::byte> bytes, rhi::BufferUsage usage,
+                              const char *suffix) -> core::Result<renderer::GpuBuffer>
         {
             rhi::BufferDesc d;
             d.size = bytes.size();

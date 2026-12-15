@@ -53,7 +53,8 @@ TEST_SUITE("rhi/opengl/state")
         gd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = red, .sampler = *sampler}};
         auto group = gpu->createBindGroup(gd);
         REQUIRE(group.has_value());
-        const PipelineHandle pipe = gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, kSampleFs));
+        const PipelineHandle pipe =
+            gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, kSampleFs));
         const TextureHandle out = gpu.target(Format::kRGBA8Unorm, {2, 2});
         const std::vector<std::uint8_t> blue{0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255};
         gpu.run(
@@ -88,7 +89,12 @@ TEST_SUITE("rhi/opengl/state")
         CHECK((tests::errorOf(r2) == ErrorCode::kInvalidArgument));
 
         // Le contexte reste propre : une passe normale fonctionne ensuite.
-        gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(color, {0, 1, 0, 1})); e.endRenderPass(); });
+        gpu.run(
+            [&](CommandEncoder &e)
+            {
+                e.beginRenderPass(passOn(color, {0, 1, 0, 1}));
+                e.endRenderPass();
+            });
         CHECK(rgba(gpu.pixel(color, 0, 0)) == std::array<std::uint8_t, 4>{0, 255, 0, 255});
         gpu.expectNoValidationErrors();
     }
@@ -152,7 +158,12 @@ TEST_SUITE("rhi/opengl/state")
             REQUIRE_FALSE(r.has_value());
             CHECK((tests::errorOf(r) == ErrorCode::kInvalidArgument));
         }
-        gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(ids, {7, 0, 0, 0})); e.endRenderPass(); });
+        gpu.run(
+            [&](CommandEncoder &e)
+            {
+                e.beginRenderPass(passOn(ids, {7, 0, 0, 0}));
+                e.endRenderPass();
+            });
         auto px = gpu.pixel(ids, 0, 0);
         std::uint32_t value = 0;
         std::memcpy(&value, px.data(), 4);
@@ -164,7 +175,8 @@ TEST_SUITE("rhi/opengl/state")
     {
         Gpu gpu;
         SKIP_TEST_IF_NULL(gpu.device.get(), "OpenGL 4.3 context");
-        const PipelineHandle pipe = gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, kRedFs));
+        const PipelineHandle pipe =
+            gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, kRedFs));
         const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {2, 2});
         const std::vector<DrawIndirectCommand> commands{{3, 1, 0, 0}, {3, 1, 0, 0}};
         const BufferHandle args = gpu.buffer(BufferUsage::kIndirect, bytesOf(commands));
@@ -178,9 +190,9 @@ TEST_SUITE("rhi/opengl/state")
             return gpu->submit(std::move(e));
         };
         CHECK(drawWith(0, 2, 0).has_value());
-        CHECK((tests::errorOf(drawWith(2, 1, 0)) == ErrorCode::kInvalidArgument));  // décalage non multiple de 4
-        CHECK((tests::errorOf(drawWith(0, 2, 6)) == ErrorCode::kInvalidArgument));  // pas non multiple de 4
-        CHECK((tests::errorOf(drawWith(0, 2, 8)) == ErrorCode::kInvalidArgument));  // pas plus court qu'une commande
+        CHECK((tests::errorOf(drawWith(2, 1, 0)) == ErrorCode::kInvalidArgument)); // décalage non multiple de 4
+        CHECK((tests::errorOf(drawWith(0, 2, 6)) == ErrorCode::kInvalidArgument)); // pas non multiple de 4
+        CHECK((tests::errorOf(drawWith(0, 2, 8)) == ErrorCode::kInvalidArgument)); // pas plus court qu'une commande
         CHECK((tests::errorOf(drawWith(std::numeric_limits<std::uint64_t>::max() - 3, 1, 0)) == ErrorCode::kOutOfRange)); // rebouclerait
 
         const BufferHandle src = gpu.buffer(BufferUsage::kCopySrc, {}, 64);
@@ -268,7 +280,12 @@ TEST_SUITE("rhi/opengl/state")
         SKIP_TEST_IF_NULL(gpu.device.get(), "OpenGL 4.3 context");
         const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {2, 2});
         const BufferHandle b = gpu.buffer(BufferUsage::kVertex, {}, 16);
-        gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(color)); e.endRenderPass(); });
+        gpu.run(
+            [&](CommandEncoder &e)
+            {
+                e.beginRenderPass(passOn(color));
+                e.endRenderPass();
+            });
         gpu->destroy(b);
         for (std::uint32_t i = 0; i < 2; ++i)
         {
@@ -285,11 +302,16 @@ TEST_SUITE("rhi/opengl/state")
         SKIP_TEST_IF_NULL(gpu.device.get(), "OpenGL 4.3 context");
         const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {2, 2}, "color");
         const TextureHandle ids = gpu.target(Format::kR32Uint, {2, 2}, "ids");
-        gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(color, {0, 0, 1, 1})); e.endRenderPass(); }); // bleu
+        gpu.run(
+            [&](CommandEncoder &e)
+            {
+                e.beginRenderPass(passOn(color, {0, 0, 1, 1}));
+                e.endRenderPass();
+            }); // bleu
         auto e = gpu->createCommandEncoder();
         RenderPassDesc pass;
         pass.colors.push_back({.texture = color, .clearColor = {1, 0, 0, 1}}); // rouge, valide
-        pass.colors.push_back({.texture = ids, .clearColor = {-1, 0, 0, 0}}); // refusé
+        pass.colors.push_back({.texture = ids, .clearColor = {-1, 0, 0, 0}});  // refusé
         e->beginRenderPass(pass);
         e->endRenderPass();
         CHECK((tests::errorOf(gpu->submit(std::move(e))) == ErrorCode::kInvalidArgument));

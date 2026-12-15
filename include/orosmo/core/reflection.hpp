@@ -56,8 +56,7 @@ template <typename C, typename M> struct Field
     using Member = M;
 };
 
-template <typename C, typename M>
-constexpr Field<C, M> field(const char *name, M C::*member, Range r = {}, const char *description = "")
+template <typename C, typename M> constexpr Field<C, M> field(const char *name, M C::*member, Range r = {}, const char *description = "")
 {
     return Field<C, M>{name, member, r, description};
 }
@@ -81,26 +80,45 @@ enum class FieldType : std::uint8_t
     kEnum,
 };
 
-template <typename T> struct IsVector : std::false_type {};
-template <typename T, typename A> struct IsVector<std::vector<T, A>> : std::true_type {};
+template <typename T> struct IsVector : std::false_type
+{
+};
+template <typename T, typename A> struct IsVector<std::vector<T, A>> : std::true_type
+{
+};
 
 template <typename T> constexpr FieldType fieldTypeOf()
 {
-    if constexpr (std::is_same_v<T, bool>) return FieldType::kBool;
-    else if constexpr (std::is_enum_v<T>) return FieldType::kEnum;
-    else if constexpr (std::is_integral_v<T> && std::is_signed_v<T>) return FieldType::kInt;
-    else if constexpr (std::is_integral_v<T>) return FieldType::kUInt;
-    else if constexpr (std::is_same_v<T, float>) return FieldType::kFloat;
-    else if constexpr (std::is_same_v<T, double>) return FieldType::kDouble;
-    else if constexpr (std::is_same_v<T, std::string>) return FieldType::kString;
-    else if constexpr (std::is_same_v<T, Vec2>) return FieldType::kVec2;
-    else if constexpr (std::is_same_v<T, Vec3>) return FieldType::kVec3;
-    else if constexpr (std::is_same_v<T, Vec4>) return FieldType::kVec4;
-    else if constexpr (std::is_same_v<T, DVec3>) return FieldType::kDVec3;
-    else if constexpr (std::is_same_v<T, Quat>) return FieldType::kQuat;
-    else if constexpr (std::is_same_v<T, DQuat>) return FieldType::kDQuat;
-    else if constexpr (IsVector<T>::value) return FieldType::kArray;
-    else return FieldType::kStruct;
+    if constexpr (std::is_same_v<T, bool>)
+        return FieldType::kBool;
+    else if constexpr (std::is_enum_v<T>)
+        return FieldType::kEnum;
+    else if constexpr (std::is_integral_v<T> && std::is_signed_v<T>)
+        return FieldType::kInt;
+    else if constexpr (std::is_integral_v<T>)
+        return FieldType::kUInt;
+    else if constexpr (std::is_same_v<T, float>)
+        return FieldType::kFloat;
+    else if constexpr (std::is_same_v<T, double>)
+        return FieldType::kDouble;
+    else if constexpr (std::is_same_v<T, std::string>)
+        return FieldType::kString;
+    else if constexpr (std::is_same_v<T, Vec2>)
+        return FieldType::kVec2;
+    else if constexpr (std::is_same_v<T, Vec3>)
+        return FieldType::kVec3;
+    else if constexpr (std::is_same_v<T, Vec4>)
+        return FieldType::kVec4;
+    else if constexpr (std::is_same_v<T, DVec3>)
+        return FieldType::kDVec3;
+    else if constexpr (std::is_same_v<T, Quat>)
+        return FieldType::kQuat;
+    else if constexpr (std::is_same_v<T, DQuat>)
+        return FieldType::kDQuat;
+    else if constexpr (IsVector<T>::value)
+        return FieldType::kArray;
+    else
+        return FieldType::kStruct;
 }
 
 // Description d'un champ, copiable et autonome (chaînes possédées, aucun pointeur vers le type C++) : interface automatique

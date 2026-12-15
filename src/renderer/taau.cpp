@@ -265,8 +265,10 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
     {
         return std::unexpected(destination.error());
     }
-    const rhi::Extent2D outputSize{static_cast<std::uint32_t>(input.outputResolution.x), static_cast<std::uint32_t>(input.outputResolution.y)};
-    const rhi::Extent2D renderSize{static_cast<std::uint32_t>(input.renderResolution.x), static_cast<std::uint32_t>(input.renderResolution.y)};
+    const rhi::Extent2D outputSize{static_cast<std::uint32_t>(input.outputResolution.x),
+                                   static_cast<std::uint32_t>(input.outputResolution.y)};
+    const rhi::Extent2D renderSize{static_cast<std::uint32_t>(input.renderResolution.x),
+                                   static_cast<std::uint32_t>(input.renderResolution.y)};
     const bool resized = historySize_.width != outputSize.width || historySize_.height != outputSize.height;
     if (auto made = ensureHistory(outputSize); !made)
     {
@@ -316,7 +318,8 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
         }
         rhi::BindGroupDesc desc;
         desc.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = input.color, .sampler = nearest_});
-        desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = input.motionVectors, .sampler = nearest_});
+        desc.entries.push_back(
+            {.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = input.motionVectors, .sampler = nearest_});
         desc.entries.push_back({.binding = 2,
                                 .type = rhi::BindingType::kSampledTexture,
                                 .texture = depthUsable ? input.depth : input.motionVectors, // non lue sans profondeur (flags.y)
@@ -347,7 +350,8 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
 
     if (!settings_.sharpen)
     {
-        if (auto copied = context.blit.copy(encoder, color_[next], nearest_, output.output, destination->format, "upscale.taau.copy"); !copied)
+        if (auto copied = context.blit.copy(encoder, color_[next], nearest_, output.output, destination->format, "upscale.taau.copy");
+            !copied)
         {
             return copied;
         }

@@ -34,8 +34,7 @@ std::uint64_t transferBytes(const ResolvedRegion &region, std::uint32_t rowLengt
 }
 
 // Vrai si une pièce jointe précédente vise déjà le même niveau d'une image 3D (une seule transition par niveau 3D).
-template <typename Attachments>
-bool isRepeatedLevel(const Attachments &attachments, std::size_t index, const TextureRes &texture)
+template <typename Attachments> bool isRepeatedLevel(const Attachments &attachments, std::size_t index, const TextureRes &texture)
 {
     if (texture.desc.dimension != TextureDimension::k3D)
         return false;
@@ -180,8 +179,8 @@ Result<> VulkanDevice::submit(std::unique_ptr<CommandEncoder> encoder)
     return {};
 }
 
-void VkEncoder::transition(const TextureRes &texture, VkImageLayout from, VkImageLayout to, std::uint32_t mip, std::uint32_t mipCount, std::uint32_t layer,
-                           std::uint32_t layerCount)
+void VkEncoder::transition(const TextureRes &texture, VkImageLayout from, VkImageLayout to, std::uint32_t mip, std::uint32_t mipCount,
+                           std::uint32_t layer, std::uint32_t layerCount)
 {
     // Image 3D : une seule couche Vulkan (les tranches d'une cible de rendu 3D sont des couches de vue, pas d'image).
     if (texture.desc.dimension == TextureDimension::k3D)
@@ -217,15 +216,16 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
                    "beginRenderPass: wrong attachment kind for format " + std::string(toString(t->desc.format))) ||
             !check(mip < t->levels, ErrorCode::kOutOfRange, "beginRenderPass: mip level out of range") ||
             // Texture 3D : la « couche » est une tranche du niveau choisi ; tableau et cube : une couche.
-            !check(layer < (t->desc.dimension == TextureDimension::k3D ? mipDim(t->desc.size.depth, mip) : t->layers), ErrorCode::kOutOfRange,
-                   "beginRenderPass: layer or 3D slice out of range"))
+            !check(layer < (t->desc.dimension == TextureDimension::k3D ? mipDim(t->desc.size.depth, mip) : t->layers),
+                   ErrorCode::kOutOfRange, "beginRenderPass: layer or 3D slice out of range"))
             return false;
         const Extent2D e{mipDim(t->desc.size.width, mip), mipDim(t->desc.size.height, mip)};
         if (extent.width == 0)
             extent = e;
         if (!check(extent == e, ErrorCode::kInvalidArgument, "beginRenderPass: attachments differ in size"))
             return false;
-        attachments.push_back({handle, mip, layer, depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
+        attachments.push_back(
+            {handle, mip, layer, depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL});
         if (!depth)
             formats.push_back(t->desc.format);
         return true;
@@ -246,14 +246,16 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
     {
         const float v = desc.colors[i].clearColor[0];
         if (desc.colors[i].load == LoadOp::kClear && formatInfo(formats[i]).kind == FormatKind::kUint &&
-            !check(v >= 0.0f && v < 4294967296.0f, ErrorCode::kInvalidArgument, "beginRenderPass: the clear value of an integer target must be in [0, 2^32)"))
+            !check(v >= 0.0f && v < 4294967296.0f, ErrorCode::kInvalidArgument,
+                   "beginRenderPass: the clear value of an integer target must be in [0, 2^32)"))
             return;
     }
     for (std::size_t i = 0; i < attachments.size(); ++i)
     {
         for (std::size_t j = 0; j < i; ++j)
         {
-            if (!check(attachments[i].texture != attachments[j].texture || attachments[i].mip != attachments[j].mip || attachments[i].layer != attachments[j].layer,
+            if (!check(attachments[i].texture != attachments[j].texture || attachments[i].mip != attachments[j].mip ||
+                           attachments[i].layer != attachments[j].layer,
                        ErrorCode::kInvalidArgument, "beginRenderPass: the same texture level and layer is attached twice"))
                 return;
         }
@@ -270,7 +272,8 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
         key.layerCount = 1;
         key.type = VK_IMAGE_VIEW_TYPE_2D;
         auto view = device_.imageView(a.texture, key);
-        if (!check(view.has_value(), view ? ErrorCode::kUnknown : view.error().code, view ? "" : "beginRenderPass: " + view.error().message))
+        if (!check(view.has_value(), view ? ErrorCode::kUnknown : view.error().code,
+                   view ? "" : "beginRenderPass: " + view.error().message))
             return;
         views.push_back(*view);
     }
@@ -409,10 +412,13 @@ void VkEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                 const std::uint64_t offset = e.offset + extra;
                 const std::uint64_t align = e.type == BindingType::kUniformBuffer ? caps.minUniformAlignment : caps.minStorageAlignment;
                 const std::uint64_t size = e.size != 0 ? e.size : b->desc.size - std::min(offset, b->desc.size);
-                // Taille 0 = jusqu'à la fin : le jeu de descripteurs Vulkan est écrit avec VK_WHOLE_SIZE depuis `e.offset` ; un décalage dynamique
-                // non nul ferait dépasser le tampon. (OpenGL accepte : le décalage dynamique y retranche la taille.) Voir le README.
-                if (!check(!(e.dynamicOffset && e.size == 0 && extra != 0), ErrorCode::kUnsupported,
-                           "setBindGroup: a non-zero dynamic offset needs an explicit entry size (size 0 means 'to the end of the buffer') (" + b->desc.debugName + ")") ||
+                // Taille 0 = jusqu'à la fin : le jeu de descripteurs Vulkan est écrit avec VK_WHOLE_SIZE depuis `e.offset` ; un décalage
+                // dynamique non nul ferait dépasser le tampon. (OpenGL accepte : le décalage dynamique y retranche la taille.) Voir le
+                // README.
+                if (!check(
+                        !(e.dynamicOffset && e.size == 0 && extra != 0), ErrorCode::kUnsupported,
+                        "setBindGroup: a non-zero dynamic offset needs an explicit entry size (size 0 means 'to the end of the buffer') (" +
+                            b->desc.debugName + ")") ||
                     !check(offset % align == 0, ErrorCode::kInvalidArgument, "setBindGroup: dynamic offset is not aligned") ||
                     !check(offset <= b->desc.size && size <= b->desc.size - offset && size > 0, ErrorCode::kOutOfRange,
                            "setBindGroup: range exceeds the buffer (" + b->desc.debugName + ")") ||
@@ -446,7 +452,8 @@ void VkEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                     return;
                 for (const AccelerationStructureHandle blas : a->instanceBlas)
                 {
-                    if (!check(device_.get(blas) != nullptr, ErrorCode::kNotFound, "setBindGroup: a BLAS of the TLAS was destroyed: rebuild the TLAS"))
+                    if (!check(device_.get(blas) != nullptr, ErrorCode::kNotFound,
+                               "setBindGroup: a BLAS of the TLAS was destroyed: rebuild the TLAS"))
                         return;
                 }
                 break;
@@ -462,7 +469,8 @@ void VkEncoder::setVertexBuffer(std::uint32_t slot, BufferHandle handle, std::ui
     noteBuffer(handle, b);
     if (check(slot < vertexBuffers_.size(), ErrorCode::kOutOfRange, "setVertexBuffer: slot >= 16") &&
         check(b != nullptr, ErrorCode::kNotFound, "setVertexBuffer: stale or null buffer") &&
-        check(hasFlag(b->desc.usage, BufferUsage::kVertex), ErrorCode::kInvalidArgument, "setVertexBuffer: buffer lacks the Vertex usage") &&
+        check(hasFlag(b->desc.usage, BufferUsage::kVertex), ErrorCode::kInvalidArgument,
+              "setVertexBuffer: buffer lacks the Vertex usage") &&
         check(offset < b->desc.size, ErrorCode::kOutOfRange, "setVertexBuffer: offset must be inside the buffer"))
         vertexBuffers_[slot] = {handle, offset};
 }
@@ -474,7 +482,8 @@ void VkEncoder::setIndexBuffer(BufferHandle handle, IndexType type, std::uint64_
     if (check(b != nullptr, ErrorCode::kNotFound, "setIndexBuffer: stale or null buffer") &&
         check(hasFlag(b->desc.usage, BufferUsage::kIndex), ErrorCode::kInvalidArgument, "setIndexBuffer: buffer lacks the Index usage") &&
         check(offset < b->desc.size, ErrorCode::kOutOfRange, "setIndexBuffer: offset must be inside the buffer") &&
-        check(offset % (type == IndexType::kUint32 ? 4u : 2u) == 0, ErrorCode::kInvalidArgument, "setIndexBuffer: offset is not a multiple of the index size"))
+        check(offset % (type == IndexType::kUint32 ? 4u : 2u) == 0, ErrorCode::kInvalidArgument,
+              "setIndexBuffer: offset is not a multiple of the index size"))
     {
         indexBuffer_ = handle;
         indexType_ = type;
@@ -493,7 +502,11 @@ void VkEncoder::setPushConstants(std::span<const std::byte> data)
 // Repère du RHI (A26) : y = +1 en haut. Viewport à hauteur négative (noyau 1.1) : la ligne 0 de la cible reçoit NDC y = +1.
 void VkEncoder::applyViewport()
 {
-    const VkViewport v{viewport_.x, viewport_.y + viewport_.height, viewport_.width, -viewport_.height, std::clamp(viewport_.minDepth, 0.0f, 1.0f),
+    const VkViewport v{viewport_.x,
+                       viewport_.y + viewport_.height,
+                       viewport_.width,
+                       -viewport_.height,
+                       std::clamp(viewport_.minDepth, 0.0f, 1.0f),
                        std::clamp(viewport_.maxDepth, 0.0f, 1.0f)};
     vkCmdSetViewport(commandBuffer_, 0, 1, &v);
 }
@@ -518,8 +531,9 @@ void VkEncoder::setScissor(const Rect &r)
     const std::int64_t x1 = clampTo(static_cast<std::int64_t>(r.x) + static_cast<std::int64_t>(r.width), passExtent_.width);
     const std::int64_t y0 = clampTo(r.y, passExtent_.height); // depuis le haut (A26), comme l'origine native de Vulkan
     const std::int64_t y1 = clampTo(static_cast<std::int64_t>(r.y) + static_cast<std::int64_t>(r.height), passExtent_.height);
-    const VkRect2D scissor{{static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0)},
-                           {static_cast<std::uint32_t>(std::max<std::int64_t>(0, x1 - x0)), static_cast<std::uint32_t>(std::max<std::int64_t>(0, y1 - y0))}};
+    const VkRect2D scissor{
+        {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0)},
+        {static_cast<std::uint32_t>(std::max<std::int64_t>(0, x1 - x0)), static_cast<std::uint32_t>(std::max<std::int64_t>(0, y1 - y0))}};
     vkCmdSetScissor(commandBuffer_, 0, 1, &scissor);
 }
 
@@ -537,7 +551,8 @@ bool VkEncoder::bindResources(const PipelineRes &p, VkPipelineBindPoint bindPoin
                    std::string(what) + ": the pipeline uses group " + std::to_string(g) + " but no bind group is set there"))
             return false;
         auto set = device_.descriptorSetFor(bound.group, *layout);
-        if (!check(set.has_value(), set ? ErrorCode::kUnknown : set.error().code, set ? "" : std::string(what) + ": " + set.error().message))
+        if (!check(set.has_value(), set ? ErrorCode::kUnknown : set.error().code,
+                   set ? "" : std::string(what) + ": " + set.error().message))
             return false;
         // Un décalage par tampon de la disposition, dans l'ordre croissant des liaisons (élément par élément pour un tableau).
         std::vector<std::uint32_t> offsets;
@@ -549,7 +564,8 @@ bool VkEncoder::bindResources(const PipelineRes &p, VkPipelineBindPoint bindPoin
             for (std::uint32_t i = 0; i < b.count; ++i)
                 offsets.push_back(bound.dynamicOffset[b.binding + i]);
         }
-        vkCmdBindDescriptorSets(commandBuffer_, bindPoint, p.layout, g, 1, &*set, static_cast<std::uint32_t>(offsets.size()), offsets.data());
+        vkCmdBindDescriptorSets(commandBuffer_, bindPoint, p.layout, g, 1, &*set, static_cast<std::uint32_t>(offsets.size()),
+                                offsets.data());
     }
     if (p.pushConstantSize > 0)
     {
@@ -572,7 +588,8 @@ bool VkEncoder::beforeDraw(bool indexed, const char *what)
         if (!p->vertexBindingUsed[binding])
             continue;
         const BufferRes *b = device_.get(vertexBuffers_[binding].buffer);
-        if (!check(b != nullptr, ErrorCode::kInvalidArgument, std::string(what) + ": vertex buffer binding " + std::to_string(binding) + " is not set"))
+        if (!check(b != nullptr, ErrorCode::kInvalidArgument,
+                   std::string(what) + ": vertex buffer binding " + std::to_string(binding) + " is not set"))
             return false;
         const VkDeviceSize offset = vertexBuffers_[binding].offset;
         vkCmdBindVertexBuffers(commandBuffer_, binding, 1, &b->buffer, &offset);
@@ -617,8 +634,8 @@ void VkEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint3
                "drawIndirect: args buffer is stale or lacks the Indirect usage") ||
         !check(offset % 4 == 0 && stride % 4 == 0 && (stride == 0 || stride >= sizeof(DrawIndirectCommand)), ErrorCode::kInvalidArgument,
                "drawIndirect: offset and stride must be multiples of 4, stride 0 or at least one command") ||
-        !check(drawCount > 0 && rangeFits(offset, step * (drawCount - 1) + sizeof(DrawIndirectCommand), b->desc.size), ErrorCode::kOutOfRange,
-               "drawIndirect: commands exceed the buffer") ||
+        !check(drawCount > 0 && rangeFits(offset, step * (drawCount - 1) + sizeof(DrawIndirectCommand), b->desc.size),
+               ErrorCode::kOutOfRange, "drawIndirect: commands exceed the buffer") ||
         // Le contenu des commandes est inconnu à l'enregistrement : sans la fonctionnalité, firstInstance non nul serait invalide.
         !check(device_.features_.drawIndirectFirstInstance != VK_FALSE, ErrorCode::kUnsupported,
                "drawIndirect: the device lacks drawIndirectFirstInstance") ||
@@ -643,10 +660,11 @@ void VkEncoder::drawIndexedIndirect(BufferHandle args, std::uint64_t offset, std
     const std::uint64_t step = stride != 0 ? stride : sizeof(DrawIndexedIndirectCommand);
     if (!check(b != nullptr && hasFlag(b->desc.usage, BufferUsage::kIndirect), ErrorCode::kInvalidArgument,
                "drawIndexedIndirect: args buffer is stale or lacks the Indirect usage") ||
-        !check(offset % 4 == 0 && stride % 4 == 0 && (stride == 0 || stride >= sizeof(DrawIndexedIndirectCommand)), ErrorCode::kInvalidArgument,
+        !check(offset % 4 == 0 && stride % 4 == 0 && (stride == 0 || stride >= sizeof(DrawIndexedIndirectCommand)),
+               ErrorCode::kInvalidArgument,
                "drawIndexedIndirect: offset and stride must be multiples of 4, stride 0 or at least one command") ||
-        !check(drawCount > 0 && rangeFits(offset, step * (drawCount - 1) + sizeof(DrawIndexedIndirectCommand), b->desc.size), ErrorCode::kOutOfRange,
-               "drawIndexedIndirect: commands exceed the buffer") ||
+        !check(drawCount > 0 && rangeFits(offset, step * (drawCount - 1) + sizeof(DrawIndexedIndirectCommand), b->desc.size),
+               ErrorCode::kOutOfRange, "drawIndexedIndirect: commands exceed the buffer") ||
         // Même contrat que le backend OpenGL (qui lit les indices depuis l'octet 0 plus firstIndex).
         !check(indexOffset_ == 0, ErrorCode::kUnsupported, "drawIndexedIndirect: a non-zero index buffer offset is not supported") ||
         // Le contenu des commandes est inconnu à l'enregistrement : sans la fonctionnalité, firstInstance non nul serait invalide.
@@ -682,8 +700,8 @@ void VkEncoder::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z)
     if (!check(recording(), ErrorCode::kUnknown, "dispatch: the encoder has no command buffer") ||
         !check(!inPass_, ErrorCode::kInvalidArgument, "dispatch: inside a render pass") ||
         !check(p != nullptr, ErrorCode::kInvalidArgument, "dispatch: no compute pipeline bound") ||
-        !check(x <= caps.maxComputeWorkGroupCount[0] && y <= caps.maxComputeWorkGroupCount[1] && z <= caps.maxComputeWorkGroupCount[2], ErrorCode::kOutOfRange,
-               "dispatch: group count exceeds the device limit"))
+        !check(x <= caps.maxComputeWorkGroupCount[0] && y <= caps.maxComputeWorkGroupCount[1] && z <= caps.maxComputeWorkGroupCount[2],
+               ErrorCode::kOutOfRange, "dispatch: group count exceeds the device limit"))
         return;
     memoryBarrierAll(commandBuffer_);
     vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
@@ -730,8 +748,8 @@ void VkEncoder::copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy 
         check(s != nullptr && d != nullptr, ErrorCode::kNotFound, "copyBuffer: stale or null buffer") &&
         check(hasFlag(s->desc.usage, BufferUsage::kCopySrc) && hasFlag(d->desc.usage, BufferUsage::kCopyDst), ErrorCode::kInvalidArgument,
               "copyBuffer: source needs CopySrc and destination CopyDst") &&
-        check(r.size > 0 && rangeFits(r.srcOffset, r.size, s->desc.size) && rangeFits(r.dstOffset, r.size, d->desc.size), ErrorCode::kOutOfRange,
-              "copyBuffer: empty range or range exceeds a buffer") &&
+        check(r.size > 0 && rangeFits(r.srcOffset, r.size, s->desc.size) && rangeFits(r.dstOffset, r.size, d->desc.size),
+              ErrorCode::kOutOfRange, "copyBuffer: empty range or range exceeds a buffer") &&
         check(src != dst || r.srcOffset + r.size <= r.dstOffset || r.dstOffset + r.size <= r.srcOffset, ErrorCode::kInvalidArgument,
               "copyBuffer: overlapping ranges in the same buffer"))
     {
@@ -762,8 +780,8 @@ void VkEncoder::copyBufferToTexture(BufferHandle src, TextureHandle dst, const T
     const std::uint64_t bytes = transferBytes(*region, copy.bufferRowLength, bpt);
     if (!check(copy.bufferRowLength == 0 || copy.bufferRowLength >= region->extent.width, ErrorCode::kInvalidArgument,
                "copyBufferToTexture: bufferRowLength is shorter than the region") ||
-        !check(copy.bufferOffset % std::max(bpt, 4u) == 0 || (copy.bufferOffset % bpt == 0 && !formatInfo(t->desc.format).isDepth()), ErrorCode::kInvalidArgument,
-               "copyBufferToTexture: bufferOffset must be a multiple of the texel size") ||
+        !check(copy.bufferOffset % std::max(bpt, 4u) == 0 || (copy.bufferOffset % bpt == 0 && !formatInfo(t->desc.format).isDepth()),
+               ErrorCode::kInvalidArgument, "copyBufferToTexture: bufferOffset must be a multiple of the texel size") ||
         !check(rangeFits(copy.bufferOffset, bytes, b->desc.size), ErrorCode::kOutOfRange, "copyBufferToTexture: region exceeds the buffer"))
         return;
     const VkBufferImageCopy imageCopy = bufferImageCopy(*t, *region, copy.bufferOffset, copy.bufferRowLength);
@@ -794,8 +812,8 @@ void VkEncoder::copyTextureToBuffer(TextureHandle src, BufferHandle dst, const T
     const std::uint64_t bytes = transferBytes(*region, copy.bufferRowLength, bpt);
     if (!check(copy.bufferRowLength == 0 || copy.bufferRowLength >= region->extent.width, ErrorCode::kInvalidArgument,
                "copyTextureToBuffer: bufferRowLength is shorter than the region") ||
-        !check(copy.bufferOffset % std::max(bpt, 4u) == 0 || (copy.bufferOffset % bpt == 0 && !formatInfo(t->desc.format).isDepth()), ErrorCode::kInvalidArgument,
-               "copyTextureToBuffer: bufferOffset must be a multiple of the texel size") ||
+        !check(copy.bufferOffset % std::max(bpt, 4u) == 0 || (copy.bufferOffset % bpt == 0 && !formatInfo(t->desc.format).isDepth()),
+               ErrorCode::kInvalidArgument, "copyTextureToBuffer: bufferOffset must be a multiple of the texel size") ||
         !check(rangeFits(copy.bufferOffset, bytes, b->desc.size), ErrorCode::kOutOfRange, "copyTextureToBuffer: region exceeds the buffer"))
         return;
     const VkBufferImageCopy imageCopy = bufferImageCopy(*t, *region, copy.bufferOffset, copy.bufferRowLength);
@@ -813,8 +831,8 @@ void VkEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     if (!check(recording(), ErrorCode::kUnknown, "copyTexture: the encoder has no command buffer") ||
         !check(!inPass_, ErrorCode::kInvalidArgument, "copyTexture: inside a render pass") ||
         !check(s != nullptr && d != nullptr, ErrorCode::kNotFound, "copyTexture: stale or null texture") ||
-        !check(hasFlag(s->desc.usage, TextureUsage::kCopySrc) && hasFlag(d->desc.usage, TextureUsage::kCopyDst), ErrorCode::kInvalidArgument,
-               "copyTexture: source needs CopySrc and destination CopyDst") ||
+        !check(hasFlag(s->desc.usage, TextureUsage::kCopySrc) && hasFlag(d->desc.usage, TextureUsage::kCopyDst),
+               ErrorCode::kInvalidArgument, "copyTexture: source needs CopySrc and destination CopyDst") ||
         !check(!formatInfo(s->desc.format).compressed() && !formatInfo(d->desc.format).compressed(), ErrorCode::kUnsupported,
                "copyTexture: compressed textures are not copied (block copies are not implemented)"))
         return;
@@ -827,17 +845,21 @@ void VkEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     }
     // Le décalage z d'une texture non 3D est refusé par resolveRegion (kInvalidArgument), comme sur OpenGL.
     auto from = resolveRegion(*s, {.mipLevel = copy.srcMipLevel, .layer = copy.srcLayer, .offset = copy.srcOffset, .size = copy.size});
-    if (!check(from.has_value(), from ? ErrorCode::kOutOfRange : from.error().code, from ? "" : "copyTexture: source " + from.error().message))
+    if (!check(from.has_value(), from ? ErrorCode::kOutOfRange : from.error().code,
+               from ? "" : "copyTexture: source " + from.error().message))
         return;
     // Tranches (3D) ou couches (tableau, cube) : la destination reçoit le même nombre.
     const std::uint32_t count = from->extent.depth * from->layerCount;
-    auto to = resolveRegion(*d, {.mipLevel = copy.dstMipLevel, .layer = copy.dstLayer, .offset = copy.dstOffset,
+    auto to = resolveRegion(*d, {.mipLevel = copy.dstMipLevel,
+                                 .layer = copy.dstLayer,
+                                 .offset = copy.dstOffset,
                                  .size = {from->extent.width, from->extent.height, count}});
     if (!check(to.has_value(), to ? ErrorCode::kOutOfRange : to.error().code, to ? "" : "copyTexture: destination " + to.error().message))
         return;
     // Une même texture : niveaux différents, ou couches disjointes du même niveau (une image 3D n'a qu'une couche). Le même
     // sous-ensemble ne peut pas être à la fois en TRANSFER_SRC et en TRANSFER_DST.
-    const bool overlap = src == dst && from->mip == to->mip && from->layer < to->layer + to->layerCount && to->layer < from->layer + from->layerCount;
+    const bool overlap =
+        src == dst && from->mip == to->mip && from->layer < to->layer + to->layerCount && to->layer < from->layer + from->layerCount;
     if (!check(!overlap, ErrorCode::kUnsupported, "copyTexture: source and destination share a mip level and a layer of the same texture"))
         return;
     // Vulkan 1.1+ : entre une image 3D et une image non 3D, `extent.depth` compte les tranches de l'une et les couches de l'autre.
@@ -850,7 +872,8 @@ void VkEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     memoryBarrierAll(commandBuffer_);
     transition(*s, s->restLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, from->mip, 1, from->layer, from->layerCount);
     transition(*d, d->restLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to->mip, 1, to->layer, to->layerCount);
-    vkCmdCopyImage(commandBuffer_, s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    vkCmdCopyImage(commandBuffer_, s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                   &region);
     transition(*s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->restLayout, from->mip, 1, from->layer, from->layerCount);
     transition(*d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, d->restLayout, to->mip, 1, to->layer, to->layerCount);
     memoryBarrierAll(commandBuffer_);
@@ -864,11 +887,13 @@ void VkEncoder::generateMips(TextureHandle handle)
         !check(t != nullptr, ErrorCode::kNotFound, "generateMips: stale or null texture") ||
         !check(!formatInfo(t->desc.format).isDepth() && formatInfo(t->desc.format).kind != FormatKind::kUint, ErrorCode::kInvalidArgument,
                "generateMips: depth and integer formats have no mip generation") ||
-        !check(!formatInfo(t->desc.format).compressed(), ErrorCode::kInvalidArgument, "generateMips: compressed formats carry their own mips"))
+        !check(!formatInfo(t->desc.format).compressed(), ErrorCode::kInvalidArgument,
+               "generateMips: compressed formats carry their own mips"))
         return;
     VkFormatProperties props{};
     vkGetPhysicalDeviceFormatProperties(device_.physicalDevice(), t->format, &props);
-    const VkFormatFeatureFlags need = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    const VkFormatFeatureFlags need =
+        VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
     if (!check((props.optimalTilingFeatures & need) == need, ErrorCode::kUnsupported,
                std::string("generateMips: format ") + toString(t->desc.format) + " cannot be filtered by a blit on this device"))
         return;
@@ -883,13 +908,15 @@ void VkEncoder::generateMips(TextureHandle handle)
         transition(*t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, level - 1, 1, 0, layers);
         VkImageBlit blit{};
         blit.srcSubresource = {t->aspect, level - 1, 0, layers};
-        blit.srcOffsets[1] = {static_cast<std::int32_t>(mipDim(t->desc.size.width, level - 1)), static_cast<std::int32_t>(mipDim(t->desc.size.height, level - 1)),
+        blit.srcOffsets[1] = {static_cast<std::int32_t>(mipDim(t->desc.size.width, level - 1)),
+                              static_cast<std::int32_t>(mipDim(t->desc.size.height, level - 1)),
                               static_cast<std::int32_t>(is3D ? mipDim(t->desc.size.depth, level - 1) : 1)};
         blit.dstSubresource = {t->aspect, level, 0, layers};
-        blit.dstOffsets[1] = {static_cast<std::int32_t>(mipDim(t->desc.size.width, level)), static_cast<std::int32_t>(mipDim(t->desc.size.height, level)),
+        blit.dstOffsets[1] = {static_cast<std::int32_t>(mipDim(t->desc.size.width, level)),
+                              static_cast<std::int32_t>(mipDim(t->desc.size.height, level)),
                               static_cast<std::int32_t>(is3D ? mipDim(t->desc.size.depth, level) : 1)};
-        vkCmdBlitImage(commandBuffer_, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
-                       VK_FILTER_LINEAR);
+        vkCmdBlitImage(commandBuffer_, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                       &blit, VK_FILTER_LINEAR);
     }
     transition(*t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t->restLayout, 0, t->levels - 1, 0, layers);
     transition(*t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t->restLayout, t->levels - 1, 1, 0, layers);
@@ -939,7 +966,8 @@ void VkEncoder::writeTimestamp(QueryPoolHandle handle, std::uint32_t index)
     }
     else
     {
-        if (!check(!already, ErrorCode::kUnsupported, "writeTimestamp: a query written twice by one encoder must be rewritten outside a render pass"))
+        if (!check(!already, ErrorCode::kUnsupported,
+                   "writeTimestamp: a query written twice by one encoder must be rewritten outside a render pass"))
             return;
         if (prologue_ == VK_NULL_HANDLE)
         {

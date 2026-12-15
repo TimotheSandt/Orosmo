@@ -71,7 +71,7 @@ struct SoundState
         AcousticShape shape = AcousticShape::Box;
         std::shared_ptr<const au::AcousticMesh> mesh;
         std::optional<std::pair<Vec3, Vec3>> bounds; // centre and half extents, in its space
-        bool inactive = false; // API-34 : `setActive(false)` : no obstacle, its sounds held
+        bool inactive = false;                       // API-34 : `setActive(false)` : no obstacle, its sounds held
     };
     std::map<std::uint64_t, Object> objects; // by owner
     std::optional<au::Listener> listener;    // else the camera
@@ -313,10 +313,12 @@ Sound &Sound::onEnd(std::function<void()> code)
 {
     if (!code)
         return onEnd(std::function<void(SoundEnd)>{});
-    return onEnd([code = std::move(code)](SoundEnd why) {
-        if (why == SoundEnd::Finished)
-            code();
-    });
+    return onEnd(
+        [code = std::move(code)](SoundEnd why)
+        {
+            if (why == SoundEnd::Finished)
+                code();
+        });
 }
 Sound &Sound::onEnd(std::function<void(SoundEnd why)> code)
 {
@@ -521,7 +523,7 @@ void Game::updateAudio(float dt)
             continue;
         }
         sound.follows = false; // destroyed : it stays where it was, as long as asked
-        if (sound.held) // API-34 : its object was inactive : silent, it would never go on
+        if (sound.held)        // API-34 : its object was inactive : silent, it would never go on
         {
             state.mixer->stop(id);
             sound.stopped = true;
@@ -539,16 +541,18 @@ void Game::updateAudio(float dt)
             sound.stopped = true;
     }
     // What was asked about destroyed objects goes ; their volume stays while one of their sounds does.
-    std::erase_if(state.objects, [&](const auto &entry) {
-        if (world.alive(entry.second.entity))
-            return false;
-        const bool heard = std::any_of(state.sounds.begin(), state.sounds.end(),
-                                       [&](const auto &s) { return s.second.owner == entry.first && state.mixer->alive(s.first); });
-        if (heard && entry.second.volume)
-            return false;
-        state.mixer->forgetOwner(entry.first);
-        return true;
-    });
+    std::erase_if(state.objects,
+                  [&](const auto &entry)
+                  {
+                      if (world.alive(entry.second.entity))
+                          return false;
+                      const bool heard = std::any_of(state.sounds.begin(), state.sounds.end(), [&](const auto &s)
+                                                     { return s.second.owner == entry.first && state.mixer->alive(s.first); });
+                      if (heard && entry.second.volume)
+                          return false;
+                      state.mixer->forgetOwner(entry.first);
+                      return true;
+                  });
 
     au::OcclusionScene scene;
     scene.occluders = state.occluders();
@@ -777,9 +781,8 @@ Sound Game::playDeclared(Scene &owner, Sounds::Entry &declared, const SoundOptio
         // Older plays no longer count ; a clock that went back (a new attach) forgets them all.
         std::erase_if(entry->recent, [&](const Sounds::Recent &r) { return now - r.time >= cooldown || r.time > now; });
         const double radius = desc.radius;
-        const auto nearby = std::count_if(entry->recent.begin(), entry->recent.end(), [&](const Sounds::Recent &r) {
-            return radius <= 0.0 || !r.placed || !placed || glm::length(r.where - at) < radius;
-        });
+        const auto nearby = std::count_if(entry->recent.begin(), entry->recent.end(), [&](const Sounds::Recent &r)
+                                          { return radius <= 0.0 || !r.placed || !placed || glm::length(r.where - at) < radius; });
         if (nearby >= std::max(desc.maxPerCooldown, 1)) // API-28 : so many together, then the rest is ignored
         {
             ++entry->stats.tooSoon;
@@ -797,7 +800,7 @@ Sound Game::playDeclared(Scene &owner, Sounds::Entry &declared, const SoundOptio
         while (entry->voices.size() >= static_cast<std::size_t>(desc.maxVoices))
         {
             if (const auto cut = state.sounds.find(entry->voices.front()); cut != state.sounds.end())
-                cut->second.stopped = true; // API-31
+                cut->second.stopped = true;                     // API-31
             state.mixer->fadeOut(entry->voices.front(), 0.01f); // no click ; no longer one of its voices
             entry->voices.erase(entry->voices.begin());
             ++entry->stats.cut;
@@ -1076,8 +1079,8 @@ void Scene::setAcousticShape(Entity object, MeshSource source)
     {
         std::error_code ignored;
         const std::filesystem::path given(source.file);
-        auto loaded = orosmo::assets::loadGltf(given.is_absolute() || std::filesystem::exists(given, ignored) ? given
-                                                                                                             : app().resourcePath(given));
+        auto loaded =
+            orosmo::assets::loadGltf(given.is_absolute() || std::filesystem::exists(given, ignored) ? given : app().resourcePath(given));
         if (!loaded)
         {
             game_->fail("setAcousticShape " + source.file + ": " + loaded.error().message);
@@ -1091,8 +1094,7 @@ void Scene::setAcousticShape(Entity object, MeshSource source)
         return;
     }
     if (triangles.indices.size() > 3 * 2000)
-        LOG_WARNING("setAcousticShape: " + std::to_string(triangles.indices.size() / 3) +
-                    " triangles ; a simplified mesh costs far less");
+        LOG_WARNING("setAcousticShape: " + std::to_string(triangles.indices.size() / 3) + " triangles ; a simplified mesh costs far less");
     game_->sounds_->object(object).mesh = std::make_shared<const au::AcousticMesh>(std::move(triangles));
 }
 

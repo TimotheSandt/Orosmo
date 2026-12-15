@@ -39,8 +39,8 @@ struct MeshPrimitive
     std::vector<core::Vec2> uv0;
     std::vector<core::Vec2> uv1;
     std::vector<core::Vec4> colors;
-    std::vector<glm::u16vec4> joints; // indices dans `SkinData::joints`
-    std::vector<core::Vec4> weights;  // somme 1
+    std::vector<glm::u16vec4> joints;   // indices dans `SkinData::joints`
+    std::vector<core::Vec4> weights;    // somme 1
     std::vector<std::uint32_t> indices; // triangles ; les primitives non indexées reçoivent 0, 1, 2…
     int material = -1;
     core::Vec3 boundsMin{0.0f};
@@ -76,7 +76,8 @@ struct SamplerData
     bool nearest = false; // filtre « plus proche voisin » demandé par le fichier
 };
 
-// Image d'un fichier : soit externe (`path` : absolu après `loadGltf`/`parseGltf` ; relatif, il est relatif au dossier du fichier écrit par `saveGltf`), soit incluse (`encoded`, PNG ou JPG).
+// Image d'un fichier : soit externe (`path` : absolu après `loadGltf`/`parseGltf` ; relatif, il est relatif au dossier du fichier écrit par
+// `saveGltf`), soit incluse (`encoded`, PNG ou JPG).
 struct ImageData
 {
     std::string name;

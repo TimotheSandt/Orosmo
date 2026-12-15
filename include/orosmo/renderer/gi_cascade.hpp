@@ -28,11 +28,11 @@ inline constexpr std::uint32_t kMaxCascadeProbesPerAxis = 16;
 
 struct GiCascadeSettings
 {
-    std::uint32_t count = 0;          // cascades (0 : aucune, le défaut ; au plus kMaxGiCascades)
-    float spacing = 0.5f;             // espacement de la cascade la plus fine (m)
-    float scale = 2.0f;               // rapport d'espacement d'une cascade à la suivante (> 1)
-    std::uint32_t probesPerAxis = 8;  // sondes par axe de chaque cascade (kMinCascadeProbesPerAxis à kMaxCascadeProbesPerAxis)
-    bool keepWithBakedData = false;   // vrai : gardées quand les grilles ne sont plus capturées (données cuites, Q16)
+    std::uint32_t count = 0;         // cascades (0 : aucune, le défaut ; au plus kMaxGiCascades)
+    float spacing = 0.5f;            // espacement de la cascade la plus fine (m)
+    float scale = 2.0f;              // rapport d'espacement d'une cascade à la suivante (> 1)
+    std::uint32_t probesPerAxis = 8; // sondes par axe de chaque cascade (kMinCascadeProbesPerAxis à kMaxCascadeProbesPerAxis)
+    bool keepWithBakedData = false;  // vrai : gardées quand les grilles ne sont plus capturées (données cuites, Q16)
 
     bool operator==(const GiCascadeSettings &) const = default;
 };

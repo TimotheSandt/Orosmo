@@ -61,9 +61,9 @@ class Clip
     std::vector<float> animatedNodes() const;
 
     // Ajoute à `out` les événements franchis en avançant de `from` (exclu) à `to` (inclus). `laps` : nombre de tours de boucle
-    // faits (0 : sans bouclage). Les événements sortent dans l'ordre du parcours. Avec laps >= 1 : (from, duration], puis laps-1 passages complets, puis [0, to] ; un événement
-    // est donc restitué une fois par franchissement (2,25 s d'avance sur un clip d'1 s depuis 0,25 : le marqueur 0,75 sort 2 fois).
-    // Un `from` négatif inclut les événements à 0 (premier passage).
+    // faits (0 : sans bouclage). Les événements sortent dans l'ordre du parcours. Avec laps >= 1 : (from, duration], puis laps-1 passages
+    // complets, puis [0, to] ; un événement est donc restitué une fois par franchissement (2,25 s d'avance sur un clip d'1 s depuis 0,25 :
+    // le marqueur 0,75 sort 2 fois). Un `from` négatif inclut les événements à 0 (premier passage).
     void collectEvents(float from, float to, std::size_t laps, std::vector<AnimationEvent> &out) const;
 
   private:

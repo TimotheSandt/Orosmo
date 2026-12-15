@@ -23,7 +23,8 @@ namespace
 
 constexpr float kHalfPi = 1.57079632679f;
 
-as::AnimationChannel channel(int node, as::AnimationPath path, as::Interpolation interp, std::vector<float> times, std::vector<float> values)
+as::AnimationChannel channel(int node, as::AnimationPath path, as::Interpolation interp, std::vector<float> times,
+                             std::vector<float> values)
 {
     as::AnimationChannel c;
     c.node = node;
@@ -40,7 +41,8 @@ an::Clip moveX(float x0, float x1, float duration, std::size_t nodes = 2, const 
 {
     as::AnimationData data;
     data.name = name;
-    data.channels.push_back(channel(0, as::AnimationPath::kTranslation, as::Interpolation::kLinear, {0.0f, duration}, {x0, 0, 0, x1, 0, 0}));
+    data.channels.push_back(
+        channel(0, as::AnimationPath::kTranslation, as::Interpolation::kLinear, {0.0f, duration}, {x0, 0, 0, x1, 0, 0}));
     auto clip = an::Clip::fromData(data, nodes);
     REQUIRE(clip.has_value());
     return *clip;
@@ -66,10 +68,11 @@ TEST_SUITE("anim/clip")
         data.channels.push_back(channel(0, as::AnimationPath::kTranslation, as::Interpolation::kLinear, {0, 1}, {0, 0, 0, 2, 4, 0}));
         data.channels.push_back(channel(1, as::AnimationPath::kScale, as::Interpolation::kStep, {0, 1}, {1, 1, 1, 3, 3, 3}));
         const Quat q90 = glm::angleAxis(kHalfPi, Vec3(0, 0, 1));
-        data.channels.push_back(channel(2, as::AnimationPath::kRotation, as::Interpolation::kLinear, {0, 1}, {0, 0, 0, 1, q90.x, q90.y, q90.z, q90.w}));
-        // Cubique : in, valeur, out par clé ; 0 → 1 avec tangente de sortie 2 à la première clé.
         data.channels.push_back(
-            channel(3, as::AnimationPath::kTranslation, as::Interpolation::kCubicSpline, {0, 1}, {0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0}));
+            channel(2, as::AnimationPath::kRotation, as::Interpolation::kLinear, {0, 1}, {0, 0, 0, 1, q90.x, q90.y, q90.z, q90.w}));
+        // Cubique : in, valeur, out par clé ; 0 → 1 avec tangente de sortie 2 à la première clé.
+        data.channels.push_back(channel(3, as::AnimationPath::kTranslation, as::Interpolation::kCubicSpline, {0, 1},
+                                        {0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0}));
         auto clip = an::Clip::fromData(data, 5);
         REQUIRE(clip.has_value());
         CHECK(clip->duration() == doctest::Approx(1.0f));
@@ -274,7 +277,7 @@ TEST_SUITE("anim/state machine")
         CHECK(sm.current() == "wave");
         CHECK(sm.pose().nodes[0].translation.x == doctest::Approx(-1.0f));
         REQUIRE(sm.update(0.1f).has_value());
-        CHECK(sm.current() == "wave"); // le déclencheur a été consommé : pas de nouvelle entrée
+        CHECK(sm.current() == "wave");        // le déclencheur a été consommé : pas de nouvelle entrée
         REQUIRE(sm.update(0.5f).has_value()); // fin du clip : retour à idle (coupe nette)
         CHECK(sm.current() == "idle");
         CHECK(sm.pose().nodes[0].translation.x == doctest::Approx(0.0f));
@@ -346,7 +349,8 @@ TEST_SUITE("anim/curves")
         REQUIRE(anim.bind<Vec3>("camera.position", path, [&](const Vec3 &v) { cameraPosition = v; }).has_value());
         REQUIRE(anim.bind<orosmo::core::Vec4>("light.color", color, [&](const orosmo::core::Vec4 &v) { lightColor = v; }).has_value());
         REQUIRE(anim.bind<float>("material.roughness", rough, [&](const float &v) { roughness = v; }).has_value());
-        CHECK((anim.bind<float>("material.roughness", rough, [](const float &) {}).error().code == orosmo::core::ErrorCode::kAlreadyExists));
+        CHECK(
+            (anim.bind<float>("material.roughness", rough, [](const float &) {}).error().code == orosmo::core::ErrorCode::kAlreadyExists));
         CHECK((anim.bind<float>("empty", rough, {}).error().code == orosmo::core::ErrorCode::kInvalidArgument));
         CHECK(anim.duration() == doctest::Approx(2.0f));
 
@@ -366,12 +370,15 @@ TEST_SUITE("anim/curves")
         c.addKey(0.0f, 1.0f);
         int calledB = 0;
         an::PropertyAnimation anim;
-        REQUIRE(anim.bind<float>("a", c, [&](const float &) {
-                    anim.unbind("b");
-                    anim.unbind("a");
-                    CHECK_FALSE(anim.bind<float>("b", c, [](const float &) {}).has_value()); // "b" encore présent
-                    CHECK(anim.bind<float>("c", c, [](const float &) {}).has_value());
-                }).has_value());
+        REQUIRE(anim.bind<float>("a", c,
+                                 [&](const float &)
+                                 {
+                                     anim.unbind("b");
+                                     anim.unbind("a");
+                                     CHECK_FALSE(anim.bind<float>("b", c, [](const float &) {}).has_value()); // "b" encore présent
+                                     CHECK(anim.bind<float>("c", c, [](const float &) {}).has_value());
+                                 })
+                    .has_value());
         REQUIRE(anim.bind<float>("b", c, [&](const float &) { ++calledB; }).has_value());
         anim.apply(0.0f);
         CHECK(calledB == 1); // la piste suivante est évaluée dans la passe en cours
@@ -385,23 +392,30 @@ TEST_SUITE("anim/curves")
         an::Curve<float> c;
         c.addKey(0.0f, 1.0f);
         an::PropertyAnimation anim;
-        REQUIRE(anim.bind<float>("a", c, [&](const float &) {
-                    (void)anim.bind<float>("n", c, [](const float &) {});
-                    anim.unbind("n");
-                }).has_value());
+        REQUIRE(anim.bind<float>("a", c,
+                                 [&](const float &)
+                                 {
+                                     (void)anim.bind<float>("n", c, [](const float &) {});
+                                     anim.unbind("n");
+                                 })
+                    .has_value());
         anim.apply(0.0f);
         CHECK(anim.trackCount() == 1);
 
         an::PropertyAnimation thrower;
         bool first = true;
-        REQUIRE(thrower.bind<float>("t", c, [&](const float &) {
-                    if (first)
-                    {
-                        first = false;
-                        thrower.unbind("t");
-                        throw std::runtime_error("boom");
-                    }
-                }).has_value());
+        REQUIRE(thrower
+                    .bind<float>("t", c,
+                                 [&](const float &)
+                                 {
+                                     if (first)
+                                     {
+                                         first = false;
+                                         thrower.unbind("t");
+                                         throw std::runtime_error("boom");
+                                     }
+                                 })
+                    .has_value());
         CHECK_THROWS(thrower.apply(0.0f));
         CHECK(thrower.trackCount() == 0); // le unbind différé a été appliqué malgré l'exception
         CHECK(thrower.bind<float>("t2", c, [](const float &) {}).has_value());

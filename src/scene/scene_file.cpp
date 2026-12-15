@@ -101,8 +101,8 @@ Result<int> readVersion(const Json &j, const std::string &what)
 Result<> migrate(Json &data, int from, int to, const core::MigrationTable &table, const std::string &what)
 {
     if (from > to)
-        return core::makeError(ErrorCode::kVersionMismatch, what + ": version " + std::to_string(from) +
-                                                                " is newer than supported version " + std::to_string(to));
+        return core::makeError(ErrorCode::kVersionMismatch,
+                               what + ": version " + std::to_string(from) + " is newer than supported version " + std::to_string(to));
     for (int v = from; v < to; ++v)
     {
         auto it = table.find(v);
@@ -253,7 +253,8 @@ Json saveScene(const World &world)
             indices.push_back(e.index);
             values.push_back(componentToJson(desc, world.get(e, id)));
         }
-        components.push_back(Json{{"name", desc.name}, {"version", desc.version}, {"entities", std::move(indices)}, {"values", std::move(values)}});
+        components.push_back(
+            Json{{"name", desc.name}, {"version", desc.version}, {"entities", std::move(indices)}, {"values", std::move(values)}});
     }
     data["components"] = std::move(components);
 

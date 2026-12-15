@@ -61,7 +61,10 @@ class PostContext
     core::Result<std::shared_ptr<ShaderProgram>> computeProgram(const std::string &file) const;
 
   private:
-    PostContext(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines) : device_(device), library_(library), pipelines_(pipelines) {}
+    PostContext(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines)
+        : device_(device), library_(library), pipelines_(pipelines)
+    {
+    }
     rhi::Device &device_;
     ShaderLibrary &library_;
     PipelineCache &pipelines_;
@@ -91,7 +94,8 @@ class PostEffect : public RenderFeature
     // Passe raster `name` qui copie `source` (transitoire) dans la couleur de la scène.
     void declareCopyToScene(RenderGraphBuilder &builder, const std::string &name, RgTexture source);
     // Pipeline plein écran d'une cible au format `format` (mélange et masque au choix).
-    core::Result<rhi::PipelineHandle> fullscreenPipeline(const ShaderProgram &program, rhi::Format format, const rhi::BlendState &blend = {},
+    core::Result<rhi::PipelineHandle> fullscreenPipeline(const ShaderProgram &program, rhi::Format format,
+                                                         const rhi::BlendState &blend = {},
                                                          rhi::ColorWriteMask mask = rhi::ColorWriteMask::kAll);
 
     std::shared_ptr<PostContext> context_;
@@ -104,10 +108,10 @@ class PostEffect : public RenderFeature
 // ── REN-18 : exposition automatique par histogramme (compute) ─────────────────────────────────────────────────────────
 struct AutoExposureSettings
 {
-    float minLog2 = -10.0f;       // luminance minimale mesurée (log2) ; en dessous : case 0, ignorée
-    float maxLog2 = 6.0f;         // luminance maximale mesurée (log2)
-    float key = 0.18f;            // gris moyen visé : exposition = key / luminance moyenne
-    float minEv = -6.0f;          // bornes de l'exposition (en EV : 2^ev)
+    float minLog2 = -10.0f; // luminance minimale mesurée (log2) ; en dessous : case 0, ignorée
+    float maxLog2 = 6.0f;   // luminance maximale mesurée (log2)
+    float key = 0.18f;      // gris moyen visé : exposition = key / luminance moyenne
+    float minEv = -6.0f;    // bornes de l'exposition (en EV : 2^ev)
     float maxEv = 6.0f;
     float adaptationSpeed = 1.5f; // par seconde (1 - exp(-dt × vitesse)) ; <= 0 : immédiat
 };
@@ -158,12 +162,12 @@ class AutoExposureFeature final : public PostEffect
 // ── REN-18 : bloom (réductions successives, agrandissements additifs, ajout à la scène) ──────────────────────────────────
 struct BloomSettings
 {
-    float threshold = 1.0f;    // luminance (après exposition de la scène) à partir de laquelle un pixel rayonne
-    float knee = 0.5f;         // douceur du seuil
-    float intensity = 0.08f;   // part du bloom ajoutée à la scène
-    float radius = 1.0f;       // rayon du filtre d'agrandissement (texels)
+    float threshold = 1.0f;     // luminance (après exposition de la scène) à partir de laquelle un pixel rayonne
+    float knee = 0.5f;          // douceur du seuil
+    float intensity = 0.08f;    // part du bloom ajoutée à la scène
+    float radius = 1.0f;        // rayon du filtre d'agrandissement (texels)
     float maxLuminance = 64.0f; // luminance maximale prise en compte (évite les lucioles)
-    std::uint32_t levels = 5;  // niveaux de réduction (1/2, 1/4, ... de la taille de rendu), 1 à 8
+    std::uint32_t levels = 5;   // niveaux de réduction (1/2, 1/4, ... de la taille de rendu), 1 à 8
 };
 
 class BloomFeature final : public PostEffect
@@ -187,9 +191,9 @@ class BloomFeature final : public PostEffect
 struct TonemapSettings
 {
     Tonemapper tonemapper = Tonemapper::kAces;
-    float exposureEv = 0.0f;  // compensation (EV), multipliée par FrameData::exposure.x (FrameEnvironment::exposure)
-    float whitePoint = 4.0f;  // Reinhard étendu : luminance qui devient le blanc
-    bool encodeSrgb = true;   // sortie encodée en sRGB (cible UNORM affichée telle quelle) ; faux : sortie linéaire
+    float exposureEv = 0.0f;     // compensation (EV), multipliée par FrameData::exposure.x (FrameEnvironment::exposure)
+    float whitePoint = 4.0f;     // Reinhard étendu : luminance qui devient le blanc
+    bool encodeSrgb = true;      // sortie encodée en sRGB (cible UNORM affichée telle quelle) ; faux : sortie linéaire
     bool useAutoExposure = true; // multiplie par l'exposition de AutoExposureFeature si elle est active dans le graphe
 };
 
@@ -224,8 +228,8 @@ class ColorGradingFeature final : public PostEffect
     std::string name() const override { return kName; }
     // Valeurs affichées (après tonemapping) : la LUT n'a pas besoin d'une scène HDR.
     bool needsHdr() const noexcept override { return false; }
-    // Remplace la LUT (envoyée en RGBA16F), active à l'image suivante. kInvalidArgument si elle n'est pas valide, a une composante non finie
-    // ou hors de [0, 1] ; l'ancienne reste alors en place.
+    // Remplace la LUT (envoyée en RGBA16F), active à l'image suivante. kInvalidArgument si elle n'est pas valide, a une composante non
+    // finie ou hors de [0, 1] ; l'ancienne reste alors en place.
     core::Result<> setLut(const ColorLut &lut);
     std::uint32_t lutSize() const noexcept { return lutSize_; }
     // 0 : image inchangée, 1 : LUT entière (bornée à [0, 1]).
@@ -237,8 +241,8 @@ class ColorGradingFeature final : public PostEffect
     core::Result<> declare(RenderGraphBuilder &builder) override;
 
     std::shared_ptr<ShaderProgram> program_;
-    rhi::TextureHandle lut_;        // LUT utilisée par les passes déclarées
-    rhi::TextureHandle pendingLut_; // dernière LUT envoyée, active au prochain declare()
+    rhi::TextureHandle lut_;          // LUT utilisée par les passes déclarées
+    rhi::TextureHandle pendingLut_;   // dernière LUT envoyée, active au prochain declare()
     std::uint32_t lutSize_ = 0;       // taille de la dernière LUT envoyée
     std::uint32_t activeLutSize_ = 0; // taille de lut_
     float strength_ = 1.0f;

@@ -109,5 +109,4 @@ class ScopedTrace
 
 #define ENGINE_TRACE_CONCAT_INNER(a, b) a##b
 #define ENGINE_TRACE_CONCAT(a, b) ENGINE_TRACE_CONCAT_INNER(a, b)
-#define ENGINE_TRACE_SCOPE(recorder, name) \
-    ::orosmo::core::ScopedTrace ENGINE_TRACE_CONCAT(engineTraceScope_, __LINE__)((recorder), (name))
+#define ENGINE_TRACE_SCOPE(recorder, name) ::orosmo::core::ScopedTrace ENGINE_TRACE_CONCAT(engineTraceScope_, __LINE__)((recorder), (name))

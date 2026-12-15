@@ -35,9 +35,9 @@ using namespace lightmap_detail;
 namespace
 {
 
-constexpr std::uint32_t kGroupSize = 64;      // local_size_x de lightmap_trace.comp
-constexpr std::uint32_t kHeaderWords = 16;    // en-tête du tampon de la scène
-constexpr std::uint32_t kPointBytes = 32;     // deux vec4 par point (entrée et sortie)
+constexpr std::uint32_t kGroupSize = 64;   // local_size_x de lightmap_trace.comp
+constexpr std::uint32_t kHeaderWords = 16; // en-tête du tampon de la scène
+constexpr std::uint32_t kPointBytes = 32;  // deux vec4 par point (entrée et sortie)
 constexpr std::uint32_t kSceneBinding = kRayTracingBindingCount;
 constexpr std::uint32_t kPointsBinding = kRayTracingBindingCount + 1;
 constexpr std::uint32_t kOutputBinding = kRayTracingBindingCount + 2;
@@ -181,7 +181,8 @@ void packLight(Words &out, const LightmapLight &source)
             return;
         }
         case LightType::kAmbient: // dans le ciel
-        case LightType::kNone: break;
+        case LightType::kNone:
+            break;
     }
     out.u(kKindNone);
 }
@@ -223,7 +224,8 @@ core::Result<std::vector<std::uint32_t>> packScene(const LightmapScene &scene)
     // Matériaux, puis le matériau par défaut (index hors du tableau).
     out.w[2] = materials + 1u;
     out.w[3] = out.size();
-    const auto packMaterial = [&](const LightmapMaterial &m) {
+    const auto packMaterial = [&](const LightmapMaterial &m)
+    {
         out.v3(m.baseColor);
         out.v3(m.emission);
         out.u(m.baseColorTexture < textures ? m.baseColorTexture : kNoTexture);
@@ -334,8 +336,8 @@ core::Result<std::shared_ptr<ShaderProgram>> GpuLightmapTracer::program(const Ra
     return program_;
 }
 
-core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points, const LightmapSettings &settings,
-                                       const LightmapBakeTargets &targets)
+core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points,
+                                       const LightmapSettings &settings, const LightmapBakeTargets &targets)
 {
     // Mêmes contrôles que CpuLightmapTracer::bake.
     const auto sized = [&](std::size_t size) { return size == 0 || size == points.size(); };
@@ -400,7 +402,8 @@ core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
     {
         return makeError(mesh.error().code, "GpuLightmapTracer::bake: " + mesh.error().message);
     }
-    auto instance = (*rays)->addInstance({.mesh = *mesh, .transform = glm::mat4(1.0f), .instanceId = 0, .mask = empty ? std::uint8_t{0} : std::uint8_t{0xFF}});
+    auto instance = (*rays)->addInstance(
+        {.mesh = *mesh, .transform = glm::mat4(1.0f), .instanceId = 0, .mask = empty ? std::uint8_t{0} : std::uint8_t{0xFF}});
     if (!instance)
     {
         return std::unexpected(instance.error());
@@ -423,7 +426,8 @@ core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
 
     // Lots : rayons estimés par point (direct, ciel, chemins avec la NEE de chaque impact) ; au moins un groupe par lot.
     const std::uint64_t lights = scene.lights.size();
-    const bool needIndirect = settings.bounces > 0 || !targets.validity.empty() || !targets.indirect.empty() || !targets.indirectVariance.empty();
+    const bool needIndirect =
+        settings.bounces > 0 || !targets.validity.empty() || !targets.indirect.empty() || !targets.indirectVariance.empty();
     const std::uint64_t raysPerPoint = std::max<std::uint64_t>(
         1, lights * settings.directSamples + settings.environmentSamples +
                (needIndirect ? std::uint64_t{settings.indirectSamples} * (settings.bounces + 1u) * (lights + 1u) : 0u));
@@ -433,13 +437,19 @@ core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
     const auto chunk = static_cast<std::uint32_t>(std::min<std::uint64_t>(perDispatch, points.size()));
 
     auto sceneBuffer = GpuBuffer::create(device,
-                                         {.size = std::max<std::uint64_t>(packed->size() * 4u, 64), .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst,
-                                          .memory = rhi::MemoryKind::kGpuOnly, .debugName = "lightmap.scene"},
+                                         {.size = std::max<std::uint64_t>(packed->size() * 4u, 64),
+                                          .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst,
+                                          .memory = rhi::MemoryKind::kGpuOnly,
+                                          .debugName = "lightmap.scene"},
                                          bytesOf(std::span<const std::uint32_t>(*packed)));
-    auto pointBuffer = GpuBuffer::create(device, {.size = std::uint64_t{chunk} * kPointBytes, .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst,
-                                                  .memory = rhi::MemoryKind::kGpuOnly, .debugName = "lightmap.points"});
-    auto outputBuffer = GpuBuffer::create(device, {.size = std::uint64_t{chunk} * kPointBytes, .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopySrc,
-                                                   .memory = rhi::MemoryKind::kGpuOnly, .debugName = "lightmap.output"});
+    auto pointBuffer = GpuBuffer::create(device, {.size = std::uint64_t{chunk} * kPointBytes,
+                                                  .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst,
+                                                  .memory = rhi::MemoryKind::kGpuOnly,
+                                                  .debugName = "lightmap.points"});
+    auto outputBuffer = GpuBuffer::create(device, {.size = std::uint64_t{chunk} * kPointBytes,
+                                                   .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopySrc,
+                                                   .memory = rhi::MemoryKind::kGpuOnly,
+                                                   .debugName = "lightmap.output"});
     for (const core::Result<GpuBuffer> *made : {&sceneBuffer, &pointBuffer, &outputBuffer})
     {
         if (!*made)

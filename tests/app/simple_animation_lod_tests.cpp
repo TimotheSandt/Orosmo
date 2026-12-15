@@ -229,7 +229,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             DrivenLod d(backend);
             Entity arm{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 ProbeLod &s = static_cast<ProbeLod &>(scene);
                 s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
                 s.ambientLight(1.0f);
@@ -280,7 +281,8 @@ TEST_SUITE("app/simple/gpu")
             DrivenLod d(backend);
             Entity arm{};
             int ended = 0;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 ProbeLod &s = static_cast<ProbeLod &>(scene);
                 s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
                 s.ambientLight(1.0f);
@@ -307,7 +309,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(angleOf(d.player(arm)->pose().nodes[2].rotation) == doctest::Approx(kBendAngle * (far + kFrame)).epsilon(0.02));
 
             s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}); // la fin vient sur le niveau, à 1 s comme sur le modèle
-            d.frames(25); // 56 images : 0,93 s
+            d.frames(25);                                           // 56 images : 0,93 s
             CHECK(ended == 0);
             CHECK_FALSE(d.player(arm)->finished());
             d.frames(6); // 62 images : 1,03 s
@@ -331,7 +333,8 @@ TEST_SUITE("app/simple/gpu")
             DrivenLod d(backend);
             Entity arm{};
             bool bending = false;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 ProbeLod &s = static_cast<ProbeLod &>(scene);
                 s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
                 arm = s.model(makeArm39(), {.position = {0.0f, 0.0f, -5.0f}});
@@ -360,7 +363,8 @@ TEST_SUITE("app/simple/gpu")
             d.frames(10);
             CHECK(d.player(arm)->model().meshes[0].primitives[0].positions.size() == 4);
             CHECK(d.player(arm)->current() == "bend");
-            CHECK(angleOf(d.player(arm)->pose().nodes[2].rotation) == doctest::Approx(kBendAngle * d.player(arm)->currentTime()).epsilon(0.03));
+            CHECK(angleOf(d.player(arm)->pose().nodes[2].rotation) ==
+                  doctest::Approx(kBendAngle * d.player(arm)->currentTime()).epsilon(0.03));
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }
@@ -376,7 +380,8 @@ TEST_SUITE("app/simple/gpu")
             Entity arm{}, plate{};
             const std::size_t before = saidLod("is refused, it cannot play the animations of the model");
             const std::size_t hand = saidLod("'hand'");
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 ProbeLod &s = static_cast<ProbeLod &>(scene);
                 s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
                 arm = s.model(makeArm39(), {.position = {0.0f, 0.0f, -5.0f}});
@@ -403,7 +408,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("ANIM-07 setLod on a model that waits for its file (desyncStart): kept (true), checked on arrival, the refusal is in the log (review of #167)")
+    TEST_CASE("ANIM-07 setLod on a model that waits for its file (desyncStart): kept (true), checked on arrival, the refusal is in the log "
+              "(review of #167)")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -417,7 +423,8 @@ TEST_SUITE("app/simple/gpu")
             bool asked = false, keptAsked = false;
             const std::size_t before = saidLod("is refused, it cannot play the animations of the model");
             d.steps().start = [&](Scene &scene) { static_cast<ProbeLod &>(scene).placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}); };
-            d.steps().desync = [&](Scene &scene) {
+            d.steps().desync = [&](Scene &scene)
+            {
                 ProbeLod &s = static_cast<ProbeLod &>(scene);
                 late = s.model(file, {.position = {0.0f, 0.0f, -5.0f}});
                 asked = s.setLod(late, {{mesh(reducedArm({"shoulder", "hand"})), 2.0f}}); // « hand » : pas un os du modèle
@@ -453,7 +460,8 @@ TEST_SUITE("app/simple/gpu")
             for (const bool levels : {false, true})
             {
                 DrivenLod d(backend);
-                d.steps().start = [levels](Scene &scene) {
+                d.steps().start = [levels](Scene &scene)
+                {
                     ProbeLod &s = static_cast<ProbeLod &>(scene);
                     s.placeCamera({0.0f, 0.8f, 3.0f}, {0.0f, 0.8f, 0.0f});
                     s.ambientLight(1.0f);

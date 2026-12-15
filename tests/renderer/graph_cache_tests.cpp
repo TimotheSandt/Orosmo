@@ -85,7 +85,8 @@ struct Scene
     explicit Scene(Backend backend) : gpu(backend, {16, 16})
     {
         REQUIRE(gpu.device);
-        library = std::make_unique<rd::ShaderLibrary>(*gpu.device, rd::ShaderLibraryConfig{.cacheDirectory = {}, .includeRoots = {shaderDir()}});
+        library =
+            std::make_unique<rd::ShaderLibrary>(*gpu.device, rd::ShaderLibraryConfig{.cacheDirectory = {}, .includeRoots = {shaderDir()}});
         pipelines = std::make_unique<rd::PipelineCache>(*gpu.device);
         auto created = rd::SceneRenderer::create(*gpu.device, *library, *pipelines, {.shaderDirectory = shaderDir()});
         INFO((created ? std::string() : created.error().message));
@@ -306,10 +307,12 @@ TEST_SUITE("renderer/frames-in-flight")
                 CHECK((*renderer)->framesInFlight() == n);
                 if (n > 1)
                 {
-                    CHECK((tests::errorOf(rd::SceneRenderer::create(*gpu.device, library, pipelines, {.shaderDirectory = shaderDir(), .framesInFlight = n - 1})) ==
+                    CHECK((tests::errorOf(rd::SceneRenderer::create(*gpu.device, library, pipelines,
+                                                                    {.shaderDirectory = shaderDir(), .framesInFlight = n - 1})) ==
                            ErrorCode::kInvalidArgument));
                 }
-                auto deeper = rd::SceneRenderer::create(*gpu.device, library, pipelines, {.shaderDirectory = shaderDir(), .framesInFlight = n + 1});
+                auto deeper =
+                    rd::SceneRenderer::create(*gpu.device, library, pipelines, {.shaderDirectory = shaderDir(), .framesInFlight = n + 1});
                 REQUIRE(deeper.has_value());
                 CHECK((*deeper)->framesInFlight() == n + 1);
                 // Revue PR #37 : même règle pour un FrameRing construit à la main.

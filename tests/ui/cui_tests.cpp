@@ -30,7 +30,7 @@ TEST_SUITE("ui/cui")
         REQUIRE(fps != nullptr);
         CHECK(fps->text() == "FPS 59.87 - 25 %"); // interpolation, func de la vue, deux décimales au plus
         stats.fps = 120.0;
-        CHECK(fps->text() == "FPS 120 - 25 %");    // relu à chaque image
+        CHECK(fps->text() == "FPS 120 - 25 %"); // relu à chaque image
         CHECK(root->findAs<ui::NumberField>("seed")->text() == "42");
         CHECK(root->findAs<ui::Slider>("scale")->formatted() == "120");
         CHECK(root->findAs<ui::Dropdown>("preset")->options().size() == 3);

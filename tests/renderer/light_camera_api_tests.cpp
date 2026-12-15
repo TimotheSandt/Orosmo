@@ -64,7 +64,8 @@ TEST_SUITE("renderer/light")
         {
             for (const float intensity : {0.1f, 1.0f, 25.0f})
             {
-                const rd::Light light = rd::pointLight({.position = {1, 2, 3}, .color = {1.0f, 0.5f, 0.2f}, .intensity = intensity, .range = range});
+                const rd::Light light =
+                    rd::pointLight({.position = {1, 2, 3}, .color = {1.0f, 0.5f, 0.2f}, .intensity = intensity, .range = range});
                 CAPTURE(range);
                 CAPTURE(intensity);
                 CHECK((light.type == rd::LightType::kPoint));

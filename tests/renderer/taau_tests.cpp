@@ -252,7 +252,8 @@ struct TaauScene
         return std::move(*m);
     }
 
-    void frame(std::initializer_list<rd::Mesh *> meshes, rd::DynamicResolution *dyn = nullptr, rd::ProfilerGpuTimerFactory *timers = nullptr)
+    void frame(std::initializer_list<rd::Mesh *> meshes, rd::DynamicResolution *dyn = nullptr,
+               rd::ProfilerGpuTimerFactory *timers = nullptr)
     {
         REQUIRE(post.sync(*renderer).has_value());
         gpu.run(

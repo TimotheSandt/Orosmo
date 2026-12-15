@@ -41,8 +41,8 @@ AnimatedModel::~AnimatedModel()
     render_.reset();
 }
 
-core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context, const std::filesystem::path &path,
-                                                                   const AnimatedModelOptions &options)
+core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context,
+                                                                   const std::filesystem::path &path, const AnimatedModelOptions &options)
 {
     auto loader = assets::ModelLoader::create(context);
     if (!loader)
@@ -69,8 +69,8 @@ core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const rendere
     return create(context, loader, std::move(*model), options);
 }
 
-core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context, assets::ModelLoader &loader, assets::Model model,
-                                                                   const AnimatedModelOptions &options)
+core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context, assets::ModelLoader &loader,
+                                                                   assets::Model model, const AnimatedModelOptions &options)
 {
     std::unique_ptr<AnimatedModel> out(new AnimatedModel());
     out->context_ = &context;
@@ -148,7 +148,8 @@ core::Result<> AnimatedModel::buildRender()
             {
                 if (j.x >= joints || j.y >= joints || j.z >= joints || j.w >= joints)
                 {
-                    return makeError(ErrorCode::kInvalidArgument, "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' uses a joint beyond its skin");
+                    return makeError(ErrorCode::kInvalidArgument,
+                                     "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' uses a joint beyond its skin");
                 }
             }
             CpuEntry e;
@@ -160,7 +161,8 @@ core::Result<> AnimatedModel::buildRender()
             e.weights.assign(prim.weights.begin(), prim.weights.end());
             if (e.weights.size() != e.joints.size() || render->mesh(item.mesh).vertexBufferSize() != e.rest.size() * sizeof(float))
             {
-                return makeError(ErrorCode::kInvalidArgument, "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' does not match its primitive");
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' does not match its primitive");
             }
             cpu.push_back(std::move(e));
         }
@@ -196,9 +198,8 @@ core::Result<AnimatedModel::MaterialChange> AnimatedModel::prepareMaterial(std::
         return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::setMaterial: the model has no material " + std::to_string(index));
     }
     // Les textures citées, comme `Model::validate` les vérifie (-1 : aucune ; un autre négatif ferait échouer le prochain `rebuild`).
-    const auto known = [this](const assets::TextureRef &ref) {
-        return ref.texture >= -1 && ref.texture < static_cast<int>(model_.textures.size());
-    };
+    const auto known = [this](const assets::TextureRef &ref)
+    { return ref.texture >= -1 && ref.texture < static_cast<int>(model_.textures.size()); };
     const bool texturesKnown =
         known(material.baseColor) && known(material.metallicRoughness) && known(material.normal) && known(material.occlusion) &&
         known(material.emissive) &&
@@ -424,14 +425,16 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
     {
         if (!std::isfinite(clip.duration()))
         {
-            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the model has a duration that is not finite");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the model has a duration that is not finite");
         }
     }
     for (const Clip &clip : clips_)
     {
         if (!std::isfinite(clip.duration()))
         {
-            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the level has a duration that is not finite");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the level has a duration that is not finite");
         }
     }
     std::vector<const Clip *> missing; // clips de `base` que ce modèle n'a pas (cas a)
@@ -450,7 +453,8 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
     std::string problem;
     if (!missing.empty())
     {
-        const auto byName = [](const assets::Model &model) {
+        const auto byName = [](const assets::Model &model)
+        {
             std::unordered_map<std::string, int> out;
             for (std::size_t n = 0; n < model.nodes.size(); ++n)
             {
@@ -463,14 +467,16 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
         };
         const std::unordered_map<std::string, int> mineByName = byName(model_);
         const std::unordered_map<std::string, int> baseByName = byName(base.model_);
-        const auto firstNamed = [&](const assets::Model &model, const std::string &name) {
+        const auto firstNamed = [&](const assets::Model &model, const std::string &name)
+        {
             const auto &names = &model == &model_ ? mineByName : baseByName;
             const auto found = names.find(name);
             return found != names.end() ? found->second : -1;
         };
         // « Pas de parent » (racine) est distinct d'un « parent sans nom » : sinon un os racine d'un côté et pendu à un nœud anonyme
         // de l'autre serait jugé au même endroit.
-        const auto parentName = [](const assets::Model &model, int node) -> std::optional<std::string> {
+        const auto parentName = [](const assets::Model &model, int node) -> std::optional<std::string>
+        {
             const int parent = model.nodes[static_cast<std::size_t>(node)].parent;
             if (parent < 0)
             {
@@ -478,7 +484,8 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
             }
             return model.nodes[static_cast<std::size_t>(parent)].name;
         };
-        const auto describe = [](const std::optional<std::string> &parent) {
+        const auto describe = [](const std::optional<std::string> &parent)
+        {
             if (!parent)
             {
                 return std::string("nothing");
@@ -544,7 +551,8 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
                 moved.push_back("'" + name + "' hangs from " + describe(here) + " here, from " + describe(there) + " in the model");
             }
         }
-        const auto listed = [](const std::vector<std::string> &items) {
+        const auto listed = [](const std::vector<std::string> &items)
+        {
             std::string out;
             for (std::size_t i = 0; i < items.size() && i < 8; ++i)
             {
@@ -637,7 +645,7 @@ core::Result<> AnimatedModel::update(float dt)
         return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::update: the time step is not finite");
     }
     dt = paused_ ? 0.0f : std::max(dt, 0.0f);
-    layers_.advance(dt); // API-39 (lot 2)
+    layers_.advance(dt);                // API-39 (lot 2)
     if (currentClip_ >= 0 || previous_) // API-39 : un fondu vers la pose de repos avance aussi
     {
         if (currentClip_ >= 0)
@@ -648,7 +656,8 @@ core::Result<> AnimatedModel::update(float dt)
         if (previous_)
         {
             const Clip &prev = clips_[static_cast<std::size_t>(previous_->clip)];
-            previous_->time = advanceClipTime(previous_->time, dt * previous_->options.speed, prev.duration(), previous_->options.loop).time;
+            previous_->time =
+                advanceClipTime(previous_->time, dt * previous_->options.speed, prev.duration(), previous_->options.loop).time;
             fadeElapsed_ += dt;
             if (fadeElapsed_ >= fadeDuration_)
             {
@@ -783,7 +792,8 @@ Playback AnimatedModel::playback() const
 
 core::Result<> AnimatedModel::setPlayback(const Playback &state)
 {
-    for (const float value : {state.time, state.options.speed, state.fromTime, state.fromOptions.speed, state.fadeElapsed, state.fadeDuration})
+    for (const float value :
+         {state.time, state.options.speed, state.fromTime, state.fromOptions.speed, state.fadeElapsed, state.fadeDuration})
     {
         if (!std::isfinite(value))
         {
@@ -809,9 +819,8 @@ core::Result<> AnimatedModel::setPlayback(const Playback &state)
         return applyPose();
     }
     // Temps ramené dans le clip de ce modèle (un clip plus court en boucle reprend à la même phase, comme `followPlayer`).
-    const auto within = [this](int index, float time, const PlayOptions &options) {
-        return advanceClipTime(time, 0.0f, clips_[static_cast<std::size_t>(index)].duration(), options.loop).time;
-    };
+    const auto within = [this](int index, float time, const PlayOptions &options)
+    { return advanceClipTime(time, 0.0f, clips_[static_cast<std::size_t>(index)].duration(), options.loop).time; };
     currentClip_ = clip;
     currentOptions_ = state.options;
     currentTime_ = clip >= 0 ? within(clip, state.time, state.options) : 0.0f;
@@ -873,7 +882,8 @@ core::Result<> AnimatedModel::playLayer(int layer, std::string_view clip, float 
     {
         if (options.blend != LayerBlend::kReplace || options.weight != 1.0f || options.bones != LayerBones::kAll || !options.only.empty())
         {
-            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::playLayer: layer 0 is the whole body (replace, weight 1, every node)");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "AnimatedModel::playLayer: layer 0 is the whole body (replace, weight 1, every node)");
         }
         return crossFade(clip, seconds, options.play);
     }
@@ -924,7 +934,10 @@ bool AnimatedModel::layerFinished(int layer) const { return layer == 0 ? finishe
 
 bool AnimatedModel::layerInTransition(int layer) const { return layer == 0 ? inTransition() : layers_.inTransition(layer); }
 
-core::Result<> AnimatedModel::setLayerSpeed(int layer, float speed) { return layer == 0 ? setSpeed(speed) : layers_.setSpeed(layer, speed); }
+core::Result<> AnimatedModel::setLayerSpeed(int layer, float speed)
+{
+    return layer == 0 ? setSpeed(speed) : layers_.setSpeed(layer, speed);
+}
 
 void AnimatedModel::setLayerLoop(int layer, LoopMode loop) noexcept
 {

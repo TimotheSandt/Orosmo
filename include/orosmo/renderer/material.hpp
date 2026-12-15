@@ -83,8 +83,8 @@ enum PbrFeature : std::uint32_t
     kPbrNormalMap = 1u << 2,
     kPbrOcclusionMap = 1u << 3,
     kPbrEmissiveMap = 1u << 4,
-    kPbrAlphaMask = 1u << 5,  // seuil (discard)
-    kPbrAlphaBlend = 1u << 6, // alpha de la couleur de base écrit dans la sortie (mélange par le pipeline)
+    kPbrAlphaMask = 1u << 5,   // seuil (discard)
+    kPbrAlphaBlend = 1u << 6,  // alpha de la couleur de base écrit dans la sortie (mélange par le pipeline)
     kPbrDoubleSided = 1u << 7, // normale retournée sur les faces arrière
     kPbrUnlit = 1u << 8,       // KHR_materials_unlit : couleur de base seule
     kPbrShadows = 1u << 9,     // récepteur d'ombres (liaisons 6 à 8)
@@ -136,21 +136,21 @@ struct PbrParams
     float alphaCutoff = 0.5f;
     // M10 bis L8 : lus seulement si l'extension est active (`PbrMaterialDesc::clearcoat`, `sheen`, carte kHeight). Noms et défauts
     // de Khronos (KHR_materials_clearcoat, KHR_materials_sheen) ; parallaxe : défauts d'A139 Q3.
-    float clearcoat = 0.0f;            // clearcoatFactor, [0, 1]
-    float clearcoatRoughness = 0.0f;   // clearcoatRoughnessFactor (bornée à 0,03 comme la base)
-    float clearcoatNormalScale = 1.0f; // échelle de clearcoatNormalTexture
-    glm::vec3 sheenColor{0.0f};        // sheenColorFactor, linéaire
-    float sheenRoughness = 0.0f;       // sheenRoughnessFactor (bornée à 0,05 : domaine de l'albédo analytique)
-    float heightScale = 0.02f;         // profondeur du relief en unités d'UV (>= 0)
+    float clearcoat = 0.0f;              // clearcoatFactor, [0, 1]
+    float clearcoatRoughness = 0.0f;     // clearcoatRoughnessFactor (bornée à 0,03 comme la base)
+    float clearcoatNormalScale = 1.0f;   // échelle de clearcoatNormalTexture
+    glm::vec3 sheenColor{0.0f};          // sheenColorFactor, linéaire
+    float sheenRoughness = 0.0f;         // sheenRoughnessFactor (bornée à 0,05 : domaine de l'albédo analytique)
+    float heightScale = 0.02f;           // profondeur du relief en unités d'UV (>= 0)
     std::uint32_t parallaxMinSteps = 8;  // couches de la recherche vue de face, 1 à 256
     std::uint32_t parallaxMaxSteps = 32; // couches en vue rasante, minSteps à 256
     // M10 bis L9 : lus seulement avec `PbrMaterialDesc::transmission`. Noms et défauts de Khronos (KHR_materials_transmission,
     // KHR_materials_volume, KHR_materials_ior). Vérifiés : `kInvalidArgument` hors bornes.
-    float transmission = 0.0f;              // transmissionFactor, [0, 1]
-    float ior = 1.5f;                       // indice de réfraction, >= 1 (ne change que la réfraction : le reflet garde F0 0,04, G1161)
-    float thickness = 0.0f;                 // thicknessFactor, espace du maillage, >= 0 (0 : paroi fine, pas de décalage)
-    float attenuationDistance = 0.0f;       // attenuationDistance, >= 0 ; 0 = infinie (pas d'atténuation)
-    glm::vec3 attenuationColor{1.0f};       // attenuationColor, linéaire, composantes dans [0, 1]
+    float transmission = 0.0f;        // transmissionFactor, [0, 1]
+    float ior = 1.5f;                 // indice de réfraction, >= 1 (ne change que la réfraction : le reflet garde F0 0,04, G1161)
+    float thickness = 0.0f;           // thicknessFactor, espace du maillage, >= 0 (0 : paroi fine, pas de décalage)
+    float attenuationDistance = 0.0f; // attenuationDistance, >= 0 ; 0 = infinie (pas d'atténuation)
+    glm::vec3 attenuationColor{1.0f}; // attenuationColor, linéaire, composantes dans [0, 1]
 };
 
 struct PbrMaterialDesc
@@ -158,7 +158,7 @@ struct PbrMaterialDesc
     std::string name = "material";
     PbrParams params;
     std::array<std::shared_ptr<const Texture>, kPbrMapCount> maps{}; // nul = carte absente (texture neutre liée)
-    BlendMode blend = BlendMode::kOpaque; // kOpaque, kMask ou kBlend depuis glTF (`blendModeForAlpha`)
+    BlendMode blend = BlendMode::kOpaque;                            // kOpaque, kMask ou kBlend depuis glTF (`blendModeForAlpha`)
     bool doubleSided = false;
     bool unlit = false;
     bool clearcoat = false; // M10 bis L8 : KHR_materials_clearcoat présent (variante kPbrClearcoat ; sans effet avec `unlit`)
@@ -190,8 +190,9 @@ class PbrMaterial
   public:
     // `shadows` non nul : le groupe porte les liaisons des ombres et la variante est réceptrice (à recréer par `rebuild` si
     // l'atlas change, voir ShadowFeature::setSettings).
-    static core::Result<std::shared_ptr<PbrMaterial>> create(rhi::Device &device, PbrMaterialDesc desc, std::shared_ptr<const PbrDefaults> defaults,
-                                                            const ShadowFeature *shadows = nullptr);
+    static core::Result<std::shared_ptr<PbrMaterial>> create(rhi::Device &device, PbrMaterialDesc desc,
+                                                             std::shared_ptr<const PbrDefaults> defaults,
+                                                             const ShadowFeature *shadows = nullptr);
     ~PbrMaterial();
     PbrMaterial(const PbrMaterial &) = delete;
     PbrMaterial &operator=(const PbrMaterial &) = delete;

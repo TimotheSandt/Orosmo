@@ -218,14 +218,16 @@ TEST_SUITE("assets/material_ext")
         // Le JSON écrit : extensions déclarées dans extensionsUsed, aucune requise ; ior absent quand il vaut 1,5 ;
         // distance d'atténuation infinie omise.
         const auto j = jsonOf(dir.path / "ext.gltf");
-        for (const char *ext : {"KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_ior"})
+        for (const char *ext :
+             {"KHR_materials_clearcoat", "KHR_materials_sheen", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_ior"})
             CHECK_MESSAGE(hasString(j.at("extensionsUsed"), ext), ext);
         CHECK_FALSE(j.contains("extensionsRequired"));
         const auto &plainExt = j.at("materials").at(1).at("extensions");
         CHECK_FALSE(plainExt.contains("KHR_materials_ior"));
         CHECK_FALSE(plainExt.at("KHR_materials_volume").contains("attenuationDistance"));
-        CHECK(j.at("materials").at(0).at("extensions").at("KHR_materials_clearcoat").at("clearcoatNormalTexture").at("scale").get<float>() ==
-              doctest::Approx(0.6f));
+        CHECK(
+            j.at("materials").at(0).at("extensions").at("KHR_materials_clearcoat").at("clearcoatNormalTexture").at("scale").get<float>() ==
+            doctest::Approx(0.6f));
     }
 
     TEST_CASE("M10bis-L3 empty extension objects give the Khronos defaults, and a material without them has none")
@@ -357,12 +359,24 @@ TEST_SUITE("assets/material_ext")
             as::MaterialData &mat = bad.materials[0];
             switch (which)
             {
-                case 0: mat.clearcoat->normalTexture.texture = 9; break;
-                case 1: mat.sheen->roughnessTexture.texture = 9; break;
-                case 2: mat.transmission->texture.texture = 9; break;
-                case 3: mat.volume->thicknessTexture.texture = 9; break;
-                case 4: mat.parallax = as::ParallaxData{{9, 0, 1.0f}}; break;
-                default: mat.clearcoat->texture.texture = 9; break;
+                case 0:
+                    mat.clearcoat->normalTexture.texture = 9;
+                    break;
+                case 1:
+                    mat.sheen->roughnessTexture.texture = 9;
+                    break;
+                case 2:
+                    mat.transmission->texture.texture = 9;
+                    break;
+                case 3:
+                    mat.volume->thicknessTexture.texture = 9;
+                    break;
+                case 4:
+                    mat.parallax = as::ParallaxData{{9, 0, 1.0f}};
+                    break;
+                default:
+                    mat.clearcoat->texture.texture = 9;
+                    break;
             }
             INFO("case ", which);
             CHECK((tests::errorOf(bad.validate()) == ErrorCode::kParse));
@@ -412,7 +426,8 @@ TEST_SUITE("assets/material_ext")
 
     TEST_CASE("M10bis-L3 object file keys: clear errors with the field path, unknown keys are warnings")
     {
-        const auto err = [](const char *material) { return errorOfObject(std::string(R"({"version":1,"shape":"cube","material":)") + material + "}"); };
+        const auto err = [](const char *material)
+        { return errorOfObject(std::string(R"({"version":1,"shape":"cube","material":)") + material + "}"); };
         CHECK(has(err(R"({"clearcoat":{"factor":1.5}})"), "material.clearcoat.factor: must be at most 1"));
         CHECK(has(err(R"({"clearcoat":{"roughnessFactor":-0.1}})"), "material.clearcoat.roughnessFactor: must be at least"));
         CHECK(has(err(R"({"clearcoat":2})"), "material.clearcoat: expected an object"));
@@ -425,8 +440,10 @@ TEST_SUITE("assets/material_ext")
         CHECK(has(err(R"({"ior":0.9})"), "material.ior: must be at least 1"));
         CHECK(has(err(R"({"ior":null})"), "material.ior: null is not allowed"));
         CHECK(has(err(R"({"glow":{"emissiveLighting":1}})"), "material.glow.emissiveLighting: expected true or false"));
-        CHECK(has(err(R"({"parallax":{"heightMap":"h.png","parallaxMinSteps":2.5}})"), "material.parallax.parallaxMinSteps: expected an integer"));
-        CHECK(has(err(R"({"parallax":{"heightMap":"h.png","parallaxMaxSteps":1000}})"), "material.parallax.parallaxMaxSteps: must be between 1 and 256"));
+        CHECK(has(err(R"({"parallax":{"heightMap":"h.png","parallaxMinSteps":2.5}})"),
+                  "material.parallax.parallaxMinSteps: expected an integer"));
+        CHECK(has(err(R"({"parallax":{"heightMap":"h.png","parallaxMaxSteps":1000}})"),
+                  "material.parallax.parallaxMaxSteps: must be between 1 and 256"));
         CHECK(has(err(R"({"parallax":{"heightMap":"h.png","parallaxMinSteps":20,"parallaxMaxSteps":10}})"),
                   "material.parallax.parallaxMinSteps: must not exceed parallaxMaxSteps"));
         CHECK(has(err(R"({"parallax":{"heightMap":"../../h.png"}})"), "material.parallax.heightMap"));
@@ -450,7 +467,7 @@ TEST_SUITE("assets/material_ext")
                "glow":{"emissiveLighting":true},"parallax":{"heightMap":"h.png","parallaxMaxSteps":12}}})",
             "g.object.json"));
         const auto m = as::mergeObjectDesc(object, group);
-        CHECK(*m.material.clearcoat.factor == 1.0f);                       // l'objet l'emporte
+        CHECK(*m.material.clearcoat.factor == 1.0f);                           // l'objet l'emporte
         CHECK(*m.material.clearcoat.roughnessFactor == doctest::Approx(0.4f)); // le groupe remplit
         CHECK(*m.material.ior == doctest::Approx(1.2f));
         CHECK(*m.material.glow.emissiveLighting);
@@ -529,7 +546,7 @@ TEST_SUITE("assets/material_ext")
         tests::TempDir dir("engine_material_ext");
         as::Model model = extendedModel(dir.path);
         model.materials[0].sheen->colorTexture = {0, 0, 1.0f};
-        model.materials[0].sheen->roughnessTexture = {0, 0, 1.0f};  // même texture, même jeu d'UV : partagée
+        model.materials[0].sheen->roughnessTexture = {0, 0, 1.0f};                              // même texture, même jeu d'UV : partagée
         model.materials[1].sheen = as::SheenData{Vec3(0.5f), {0, 0, 1.0f}, 0.3f, {0, 1, 1.0f}}; // autre jeu d'UV : distincte
         REQUIRE(as::saveGltf(model, dir.path / "velvet.glb").has_value());
         const auto r = resolved(R"({"version":1,"mesh":"velvet.glb"})");
@@ -571,7 +588,8 @@ TEST_SUITE("assets/material_ext")
     TEST_CASE("M10bis-L3 .asset: a META of version 1 (before this lot) is still read, a newer one is refused")
     {
         // Un objet de forme tel que l'écrivait le moteur avant M10 bis L3 : META version 1, sans les nouvelles clés.
-        const auto container = [](const std::string &meta) {
+        const auto container = [](const std::string &meta)
+        {
             orosmo::core::ContainerInfo info;
             info.formatVersion = as::kAssetFormatVersion;
             info.minReader = as::kAssetFormatVersion;
@@ -581,7 +599,8 @@ TEST_SUITE("assets/material_ext")
             w.add(orosmo::core::fourcc("META"), std::span<const std::byte>(p, meta.size()));
             return tests::valueOf(w.finish());
         };
-        const auto old = tests::valueOf(as::loadObject(container(R"({"name":"old","scale":[1,1,1],"shape":0,"tint":[1,1,1,1],"version":1})"), "old.asset"));
+        const auto old = tests::valueOf(
+            as::loadObject(container(R"({"name":"old","scale":[1,1,1],"shape":0,"tint":[1,1,1,1],"version":1})"), "old.asset"));
         CHECK(old.name == "old");
         CHECK(old.materialExtras.empty());
         CHECK(old.heightMap.empty());

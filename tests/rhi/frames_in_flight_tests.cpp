@@ -26,7 +26,8 @@ Gpu makeGpu(Backend backend, std::uint32_t framesInFlight)
     desc.surface.size = {8, 8};
     desc.framesInFlight = framesInFlight;
     auto created = createDevice(desc);
-    INFO("createDevice(", tests::backendName(backend), ", framesInFlight = ", framesInFlight, "): ", created ? "" : created.error().message);
+    INFO("createDevice(", tests::backendName(backend), ", framesInFlight = ", framesInFlight,
+         "): ", created ? "" : created.error().message);
     REQUIRE(created.has_value());
     Gpu gpu(std::move(*created));
     gpu.backend = backend;

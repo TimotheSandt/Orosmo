@@ -235,7 +235,10 @@ struct Scene
     }
     ~Scene() { renderer.reset(); }
 
-    std::shared_ptr<rd::PbrMaterial> material(rd::PbrMaterialDesc desc) { return tests::valueOf(rd::PbrMaterial::create(*gpu.device, std::move(desc), defaults)); }
+    std::shared_ptr<rd::PbrMaterial> material(rd::PbrMaterialDesc desc)
+    {
+        return tests::valueOf(rd::PbrMaterial::create(*gpu.device, std::move(desc), defaults));
+    }
 
     // Rend les maillages ; pixels RGBA8 (ligne 0 = celle que readTexture rend en premier).
     std::vector<std::uint8_t> render(std::initializer_list<rd::Mesh *> meshes)
@@ -348,8 +351,9 @@ rd::PbrMaterialDesc descOf(const SphereMaterial &m, const std::string &name)
     return d;
 }
 
-std::shared_ptr<rd::Texture> texture(Device &device, std::uint32_t width, std::uint32_t height, Format format, const std::vector<std::byte> &pixels,
-                                     rd::FilterMode filter = rd::FilterMode::kLinearNoMipmaps, AddressMode address = AddressMode::kClampToEdge)
+std::shared_ptr<rd::Texture> texture(Device &device, std::uint32_t width, std::uint32_t height, Format format,
+                                     const std::vector<std::byte> &pixels, rd::FilterMode filter = rd::FilterMode::kLinearNoMipmaps,
+                                     AddressMode address = AddressMode::kClampToEdge)
 {
     rd::TextureInfo info;
     info.format = format;
@@ -474,7 +478,8 @@ TEST_SUITE("renderer/materials-advanced")
     {
         using namespace rd;
         const std::vector<Define> lit = {{"OROSMO_IBL", "1"}, {"OROSMO_GI", "1"}, {"OROSMO_LIGHTMAP", "1"}};
-        const std::uint32_t full = kPbrBaseColorMap | kPbrMetallicRoughnessMap | kPbrNormalMap | kPbrOcclusionMap | kPbrEmissiveMap | kPbrShadows;
+        const std::uint32_t full =
+            kPbrBaseColorMap | kPbrMetallicRoughnessMap | kPbrNormalMap | kPbrOcclusionMap | kPbrEmissiveMap | kPbrShadows;
         CHECK(pbrSampledTextureCount(0) == 5); // les cinq cartes de base sont toujours déclarées (neutres si absentes)
         CHECK(pbrSampledTextureCount(full) == 7);
         CHECK(pbrSampledTextureCount(full, lit) == 12); // PBR complet d'avant le lot : 5 + ombres 2 + IBL 2 + grille 2 + lightmap 1
@@ -483,7 +488,8 @@ TEST_SUITE("renderer/materials-advanced")
         const std::uint32_t everything = full | coat | sheen | kPbrParallax;
         CHECK(pbrSampledTextureCount(everything, lit) == 18);
         // Canaux partagés comme glTF (rugosité du vernis dans G de sa carte, du tissu dans A de sa couleur) : 16 = minimum d'OpenGL 4.3.
-        const std::uint32_t packed = (everything & ~(kPbrClearcoatRoughnessMap | kPbrSheenRoughnessMap)) | kPbrClearcoatRoughnessPacked | kPbrSheenRoughnessPacked;
+        const std::uint32_t packed =
+            (everything & ~(kPbrClearcoatRoughnessMap | kPbrSheenRoughnessMap)) | kPbrClearcoatRoughnessPacked | kPbrSheenRoughnessPacked;
         CHECK(pbrSampledTextureCount(packed, lit) == 16);
         // Une carte sans son extension n'est pas comptée (la variante ne la déclare pas).
         CHECK(pbrSampledTextureCount(kPbrClearcoatMap | kPbrSheenColorMap) == 5);
@@ -532,10 +538,11 @@ TEST_SUITE("renderer/materials-advanced")
         // Bits et noms d'avant le lot (M10 bis L3) : inchangés.
         CHECK(kPbrBaseColorMap == 1u);
         CHECK(kPbrShadows == (1u << 9));
-        const std::vector<std::string> before = {"OROSMO_PBR_BASE_COLOR_MAP", "OROSMO_PBR_METALLIC_ROUGHNESS_MAP", "OROSMO_PBR_NORMAL_MAP",
-                                                 "OROSMO_PBR_OCCLUSION_MAP",  "OROSMO_PBR_EMISSIVE_MAP",           "OROSMO_PBR_ALPHA_MASK",
-                                                 "OROSMO_PBR_ALPHA_BLEND",    "OROSMO_PBR_DOUBLE_SIDED",           "OROSMO_PBR_UNLIT",
-                                                 "OROSMO_SHADOWS"};
+        const std::vector<std::string> before = {"OROSMO_PBR_BASE_COLOR_MAP", "OROSMO_PBR_METALLIC_ROUGHNESS_MAP",
+                                                 "OROSMO_PBR_NORMAL_MAP",     "OROSMO_PBR_OCCLUSION_MAP",
+                                                 "OROSMO_PBR_EMISSIVE_MAP",   "OROSMO_PBR_ALPHA_MASK",
+                                                 "OROSMO_PBR_ALPHA_BLEND",    "OROSMO_PBR_DOUBLE_SIDED",
+                                                 "OROSMO_PBR_UNLIT",          "OROSMO_SHADOWS"};
         const std::vector<Define> defines = pbrDefines((1u << 10) - 1u);
         REQUIRE(defines.size() == before.size());
         for (std::size_t i = 0; i < before.size(); ++i)
@@ -786,8 +793,8 @@ void main()
                     }
                 }
                 REQUIRE(count > 3000);
-                MESSAGE(std::string(tests::backendName(backend)), " ", std::string(c.name), ": mean |GPU - CPU| = ", sum / count * 255.0, "/255, max ", worst * 255.0, "/255 over ",
-                        count / 3, " pixels");
+                MESSAGE(std::string(tests::backendName(backend)), " ", std::string(c.name), ": mean |GPU - CPU| = ", sum / count * 255.0,
+                        "/255, max ", worst * 255.0, "/255 over ", count / 3, " pixels");
                 CHECK(sum / count <= 1.5 / 255.0);
                 CHECK(worst <= 10.0 / 255.0);
                 if (std::string(c.name) == "base")
@@ -799,7 +806,8 @@ void main()
         }
     }
 
-    TEST_CASE("M10bis-L8 parallax: an inclined view of a plane shifts its UV as the CPU reference; depth 0 gives the image without parallax")
+    TEST_CASE(
+        "M10bis-L8 parallax: an inclined view of a plane shifts its UV as the CPU reference; depth 0 gives the image without parallax")
     {
         constexpr std::uint32_t kSize = 64, kTex = 256;
         FOR_EACH_BACKEND(backend)
@@ -877,7 +885,8 @@ void main()
                         }
                         const std::uint8_t *c = &px[(y * kSize + x) * 4];
                         // Texel le plus proche : u ∈ [i/256, (i+1)/256[ donne i ; écart en texels.
-                        worst = std::max({worst, std::abs(double(c[0]) - std::floor(uv.x * kTex)), std::abs(double(c[1]) - std::floor(uv.y * kTex))});
+                        worst = std::max(
+                            {worst, std::abs(double(c[0]) - std::floor(uv.x * kTex)), std::abs(double(c[1]) - std::floor(uv.y * kTex))});
                         ++count;
                     }
                 return worst;
@@ -886,10 +895,12 @@ void main()
             const bool flipY = error(flat, true, false, countDown) < error(flat, false, false, countUp);
             int count = 0;
             const double flatError = error(flat, flipY, false, count);
-            MESSAGE(std::string(tests::backendName(backend)), ": plane without parallax, max |texel - CPU| = ", flatError, " over ", count, " pixels");
+            MESSAGE(std::string(tests::backendName(backend)), ": plane without parallax, max |texel - CPU| = ", flatError, " over ", count,
+                    " pixels");
             CHECK(flatError <= 1.0);
             const double parallaxError = error(shifted, flipY, true, count);
-            MESSAGE(std::string(tests::backendName(backend)), ": parallax (depth 0.08, height 0) max |texel - CPU| = ", parallaxError, " over ", count, " pixels");
+            MESSAGE(std::string(tests::backendName(backend)), ": parallax (depth 0.08, height 0) max |texel - CPU| = ", parallaxError,
+                    " over ", count, " pixels");
             CHECK(count > 500);
             CHECK(parallaxError <= 1.0);
             CHECK(shifted != flat);
@@ -912,8 +923,9 @@ void main()
             const auto bump = solidTexture(device, {150, 128, 230, 255});
             const auto rough = solidTexture(device, {255, 120, 255, 200});
             const auto deep = rampTexture(device, 4, [](std::uint32_t) { return 0.3f; });
-            rd::PbrMaterialDesc d = descOf(SphereMaterial{.coat = 1.0, .coatRoughness = 0.3, .sheenColor = {0.5, 0.5, 0.5}, .clearcoat = true, .sheen = true},
-                                           "everything");
+            rd::PbrMaterialDesc d =
+                descOf(SphereMaterial{.coat = 1.0, .coatRoughness = 0.3, .sheenColor = {0.5, 0.5, 0.5}, .clearcoat = true, .sheen = true},
+                       "everything");
             d.maps[std::size_t(rd::PbrMap::kClearcoat)] = gray;
             d.maps[std::size_t(rd::PbrMap::kClearcoatRoughness)] = rough; // textures différentes : deux liaisons
             d.maps[std::size_t(rd::PbrMap::kClearcoatNormal)] = bump;
@@ -940,7 +952,8 @@ void main()
             };
             const auto withoutNormal = renderWith(unlimited, scene.material(noNormal));
             const auto withoutEither = renderWith(unlimited, scene.material(neither));
-            for (const auto &[limit, expected, removed] : {std::tuple{10u, &withoutNormal, "clearcoat normal map"}, std::tuple{9u, &withoutEither, "parallax"}})
+            for (const auto &[limit, expected, removed] :
+                 {std::tuple{10u, &withoutNormal, "clearcoat normal map"}, std::tuple{9u, &withoutEither, "parallax"}})
             {
                 CAPTURE(limit);
                 rd::PbrShaderCache cache(*scene.library, shaderDir());
@@ -1020,7 +1033,8 @@ void main()
         std::string b64;
         for (std::size_t i = 0; i < bin.size(); i += 3)
         {
-            const std::uint32_t n = (std::to_integer<std::uint32_t>(bin[i]) << 16) | (i + 1 < bin.size() ? std::to_integer<std::uint32_t>(bin[i + 1]) << 8 : 0u) |
+            const std::uint32_t n = (std::to_integer<std::uint32_t>(bin[i]) << 16) |
+                                    (i + 1 < bin.size() ? std::to_integer<std::uint32_t>(bin[i + 1]) << 8 : 0u) |
                                     (i + 2 < bin.size() ? std::to_integer<std::uint32_t>(bin[i + 2]) : 0u);
             b64 += kB64[(n >> 18) & 63];
             b64 += kB64[(n >> 12) & 63];
@@ -1042,7 +1056,8 @@ void main()
         REQUIRE(rd::savePng(sheen, dir.path / "sheen.png").has_value());
         const std::string json = R"({"asset":{"version":"2.0"},
  "extensionsUsed":["KHR_materials_clearcoat","KHR_materials_sheen"],
- "buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
+ "buffers":[{"byteLength":)" + std::to_string(bin.size()) +
+                                 R"(,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
  "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":48},
                 {"buffer":0,"byteOffset":96,"byteLength":32},{"buffer":0,"byteOffset":128,"byteLength":12}],
  "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-1,-1,-2],"max":[1,1,-2]},
@@ -1084,7 +1099,8 @@ void main()
             const std::uint32_t f = coated.materials()[0]->features();
             CHECK((f & (rd::kPbrClearcoat | rd::kPbrClearcoatMap | rd::kPbrClearcoatRoughnessPacked)) ==
                   (rd::kPbrClearcoat | rd::kPbrClearcoatMap | rd::kPbrClearcoatRoughnessPacked));
-            CHECK((f & (rd::kPbrSheen | rd::kPbrSheenColorMap | rd::kPbrSheenRoughnessPacked)) == (rd::kPbrSheen | rd::kPbrSheenColorMap | rd::kPbrSheenRoughnessPacked));
+            CHECK((f & (rd::kPbrSheen | rd::kPbrSheenColorMap | rd::kPbrSheenRoughnessPacked)) ==
+                  (rd::kPbrSheen | rd::kPbrSheenColorMap | rd::kPbrSheenRoughnessPacked));
             CHECK((f & (rd::kPbrClearcoatRoughnessMap | rd::kPbrSheenRoughnessMap | rd::kPbrClearcoatNormalMap | rd::kPbrParallax)) == 0u);
             CHECK(rd::pbrSampledTextureCount(f) == 7); // 5 de base + une carte de vernis + une de tissu (canaux partagés)
             const rd::PbrParams &p = coated.materials()[0]->params();
@@ -1099,8 +1115,9 @@ void main()
             CHECK(withLayers != without);
             // Centre de l'image : le tissu éclaircit et rougit, le vernis ajoute un reflet ; la base reste visible.
             const std::size_t centre = (16 * 32 + 16) * 4;
-            MESSAGE(std::string(tests::backendName(backend)), ": centre without ", int(without[centre]), ",", int(without[centre + 1]), ",", int(without[centre + 2]),
-                    "; with clearcoat and sheen ", int(withLayers[centre]), ",", int(withLayers[centre + 1]), ",", int(withLayers[centre + 2]));
+            MESSAGE(std::string(tests::backendName(backend)), ": centre without ", int(without[centre]), ",", int(without[centre + 1]), ",",
+                    int(without[centre + 2]), "; with clearcoat and sheen ", int(withLayers[centre]), ",", int(withLayers[centre + 1]), ",",
+                    int(withLayers[centre + 2]));
             CHECK(withLayers[centre] > without[centre]);
             scene.gpu.expectNoValidationErrors();
         }
@@ -1118,7 +1135,8 @@ void main()
         const std::vector<glm::vec2> lut = rd::computeBrdfLut(settings.brdfLutSize);
         const auto lutSum = [&](float nDotV, float roughness)
         {
-            const auto index = [&](float t) { return std::min(static_cast<std::uint32_t>(t * float(settings.brdfLutSize)), settings.brdfLutSize - 1); };
+            const auto index = [&](float t)
+            { return std::min(static_cast<std::uint32_t>(t * float(settings.brdfLutSize)), settings.brdfLutSize - 1); };
             const glm::vec2 ab = lut[std::size_t{index(roughness)} * settings.brdfLutSize + index(nDotV)];
             return ab.x + ab.y;
         };
@@ -1160,7 +1178,8 @@ void main()
                 as::RenderModelOptions options;
                 options.sourceKey = key;
                 options.extraDefines = rd::iblDefines();
-                as::RenderModel model = tests::valueOf(as::RenderModel::create(*scene.gpu.device, m, textures, shaders, scene.defaults, options));
+                as::RenderModel model =
+                    tests::valueOf(as::RenderModel::create(*scene.gpu.device, m, textures, shaders, scene.defaults, options));
                 const std::vector<std::uint8_t> px = scene.render(model);
                 return double(px[(4 * 8 + 4) * 4]) / 255.0;
             };
@@ -1176,8 +1195,8 @@ void main()
             const double expectedCoat = base * 0.96 + 0.04 * kRadiance * lutSum(1.0f, kCoatRoughness);
             const double e = ref::sheenAlbedoFit(1.0, kSheenRoughness);
             const double expectedSheen = base * (1.0 - e) + kRadiance * e;
-            MESSAGE(std::string(tests::backendName(backend)), ": base ", base * 255.0, ", clearcoat ", coated * 255.0, " (expected ", expectedCoat * 255.0,
-                    "), sheen ", sheened * 255.0, " (expected ", expectedSheen * 255.0, ") /255");
+            MESSAGE(std::string(tests::backendName(backend)), ": base ", base * 255.0, ", clearcoat ", coated * 255.0, " (expected ",
+                    expectedCoat * 255.0, "), sheen ", sheened * 255.0, " (expected ", expectedSheen * 255.0, ") /255");
             CHECK(coated > base + 20.0 / 255.0);
             CHECK(std::abs(coated - expectedCoat) <= 4.0 / 255.0);
             CHECK(std::abs(sheened - expectedSheen) <= 4.0 / 255.0);
@@ -1199,7 +1218,7 @@ void main()
                 const bool joint = (y % 32) < 4 || ((x + shift) % 64) < 4;
                 const std::uint8_t h = joint ? 0 : std::uint8_t(200 + ((x * 7 + y * 13) % 56));
                 const std::array<std::uint8_t, 4> c = joint ? std::array<std::uint8_t, 4>{150, 150, 140, 255}
-                                                           : std::array<std::uint8_t, 4>{std::uint8_t(150 + (h - 200)), 60, 40, 255};
+                                                            : std::array<std::uint8_t, 4>{std::uint8_t(150 + (h - 200)), 60, 40, 255};
                 for (int i = 0; i < 4; ++i)
                 {
                     brickColor[(y * kTex + x) * 4 + i] = std::byte(c[i]);
@@ -1222,8 +1241,9 @@ void main()
                 const char *name;
                 bool clearcoat, sheen, parallax;
             };
-            const Variant variants[] = {{"plain", false, false, false},  {"clearcoat", true, false, false}, {"sheen", false, true, false},
-                                        {"clearcoat+sheen", true, true, false}, {"parallax", false, false, true},  {"all", true, true, true}};
+            const Variant variants[] = {{"plain", false, false, false},   {"clearcoat", true, false, false},
+                                        {"sheen", false, true, false},    {"clearcoat+sheen", true, true, false},
+                                        {"parallax", false, false, true}, {"all", true, true, true}};
             const auto descFor = [&](Scene &s, const Variant &v, bool sphere)
             {
                 rd::PbrMaterialDesc d;

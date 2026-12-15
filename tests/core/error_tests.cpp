@@ -6,7 +6,6 @@
 
 using namespace orosmo::core;
 
-
 namespace
 {
 Result<int> parsePositive(int v)

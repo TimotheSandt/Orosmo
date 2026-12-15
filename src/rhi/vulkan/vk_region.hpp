@@ -40,6 +40,7 @@ struct ResolvedRegion
 Result<ResolvedRegion> resolveRegion(const TextureRes &texture, const TextureCopy &copy);
 
 // `VkBufferImageCopy` pour cette région ; `bufferRowLength` en texels (0 : lignes serrées). Aspect : profondeur seule pour D/S.
-VkBufferImageCopy bufferImageCopy(const TextureRes &texture, const ResolvedRegion &region, std::uint64_t bufferOffset, std::uint32_t bufferRowLength);
+VkBufferImageCopy bufferImageCopy(const TextureRes &texture, const ResolvedRegion &region, std::uint64_t bufferOffset,
+                                  std::uint32_t bufferRowLength);
 
 } // namespace orosmo::rhi::vk

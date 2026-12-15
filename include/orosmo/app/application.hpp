@@ -26,8 +26,9 @@
 //   3. `onUpdate(app, temps)` ; 4. `ViewHost::update` (vue reconstruite après un `.cui` enregistré), `Ui::update` puis
 //      `onUi(app, temps)` ;
 //   5. rendu : système de la scène (`update` : lecteurs des modèles animés arrêtés par `pauseAnimations`, caméra active,
-//      `dispatch` hors passe), programmes des maillages suivis remis sur les définitions de la scène (`followSceneDefines`), `beginFrame`, `setCamera`, dessins des
-//      composants, `onRender(app, image)` (dessins en plus, dans la passe de la scène), `endFrame`, interface, présentation.
+//      `dispatch` hors passe), programmes des maillages suivis remis sur les définitions de la scène (`followSceneDefines`), `beginFrame`,
+//      `setCamera`, dessins des composants, `onRender(app, image)` (dessins en plus, dans la passe de la scène), `endFrame`, interface,
+//      présentation.
 // Les rappels reçoivent le pas de temps borné et le pas fixe (`FrameTime`, reste d'A75.9).
 //
 // Erreurs : `std::expected` (règle 10). Un rappel `onRender` qui échoue, ou une image qui échoue (y compris `beginFrame` ou
@@ -79,7 +80,7 @@ namespace orosmo::platform
 {
 class Window;
 class Gamepads;
-}
+} // namespace orosmo::platform
 namespace orosmo::renderer
 {
 class SceneRenderer;
@@ -133,9 +134,8 @@ struct GameSource
     }
     static GameSource fromLibrary(std::filesystem::path library, bool watch = true)
     {
-        return {.start = [library = std::move(library), watch](const GameTargets &targets) {
-            return GameModule::load({.path = resolveGameLibrary(library), .targets = targets, .watch = watch});
-        }};
+        return {.start = [library = std::move(library), watch](const GameTargets &targets)
+                { return GameModule::load({.path = resolveGameLibrary(library), .targets = targets, .watch = watch}); }};
     }
     // `library` relatif -> dossier de l'exécutable ; extension de la plate-forme ajoutée s'il n'en a pas.
     static std::filesystem::path resolveGameLibrary(std::filesystem::path library)
@@ -224,7 +224,8 @@ struct ApplicationSettings
     // API-26 : SPIR-V compilés gardés sur disque (`renderer::ShaderLibraryConfig::cacheDirectory`) : une variante de shader n'est
     // compilée (GLSL -> SPIR-V) qu'une fois par machine, les lancements suivants la relisent. Dossier vide : la variable
     // d'environnement `OROSMO_SHADER_CACHE_DIR` si elle est donnée, sinon `<données utilisateur>/Orosmo/shader_cache` (à côté du
-    // cache de pipelines Vulkan, `pipeline_cache`). Fichier illisible ou corrompu : recompilé. `shaderCache = false` : en mémoire seulement.
+    // cache de pipelines Vulkan, `pipeline_cache`). Fichier illisible ou corrompu : recompilé. `shaderCache = false` : en mémoire
+    // seulement.
     bool shaderCache = true;
     std::filesystem::path shaderCacheDirectory;
 
@@ -284,14 +285,15 @@ struct ApplicationSettings
     bool gpuTimings = false;
 
     // M10 bis L15 : --perf-report FICHIER : rapport de performance (`renderer::PerfReport`, JSON) écrit quand la boucle s'arrête
-    // (limite `frames`, `quit`, fenêtre fermée pendant `frame`, fin de `run`) ou par `writePerfReport`. Les `perfWarmupFrames` premières images ne comptent pas.
-    // Force `gpuTimings` (sauf `perfGpuTimings` faux). Chemin vérifié par `create` (dossier existant, pas un dossier). Vide : aucun relevé, rien de mesuré en plus.
+    // (limite `frames`, `quit`, fenêtre fermée pendant `frame`, fin de `run`) ou par `writePerfReport`. Les `perfWarmupFrames` premières
+    // images ne comptent pas. Force `gpuTimings` (sauf `perfGpuTimings` faux). Chemin vérifié par `create` (dossier existant, pas un
+    // dossier). Vide : aucun relevé, rien de mesuré en plus.
     std::filesystem::path perfReport;
     std::uint32_t perfWarmupFrames = 60;
     // Avec `perfReport` : minuteries GPU allumées (`gpuTimings` forcé). Faux : `gpuTimings` gardé tel quel (temps CPU seuls si
     // faux) ; le rapport dit ce qui a été mesuré (`gpuTimers`).
     bool perfGpuTimings = true;
-    std::string perfScene; // nom de la scène dans le rapport ; vide : `title`
+    std::string perfScene;                                        // nom de la scène dans le rapport ; vide : `title`
     std::vector<std::pair<std::string, std::string>> perfOptions; // réglages écrits dans le rapport (nom, valeur)
 
     // REN-20 (A162 point 10) : effets de caméra et mise à l'échelle donnés par la ligne de commande. Absents : ceux du programme
@@ -309,9 +311,9 @@ struct ApplicationSettings
 // Options de la ligne de commande comprises par `parseArguments` : --api vulkan|opengl, --strict-backend, --headless,
 // --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --bake-quality low|medium|high (M10 L7b),
 // --lightmapper cpu|gpu|auto (M10 bis L14), --perf-report FICHIER (M10 bis L15), --dof D,N[,F], --motion-blur S,
-// --dynamic-resolution MS, --upscale bilinear|fsr1|taau, --render-scale S (REN-20), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
-// kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif
-// est rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
+// --dynamic-resolution MS, --upscale bilinear|fsr1|taau, --render-scale S (REN-20), --help. Rend faux pour --help (rien d'autre n'est lu
+// après) ; kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif est
+// rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
 core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const char *const *argv);
 std::string usage(std::string_view program);
 // M10 L7b : réglages de cuisson d'une qualité (`GiBakeSettings` : rebonds, résolution des captures).
@@ -339,11 +341,11 @@ core::DVec3 pathPosition(std::span<const core::DVec3> points, double t) noexcept
 // Temps fourni aux rappels (A75.9).
 struct FrameTime
 {
-    double dt = 0.0;            // delta d'image borné (s) : animations, caméra, interface
-    double fixedStep = 0.0;     // pas fixe de la simulation (s)
-    int steps = 0;              // pas de simulation joués à cette image
-    double alpha = 0.0;         // fraction du pas suivant écoulée (interpolation)
-    std::uint64_t frame = 0;    // numéro de l'image (0 pour la première)
+    double dt = 0.0;                  // delta d'image borné (s) : animations, caméra, interface
+    double fixedStep = 0.0;           // pas fixe de la simulation (s)
+    int steps = 0;                    // pas de simulation joués à cette image
+    double alpha = 0.0;               // fraction du pas suivant écoulée (interpolation)
+    std::uint64_t frame = 0;          // numéro de l'image (0 pour la première)
     std::uint64_t simulationStep = 0; // pas de simulation joués depuis le début
 };
 
@@ -438,8 +440,9 @@ class Application
     // REN-20 : résolution dynamique (`renderer::DynamicResolution`) : l'échelle de rendu suit le temps GPU de l'image (minuteries
     // GPU, `Capabilities::timestampQueries` ; sans elles, un avertissement et le temps de l'image mesuré sur le CPU : le delta réel
     // borné en fenêtre ; EXCEPTION, sans fenêtre ou en capture, le pas fixe de `frame` (étape 1), pour que les captures restent
-    // identiques d'une exécution à l'autre : l'échelle n'y suit donc pas la charge). Réglages donnés : allumée avec eux ; nullopt : éteinte, l'échelle de `setUpscaler` revient. --dynamic-resolution l'emporte (seul le
-    // budget vient de l'option). kInvalidArgument : réglages refusés par `DynamicResolution::validate`.
+    // identiques d'une exécution à l'autre : l'échelle n'y suit donc pas la charge). Réglages donnés : allumée avec eux ; nullopt :
+    // éteinte, l'échelle de `setUpscaler` revient. --dynamic-resolution l'emporte (seul le budget vient de l'option). kInvalidArgument :
+    // réglages refusés par `DynamicResolution::validate`.
     core::Result<> setDynamicResolution(std::optional<renderer::DynamicResolutionSettings> settings);
     const renderer::DynamicResolution *dynamicResolution() const noexcept; // nul tant qu'elle n'a pas été allumée
 
@@ -552,7 +555,8 @@ class Application
     // Modèle animé (glTF), chargé par le chargeur de l'application (textures et programmes partagés) ; matériaux récepteurs
     // d'ombres si `shadows`. Le lecteur se pilote par `animatedModel(h)->play(...)`.
     core::Result<core::Handle<anim::AnimatedModel>> loadAnimatedModel(const std::filesystem::path &path);
-    core::Result<core::Handle<anim::AnimatedModel>> loadAnimatedModel(const std::filesystem::path &path, const anim::AnimatedModelOptions &options);
+    core::Result<core::Handle<anim::AnimatedModel>> loadAnimatedModel(const std::filesystem::path &path,
+                                                                      const anim::AnimatedModelOptions &options);
     core::Result<core::Handle<anim::AnimatedModel>> addAnimatedModel(assets::Model model);
     anim::AnimatedModel *animatedModel(core::Handle<anim::AnimatedModel> handle) noexcept;
     SceneResources &resources() noexcept;
@@ -618,7 +622,7 @@ class Application
     bool gamepadNavigation() const noexcept;
     // Manettes de l'application, relues à chaque image avec une fenêtre ; `simulate` marche aussi sans fenêtre (tests).
     platform::Gamepads &gamepads() noexcept;
-    GameModule *game() noexcept;         // nul sans jeu
+    GameModule *game() noexcept; // nul sans jeu
     const ApplicationSettings &settings() const noexcept;
 
     // Taille de l'image de la dernière image rendue (fenêtre : tampon d'image ; sans fenêtre ou en capture : width × height).

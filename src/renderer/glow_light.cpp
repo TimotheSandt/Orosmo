@@ -191,31 +191,31 @@ float glowArea(const GlowSource &source) noexcept
     float area = 0.0f;
     switch (source.shape)
     {
-    case GlowShape::kPlane:
-        area = faceArea(f, 1) * sides;
-        break;
-    case GlowShape::kDisk:
-        area = glm::pi<float>() * diskRadius(f) * diskRadius(f) * sides;
-        break;
-    case GlowShape::kBox:
-        area = 2.0f * (faceArea(f, 0) + faceArea(f, 1) + faceArea(f, 2));
-        break;
-    case GlowShape::kSphere:
-        area = ellipsoidArea(f.length[0], f.length[1], f.length[2]);
-        break;
-    case GlowShape::kAuto:
-        if (const int flat = flatAxis(f); flat >= 0)
-        {
-            area = 2.0f * faceArea(f, flat); // deux faces : on ne sait pas laquelle est devant
-        }
-        else
-        {
-            area = source.area > 0.0f ? finiteOrZero(source.area) * areaScale(source.transform)
-                                      : 2.0f * (faceArea(f, 0) + faceArea(f, 1) + faceArea(f, 2));
-        }
-        break;
-    case GlowShape::kPoint:
-        break;
+        case GlowShape::kPlane:
+            area = faceArea(f, 1) * sides;
+            break;
+        case GlowShape::kDisk:
+            area = glm::pi<float>() * diskRadius(f) * diskRadius(f) * sides;
+            break;
+        case GlowShape::kBox:
+            area = 2.0f * (faceArea(f, 0) + faceArea(f, 1) + faceArea(f, 2));
+            break;
+        case GlowShape::kSphere:
+            area = ellipsoidArea(f.length[0], f.length[1], f.length[2]);
+            break;
+        case GlowShape::kAuto:
+            if (const int flat = flatAxis(f); flat >= 0)
+            {
+                area = 2.0f * faceArea(f, flat); // deux faces : on ne sait pas laquelle est devant
+            }
+            else
+            {
+                area = source.area > 0.0f ? finiteOrZero(source.area) * areaScale(source.transform)
+                                          : 2.0f * (faceArea(f, 0) + faceArea(f, 1) + faceArea(f, 2));
+            }
+            break;
+        case GlowShape::kPoint:
+            break;
     }
     return finiteOrZero(area);
 }
@@ -231,21 +231,24 @@ std::uint32_t glowLightCount(const GlowSource &source) noexcept
     const std::uint32_t sides = source.twoSided ? 2u : 1u;
     switch (source.shape)
     {
-    case GlowShape::kPlane:
-    case GlowShape::kDisk: return sides;
-    case GlowShape::kBox:
-    {
-        const Frame f = frameOf(source);
-        std::uint32_t faces = 0;
-        for (int k = 0; k < 3; ++k)
+        case GlowShape::kPlane:
+        case GlowShape::kDisk:
+            return sides;
+        case GlowShape::kBox:
         {
-            faces += faceArea(f, k) > 0.0f ? 2u : 0u;
+            const Frame f = frameOf(source);
+            std::uint32_t faces = 0;
+            for (int k = 0; k < 3; ++k)
+            {
+                faces += faceArea(f, k) > 0.0f ? 2u : 0u;
+            }
+            return faces;
         }
-        return faces;
-    }
-    case GlowShape::kAuto: return flatAxis(frameOf(source)) >= 0 ? 2u : 1u;
-    case GlowShape::kSphere:
-    case GlowShape::kPoint: return 1;
+        case GlowShape::kAuto:
+            return flatAxis(frameOf(source)) >= 0 ? 2u : 1u;
+        case GlowShape::kSphere:
+        case GlowShape::kPoint:
+            return 1;
     }
     return 0;
 }
@@ -277,33 +280,34 @@ std::uint32_t appendGlowLights(const GlowSource &source, bool full, std::vector<
     const std::size_t before = out.size();
     switch (source.shape)
     {
-    case GlowShape::kPlane:
-        out.push_back(faceLight(f, 1, 1.0f, emission));
-        out.push_back(faceLight(f, 1, -1.0f, emission));
-        break;
-    case GlowShape::kDisk:
-        out.push_back(diskFace(f, 1.0f, emission));
-        out.push_back(diskFace(f, -1.0f, emission));
-        break;
-    case GlowShape::kBox:
-        for (int k = 0; k < 3; ++k)
-        {
-            if (faceArea(f, k) > 0.0f)
+        case GlowShape::kPlane:
+            out.push_back(faceLight(f, 1, 1.0f, emission));
+            out.push_back(faceLight(f, 1, -1.0f, emission));
+            break;
+        case GlowShape::kDisk:
+            out.push_back(diskFace(f, 1.0f, emission));
+            out.push_back(diskFace(f, -1.0f, emission));
+            break;
+        case GlowShape::kBox:
+            for (int k = 0; k < 3; ++k)
             {
-                out.push_back(faceLight(f, k, 1.0f, emission));
-                out.push_back(faceLight(f, k, -1.0f, emission));
+                if (faceArea(f, k) > 0.0f)
+                {
+                    out.push_back(faceLight(f, k, 1.0f, emission));
+                    out.push_back(faceLight(f, k, -1.0f, emission));
+                }
             }
+            break;
+        case GlowShape::kAuto:
+        {
+            const int flat = flatAxis(f);
+            out.push_back(faceLight(f, flat, 1.0f, emission));
+            out.push_back(faceLight(f, flat, -1.0f, emission));
+            break;
         }
-        break;
-    case GlowShape::kAuto:
-    {
-        const int flat = flatAxis(f);
-        out.push_back(faceLight(f, flat, 1.0f, emission));
-        out.push_back(faceLight(f, flat, -1.0f, emission));
-        break;
-    }
-    case GlowShape::kSphere:
-    case GlowShape::kPoint: break; // une lumière : traité plus haut
+        case GlowShape::kSphere:
+        case GlowShape::kPoint:
+            break; // une lumière : traité plus haut
     }
     return static_cast<std::uint32_t>(out.size() - before);
 }

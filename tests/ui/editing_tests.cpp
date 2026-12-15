@@ -71,7 +71,7 @@ TEST_SUITE("ui/editing")
     TEST_CASE("TextArea: word wrap at the width (after a space when possible), Down by row, End before the break; undo")
     {
         UiHarness h;
-        std::string text = "aaaa bbbb cccc dddd"; // 19 caractères de 5 px
+        std::string text = "aaaa bbbb cccc dddd";                                                             // 19 caractères de 5 px
         auto &area = place(h, std::make_unique<ui::TextArea>(ui::Binding<std::string>::ref(text)), {60, 60}); // 12 caractères
         CHECK(area.wraps());
         CHECK(area.rowCount(h.ui) == 2); // "aaaa bbbb " | "cccc dddd"
@@ -174,7 +174,8 @@ TEST_SUITE("ui/editing")
         CHECK(saved == 0);
     }
 
-    TEST_CASE("Shortcuts: a menu item fires with its menu closed, a button too; text fields keep their editing keys; a modal blocks the rest")
+    TEST_CASE(
+        "Shortcuts: a menu item fires with its menu closed, a button too; text fields keep their editing keys; a modal blocks the rest")
     {
         UiHarness h;
         int saved = 0;

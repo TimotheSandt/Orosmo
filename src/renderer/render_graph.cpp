@@ -132,7 +132,8 @@ core::Result<> RenderGraph::setImportedTexture(RgTexture texture, rhi::TextureHa
     }
     if (handle.isNull())
     {
-        return makeError(ErrorCode::kInvalidArgument, "RenderGraph::setImportedTexture: null texture for '" + textures_[texture.index].name + "'");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "RenderGraph::setImportedTexture: null texture for '" + textures_[texture.index].name + "'");
     }
     textures_[texture.index].handle = handle;
     return {};
@@ -146,7 +147,8 @@ core::Result<> RenderGraph::setImportedBuffer(RgBuffer buffer, rhi::BufferHandle
     }
     if (handle.isNull())
     {
-        return makeError(ErrorCode::kInvalidArgument, "RenderGraph::setImportedBuffer: null buffer for '" + buffers_[buffer.index].name + "'");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "RenderGraph::setImportedBuffer: null buffer for '" + buffers_[buffer.index].name + "'");
     }
     buffers_[buffer.index].handle = handle;
     return {};
@@ -279,7 +281,8 @@ core::Result<> RenderGraph::validate() const
             }
             if (p.type != PassType::kRaster)
             {
-                return makeError(ErrorCode::kInvalidArgument, "RenderGraph: pass '" + p.name + "' declares attachments but is not a raster pass");
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "RenderGraph: pass '" + p.name + "' declares attachments but is not a raster pass");
             }
             if (u.access == Access::kDepth)
             {
@@ -296,8 +299,8 @@ core::Result<> RenderGraph::validate() const
             const rhi::Extent2D size = textures_[u.resource].desc.size;
             if (attachmentSize && (attachmentSize->width != size.width || attachmentSize->height != size.height))
             {
-                return makeError(ErrorCode::kInvalidArgument,
-                                 "RenderGraph: pass '" + p.name + "' has attachments of different sizes ('" + textures_[u.resource].name + "')");
+                return makeError(ErrorCode::kInvalidArgument, "RenderGraph: pass '" + p.name + "' has attachments of different sizes ('" +
+                                                                  textures_[u.resource].name + "')");
             }
             attachmentSize = size;
         }
@@ -308,7 +311,8 @@ core::Result<> RenderGraph::validate() const
         const std::uint32_t maxColors = device_.capabilities().maxColorAttachments;
         if (maxColors > 0 && colors > maxColors)
         {
-            return makeError(ErrorCode::kUnsupported, "RenderGraph: pass '" + p.name + "' has more color attachments than Capabilities::maxColorAttachments");
+            return makeError(ErrorCode::kUnsupported,
+                             "RenderGraph: pass '" + p.name + "' has more color attachments than Capabilities::maxColorAttachments");
         }
     }
     return {};
@@ -369,7 +373,7 @@ core::Result<> RenderGraph::compile()
             bool writes = false;
             bool reads = false;
             bool readsFinal = false;
-            bool loads = false;    // attachement en kLoad : lit l'ancien contenu
+            bool loads = false;      // attachement en kLoad : lit l'ancien contenu
             bool overwrites = false; // write générique : contenu précédent peut-être gardé en partie
             for (const ResourceUse &u : passes_[p].uses)
             {
@@ -707,8 +711,10 @@ core::Result<> RenderGraph::allocateTransients()
             life.last = static_cast<std::int64_t>(pos);
             if (u.texture)
             {
-                life.usage = life.usage | (u.access == Access::kRead || u.access == Access::kReadFinal ? rhi::TextureUsage::kSampled
-                                                                      : (u.access == Access::kWrite ? rhi::TextureUsage::kNone : rhi::TextureUsage::kRenderTarget));
+                life.usage =
+                    life.usage | (u.access == Access::kRead || u.access == Access::kReadFinal
+                                      ? rhi::TextureUsage::kSampled
+                                      : (u.access == Access::kWrite ? rhi::TextureUsage::kNone : rhi::TextureUsage::kRenderTarget));
             }
         }
     }
@@ -752,7 +758,8 @@ core::Result<> RenderGraph::allocateTransients()
                 auto handle = acquireTexture(textures_[t].desc, textureLife[t].last);
                 if (!handle)
                 {
-                    return makeError(handle.error().code, "RenderGraph: transient texture '" + textures_[t].name + "': " + handle.error().message);
+                    return makeError(handle.error().code,
+                                     "RenderGraph: transient texture '" + textures_[t].name + "': " + handle.error().message);
                 }
                 textures_[t].handle = *handle;
             }
@@ -764,7 +771,8 @@ core::Result<> RenderGraph::allocateTransients()
                 auto handle = acquireBuffer(buffers_[b].desc, bufferLife[b].last);
                 if (!handle)
                 {
-                    return makeError(handle.error().code, "RenderGraph: transient buffer '" + buffers_[b].name + "': " + handle.error().message);
+                    return makeError(handle.error().code,
+                                     "RenderGraph: transient buffer '" + buffers_[b].name + "': " + handle.error().message);
                 }
                 buffers_[b].handle = *handle;
             }

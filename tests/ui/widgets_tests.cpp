@@ -287,7 +287,8 @@ TEST_SUITE("ui/widgets")
         h.type(" 12.5 ");
         h.keys({ui::kKeyEnter});
         CHECK(scale == doctest::Approx(12.5));
-        h.keys({ui::kKeyEnd, ui::kKeyBackspace, ui::kKeyBackspace, ui::kKeyBackspace, ui::kKeyBackspace, ui::kKeyBackspace, ui::kKeyBackspace});
+        h.keys({ui::kKeyEnd, ui::kKeyBackspace, ui::kKeyBackspace, ui::kKeyBackspace, ui::kKeyBackspace, ui::kKeyBackspace,
+                ui::kKeyBackspace});
         h.type("abc");
         h.keys({ui::kKeyEnter});
         CHECK(scale == doctest::Approx(12.5));
@@ -665,8 +666,8 @@ TEST_SUITE("ui/widgets")
             CHECK(plot.rect().size.y == doctest::Approx(54.0f + 8.0f));
 
             // Un thème livré étendu avec un autre control.size : la taille du Plot suit (24 * 6, 24 * 3).
-            auto bigger = ui::Theme::parse(R"({"name": "bigger", "extends": "dark.json", "tokens": {"control.size": 24}})", themes,
-                                           "bigger");
+            auto bigger =
+                ui::Theme::parse(R"({"name": "bigger", "extends": "dark.json", "tokens": {"control.size": 24}})", themes, "bigger");
             INFO((bigger ? std::string() : bigger.error().message));
             REQUIRE(bigger.has_value());
             h.ui.themes().set(std::move(*bigger));

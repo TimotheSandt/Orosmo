@@ -125,9 +125,9 @@ TEST_SUITE("audio/mixer")
         const float high = level(8000.0f, {});
         CHECK(low == doctest::Approx(0.3535f).epsilon(0.02));
         CHECK(level(60.0f, {.transmission = 0.25f}) == doctest::Approx(0.25f * low).epsilon(0.02));
-        CHECK(level(60.0f, {.muffle = 1.0f}) > 0.95f * low);     // the bass goes through
-        CHECK(level(8000.0f, {.muffle = 1.0f}) < 0.2f * high);   // the treble does not
-        CHECK(level(8000.0f, {.muffle = 0.5f}) < 0.65f * high);  // half of it
+        CHECK(level(60.0f, {.muffle = 1.0f}) > 0.95f * low);    // the bass goes through
+        CHECK(level(8000.0f, {.muffle = 1.0f}) < 0.2f * high);  // the treble does not
+        CHECK(level(8000.0f, {.muffle = 0.5f}) < 0.65f * high); // half of it
         CHECK(level(8000.0f, {.muffle = 0.5f}) > 0.4f * high);
     }
 
@@ -204,8 +204,8 @@ TEST_SUITE("audio/mixer")
         CHECK((*loaded)->channels == 2);
         CHECK((*loaded)->seconds() == doctest::Approx(0.1).epsilon(0.02));
         CHECK((*loaded)->samples[1000] == doctest::Approx(0.5f).epsilon(0.02));
-        for (const auto &[name, data] : {std::pair{"a.flac", bytesOf(kFlac)}, std::pair{"a.mp3", bytesOf(kMp3)},
-                                         std::pair{"a.ogg", bytesOf(kOgg)}})
+        for (const auto &[name, data] :
+             {std::pair{"a.flac", bytesOf(kFlac)}, std::pair{"a.mp3", bytesOf(kMp3)}, std::pair{"a.ogg", bytesOf(kOgg)}})
         {
             INFO(name);
             auto clip = audio::decodeClip(data, name);

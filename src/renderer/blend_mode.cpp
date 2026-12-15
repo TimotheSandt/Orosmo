@@ -11,42 +11,43 @@ BlendModeState blendModeState(BlendMode mode) noexcept
     BlendModeState s;
     const auto blend = [&](BlendFactor src, BlendFactor dst)
     {
-        s.blend = {.enabled = true, .srcColor = src, .dstColor = dst, .srcAlpha = BlendFactor::kOne, .dstAlpha = BlendFactor::kOneMinusSrcAlpha};
+        s.blend = {
+            .enabled = true, .srcColor = src, .dstColor = dst, .srcAlpha = BlendFactor::kOne, .dstAlpha = BlendFactor::kOneMinusSrcAlpha};
     };
     switch (mode)
     {
-    case BlendMode::kOpaque:
-        break;
-    case BlendMode::kMask:
-        s.discardInShader = true;
-        break;
-    case BlendMode::kMaskA2C:
-        s.alphaToCoverage = true;
-        break;
-    case BlendMode::kDithered:
-        s.discardInShader = true;
-        break;
-    case BlendMode::kBlend:
-        blend(BlendFactor::kSrcAlpha, BlendFactor::kOneMinusSrcAlpha);
-        s.depthWrite = false;
-        s.needsSorting = true;
-        break;
-    case BlendMode::kAdditive:
-        blend(BlendFactor::kSrcAlpha, BlendFactor::kOne);
-        s.blend.dstAlpha = BlendFactor::kOne;
-        s.depthWrite = false;
-        break;
-    case BlendMode::kPremultiplied:
-        blend(BlendFactor::kOne, BlendFactor::kOneMinusSrcAlpha);
-        s.depthWrite = false;
-        s.needsSorting = true; // « over » prémultiplié ne commute pas : arrière vers avant
-        break;
-    case BlendMode::kTransmission:
-        blend(BlendFactor::kSrcAlpha, BlendFactor::kOneMinusSrcAlpha);
-        s.depthWrite = false;
-        s.needsSorting = true;
-        s.readsSceneColor = true;
-        break;
+        case BlendMode::kOpaque:
+            break;
+        case BlendMode::kMask:
+            s.discardInShader = true;
+            break;
+        case BlendMode::kMaskA2C:
+            s.alphaToCoverage = true;
+            break;
+        case BlendMode::kDithered:
+            s.discardInShader = true;
+            break;
+        case BlendMode::kBlend:
+            blend(BlendFactor::kSrcAlpha, BlendFactor::kOneMinusSrcAlpha);
+            s.depthWrite = false;
+            s.needsSorting = true;
+            break;
+        case BlendMode::kAdditive:
+            blend(BlendFactor::kSrcAlpha, BlendFactor::kOne);
+            s.blend.dstAlpha = BlendFactor::kOne;
+            s.depthWrite = false;
+            break;
+        case BlendMode::kPremultiplied:
+            blend(BlendFactor::kOne, BlendFactor::kOneMinusSrcAlpha);
+            s.depthWrite = false;
+            s.needsSorting = true; // « over » prémultiplié ne commute pas : arrière vers avant
+            break;
+        case BlendMode::kTransmission:
+            blend(BlendFactor::kSrcAlpha, BlendFactor::kOneMinusSrcAlpha);
+            s.depthWrite = false;
+            s.needsSorting = true;
+            s.readsSceneColor = true;
+            break;
     }
     return s;
 }
@@ -57,14 +58,22 @@ std::string_view blendModeName(BlendMode mode) noexcept
 {
     switch (mode)
     {
-    case BlendMode::kOpaque: return "opaque";
-    case BlendMode::kMask: return "mask";
-    case BlendMode::kMaskA2C: return "mask_a2c";
-    case BlendMode::kDithered: return "dithered";
-    case BlendMode::kBlend: return "blend";
-    case BlendMode::kAdditive: return "additive";
-    case BlendMode::kPremultiplied: return "premultiplied";
-    case BlendMode::kTransmission: return "transmission";
+        case BlendMode::kOpaque:
+            return "opaque";
+        case BlendMode::kMask:
+            return "mask";
+        case BlendMode::kMaskA2C:
+            return "mask_a2c";
+        case BlendMode::kDithered:
+            return "dithered";
+        case BlendMode::kBlend:
+            return "blend";
+        case BlendMode::kAdditive:
+            return "additive";
+        case BlendMode::kPremultiplied:
+            return "premultiplied";
+        case BlendMode::kTransmission:
+            return "transmission";
     }
     return "opaque";
 }

@@ -32,10 +32,10 @@ class RenderGraphBuilder
   public:
     struct Resources
     {
-        RgTexture sceneColor;    // couleur de la scène (résolution de rendu)
-        RgTexture sceneDepth;    // profondeur de la scène (invalide si absente)
-        RgTexture motionVectors; // vecteurs de mouvement (invalide s'ils ne sont pas activés)
-        RgTexture output;        // destination de l'image (résolution de sortie)
+        RgTexture sceneColor;                    // couleur de la scène (résolution de rendu)
+        RgTexture sceneDepth;                    // profondeur de la scène (invalide si absente)
+        RgTexture motionVectors;                 // vecteurs de mouvement (invalide s'ils ne sont pas activés)
+        RgTexture output;                        // destination de l'image (résolution de sortie)
         std::array<RgTexture, kAovCount> aovs{}; // AOV de la passe de scène (REN-21) ; invalides s'ils ne sont pas actifs
         rhi::Extent2D renderSize{};
         rhi::Extent2D outputSize{};
@@ -86,13 +86,15 @@ class RenderGraphBuilder
         }
         if (entry.binding < kFirstFeatureFrameBinding || entry.binding >= rhi::kBindingsPerGroup)
         {
-            return core::makeError(core::ErrorCode::kInvalidArgument, "addFrameBinding: binding " + std::to_string(entry.binding) + " is reserved or out of range");
+            return core::makeError(core::ErrorCode::kInvalidArgument,
+                                   "addFrameBinding: binding " + std::to_string(entry.binding) + " is reserved or out of range");
         }
         for (const rhi::BindGroupEntry &existing : *frameBindings_)
         {
             if (existing.binding == entry.binding)
             {
-                return core::makeError(core::ErrorCode::kInvalidArgument, "addFrameBinding: binding " + std::to_string(entry.binding) + " is already taken");
+                return core::makeError(core::ErrorCode::kInvalidArgument,
+                                       "addFrameBinding: binding " + std::to_string(entry.binding) + " is already taken");
             }
         }
         frameBindings_->push_back(entry);
@@ -137,8 +139,12 @@ constexpr std::uint64_t mixPassSignature(std::uint64_t seed, std::uint64_t value
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
     return z ^ (z >> 31);
 }
-template <typename Handle> constexpr std::uint64_t mixPassSignature(std::uint64_t seed, Handle handle) noexcept
-    requires requires { handle.index; handle.generation; }
+template <typename Handle>
+constexpr std::uint64_t mixPassSignature(std::uint64_t seed, Handle handle) noexcept
+    requires requires {
+        handle.index;
+        handle.generation;
+    }
 {
     return mixPassSignature(mixPassSignature(seed, std::uint64_t{handle.index}), std::uint64_t{handle.generation});
 }

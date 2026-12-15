@@ -87,7 +87,9 @@ void runEffect(Gpu &gpu, rd::PostEffect &effect, TextureHandle texture, Extent2D
     res.sceneColor = graph.importTexture("scene.color", texture, {.format = Format::kRGBA8Unorm, .size = size});
     res.renderSize = size;
     res.outputSize = size;
-    graph.addPass("scene", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).write(res.sceneColor);
+    graph
+        .addPass("scene", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+        .write(res.sceneColor);
     rd::RenderGraphBuilder builder(graph, res, gpu->capabilities(), "scene");
     REQUIRE(effect.prepare({}).has_value());
     auto declared = effect.declarePasses(builder);
@@ -111,10 +113,12 @@ void runEffect(Gpu &gpu, rd::PostEffect &effect, TextureHandle texture, Extent2D
 }
 
 // Image en niveaux de gris (valeurs dans [0, 1], lignes de haut en bas) passée dans `effect` ; rend l'image traitée.
-std::vector<float> applyEffect(Gpu &gpu, rd::PostEffect &effect, const std::vector<float> &gray, std::uint32_t size, rd::GpuTimer *timer = nullptr)
+std::vector<float> applyEffect(Gpu &gpu, rd::PostEffect &effect, const std::vector<float> &gray, std::uint32_t size,
+                               rd::GpuTimer *timer = nullptr)
 {
     std::vector<std::uint8_t> bytes(gray.size());
-    std::transform(gray.begin(), gray.end(), bytes.begin(), [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); });
+    std::transform(gray.begin(), gray.end(), bytes.begin(),
+                   [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); });
     const auto pixels = toRgba(bytes);
     TextureDesc desc;
     desc.format = Format::kRGBA8Unorm;
@@ -233,7 +237,8 @@ rd::MeshData slantedTriangle(float distance = 1.0f, const glm::vec3 &color = {1,
     const float xy[6] = {-0.9f, -0.6f, 0.8f, -0.3f, -0.2f, 0.7f};
     for (int i = 0; i < 3; ++i)
     {
-        d.vertices.insert(d.vertices.end(), {xy[2 * i] * distance, xy[2 * i + 1] * distance, -distance, 0, 0, 1, color.r, color.g, color.b});
+        d.vertices.insert(d.vertices.end(),
+                          {xy[2 * i] * distance, xy[2 * i + 1] * distance, -distance, 0, 0, 1, color.r, color.g, color.b});
     }
     d.indices = {0, 1, 2};
     d.attributeSizes = {3, 3, 3};
@@ -380,7 +385,8 @@ TEST_SUITE("aa/names")
 {
     TEST_CASE("REN-19: anti-aliasing mode names")
     {
-        for (const rd::AntiAliasingMode mode : {rd::AntiAliasingMode::kNone, rd::AntiAliasingMode::kFxaa, rd::AntiAliasingMode::kSmaa, rd::AntiAliasingMode::kTaa})
+        for (const rd::AntiAliasingMode mode :
+             {rd::AntiAliasingMode::kNone, rd::AntiAliasingMode::kFxaa, rd::AntiAliasingMode::kSmaa, rd::AntiAliasingMode::kTaa})
         {
             CHECK((rd::parseAntiAliasingMode(rd::toString(mode)) == mode));
         }
@@ -439,8 +445,8 @@ TEST_SUITE("renderer/aa")
                     runEffect(gpu, *effect, *texture, {kSize, kSize});
                     const auto result = readGray(gpu, *texture);
                     const int intermediate = countBetween(result, 0.02f, 0.98f);
-                    MESSAGE(effect->name(), (transposed ? " vertical" : " horizontal"), ": ", intermediate, " intermediate pixels for ", edgePixels,
-                            " edge transitions");
+                    MESSAGE(effect->name(), (transposed ? " vertical" : " horizontal"), ": ", intermediate, " intermediate pixels for ",
+                            edgePixels, " edge transitions");
                     CHECK(intermediate >= edgePixels); // au moins un pixel intermédiaire par transition, en moyenne
                     // Zones unies loin du contour : inchangées.
                     auto at = [&](std::uint32_t u, std::uint32_t v) { return transposed ? result[u * kSize + v] : result[v * kSize + u]; };
@@ -479,9 +485,9 @@ TEST_SUITE("renderer/aa")
             s.frame({});
             CHECK(s.renderer->cameraJitter() != glm::vec2(0.0f)); // TAA actif : jitter de Halton
             const auto order = s.renderer->renderGraph().executionOrder();
-            const char *chain[] = {"scene",        "aa.taa.resolve", "aa.taa.copy",    "post.bloom.down0", "post.bloom.composite", "post.tonemap",
-                                   "post.tonemap.copy", "aa.fxaa",   "aa.fxaa.copy",   "aa.smaa.edges",    "aa.smaa.weights",      "aa.smaa.blend",
-                                   "aa.smaa.copy", "upscale"};
+            const char *chain[] = {"scene",           "aa.taa.resolve",    "aa.taa.copy",  "post.bloom.down0", "post.bloom.composite",
+                                   "post.tonemap",    "post.tonemap.copy", "aa.fxaa",      "aa.fxaa.copy",     "aa.smaa.edges",
+                                   "aa.smaa.weights", "aa.smaa.blend",     "aa.smaa.copy", "upscale"};
             for (const char *name : chain)
             {
                 INFO(name);
@@ -541,7 +547,7 @@ TEST_SUITE("renderer/aa")
             CHECK(last[24 * 48 + 22] == 1.0f);
             const auto info = s.aa.taa->readHistoryInfo();
             REQUIRE(info.has_value());
-            CHECK((*info)[24 * 48 + 22][3] == doctest::Approx(12.0f)); // maxAccumulatedFrames atteint
+            CHECK((*info)[24 * 48 + 22][3] == doctest::Approx(12.0f));              // maxAccumulatedFrames atteint
             CHECK((*info)[24 * 48 + 22][0] == doctest::Approx(1.0f).epsilon(0.01)); // profondeur linéaire du triangle
             s.gpu.expectNoValidationErrors();
         }
@@ -680,7 +686,8 @@ TEST_SUITE("renderer/aa")
             info.filter = rd::FilterMode::kNearest;
             auto white = rd::Texture::create(*s.gpu.device, info, std::as_bytes(std::span(texel)));
             REQUIRE(white.has_value());
-            for (const rd::AntiAliasingMode mode : {rd::AntiAliasingMode::kTaa, rd::AntiAliasingMode::kFxaa, rd::AntiAliasingMode::kSmaa, rd::AntiAliasingMode::kNone})
+            for (const rd::AntiAliasingMode mode :
+                 {rd::AntiAliasingMode::kTaa, rd::AntiAliasingMode::kFxaa, rd::AntiAliasingMode::kSmaa, rd::AntiAliasingMode::kNone})
             {
                 INFO("mode ", rd::toString(mode));
                 REQUIRE(s.aa.select(mode).has_value());
@@ -721,9 +728,12 @@ TEST_SUITE("renderer/aa")
                 REQUIRE(std::find(order.begin(), order.end(), "aa.mix.overlay") != order.end());
                 if (mode != rd::AntiAliasingMode::kNone)
                 {
-                    const char *lastAaPass = mode == rd::AntiAliasingMode::kTaa ? "aa.taa.copy" : mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa.copy" : "aa.smaa.copy";
+                    const char *lastAaPass = mode == rd::AntiAliasingMode::kTaa    ? "aa.taa.copy"
+                                             : mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa.copy"
+                                                                                   : "aa.smaa.copy";
                     REQUIRE(std::find(order.begin(), order.end(), lastAaPass) != order.end());
-                    CHECK(position(order, lastAaPass) < position(order, "aa.mix.overlay")); // la 2D en superposition vient après l'anticrénelage
+                    CHECK(position(order, lastAaPass) <
+                          position(order, "aa.mix.overlay")); // la 2D en superposition vient après l'anticrénelage
                 }
                 if (mode == rd::AntiAliasingMode::kTaa)
                 {
@@ -737,7 +747,8 @@ TEST_SUITE("renderer/aa")
         }
     }
 
-    TEST_CASE("REN-19 (M10 bis L6): SMAA diagonal detection: a 40 degree edge is closer to a supersampled reference, a 45 degree edge has a softer gradient")
+    TEST_CASE("REN-19 (M10 bis L6): SMAA diagonal detection: a 40 degree edge is closer to a supersampled reference, a 45 degree edge has "
+              "a softer gradient")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -769,8 +780,9 @@ TEST_SUITE("renderer/aa")
                     stepBefore += meanLargestStep(before, kSize) / 4.0f;
                     stepAfter += meanLargestStep(after, kSize) / 4.0f;
                 }
-                MESSAGE(std::string(tests::backendName(backend)), " edge at ", degrees, " deg: mean error to the 8x8 reference ", errorBefore, " before L6, ",
-                        errorAfter, " after; largest step along a row ", stepBefore, " before, ", stepAfter, " after");
+                MESSAGE(std::string(tests::backendName(backend)), " edge at ", degrees, " deg: mean error to the 8x8 reference ",
+                        errorBefore, " before L6, ", errorAfter, " after; largest step along a row ", stepBefore, " before, ", stepAfter,
+                        " after");
                 if (degrees == 45.0f || degrees == 135.0f)
                 {
                     // Ligne « nulle » de la référence (AreaTex, forme 0) : moyenne des deux droites possibles, 25 % de mélange au lieu
@@ -822,7 +834,8 @@ TEST_SUITE("renderer/aa")
             const float before = change(applyEffect(gpu, **smaa, square, kSize));
             (*smaa)->settings() = {};
             const auto after = applyEffect(gpu, **smaa, square, kSize);
-            MESSAGE(std::string(tests::backendName(backend)), ": square changed by ", before, " before L6, ", change(after), " with corner rounding 25");
+            MESSAGE(std::string(tests::backendName(backend)), ": square changed by ", before, " before L6, ", change(after),
+                    " with corner rounding 25");
             CHECK(change(after) < before * 0.4f);
             CHECK(after[8 * kSize + 8] > 0.8f); // le coin reste presque blanc
             CHECK(after[2 * kSize + 2] == 0.0f);
@@ -833,7 +846,8 @@ TEST_SUITE("renderer/aa")
         }
     }
 
-    TEST_CASE("REN-19 (M10 bis L6): SMAA predicated threshold: a weak edge is kept on a depth edge, ignored on a flat surface; SMAA off changes nothing")
+    TEST_CASE("REN-19 (M10 bis L6): SMAA predicated threshold: a weak edge is kept on a depth edge, ignored on a flat surface; SMAA off "
+              "changes nothing")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -870,8 +884,8 @@ TEST_SUITE("renderer/aa")
             const int nearPredicated = intermediate(s.image());
             s.frame({&background, &flat});
             const int flatPredicated = intermediate(s.image());
-            MESSAGE(std::string(tests::backendName(backend)), ": intermediate pixels, depth edge ", nearPlain, " -> ", nearPredicated, " predicated; flat ", flatPlain,
-                    " -> ", flatPredicated);
+            MESSAGE(std::string(tests::backendName(backend)), ": intermediate pixels, depth edge ", nearPlain, " -> ", nearPredicated,
+                    " predicated; flat ", flatPlain, " -> ", flatPredicated);
             CHECK(nearPlain > 10);
             CHECK(flatPlain > 10);
             CHECK(nearPredicated > 10);
@@ -940,8 +954,8 @@ TEST_SUITE("renderer/aa")
             };
             const double before = measure(smaaBeforeL6());
             const double after = measure({});
-            MESSAGE(std::string(tests::backendName(backend)), ": SMAA (edges + weights + blend + copy) on ", kSize, "x", kSize, ": ", before, " ms before L6, ", after,
-                    " ms after (x 1.78 for 1920x1080, indicative)");
+            MESSAGE(std::string(tests::backendName(backend)), ": SMAA (edges + weights + blend + copy) on ", kSize, "x", kSize, ": ",
+                    before, " ms before L6, ", after, " ms after (x 1.78 for 1920x1080, indicative)");
             CHECK(after >= 0.0);
             smaa->reset();
             context->reset();

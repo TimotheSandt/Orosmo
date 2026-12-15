@@ -62,10 +62,12 @@ as::MeshPrimitive band(int rows, std::size_t joints)
     {
         for (int x = 0; x <= 1; ++x)
         {
-            prim.positions.emplace_back(static_cast<float>(x) * 0.5f - 0.25f, 2.0f * static_cast<float>(y) / static_cast<float>(rows), 0.0f);
+            prim.positions.emplace_back(static_cast<float>(x) * 0.5f - 0.25f, 2.0f * static_cast<float>(y) / static_cast<float>(rows),
+                                        0.0f);
             prim.normals.emplace_back(0.0f, 0.0f, 1.0f);
             prim.uv0.emplace_back(static_cast<float>(x), static_cast<float>(y) / static_cast<float>(rows));
-            const auto j = static_cast<std::uint16_t>(std::min<std::size_t>(static_cast<std::size_t>(y) * joints / static_cast<std::size_t>(rows + 1), joints - 1));
+            const auto j = static_cast<std::uint16_t>(
+                std::min<std::size_t>(static_cast<std::size_t>(y) * joints / static_cast<std::size_t>(rows + 1), joints - 1));
             prim.joints.emplace_back(j, 0, 0, 0);
             prim.weights.emplace_back(1.0f, 0.0f, 0.0f, 0.0f);
         }
@@ -132,16 +134,14 @@ as::Model fullArm()
 }
 
 // Cas (a) : sans clip, deux os seulement (pas de poignet), donnés dans l'autre ordre (coude avant épaule), moins de segments.
-as::Model reducedArm()
-{
-    return skinned({{"elbow", 1, 0.8f}, {"shoulder", -1, 0.0f}}, 2, {});
-}
+as::Model reducedArm() { return skinned({{"elbow", 1, 0.8f}, {"shoulder", -1, 0.0f}}, 2, {}); }
 
 // Cas (b) : un autre squelette (autres noms), ses propres clips aux mêmes noms, deux fois plus longs.
 as::Model ownClipsArm()
 {
     return skinned({{"a", -1, 0.0f}, {"b", 0, 1.0f}}, 2,
-                   {turn("bend", 2, Vec3(0, 0, 1), 1.5f, 2.0f), turn("twist", 1, Vec3(0, 1, 0), 1.0f, 2.0f), turn("wave", 2, Vec3(1, 0, 0), 0.7f, 2.0f)});
+                   {turn("bend", 2, Vec3(0, 0, 1), 1.5f, 2.0f), turn("twist", 1, Vec3(0, 1, 0), 1.0f, 2.0f),
+                    turn("wave", 2, Vec3(1, 0, 0), 0.7f, 2.0f)});
 }
 
 float angleBetween(const glm::quat &a, const glm::quat &b) { return 2.0f * std::acos(std::min(1.0f, std::abs(glm::dot(a, b)))); }
@@ -268,8 +268,12 @@ TEST_SUITE("anim/clip-lod")
         // Depuis une durée nulle : la pose tenue jusqu'à la nouvelle durée.
         as::AnimationData still;
         still.name = "still";
-        still.channels.push_back({.node = 0, .path = as::AnimationPath::kTranslation, .interpolation = as::Interpolation::kLinear,
-                                  .componentCount = 3, .times = {0.0f}, .values = {1.0f, 2.0f, 3.0f}});
+        still.channels.push_back({.node = 0,
+                                  .path = as::AnimationPath::kTranslation,
+                                  .interpolation = as::Interpolation::kLinear,
+                                  .componentCount = 3,
+                                  .times = {0.0f},
+                                  .values = {1.0f, 2.0f, 3.0f}});
         auto held = an::Clip::fromData(still, 1);
         REQUIRE(held.has_value());
         REQUIRE(held->duration() == 0.0f);
@@ -299,8 +303,11 @@ TEST_SUITE("anim/clip-lod")
         // Rapport extrême (1e-30 -> 1e30) : des clés finies, la dernière pose à la fin.
         as::AnimationData tiny;
         tiny.name = "tiny";
-        tiny.channels.push_back({.node = 0, .path = as::AnimationPath::kTranslation, .interpolation = as::Interpolation::kCubicSpline,
-                                 .componentCount = 3, .times = {0.0f, 1e-30f},
+        tiny.channels.push_back({.node = 0,
+                                 .path = as::AnimationPath::kTranslation,
+                                 .interpolation = as::Interpolation::kCubicSpline,
+                                 .componentCount = 3,
+                                 .times = {0.0f, 1e-30f},
                                  .values = {0, 0, 0, 0, 0, 0, 1, 1, 1, /**/ 1, 1, 1, 5, 6, 7, 0, 0, 0}});
         auto small = an::Clip::fromData(tiny, 1);
         REQUIRE(small.has_value());
@@ -318,8 +325,12 @@ TEST_SUITE("anim/clip-lod")
         CHECK(glm::length(pose.nodes[0].translation - Vec3(5.0f, 6.0f, 7.0f)) < 1e-5f);
         // Piste `kWeights` non validée par `fromData` (nœud -1, valeurs absentes) : ni étirée hors limites, ni lue par `remapped`.
         as::AnimationData weighted = turn("weighted", 0, Vec3(0, 0, 1), 1.0f);
-        weighted.channels.push_back({.node = -1, .path = as::AnimationPath::kWeights, .interpolation = as::Interpolation::kCubicSpline,
-                                     .componentCount = 3, .times = {0.0f}, .values = {}});
+        weighted.channels.push_back({.node = -1,
+                                     .path = as::AnimationPath::kWeights,
+                                     .interpolation = as::Interpolation::kCubicSpline,
+                                     .componentCount = 3,
+                                     .times = {0.0f},
+                                     .values = {}});
         auto odd = an::Clip::fromData(weighted, 1);
         REQUIRE(odd.has_value());
         const an::Clip slow = odd->stretched(2.0f);
@@ -380,7 +391,8 @@ TEST_SUITE("anim/animated-lod/gpu")
         }
     }
 
-    TEST_CASE("ANIM-07 (b) a level with its own clips of the same names plays them stretched to the same length: same normalized time, same end")
+    TEST_CASE(
+        "ANIM-07 (b) a level with its own clips of the same names plays them stretched to the same length: same normalized time, same end")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -503,7 +515,8 @@ TEST_SUITE("anim/animated-lod/gpu")
         }
     }
 
-    TEST_CASE("ANIM-07 prepareClipsOf changes nothing until applyClips ; an own clip of length 0 is held to the model's length (review of #167)")
+    TEST_CASE(
+        "ANIM-07 prepareClipsOf changes nothing until applyClips ; an own clip of length 0 is held to the model's length (review of #167)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -520,8 +533,12 @@ TEST_SUITE("anim/animated-lod/gpu")
             as::AnimationData frozen;
             frozen.name = "bend";
             const glm::quat q = glm::angleAxis(0.4f, Vec3(0, 0, 1));
-            frozen.channels.push_back({.node = 2, .path = as::AnimationPath::kRotation, .interpolation = as::Interpolation::kLinear,
-                                       .componentCount = 4, .times = {0.0f}, .values = {q.x, q.y, q.z, q.w}});
+            frozen.channels.push_back({.node = 2,
+                                       .path = as::AnimationPath::kRotation,
+                                       .interpolation = as::Interpolation::kLinear,
+                                       .componentCount = 4,
+                                       .times = {0.0f},
+                                       .values = {q.x, q.y, q.z, q.w}});
             auto still = m.make(skinned({{"shoulder", -1, 0.0f}, {"elbow", 0, 0.8f}}, 2, {frozen}));
             auto done = still->useClipsOf(*model);
             INFO((done ? std::string() : done.error().message));

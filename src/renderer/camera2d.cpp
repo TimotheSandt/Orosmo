@@ -69,7 +69,8 @@ glm::vec2 Camera2D::screenToWorld(const glm::vec2 &pixel) const
 std::pair<glm::vec2, glm::vec2> Camera2D::visibleBounds() const
 {
     const glm::vec2 corners[4] = {screenToWorld({0, 0}), screenToWorld({static_cast<float>(width_), 0}),
-                                  screenToWorld({0, static_cast<float>(height_)}), screenToWorld({static_cast<float>(width_), static_cast<float>(height_)})};
+                                  screenToWorld({0, static_cast<float>(height_)}),
+                                  screenToWorld({static_cast<float>(width_), static_cast<float>(height_)})};
     glm::vec2 lo = corners[0];
     glm::vec2 hi = corners[0];
     for (const glm::vec2 &p : corners)

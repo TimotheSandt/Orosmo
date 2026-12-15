@@ -102,11 +102,31 @@ class Mesh
     void setPushConstants(std::span<const std::byte> bytes) { pushConstants_.assign(bytes.begin(), bytes.end()); }
 
     // Position, rotation (degrés, X puis Y puis Z) et échelle ; chacune retire une matrice donnée par `setModelMatrix`.
-    void setPosition(const glm::vec3 &position) { position_ = position; hasMatrix_ = false; transformDirty_ = true; }
-    void setRotation(const glm::vec3 &degrees) { rotation_ = degrees; hasMatrix_ = false; transformDirty_ = true; }
-    void setScale(const glm::vec3 &scale) { scale_ = scale; hasMatrix_ = false; transformDirty_ = true; }
+    void setPosition(const glm::vec3 &position)
+    {
+        position_ = position;
+        hasMatrix_ = false;
+        transformDirty_ = true;
+    }
+    void setRotation(const glm::vec3 &degrees)
+    {
+        rotation_ = degrees;
+        hasMatrix_ = false;
+        transformDirty_ = true;
+    }
+    void setScale(const glm::vec3 &scale)
+    {
+        scale_ = scale;
+        hasMatrix_ = false;
+        transformDirty_ = true;
+    }
     // Matrice du modèle donnée telle quelle (nœud glTF, os, quaternion…), à la place de position, rotation et échelle.
-    void setModelMatrix(const glm::mat4 &matrix) { matrix_ = matrix; hasMatrix_ = true; transformDirty_ = true; }
+    void setModelMatrix(const glm::mat4 &matrix)
+    {
+        matrix_ = matrix;
+        hasMatrix_ = true;
+        transformDirty_ = true;
+    }
     // Faces éliminées (défaut kNone : les deux faces sont dessinées, comme avant M6). Le sens direct est anti-horaire (glTF).
     void setCullMode(rhi::CullMode cull) noexcept { cull_ = cull; }
     rhi::CullMode cullMode() const noexcept { return cull_; }
@@ -219,8 +239,8 @@ class Mesh
     rhi::BufferHandle lightmapUvBuffer() const noexcept { return lightmapUvBuffer_.handle(); }
     rhi::BufferHandle indexBuffer() const noexcept { return indexBuffer_.handle(); }
     rhi::BindGroupHandle modelGroup() const noexcept { return modelGroup_; }
-    // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans sa
-    // propre tranche (`SceneRenderer::recordModelSlice`), pour qu'un maillage dessiné deux fois dans l'image garde les deux poses.
+    // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans
+    // sa propre tranche (`SceneRenderer::recordModelSlice`), pour qu'un maillage dessiné deux fois dans l'image garde les deux poses.
     static constexpr std::size_t kModelBlockSize = 224; // 208 avant M10 L7c-6 (`lightmapScaleOffset`)
     // Mot d'information du bloc (`uvec4 info` : objet, réception des ombres, surface, lueur), après les trois mat4 (M10 L6b).
     static constexpr std::size_t kModelBlockInfoOffset = 192;
@@ -271,10 +291,10 @@ class Mesh
     std::uint32_t historySlot_ = 0;
     std::uint32_t objectId_ = 0;
     bool receivesShadows_ = true;
-    glm::vec4 glow_{0.0f};            // API-40
+    glm::vec4 glow_{0.0f};                      // API-40
     std::array<std::uint32_t, 2> glowPacked_{}; // `info.z`, `info.w` du bloc du modèle
-    std::uint32_t surfaceBits_ = 0;   // M10 L3 : bits de `info.y` (0 : non réglé)
-    std::uint32_t lightmapPage_ = 0;  // M10 L7c-6 : page + 1 (0 : pas de lightmap), bits 24 à 31 de `info.y`
+    std::uint32_t surfaceBits_ = 0;             // M10 L3 : bits de `info.y` (0 : non réglé)
+    std::uint32_t lightmapPage_ = 0;            // M10 L7c-6 : page + 1 (0 : pas de lightmap), bits 24 à 31 de `info.y`
     glm::vec4 lightmapScaleOffset_{1.0f, 1.0f, 0.0f, 0.0f};
     AovMaterial aovMaterial_;
     std::array<std::byte, kModelBlockSize> modelBlock_{};

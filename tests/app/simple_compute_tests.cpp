@@ -299,7 +299,8 @@ std::vector<CellRef> erosionStep(const std::vector<CellRef> &now, const ErosionP
     const int dy[4] = {0, 0, 1, -1};
     const auto inside = [n](int x, int y) { return x >= 0 && y >= 0 && x < n && y < n; };
     const auto at = [&](int x, int y) -> const CellRef & { return now[static_cast<std::size_t>(y * n + x)]; };
-    const auto outflow = [&](int x, int y, int d) {
+    const auto outflow = [&](int x, int y, int d)
+    {
         const CellRef &self = at(x, y);
         const float level = self.height + self.water;
         float drops[4];
@@ -372,7 +373,8 @@ TEST_SUITE("app/simple/gpu")
                 input[i] = static_cast<float>(i) * 0.25f - 40.0f;
             std::vector<float> named, raw;
             int calls = 0;
-            d.game.data<Steps42>().start = [&](Scene &scene) {
+            d.game.data<Steps42>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe42 &>(scene);
                 REQUIRE(s.computeAvailable());
                 Compute affine = s.compute("shaders/affine.comp");
@@ -385,10 +387,12 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(in.elementSize() == sizeof(float));
                 in.write(input);
                 affine.bind(0, in).bind(1, out).set("scale", 3).set("offset", 0.5f).set("count", kCount).runOver(kCount);
-                out.read([&](std::span<const float> values) {
-                    named.assign(values.begin(), values.end());
-                    ++calls;
-                });
+                out.read(
+                    [&](std::span<const float> values)
+                    {
+                        named.assign(values.begin(), values.end());
+                        ++calls;
+                    });
                 struct Params
                 {
                     float scale;
@@ -397,10 +401,12 @@ TEST_SUITE("app/simple/gpu")
                 };
                 Compute again = s.compute("shaders/affine.comp");
                 again.bind(0, in).bind(1, out2).params(Params{-2.0f, 1.0f, 500}).run(16);
-                out2.read([&](std::span<const float> values) {
-                    raw.assign(values.begin(), values.end());
-                    ++calls;
-                });
+                out2.read(
+                    [&](std::span<const float> values)
+                    {
+                        raw.assign(values.begin(), values.end());
+                        ++calls;
+                    });
             };
             d.start();
             d.frames(6);
@@ -430,7 +436,8 @@ TEST_SUITE("app/simple/gpu")
             int calls = 0;
             std::uint64_t frameOfRun = 0;
             std::uint64_t frameOfCall = 0;
-            d.game.data<Steps42>().start = [&](Scene &scene) {
+            d.game.data<Steps42>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe42 &>(scene);
                 Compute step = s.compute("shaders/muladd.comp");
                 GpuBuffer x = s.gpuBuffer<float>(128);
@@ -439,11 +446,13 @@ TEST_SUITE("app/simple/gpu")
                 step.set("mul", 1).set("add", 1).run(2);
                 step.set("mul", 3).set("add", 2).run(2);
                 step.set("mul", 0.5f).set("add", 0).run(2);
-                x.read([&](std::span<const float> values) {
-                    got.assign(values.begin(), values.end());
-                    ++calls;
-                    frameOfCall = d.application->frameIndex();
-                });
+                x.read(
+                    [&](std::span<const float> values)
+                    {
+                        got.assign(values.begin(), values.end());
+                        ++calls;
+                        frameOfCall = d.application->frameIndex();
+                    });
                 frameOfRun = d.application->frameIndex();
                 CHECK(calls == 0); // never at once
             };
@@ -477,14 +486,16 @@ TEST_SUITE("app/simple/gpu")
                 GpuImage a, b;
             };
             auto kept = std::make_shared<Kept>();
-            auto steps = [kept](int count) {
+            auto steps = [kept](int count)
+            {
                 for (int i = 0; i < count; ++i)
                 {
                     kept->step.bind(0, kept->a).bind(1, kept->b).runOver(kept->a.width(), kept->a.height());
                     swap(kept->a, kept->b); // the newest is `a` again
                 }
             };
-            d.game.data<Steps42>().start = [&](Scene &scene) {
+            d.game.data<Steps42>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe42 &>(scene);
                 kept->step = s.compute("shaders/step.comp");
                 kept->a = s.gpuImage(20, 12, GpuFormat::R32F);
@@ -493,7 +504,8 @@ TEST_SUITE("app/simple/gpu")
                 steps(7);
             };
             int updates = 0;
-            d.game.data<Steps42>().update = [&](Scene &) {
+            d.game.data<Steps42>().update = [&](Scene &)
+            {
                 if (++updates <= 3)
                     steps(1); // three pictures, one step each : 10 in all
                 if (updates == 3)
@@ -523,7 +535,8 @@ TEST_SUITE("app/simple/gpu")
                 GpuImage shown, other;
             };
             auto kept = std::make_shared<Kept>();
-            d.game.data<Steps42>().start = [&](Scene &scene) {
+            d.game.data<Steps42>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe42 &>(scene);
                 Compute fill = s.compute("shaders/fill.comp");
                 kept->shown = s.gpuImage(16, 16);
@@ -558,9 +571,11 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(std::string(rhi::toString(backend)));
             Assets42 assets("plane");
             assets.write("heights.comp", kHeights);
-            auto picture = [&](float height) {
+            auto picture = [&](float height)
+            {
                 Driven42 d(backend, assets.root);
-                d.game.data<Steps42>().start = [&](Scene &scene) {
+                d.game.data<Steps42>().start = [&](Scene &scene)
+                {
                     auto &s = static_cast<Probe42 &>(scene);
                     GpuImage heights = s.gpuImage(32, 32, GpuFormat::R32F);
                     s.compute("shaders/heights.comp").bind(0, heights).set("height", height).runOver(32, 32);
@@ -596,7 +611,8 @@ TEST_SUITE("app/simple/gpu")
             assets.write("green.comp", kGreen);
             Driven42 d(backend, assets.root);
             Effect effect;
-            d.game.data<Steps42>().start = [&](Scene &scene) {
+            d.game.data<Steps42>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe42 &>(scene);
                 s.plane({.size = {40.0f, 1.0f, 40.0f}, .color = Color::red});
                 s.ambientLight(1.0f);
@@ -643,14 +659,16 @@ TEST_SUITE("app/simple/gpu")
             };
             auto kept = std::make_shared<Kept>();
             std::vector<float> got;
-            d.game.data<Steps42>().start = [&](Scene &scene) {
+            d.game.data<Steps42>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe42 &>(scene);
                 kept->broken = s.compute("shaders/broken.comp");
                 kept->value = s.compute("shaders/value.comp");
                 kept->missing = s.compute("shaders/none.comp");
                 kept->x = s.gpuBuffer<float>(1);
             };
-            d.game.data<Steps42>().update = [&](Scene &) {
+            d.game.data<Steps42>().update = [&](Scene &)
+            {
                 kept->broken.bind(0, kept->x).run(1); // logged once, nothing run
                 kept->value.bind(0, kept->x).run(1);
             };
@@ -663,7 +681,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(kept->value.ok());
             d.frames(3);
             CHECK(d.game.error().empty()); // the game goes on
-            auto readValue = [&] {
+            auto readValue = [&]
+            {
                 got.clear();
                 kept->x.read([&](std::span<const float> v) { got.assign(v.begin(), v.end()); });
                 d.frames(5);
@@ -712,7 +731,8 @@ TEST_SUITE("app/simple/gpu")
                 {
                     const float u = static_cast<float>(x) / kSize - 0.5f;
                     const float v = static_cast<float>(y) / kSize - 0.5f;
-                    ground[y * kSize + x].height = 0.6f * std::exp(-12.0f * (u * u + v * v)) + 0.05f * std::sin(23.0f * u) * std::cos(19.0f * v);
+                    ground[y * kSize + x].height =
+                        0.6f * std::exp(-12.0f * (u * u + v * v)) + 0.05f * std::sin(23.0f * u) * std::cos(19.0f * v);
                     ground[y * kSize + x].water = 0.01f; // already wet : the first steps move water and sediment
                 }
             std::vector<CellRef> gotCells;
@@ -724,7 +744,8 @@ TEST_SUITE("app/simple/gpu")
                 GpuImage heights, colors;
             };
             auto kept = std::make_shared<Kept>();
-            d.game.data<Steps42>().start = [&](Scene &scene) {
+            d.game.data<Steps42>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe42 &>(scene);
                 Kept &k = *kept;
                 k.step = s.compute("shaders/erosion.comp");

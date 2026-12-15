@@ -89,10 +89,10 @@ core::Result<> denoiseLightmap(const LightmapGBuffer &gbuffer, LightmapTexels &t
 // Bilan de la dilatation.
 struct LightmapDilation
 {
-    std::uint32_t passes = 0;         // passes qui ont rempli au moins un texel
-    std::size_t invalidFilled = 0;    // texels invalides des charts remplis par leurs voisins
-    std::size_t invalidLeft = 0;      // texels invalides sans voisin sûr dans leur chart (gardent la valeur du traceur)
-    std::size_t gutterFilled = 0;     // texels vides (bords des charts, padding) remplis
+    std::uint32_t passes = 0;      // passes qui ont rempli au moins un texel
+    std::size_t invalidFilled = 0; // texels invalides des charts remplis par leurs voisins
+    std::size_t invalidLeft = 0;   // texels invalides sans voisin sûr dans leur chart (gardent la valeur du traceur)
+    std::size_t gutterFilled = 0;  // texels vides (bords des charts, padding) remplis
 };
 
 // Dilate `texels.radiance` (règles de l'en-tête) : texels invalides des charts jusqu'au bout, texels vides pendant `gutterPasses`

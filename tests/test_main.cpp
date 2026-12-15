@@ -24,8 +24,9 @@
 extern "C" const char *__asan_default_options() { return "alloc_dealloc_mismatch=0"; }
 #endif
 
-// Diagnostic : écrit « [trace] suite :: cas » (stderr, vidé aussitôt) au début de chaque cas quand DOCTEST_TRACE ou CI est défini. Un plantage
-// (accès invalide, erreur de bus) avant la fin du rapport laisse sinon la sortie standard, mise en tampon, sans le nom du cas fautif.
+// Diagnostic : écrit « [trace] suite :: cas » (stderr, vidé aussitôt) au début de chaque cas quand DOCTEST_TRACE ou CI est défini. Un
+// plantage (accès invalide, erreur de bus) avant la fin du rapport laisse sinon la sortie standard, mise en tampon, sans le nom du cas
+// fautif.
 namespace
 {
 struct TraceListener : doctest::IReporter

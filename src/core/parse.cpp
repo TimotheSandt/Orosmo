@@ -36,8 +36,8 @@ bool fromCharsSyntax(std::string_view text) noexcept
     if (text.empty())
         return false;
     const std::size_t i = text.front() == '-' ? 1 : 0;
-    if (i >= text.size() || text[i] == '+' || text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r' ||
-        text[i] == '\f' || text[i] == '\v')
+    if (i >= text.size() || text[i] == '+' || text[i] == ' ' || text[i] == '\t' || text[i] == '\n' || text[i] == '\r' || text[i] == '\f' ||
+        text[i] == '\v')
         return false;
     if (text.size() >= i + 2 && text[i] == '0' && (text[i + 1] == 'x' || text[i + 1] == 'X'))
         return false; // from_chars (format général) ne lit pas l'hexadécimal

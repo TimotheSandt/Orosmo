@@ -28,7 +28,8 @@ struct FakeDisk
     std::atomic<bool> gate{false};
     ResourceCache<Text>::Loader loader()
     {
-        return [this](const std::string &path) -> Result<Text> {
+        return [this](const std::string &path) -> Result<Text>
+        {
             const int n = ++reads;
             Result<Text> result = makeError(ErrorCode::kNotFound, path);
             {
@@ -76,9 +77,9 @@ TEST_SUITE("core/resources")
         Handle<Text> a = cache.load("a");
         cache.release(a);
         Handle<Text> b = cache.load("b");
-        CHECK(a.index == b.index);          // emplacement réutilisé
+        CHECK(a.index == b.index); // emplacement réutilisé
         CHECK(a.generation != b.generation);
-        CHECK(cache.get(a) == nullptr);     // l'ancienne poignée ne voit pas « b »
+        CHECK(cache.get(a) == nullptr); // l'ancienne poignée ne voit pas « b »
         CHECK((cache.state(a) == ResourceState::kInvalid));
         REQUIRE(cache.get(b) != nullptr);
         CHECK(cache.get(b)->value == "B");
@@ -157,12 +158,14 @@ TEST_SUITE("core/resources")
         FakeDisk disk;
         TaskSystem tasks(1);
         std::atomic<bool> destroyed{false};
-        TaskHandle t = tasks.submit([&] {
+        TaskHandle t = tasks.submit(
+            [&]
             {
-                ResourceCache<Text> cache(disk.loader(), &tasks); // aucun chargement lancé
-            }
-            destroyed = true;
-        });
+                {
+                    ResourceCache<Text> cache(disk.loader(), &tasks); // aucun chargement lancé
+                }
+                destroyed = true;
+            });
         tasks.wait(t);
         CHECK(destroyed.load());
     }
@@ -173,10 +176,12 @@ TEST_SUITE("core/resources")
         disk.files["x"] = "X";
         TaskSystem tasks(1);
         std::atomic<bool> release{false};
-        TaskHandle blocker = tasks.submit([&] {
-            while (!release.load())
-                std::this_thread::yield();
-        }); // occupe l'unique worker : le chargement reste en file
+        TaskHandle blocker = tasks.submit(
+            [&]
+            {
+                while (!release.load())
+                    std::this_thread::yield();
+            }); // occupe l'unique worker : le chargement reste en file
         ResourceCache<Text> cache(disk.loader(), &tasks);
         Handle<Text> a = cache.loadAsync("x");
         CHECK((cache.state(a) == ResourceState::kLoading));

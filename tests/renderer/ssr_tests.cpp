@@ -627,7 +627,7 @@ TEST_SUITE("renderer/ssr")
         REQUIRE(rays >= 10);
         CHECK(wallHits == rays);
         CHECK(reversals == 0);
-        CHECK(oldMisses > rays / 2); // avant : la plupart des rayons s'arrêtaient derrière la carte (repli sur l'environnement)
+        CHECK(oldMisses > rays / 2);    // avant : la plupart des rayons s'arrêtaient derrière la carte (repli sur l'environnement)
         CHECK(mostIterations < kSteps); // moins que le budget d'avant (35 à 47 ici) : la carte est sautée, pas traversée
     }
 }

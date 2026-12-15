@@ -71,8 +71,8 @@ TEST_SUITE("renderer/shadow-cascades")
         const rd::ShadowViewFit cached = rd::fitCascade(camera, 0.5f, 12.0f, toLight, kRes, 20.0f);
         CHECK(cached.lightHalf == doctest::Approx(0.5f * cached.texelWorld * kRes));
         CHECK(cached.farPlane - cached.nearPlane == doctest::Approx(cached.depthRange));
-        for (const glm::vec3 move : {glm::vec3(0.0f), glm::vec3(0.03f, 0.0f, 0.0f), glm::vec3(0.5f, 0.0f, -0.2f), glm::vec3(-1.3f, 0.1f, 0.7f),
-                                     glm::vec3(0.0f, -0.4f, 0.0f)})
+        for (const glm::vec3 move : {glm::vec3(0.0f), glm::vec3(0.03f, 0.0f, 0.0f), glm::vec3(0.5f, 0.0f, -0.2f),
+                                     glm::vec3(-1.3f, 0.1f, 0.7f), glm::vec3(0.0f, -0.4f, 0.0f)})
         {
             INFO("move ", move.x, " ", move.y, " ", move.z);
             rd::CameraShape moved = camera;
@@ -87,7 +87,8 @@ TEST_SUITE("renderer/shadow-cascades")
             const float bias = rd::cascadeCacheDepthBias(cached, offset->z);
             // Un point du monde : son pixel dans le cache = son pixel dans la vue de l'image + décalage ; sa profondeur dans la vue de
             // l'image = celle du cache + biais (ce que fait shadow_tile.frag).
-            for (const glm::vec3 p : {glm::vec3(0.0f), glm::vec3(1.5f, 0.2f, -4.0f), glm::vec3(-2.0f, 1.0f, -8.0f), glm::vec3(3.0f, -0.5f, -2.0f)})
+            for (const glm::vec3 p :
+                 {glm::vec3(0.0f), glm::vec3(1.5f, 0.2f, -4.0f), glm::vec3(-2.0f, 1.0f, -8.0f), glm::vec3(3.0f, -0.5f, -2.0f)})
             {
                 const glm::dvec3 a = tilePixel(cached, p, kRes);
                 const glm::dvec3 b = tilePixel(fine, p, kRes);
@@ -98,7 +99,9 @@ TEST_SUITE("renderer/shadow-cascades")
         }
         // Pas comparables : autre résolution, autre lumière.
         CHECK_FALSE(rd::cascadeCacheOffset(cached, rd::fitCascade(camera, 0.5f, 12.0f, toLight, 256, 20.0f)).has_value());
-        CHECK_FALSE(rd::cascadeCacheOffset(cached, rd::fitCascade(camera, 0.5f, 12.0f, glm::normalize(glm::vec3(0.5f, 1, 0.3f)), kRes, 20.0f)).has_value());
+        CHECK_FALSE(
+            rd::cascadeCacheOffset(cached, rd::fitCascade(camera, 0.5f, 12.0f, glm::normalize(glm::vec3(0.5f, 1, 0.3f)), kRes, 20.0f))
+                .has_value());
         CHECK_FALSE(rd::cascadeCacheOffset(cached, rd::fitCascade(camera, 0.5f, 14.0f, toLight, kRes, 20.0f)).has_value());
     }
 
@@ -177,7 +180,8 @@ TEST_SUITE("renderer/shadow-cascades")
             for (std::uint32_t i = 0; i < count; ++i)
             {
                 const rd::ShadowViewFit region = rd::cascadeStripView(fine, strips[i]);
-                for (const glm::vec2 corner : {glm::vec2(strips[i].x, strips[i].y), glm::vec2(strips[i].x + strips[i].width, strips[i].y + strips[i].height)})
+                for (const glm::vec2 corner :
+                     {glm::vec2(strips[i].x, strips[i].y), glm::vec2(strips[i].x + strips[i].width, strips[i].y + strips[i].height)})
                 {
                     const float lx = fine.lightCenter.x - fine.lightHalf + corner.x * fine.texelWorld;
                     const float ly = fine.lightCenter.y + fine.lightHalf - corner.y * fine.texelWorld;
@@ -307,7 +311,8 @@ struct L11Scene
 
     std::shared_ptr<rd::ShaderProgram> probe(bool contact)
     {
-        auto program = library->graphicsFromSource(contact ? "l11-probe-contact" : "l11-probe", readText(shaderDir() / "mesh.vert"), probeSource(contact), {});
+        auto program = library->graphicsFromSource(contact ? "l11-probe-contact" : "l11-probe", readText(shaderDir() / "mesh.vert"),
+                                                   probeSource(contact), {});
         INFO((program ? std::string() : program.error().message));
         REQUIRE(program.has_value());
         return *program;
@@ -404,7 +409,8 @@ rd::Mesh boxGrid(orosmo::rhi::Device &device, int half, float spacing)
 
 TEST_SUITE("renderer/shadow-cascades/gpu")
 {
-    TEST_CASE("M10bis-L11 cascade cache (G156): a camera gliding by less than a cell redraws no static geometry, same image as a full redraw")
+    TEST_CASE(
+        "M10bis-L11 cascade cache (G156): a camera gliding by less than a cell redraws no static geometry, same image as a full redraw")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -468,9 +474,9 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
             };
             const Run cached = glide(32);
             const Run redrawn = glide(0);
-            MESSAGE(std::string(tests::backendName(backend)), " cell 32: ", cached.staticRedraws, " static redraws, ", cached.shifts, " shifted copies, ",
-                    cached.strips, " strip redraws, ", cached.updated, " view updates; cell 0: ", redrawn.staticRedraws, " static redraws, ",
-                    redrawn.updated, " view updates");
+            MESSAGE(std::string(tests::backendName(backend)), " cell 32: ", cached.staticRedraws, " static redraws, ", cached.shifts,
+                    " shifted copies, ", cached.strips, " strip redraws, ", cached.updated,
+                    " view updates; cell 0: ", redrawn.staticRedraws, " static redraws, ", redrawn.updated, " view updates");
             CHECK(cached.staticRedraws == 0); // la géométrie fixe reste dans le cache
             CHECK(cached.shifts > 0);         // l'atlas suit la caméra (recopie décalée)
             CHECK(cached.strips > 0);
@@ -484,7 +490,8 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
             }
             CHECK(differ == 0);
             CHECK(cached.cached == redrawn.cached);
-            CHECK(std::count(cached.cached.begin(), cached.cached.end(), 255) < static_cast<std::ptrdiff_t>(cached.cached.size())); // des ombres
+            CHECK(std::count(cached.cached.begin(), cached.cached.end(), 255) <
+                  static_cast<std::ptrdiff_t>(cached.cached.size())); // des ombres
         }
     }
 
@@ -499,7 +506,8 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                 bool soft;
                 bool split;
             };
-            for (const Variant variant : {Variant{"PCF", false, false}, Variant{"PCSS", true, false}, Variant{"two resolutions", false, true}})
+            for (const Variant variant :
+                 {Variant{"PCF", false, false}, Variant{"PCSS", true, false}, Variant{"two resolutions", false, true}})
             {
                 INFO(variant.name);
                 // Plus grand saut d'une rangée à l'autre le long de la colonne du milieu (droite du sol x = constante, parallèle au bord de
@@ -529,7 +537,8 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                     scene.camera.setPosition({0.0f, 3.0f, 0.0f});
                     scene.camera.setOrientation(glm::normalize(glm::vec3(0.0f, -0.35f, -1.0f)));
                     scene.frame();
-                    const glm::vec4 params = variant.split ? scene.shadows->gpuData().cascadeMoving[1].params : scene.shadows->gpuData().cascadeParams[1];
+                    const glm::vec4 params =
+                        variant.split ? scene.shadows->gpuData().cascadeMoving[1].params : scene.shadows->gpuData().cascadeParams[1];
                     const float texel1 = params.x;
                     REQUIRE(texel1 > 0.0f);
                     CHECK(params.w == doctest::Approx(blend * 0.5f * 256.0f / 1024.0f).epsilon(1e-3)); // zone en uv : fraction × demi-côté
@@ -570,10 +579,10 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                 std::vector<int> softColumn;
                 seam = maxJump(0.0f, worst, &hardColumn);
                 blended = maxJump(0.2f, worst, &softColumn);
-                MESSAGE(std::string(tests::backendName(backend)), " ", std::string(variant.name), ": largest jump along the plane ", seam, " without blending, ",
-                        blended, " with a 0.2 blend (", worst, " texels from the edge)");
-                CHECK(seam >= 24);            // la couture existe sans fondu
-                CHECK(blended * 3 <= seam);   // fondue sur la zone de transition
+                MESSAGE(std::string(tests::backendName(backend)), " ", std::string(variant.name), ": largest jump along the plane ", seam,
+                        " without blending, ", blended, " with a 0.2 blend (", worst, " texels from the edge)");
+                CHECK(seam >= 24);          // la couture existe sans fondu
+                CHECK(blended * 3 <= seam); // fondue sur la zone de transition
                 CHECK(hardColumn.size() == softColumn.size());
                 // Hors des zones de fondu, rien ne change : les premières rangées (cascade 0, loin de son bord) sont identiques.
                 REQUIRE(hardColumn.size() > 8);
@@ -582,7 +591,8 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
         }
     }
 
-    TEST_CASE("M10bis-L11 contact shadows: dark where the march toward the light meets an object, lit elsewhere; off: nothing; needs the depth")
+    TEST_CASE(
+        "M10bis-L11 contact shadows: dark where the march toward the light meets an object, lit elsewhere; off: nothing; needs the depth")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -629,23 +639,26 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                     return img[static_cast<std::size_t>(px.y) * 160 + static_cast<std::size_t>(px.x)];
                 };
                 scene.gpu.expectNoValidationErrors();
-                // Sol juste devant le pavé (12 cm : la marche vers la lumière touche sa face avant à 12 cm de haut), sur le côté, plus loin.
-                return std::array<int, 4>{at({0.0f, 0.0f, 0.37f}), at({-0.1f, 0.0f, 0.3f}), at({1.2f, 0.0f, 0.37f}), at({0.0f, 0.0f, 1.3f})};
+                // Sol juste devant le pavé (12 cm : la marche vers la lumière touche sa face avant à 12 cm de haut), sur le côté, plus
+                // loin.
+                return std::array<int, 4>{at({0.0f, 0.0f, 0.37f}), at({-0.1f, 0.0f, 0.3f}), at({1.2f, 0.0f, 0.37f}),
+                                          at({0.0f, 0.0f, 1.3f})};
             };
             rd::ShadowStats on{};
             rd::ShadowStats noDepth{};
             const std::array<int, 4> off = render(false, true, nullptr);
             const std::array<int, 4> contact = render(true, true, &on);
             const std::array<int, 4> withoutDepth = render(true, false, &noDepth);
-            MESSAGE(std::string(tests::backendName(backend)), " contact shadows: in front of the box ", off[0], " -> ", contact[0], ", ", off[1], " -> ",
-                    contact[1], "; beside ", off[2], " -> ", contact[2], "; farther ", off[3], " -> ", contact[3]);
+            MESSAGE(std::string(tests::backendName(backend)), " contact shadows: in front of the box ", off[0], " -> ", contact[0], ", ",
+                    off[1], " -> ", contact[1], "; beside ", off[2], " -> ", contact[2], "; farther ", off[3], " -> ", contact[3]);
             CHECK(on.contactShadows);
             CHECK_FALSE(noDepth.contactShadows);
             CHECK(contact[0] * 10 < off[0] * 6); // ombre de contact : il ne reste que l'ambiante
             CHECK(contact[1] * 10 < off[1] * 6);
             CHECK(std::abs(contact[2] - off[2]) <= 1); // ailleurs : rien
             CHECK(std::abs(contact[3] - off[3]) <= 1);
-            CHECK(std::abs(off[0] - off[3]) <= 2); // éteintes : le pavé ne fait aucune ombre (il n'est pas caster), sol éclairé comme plus loin
+            CHECK(std::abs(off[0] - off[3]) <=
+                  2); // éteintes : le pavé ne fait aucune ombre (il n'est pas caster), sol éclairé comme plus loin
             for (std::size_t i = 0; i < 4; ++i)
             {
                 CHECK(std::abs(withoutDepth[i] - off[i]) <= 1); // sans profondeur lisible : refusées proprement, rien ne change
@@ -684,7 +697,8 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                 builder.addBox(glm::vec3(0.4f, 0.015f, 0.12f), glm::vec4(0.55f, 0.65f, 0.85f, 1.0f), glm::vec3(0.45f, 0.015f, 0.2f));
                 for (int i = 0; i < 5; ++i)
                 {
-                    builder.addBox(glm::vec3(0.03f), glm::vec4(0.9f, 0.85f, 0.4f, 1.0f), glm::vec3(-0.2f + 0.12f * static_cast<float>(i), 0.03f, 0.6f));
+                    builder.addBox(glm::vec3(0.03f), glm::vec4(0.9f, 0.85f, 0.4f, 1.0f),
+                                   glm::vec3(-0.2f + 0.12f * static_cast<float>(i), 0.03f, 0.6f));
                 }
                 auto objects = builder.create(*scene.gpu.device);
                 REQUIRE(objects.has_value());
@@ -696,7 +710,8 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                 visible.addBox(glm::vec3(0.4f, 0.015f, 0.12f), glm::vec4(0.55f, 0.65f, 0.85f, 1.0f), glm::vec3(0.45f, 0.015f, 0.2f));
                 for (int i = 0; i < 5; ++i)
                 {
-                    visible.addBox(glm::vec3(0.03f), glm::vec4(0.9f, 0.85f, 0.4f, 1.0f), glm::vec3(-0.2f + 0.12f * static_cast<float>(i), 0.03f, 0.6f));
+                    visible.addBox(glm::vec3(0.03f), glm::vec4(0.9f, 0.85f, 0.4f, 1.0f),
+                                   glm::vec3(-0.2f + 0.12f * static_cast<float>(i), 0.03f, 0.6f));
                 }
                 auto drawn = visible.create(*scene.gpu.device);
                 REQUIRE(drawn.has_value());
@@ -804,8 +819,10 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                 REQUIRE_FALSE(scenePass.empty());
                 std::sort(scenePass.begin(), scenePass.end());
                 std::sort(copyPass.begin(), copyPass.end());
-                MESSAGE(std::string(tests::backendName(backend)), " 1280x720, ", std::string(v.name), ": scene pass median ", scenePass[scenePass.size() / 2],
-                        " ms, min ", scenePass.front(), " ms", (copyPass.empty() ? std::string() : ", depth copy median " + std::to_string(copyPass[copyPass.size() / 2]) + " ms"));
+                MESSAGE(
+                    std::string(tests::backendName(backend)), " 1280x720, ", std::string(v.name), ": scene pass median ",
+                    scenePass[scenePass.size() / 2], " ms, min ", scenePass.front(), " ms",
+                    (copyPass.empty() ? std::string() : ", depth copy median " + std::to_string(copyPass[copyPass.size() / 2]) + " ms"));
             }
             orosmo::core::Profiler::ClearGpuQueries();
             orosmo::core::Profiler::SetGpuTimerFactory(nullptr);

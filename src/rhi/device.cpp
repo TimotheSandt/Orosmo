@@ -19,11 +19,16 @@ const char *toString(MemoryCategory category) noexcept
 {
     switch (category)
     {
-        case MemoryCategory::kBuffer: return "buffer";
-        case MemoryCategory::kTexture: return "texture";
-        case MemoryCategory::kRenderTarget: return "renderTarget";
-        case MemoryCategory::kStaging: return "staging";
-        case MemoryCategory::kAccelerationStructure: return "accelerationStructure";
+        case MemoryCategory::kBuffer:
+            return "buffer";
+        case MemoryCategory::kTexture:
+            return "texture";
+        case MemoryCategory::kRenderTarget:
+            return "renderTarget";
+        case MemoryCategory::kStaging:
+            return "staging";
+        case MemoryCategory::kAccelerationStructure:
+            return "accelerationStructure";
     }
     return "unknown";
 }
@@ -71,14 +76,17 @@ Result<std::unique_ptr<Device>> createDevice(const DeviceDesc &desc)
     if (desc.framesInFlight == 0 || desc.framesInFlight > kMaxFramesInFlight)
     {
         return orosmo::core::makeError(orosmo::core::ErrorCode::kInvalidArgument, "createDevice: framesInFlight must be between 1 and " +
-                                                                                       std::to_string(kMaxFramesInFlight) + " (got " +
-                                                                                       std::to_string(desc.framesInFlight) + ")");
+                                                                                      std::to_string(kMaxFramesInFlight) + " (got " +
+                                                                                      std::to_string(desc.framesInFlight) + ")");
     }
     switch (desc.backend)
     {
-        case Backend::kOpenGL: return gl::createGlDevice(desc);
-        case Backend::kVulkan: return vk::createVulkanDevice(desc);
-        case Backend::kMetal: break;
+        case Backend::kOpenGL:
+            return gl::createGlDevice(desc);
+        case Backend::kVulkan:
+            return vk::createVulkanDevice(desc);
+        case Backend::kMetal:
+            break;
     }
     return orosmo::core::makeError(orosmo::core::ErrorCode::kUnsupported,
                                    std::string("RHI backend '") + toString(desc.backend) + "' is not compiled in this build");

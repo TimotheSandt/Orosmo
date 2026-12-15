@@ -25,7 +25,6 @@ namespace
 
 fs::path shaderDir() { return tests::repoRoot(__FILE__) / "shaders" / "rhi"; }
 
-
 constexpr std::uint32_t kSize = 32;
 // Sol gris 0.5 : à l'ombre, l'ambiante seule (0.5 × 0.2 → 26) ; éclairé, ambiante + diffuse + spéculaire (au moins 0.5 × 1.2,
 // la spéculaire dépend du point : la caméra orthographique est traitée comme un point par mesh.frag).
@@ -109,10 +108,7 @@ struct ShadowScene
         ground.setMaterialGroup(shadows->receiverGroup());
         out = gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "output");
     }
-    ~ShadowScene()
-    {
-        renderer.reset();
-    }
+    ~ShadowScene() { renderer.reset(); }
 
     static rd::ShadowSettings smallSettings()
     {
@@ -162,7 +158,6 @@ struct ShadowScene
         return rgba(gpu.pixel(out, px, py))[0];
     }
 };
-
 
 using TS = rd::TransparentShadowMode;
 
@@ -220,7 +215,7 @@ TEST_SUITE("transparent-shadow")
         CHECK(total == doctest::Approx(8.0f)); // 16 seuils (0.5 .. 15.5) / 16
         CHECK(rd::transparentShadowCoverage({TS::kNone, 1.0f, 0.5f}) == 0.0f);
         CHECK(rd::transparentShadowCoverage({TS::kFull, 0.0f, 0.5f}) == 1.0f);
-        CHECK(rd::transparentShadowCoverage({TS::kMasked, 0.5f, 0.5f}) == 1.0f);  // alpha >= seuil : gardé
+        CHECK(rd::transparentShadowCoverage({TS::kMasked, 0.5f, 0.5f}) == 1.0f); // alpha >= seuil : gardé
         CHECK(rd::transparentShadowCoverage({TS::kMasked, 0.49f, 0.5f}) == 0.0f);
         CHECK(rd::transparentShadowCoverage({TS::kDithered, 0.0f, 0.5f}) == 0.0f);
         CHECK(rd::transparentShadowCoverage({TS::kDithered, 1.0f, 0.5f}) == 1.0f);
@@ -254,7 +249,8 @@ TEST_SUITE("transparent-shadow")
 
 TEST_SUITE("renderer/transparent-shadow")
 {
-    TEST_CASE("ShadowFeature: shadow under a transparent caster: none = lit, full = dark, masked = dark above the cutoff, dithered ~ opacity (REN-39)")
+    TEST_CASE("ShadowFeature: shadow under a transparent caster: none = lit, full = dark, masked = dark above the cutoff, dithered ~ "
+              "opacity (REN-39)")
     {
         FOR_EACH_BACKEND(backend)
         {

@@ -71,8 +71,10 @@ template <typename T> class Curve
         const float t = dt > 0.0f ? (time - k0.time) / dt : 0.0f;
         switch (interpolation_)
         {
-            case CurveInterpolation::kStep: return k0.value;
-            case CurveInterpolation::kLinear: return k0.value + (k1.value - k0.value) * t;
+            case CurveInterpolation::kStep:
+                return k0.value;
+            case CurveInterpolation::kLinear:
+                return k0.value + (k1.value - k0.value) * t;
             case CurveInterpolation::kCubic:
             {
                 const float t2 = t * t;

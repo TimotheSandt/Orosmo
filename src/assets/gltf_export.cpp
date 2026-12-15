@@ -35,8 +35,12 @@ std::string jsonEscaped(const std::string &s)
         const auto c = static_cast<unsigned char>(ch);
         switch (c)
         {
-            case '"': out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
+            case '"':
+                out += "\\\"";
+                break;
+            case '\\':
+                out += "\\\\";
+                break;
             default:
                 if (c < 0x20)
                 {
@@ -138,9 +142,12 @@ cgltf_wrap_mode wrapOf(WrapMode mode) noexcept
 {
     switch (mode)
     {
-        case WrapMode::kClampToEdge: return cgltf_wrap_mode_clamp_to_edge;
-        case WrapMode::kMirroredRepeat: return cgltf_wrap_mode_mirrored_repeat;
-        default: return cgltf_wrap_mode_repeat;
+        case WrapMode::kClampToEdge:
+            return cgltf_wrap_mode_clamp_to_edge;
+        case WrapMode::kMirroredRepeat:
+            return cgltf_wrap_mode_mirrored_repeat;
+        default:
+            return cgltf_wrap_mode_repeat;
     }
 }
 
@@ -165,7 +172,8 @@ class Writer
         {
             if (mesh.primitives.empty())
             {
-                return makeError(ErrorCode::kInvalidArgument, "saveGltf: mesh \"" + mesh.name + "\" has no primitive (glTF requires at least one)");
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "saveGltf: mesh \"" + mesh.name + "\" has no primitive (glTF requires at least one)");
             }
         }
         reserve();
@@ -193,11 +201,12 @@ class Writer
         }
         json.pop_back(); // terminateur nul de cgltf_write
 
-        const auto fail = [&](const std::filesystem::path &what) { return makeError(ErrorCode::kIo, "saveGltf: cannot write " + what.generic_string()); };
-        // Noms provisoires et de sauvegarde propres à cette opération : on ne choisit jamais un fichier existant (une sauvegarde de l'utilisateur
-        // comme `scene.bin.bak` n'est ni remplacée ni supprimée).
-        // `file_type::none` : statut indéterminable (dossier non parcourable…) : erreur kIo, jamais une boucle sans fin ; un nombre borné
-        // d'essais protège aussi contre un dossier rempli de noms `.orosmo-*`.
+        const auto fail = [&](const std::filesystem::path &what)
+        { return makeError(ErrorCode::kIo, "saveGltf: cannot write " + what.generic_string()); };
+        // Noms provisoires et de sauvegarde propres à cette opération : on ne choisit jamais un fichier existant (une sauvegarde de
+        // l'utilisateur comme `scene.bin.bak` n'est ni remplacée ni supprimée). `file_type::none` : statut indéterminable (dossier non
+        // parcourable…) : erreur kIo, jamais une boucle sans fin ; un nombre borné d'essais protège aussi contre un dossier rempli de noms
+        // `.orosmo-*`.
         const auto sibling = [&](const std::filesystem::path &base, const char *tag) -> core::Result<std::filesystem::path>
         {
             constexpr int kMaxAttempts = 1000;
@@ -230,7 +239,8 @@ class Writer
             const auto container = glbContainer(json, bin_);
             if (!container)
             {
-                return makeError(ErrorCode::kOutOfRange, "saveGltf: " + path.generic_string() + " exceeds the 4 GiB limit of a .glb container");
+                return makeError(ErrorCode::kOutOfRange,
+                                 "saveGltf: " + path.generic_string() + " exceeds the 4 GiB limit of a .glb container");
             }
             if (!writeFile(jsonTmp, *container))
             {
@@ -349,14 +359,15 @@ class Writer
                 ++primitives;
                 accessors += 2; // POSITION, indices
                 accessors += !p.normals.empty() + !p.tangents.empty() + !p.uv0.empty() + !p.uv1.empty() + !p.colors.empty() +
-                              !p.joints.empty() + !p.weights.empty();
+                             !p.joints.empty() + !p.weights.empty();
             }
         }
         for (const auto &skin : model_.skins)
         {
             accessors += skin.joints.empty() ? 0 : 1;
         }
-        // Aucune cible de morphing n'est exportée (docs/FORMATS.md) : les pistes de poids sont omises, et les clips qui n'ont plus de piste aussi.
+        // Aucune cible de morphing n'est exportée (docs/FORMATS.md) : les pistes de poids sont omises, et les clips qui n'ont plus de piste
+        // aussi.
         keptAnimations_.clear();
         std::size_t channels = 0;
         for (const auto &anim : model_.animations)
@@ -436,8 +447,9 @@ class Writer
         return &accessors_.back();
     }
 
-    template <typename T> void attribute(std::vector<cgltf_attribute> &out, const char *name, cgltf_attribute_type type, int index,
-                                         const std::vector<T> &values, cgltf_type accType, cgltf_component_type comp, bool minMax = false)
+    template <typename T>
+    void attribute(std::vector<cgltf_attribute> &out, const char *name, cgltf_attribute_type type, int index, const std::vector<T> &values,
+                   cgltf_type accType, cgltf_component_type comp, bool minMax = false)
     {
         if (values.empty())
         {
@@ -491,7 +503,8 @@ class Writer
                 if (img.path.is_absolute())
                 {
                     std::error_code ec;
-                    const std::filesystem::path base = std::filesystem::absolute(dir.empty() ? std::filesystem::path(".") : dir, ec).lexically_normal();
+                    const std::filesystem::path base =
+                        std::filesystem::absolute(dir.empty() ? std::filesystem::path(".") : dir, ec).lexically_normal();
                     const std::filesystem::path r = ec ? std::filesystem::path() : img.path.lexically_relative(base);
                     rel = r.empty() ? img.path : r;
                 }
@@ -563,7 +576,8 @@ class Writer
                 out.volume.thickness_factor = m.volume->thicknessFactor;
                 out.volume.thickness_texture = textureView(m.volume->thicknessTexture);
                 // 0 = infinie : cgltf_write omet la clé quand la distance vaut FLT_MAX.
-                out.volume.attenuation_distance = m.volume->attenuationDistance > 0.0f ? m.volume->attenuationDistance : std::numeric_limits<float>::max();
+                out.volume.attenuation_distance =
+                    m.volume->attenuationDistance > 0.0f ? m.volume->attenuationDistance : std::numeric_limits<float>::max();
                 std::memcpy(out.volume.attenuation_color, &m.volume->attenuationColor[0], sizeof(float) * 3);
             }
             if (m.ior != kDefaultIor)
@@ -583,7 +597,8 @@ class Writer
                 attributes_.emplace_back();
                 auto &attrs = attributes_.back();
                 attrs.reserve(9);
-                attribute(attrs, "POSITION", cgltf_attribute_type_position, 0, p.positions, cgltf_type_vec3, cgltf_component_type_r_32f, true);
+                attribute(attrs, "POSITION", cgltf_attribute_type_position, 0, p.positions, cgltf_type_vec3, cgltf_component_type_r_32f,
+                          true);
                 attribute(attrs, "NORMAL", cgltf_attribute_type_normal, 0, p.normals, cgltf_type_vec3, cgltf_component_type_r_32f);
                 attribute(attrs, "TANGENT", cgltf_attribute_type_tangent, 0, p.tangents, cgltf_type_vec4, cgltf_component_type_r_32f);
                 attribute(attrs, "TEXCOORD_0", cgltf_attribute_type_texcoord, 0, p.uv0, cgltf_type_vec2, cgltf_component_type_r_32f);
@@ -725,12 +740,14 @@ class Writer
                 cgltf_animation_sampler s{};
                 s.input = addAccessor(ch.times.data(), ch.times.size(), cgltf_type_scalar, cgltf_component_type_r_32f,
                                       cgltf_buffer_view_type_invalid, true);
-                const cgltf_type valueType = ch.componentCount == 4 ? cgltf_type_vec4 : ch.componentCount == 3 ? cgltf_type_vec3 : cgltf_type_scalar;
+                const cgltf_type valueType = ch.componentCount == 4   ? cgltf_type_vec4
+                                             : ch.componentCount == 3 ? cgltf_type_vec3
+                                                                      : cgltf_type_scalar;
                 const std::size_t valueCount = ch.values.size() / cgltf_num_components(valueType);
                 s.output = addAccessor(ch.values.data(), valueCount, valueType, cgltf_component_type_r_32f, cgltf_buffer_view_type_invalid);
                 s.interpolation = ch.interpolation == Interpolation::kStep          ? cgltf_interpolation_type_step
                                   : ch.interpolation == Interpolation::kCubicSpline ? cgltf_interpolation_type_cubic_spline
-                                                                                     : cgltf_interpolation_type_linear;
+                                                                                    : cgltf_interpolation_type_linear;
                 samplers.push_back(s);
                 cgltf_animation_channel c{};
                 c.sampler = &samplers.back();

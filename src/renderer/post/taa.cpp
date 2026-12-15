@@ -19,7 +19,8 @@ using core::makeError;
 namespace
 {
 constexpr rhi::Format kHistoryFormat = rhi::Format::kRGBA16Float;
-// Information : la profondeur linéaire brute (jusqu'au plan lointain) ne tient pas dans un demi-flottant (65504 au plus, 11 bits de mantisse) : 32 bits.
+// Information : la profondeur linéaire brute (jusqu'au plan lointain) ne tient pas dans un demi-flottant (65504 au plus, 11 bits de
+// mantisse) : 32 bits.
 constexpr rhi::Format kInfoFormat = rhi::Format::kRGBA32Float;
 
 template <typename T> std::span<const std::byte> asBytes(const T &value) { return std::as_bytes(std::span(&value, 1)); }
@@ -138,45 +139,49 @@ core::Result<> TaaFeature::declare(RenderGraphBuilder &builder)
            {reset ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f, 0.0f}};
     const std::uint64_t frame = prepared_;
     graph
-        .addPass("aa.taa.resolve", PassType::kRaster,
-                 [this, scene, motion, depth, previousColor, previousInfo, push, next, frame](RenderPassContext &ctx) -> core::Result<>
-                 {
-                     GraphicsState state;
-                     state.raster.cull = rhi::CullMode::kNone;
-                     state.colorTargets = {rhi::ColorTargetState{.format = kHistoryFormat}, rhi::ColorTargetState{.format = kInfoFormat}};
-                     state.debugName = program_->name();
-                     auto pipeline = context_->pipelines().graphics(*program_, state);
-                     if (!pipeline)
-                     {
-                         return std::unexpected(pipeline.error());
-                     }
-                     const rhi::SamplerHandle nearest = context_->nearestSampler();
-                     rhi::BindGroupDesc desc;
-                     desc.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(scene), .sampler = nearest});
-                     desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(motion), .sampler = nearest});
-                     desc.entries.push_back({.binding = 2, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(depth), .sampler = nearest});
-                     desc.entries.push_back({.binding = 3,
-                                             .type = rhi::BindingType::kSampledTexture,
-                                             .texture = ctx.texture(previousColor),
-                                             .sampler = context_->linearSampler()});
-                     desc.entries.push_back(
-                         {.binding = 4, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(previousInfo), .sampler = nearest});
-                     desc.debugName = "aa.taa.resolve";
-                     auto group = frameGroup(desc);
-                     if (!group)
-                     {
-                         return std::unexpected(group.error());
-                     }
-                     ctx.encoder().setPipeline(*pipeline);
-                     ctx.encoder().setBindGroup(1, *group);
-                     ctx.encoder().setPushConstants(asBytes(push));
-                     ctx.encoder().draw(3);
-                     historyValid_ = true;
-                     last_ = next;
-                     lastResolved_ = frame;
-                     resetRequested_ = false; // transmise à cette image
-                     return {};
-                 })
+        .addPass(
+            "aa.taa.resolve", PassType::kRaster,
+            [this, scene, motion, depth, previousColor, previousInfo, push, next, frame](RenderPassContext &ctx) -> core::Result<>
+            {
+                GraphicsState state;
+                state.raster.cull = rhi::CullMode::kNone;
+                state.colorTargets = {rhi::ColorTargetState{.format = kHistoryFormat}, rhi::ColorTargetState{.format = kInfoFormat}};
+                state.debugName = program_->name();
+                auto pipeline = context_->pipelines().graphics(*program_, state);
+                if (!pipeline)
+                {
+                    return std::unexpected(pipeline.error());
+                }
+                const rhi::SamplerHandle nearest = context_->nearestSampler();
+                rhi::BindGroupDesc desc;
+                desc.entries.push_back(
+                    {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(scene), .sampler = nearest});
+                desc.entries.push_back(
+                    {.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(motion), .sampler = nearest});
+                desc.entries.push_back(
+                    {.binding = 2, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(depth), .sampler = nearest});
+                desc.entries.push_back({.binding = 3,
+                                        .type = rhi::BindingType::kSampledTexture,
+                                        .texture = ctx.texture(previousColor),
+                                        .sampler = context_->linearSampler()});
+                desc.entries.push_back(
+                    {.binding = 4, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(previousInfo), .sampler = nearest});
+                desc.debugName = "aa.taa.resolve";
+                auto group = frameGroup(desc);
+                if (!group)
+                {
+                    return std::unexpected(group.error());
+                }
+                ctx.encoder().setPipeline(*pipeline);
+                ctx.encoder().setBindGroup(1, *group);
+                ctx.encoder().setPushConstants(asBytes(push));
+                ctx.encoder().draw(3);
+                historyValid_ = true;
+                last_ = next;
+                lastResolved_ = frame;
+                resetRequested_ = false; // transmise à cette image
+                return {};
+            })
         .read(scene)
         .read(motion)
         .read(depth)

@@ -165,7 +165,9 @@ TEST_SUITE("renderer/renderer2d")
             s.r2d->begin(s.camera());
             REQUIRE(s.r2d->draw({.material = *m, .position = {0, 0}, .size = {8, 8}, .pivot = {0, 0}}).has_value()); // en bas à gauche
             // Cellule du bas-droite de l'atlas (blanc) étirée sur 4 x 4 en haut à droite.
-            REQUIRE(s.r2d->draw({.material = *m, .position = {12, 12}, .size = {4, 4}, .pivot = {0, 0}, .uvMin = {0.5f, 0.5f}, .uvMax = {1, 1}}).has_value());
+            REQUIRE(
+                s.r2d->draw({.material = *m, .position = {12, 12}, .size = {4, 4}, .pivot = {0, 0}, .uvMin = {0.5f, 0.5f}, .uvMax = {1, 1}})
+                    .has_value());
             REQUIRE(s.render().has_value());
             // Le sprite du bas : rouge en haut à gauche de SON image, vert en haut à droite, bleu en bas à gauche, blanc en bas à droite.
             CHECK(s.px(2, 10) == kRed);
@@ -192,7 +194,10 @@ TEST_SUITE("renderer/renderer2d")
             s.r2d->begin(s.camera());
             for (int i = 0; i < 64; ++i)
             {
-                REQUIRE(s.r2d->draw({.material = *mr, .position = {float(i % 8) * 2, float(i / 8) * 2}, .size = {2, 2}, .pivot = {0, 0}, .z = 0}).has_value());
+                REQUIRE(
+                    s.r2d
+                        ->draw({.material = *mr, .position = {float(i % 8) * 2, float(i / 8) * 2}, .size = {2, 2}, .pivot = {0, 0}, .z = 0})
+                        .has_value());
             }
             REQUIRE(s.render().has_value());
             CHECK(s.r2d->stats().sprites == 64);
@@ -211,7 +216,9 @@ TEST_SUITE("renderer/renderer2d")
             s.r2d->begin(s.camera());
             for (int i = 0; i < 8; ++i)
             {
-                REQUIRE(s.r2d->draw({.material = (i % 2 ? *mb : *mr), .position = {float(i * 2), 0}, .size = {2, 2}, .pivot = {0, 0}, .z = 0}).has_value());
+                REQUIRE(
+                    s.r2d->draw({.material = (i % 2 ? *mb : *mr), .position = {float(i * 2), 0}, .size = {2, 2}, .pivot = {0, 0}, .z = 0})
+                        .has_value());
             }
             REQUIRE(s.render().has_value());
             CHECK(s.r2d->stats().drawCalls == 2); // tri par matériau à z égal : un lot par matériau
@@ -234,14 +241,22 @@ TEST_SUITE("renderer/renderer2d")
             s.r2d->begin(s.camera());
             CHECK(!s.r2d->draw({.material = {}, .size = {1, 1}}).has_value());
             CHECK(!s.r2d->draw({.material = {99}, .size = {1, 1}}).has_value());
-            REQUIRE(s.r2d->draw({.material = *m, .position = {4, 4}, .size = {4, 4}, .pivot = {0, 0}, .color = {1, 0, 0, 0.5f}}).has_value());
+            REQUIRE(
+                s.r2d->draw({.material = *m, .position = {4, 4}, .size = {4, 4}, .pivot = {0, 0}, .color = {1, 0, 0, 0.5f}}).has_value());
             // Carré de 8 tourné de 45 degrés autour de son centre (8, 8) : couvre le centre, pas les coins de la boîte.
-            REQUIRE(s.r2d->draw({.material = *m, .position = {12, 12}, .size = {8, 8}, .rotation = std::numbers::pi_v<float> * 0.25f, .color = {0, 1, 0, 1}, .z = 1}).has_value());
+            REQUIRE(s.r2d
+                        ->draw({.material = *m,
+                                .position = {12, 12},
+                                .size = {8, 8},
+                                .rotation = std::numbers::pi_v<float> * 0.25f,
+                                .color = {0, 1, 0, 1},
+                                .z = 1})
+                        .has_value());
             REQUIRE(s.render().has_value());
             const Px half = s.px(5, 10); // rouge à moitié sur noir
             CHECK(near(half[0], 128, 2));
             CHECK(half[1] == 0);
-            CHECK(s.px(12, 4) == kGreen);   // centre du carré tourné (12, 12) -> pixel (12, 4)
+            CHECK(s.px(12, 4) == kGreen);           // centre du carré tourné (12, 12) -> pixel (12, 4)
             CHECK(s.px(15, 0) == Px{0, 0, 0, 255}); // le coin de la boîte englobante est vide
             s.gpu.expectNoValidationErrors();
         }
@@ -267,7 +282,7 @@ TEST_SUITE("renderer/renderer2d")
             REQUIRE(s.render().has_value());
             // Origine de la vue au pixel (8, 8) ; le sprite occupe x de 8 + round(-0.9*3) = 5 à 11, y du haut de 8 - 3 = 5 à 11.
             CHECK(s.px(5, 5) == kRed);
-            CHECK(s.px(7, 7) == kRed);   // 3 pixels de rouge : 5, 6, 7 (aucun mélange avec le vert)
+            CHECK(s.px(7, 7) == kRed); // 3 pixels de rouge : 5, 6, 7 (aucun mélange avec le vert)
             CHECK(s.px(8, 5) == kGreen);
             CHECK(s.px(10, 7) == kGreen);
             CHECK(s.px(5, 8) == kBlue);
@@ -295,15 +310,15 @@ TEST_SUITE("renderer/renderer2d")
             CHECK(s.r2d->stats().shapes == 5);
             CHECK(s.r2d->stats().drawCalls == 1); // toutes les formes : un lot
             CHECK(s.px(3, 30) == kRed);
-            CHECK(s.px(7, 30) == kBlack);                // hors du rectangle
-            CHECK(s.px(11, 30) == kGreen);               // bande gauche du contour
-            CHECK(s.px(14, 26) == kBlack);               // intérieur du contour vide : y monde 5 -> ligne 27, centre
-            CHECK(s.px(6, 11) == kBlue);                 // ligne y = 20 épaisse de 2 : lignes du haut 11 et 12
+            CHECK(s.px(7, 30) == kBlack);  // hors du rectangle
+            CHECK(s.px(11, 30) == kGreen); // bande gauche du contour
+            CHECK(s.px(14, 26) == kBlack); // intérieur du contour vide : y monde 5 -> ligne 27, centre
+            CHECK(s.px(6, 11) == kBlue);   // ligne y = 20 épaisse de 2 : lignes du haut 11 et 12
             CHECK(s.px(6, 8) == kBlack);
-            CHECK(s.px(24, 8) == kWhite);                // centre du disque : y monde 24 -> ligne 8
-            CHECK(s.px(24, 1) == kBlack);                // au-dessus du disque (rayon 6)
-            CHECK(s.px(5, 4) == Px{255, 255, 0, 255});   // anneau (rayon 3, épaisseur 2) : côté gauche, x de 4 à 6
-            CHECK(s.px(8, 4) == kBlack);                 // centre de l'anneau vide
+            CHECK(s.px(24, 8) == kWhite);              // centre du disque : y monde 24 -> ligne 8
+            CHECK(s.px(24, 1) == kBlack);              // au-dessus du disque (rayon 6)
+            CHECK(s.px(5, 4) == Px{255, 255, 0, 255}); // anneau (rayon 3, épaisseur 2) : côté gauche, x de 4 à 6
+            CHECK(s.px(8, 4) == kBlack);               // centre de l'anneau vide
             s.gpu.expectNoValidationErrors();
         }
     }
@@ -319,9 +334,9 @@ TEST_SUITE("renderer/renderer2d")
             s.r2d->begin(s.camera());
             s.r2d->polygon(ell, {1, 0, 0, 1});
             REQUIRE(s.render().has_value());
-            CHECK(s.px(2, 2) == kRed);   // monde (2, 14)
-            CHECK(s.px(2, 13) == kRed);  // monde (2, 3)
-            CHECK(s.px(13, 13) == kRed); // monde (13, 3)
+            CHECK(s.px(2, 2) == kRed);    // monde (2, 14)
+            CHECK(s.px(2, 13) == kRed);   // monde (2, 3)
+            CHECK(s.px(13, 13) == kRed);  // monde (13, 3)
             CHECK(s.px(13, 2) == kBlack); // le creux du L : monde (13, 14)
             CHECK(s.px(10, 5) == kBlack);
 
@@ -442,8 +457,8 @@ TEST_SUITE("renderer/renderer2d")
             REQUIRE(s.render().has_value());
             const Px arm = s.px(2, 8);
             CHECK(near(arm[0], 128, 2));
-            CHECK(s.px(3, 3) == arm);  // intérieur du coude (2, 14) -> pixel (2, 2) : pas de double mélange
-            CHECK(s.px(1, 1) == arm);  // extérieur arrondi
+            CHECK(s.px(3, 3) == arm); // intérieur du coude (2, 14) -> pixel (2, 2) : pas de double mélange
+            CHECK(s.px(1, 1) == arm); // extérieur arrondi
             s.gpu.expectNoValidationErrors();
         }
     }

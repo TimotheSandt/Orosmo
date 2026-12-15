@@ -16,10 +16,7 @@ namespace orosmo::core
 class ArenaAllocator
 {
   public:
-    explicit ArenaAllocator(std::size_t capacityBytes)
-        : mBuffer(std::make_unique<std::byte[]>(capacityBytes)), mCapacity(capacityBytes)
-    {
-    }
+    explicit ArenaAllocator(std::size_t capacityBytes) : mBuffer(std::make_unique<std::byte[]>(capacityBytes)), mCapacity(capacityBytes) {}
 
     // nullptr si l'arène est pleine. `alignment` : puissance de 2.
     void *allocate(std::size_t size, std::size_t alignment = alignof(std::max_align_t)) noexcept

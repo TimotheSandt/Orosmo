@@ -182,92 +182,98 @@ core::Result<> denoiseLightmap(const LightmapGBuffer &gbuffer, LightmapTexels &t
             for (std::size_t i = 0; i < count; ++i)
                 luminances[i] = receiver[i] != 0 ? luminance(current[i]) : 0.0;
         if (withVariance)
-            forEachRow(rows, tasks, [&](std::size_t r) {
-                const std::size_t page = r / size;
-                const auto y = static_cast<std::int64_t>(r % size);
-                for (std::int64_t x = 0; x < size; ++x)
-                {
-                    const std::size_t p = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(x),
-                                                             static_cast<std::uint32_t>(y));
-                    if (receiver[p] == 0)
-                        continue;
-                    double sum = 0.0, weights = 0.0;
-                    for (int dy = -1; dy <= 1; ++dy)
-                        for (int dx = -1; dx <= 1; ++dx)
-                        {
-                            const std::int64_t qx = x + dx, qy = y + dy;
-                            if (qx < 0 || qy < 0 || qx >= size || qy >= size)
-                                continue;
-                            const std::size_t q = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(qx),
-                                                                     static_cast<std::uint32_t>(qy));
-                            if (q != p && (source[q] == 0 || !sameChart(objects, charts, p, q)))
-                                continue;
-                            const double w = kGauss3[dx + 1] * kGauss3[dy + 1];
-                            sum += w * static_cast<double>(variance[q]);
-                            weights += w;
-                        }
-                    blurred[p] = static_cast<float>(sum / weights);
-                }
-            });
+            forEachRow(rows, tasks,
+                       [&](std::size_t r)
+                       {
+                           const std::size_t page = r / size;
+                           const auto y = static_cast<std::int64_t>(r % size);
+                           for (std::int64_t x = 0; x < size; ++x)
+                           {
+                               const std::size_t p = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(x),
+                                                                        static_cast<std::uint32_t>(y));
+                               if (receiver[p] == 0)
+                                   continue;
+                               double sum = 0.0, weights = 0.0;
+                               for (int dy = -1; dy <= 1; ++dy)
+                                   for (int dx = -1; dx <= 1; ++dx)
+                                   {
+                                       const std::int64_t qx = x + dx, qy = y + dy;
+                                       if (qx < 0 || qy < 0 || qx >= size || qy >= size)
+                                           continue;
+                                       const std::size_t q =
+                                           gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(qx),
+                                                              static_cast<std::uint32_t>(qy));
+                                       if (q != p && (source[q] == 0 || !sameChart(objects, charts, p, q)))
+                                           continue;
+                                       const double w = kGauss3[dx + 1] * kGauss3[dy + 1];
+                                       sum += w * static_cast<double>(variance[q]);
+                                       weights += w;
+                                   }
+                               blurred[p] = static_cast<float>(sum / weights);
+                           }
+                       });
 
-        forEachRow(rows, tasks, [&](std::size_t r) {
-            const std::size_t page = r / size;
-            const auto y = static_cast<std::int64_t>(r % size);
-            for (std::int64_t x = 0; x < size; ++x)
-            {
-                const std::size_t p = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(x),
-                                                         static_cast<std::uint32_t>(y));
-                if (receiver[p] == 0)
-                {
-                    next[p] = current[p];
-                    if (withVariance)
-                        nextVariance[p] = variance[p];
-                    continue;
-                }
-                const glm::dvec3 np(gbuffer.normals[p]);
-                const glm::dvec3 xp(gbuffer.positions[p]);
-                const double lp = withVariance ? luminances[p] : 0.0;
-                const double luminanceScale =
-                    withVariance ? luminanceSigma * std::sqrt(std::max(static_cast<double>(blurred[p]), 0.0)) + kLuminanceEpsilon : 0.0;
-                glm::dvec3 sum(0.0);
-                double weights = 0.0, varianceSum = 0.0;
-                for (int dy = -2; dy <= 2; ++dy)
-                    for (int dx = -2; dx <= 2; ++dx)
-                    {
-                        const std::int64_t qx = x + dx * step, qy = y + dy * step;
-                        if (qx < 0 || qy < 0 || qx >= size || qy >= size)
-                            continue;
-                        const std::size_t q = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(qx),
-                                                                 static_cast<std::uint32_t>(qy));
-                        double w = kB3[dx + 2] * kB3[dy + 2];
-                        if (q != p)
-                        {
-                            if (source[q] == 0 || !sameChart(objects, charts, p, q))
-                                continue;
-                            const glm::dvec3 nq(gbuffer.normals[q]);
-                            const double facing = glm::dot(np, nq);
-                            if (!(facing > 0.0))
-                                continue;
-                            w *= powInteger(facing, settings.denoiseNormalPower);
-                            const glm::dvec3 d = glm::dvec3(gbuffer.positions[q]) - xp;
-                            const double length = std::sqrt(glm::dot(d, d));
-                            if (length > 0.0)
-                                w *= expNegative(std::abs(glm::dot(np, d)) / (positionSigma * length));
-                            if (withVariance)
-                                w *= expNegative(std::abs(lp - luminances[q]) / luminanceScale);
-                            if (!(w > 0.0))
-                                continue;
-                        }
-                        sum += w * glm::dvec3(current[q]);
-                        weights += w;
-                        if (withVariance)
-                            varianceSum += w * w * static_cast<double>(variance[q]);
-                    }
-                next[p] = glm::vec3(sum / weights);
-                if (withVariance)
-                    nextVariance[p] = static_cast<float>(varianceSum / (weights * weights));
-            }
-        });
+        forEachRow(rows, tasks,
+                   [&](std::size_t r)
+                   {
+                       const std::size_t page = r / size;
+                       const auto y = static_cast<std::int64_t>(r % size);
+                       for (std::int64_t x = 0; x < size; ++x)
+                       {
+                           const std::size_t p = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(x),
+                                                                    static_cast<std::uint32_t>(y));
+                           if (receiver[p] == 0)
+                           {
+                               next[p] = current[p];
+                               if (withVariance)
+                                   nextVariance[p] = variance[p];
+                               continue;
+                           }
+                           const glm::dvec3 np(gbuffer.normals[p]);
+                           const glm::dvec3 xp(gbuffer.positions[p]);
+                           const double lp = withVariance ? luminances[p] : 0.0;
+                           const double luminanceScale =
+                               withVariance ? luminanceSigma * std::sqrt(std::max(static_cast<double>(blurred[p]), 0.0)) + kLuminanceEpsilon
+                                            : 0.0;
+                           glm::dvec3 sum(0.0);
+                           double weights = 0.0, varianceSum = 0.0;
+                           for (int dy = -2; dy <= 2; ++dy)
+                               for (int dx = -2; dx <= 2; ++dx)
+                               {
+                                   const std::int64_t qx = x + dx * step, qy = y + dy * step;
+                                   if (qx < 0 || qy < 0 || qx >= size || qy >= size)
+                                       continue;
+                                   const std::size_t q = gbuffer.texelIndex(static_cast<std::uint32_t>(page),
+                                                                            static_cast<std::uint32_t>(qx), static_cast<std::uint32_t>(qy));
+                                   double w = kB3[dx + 2] * kB3[dy + 2];
+                                   if (q != p)
+                                   {
+                                       if (source[q] == 0 || !sameChart(objects, charts, p, q))
+                                           continue;
+                                       const glm::dvec3 nq(gbuffer.normals[q]);
+                                       const double facing = glm::dot(np, nq);
+                                       if (!(facing > 0.0))
+                                           continue;
+                                       w *= powInteger(facing, settings.denoiseNormalPower);
+                                       const glm::dvec3 d = glm::dvec3(gbuffer.positions[q]) - xp;
+                                       const double length = std::sqrt(glm::dot(d, d));
+                                       if (length > 0.0)
+                                           w *= expNegative(std::abs(glm::dot(np, d)) / (positionSigma * length));
+                                       if (withVariance)
+                                           w *= expNegative(std::abs(lp - luminances[q]) / luminanceScale);
+                                       if (!(w > 0.0))
+                                           continue;
+                                   }
+                                   sum += w * glm::dvec3(current[q]);
+                                   weights += w;
+                                   if (withVariance)
+                                       varianceSum += w * w * static_cast<double>(variance[q]);
+                               }
+                           next[p] = glm::vec3(sum / weights);
+                           if (withVariance)
+                               nextVariance[p] = static_cast<float>(varianceSum / (weights * weights));
+                       }
+                   });
         current.swap(next);
         if (withVariance)
             variance.swap(nextVariance);
@@ -314,78 +320,80 @@ core::Result<LightmapDilation> dilateLightmap(const LightmapGBuffer &gbuffer, Li
         std::vector<glm::vec3> radiance = texels.radiance;
         std::vector<std::uint8_t> nextDone = done, nextSource = source;
         std::vector<std::uint32_t> nextObjects = objects, nextCharts = charts;
-        forEachRow(rows, tasks, [&](std::size_t r) {
-            const std::size_t page = r / size;
-            const auto y = static_cast<std::int64_t>(r % size);
-            std::uint32_t invalid = 0, empty = 0;
-            for (std::int64_t x = 0; x < size; ++x)
-            {
-                const std::size_t p = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(x),
-                                                         static_cast<std::uint32_t>(y));
-                if (done[p] != 0 || (inChart[p] == 0 && !gutter))
-                    continue;
-                // Voisins sources, ordre fixe ; poids 2 par une arête, 1 par un coin.
-                std::size_t neighbours[8];
-                double weightOf[8];
-                int found = 0;
-                for (int dy = -1; dy <= 1; ++dy)
-                    for (int dx = -1; dx <= 1; ++dx)
-                    {
-                        const std::int64_t qx = x + dx, qy = y + dy;
-                        if ((dx == 0 && dy == 0) || qx < 0 || qy < 0 || qx >= size || qy >= size)
-                            continue;
-                        const std::size_t q = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(qx),
-                                                                 static_cast<std::uint32_t>(qy));
-                        if (source[q] == 0)
-                            continue;
-                        if (inChart[p] != 0 && (objects[q] != objects[p] || charts[q] != charts[p]))
-                            continue; // texel d'une chart : sa chart seulement
-                        neighbours[found] = q;
-                        weightOf[found] = dx == 0 || dy == 0 ? 2.0 : 1.0;
-                        ++found;
-                    }
-                if (found == 0)
-                    continue;
-                // Texel vide : la chart voisine de plus grand poids (égalité : le plus petit couple (objet, chart)).
-                std::uint32_t object = objects[p], chart = charts[p];
-                if (inChart[p] == 0)
-                {
-                    double best = -1.0;
-                    for (int k = 0; k < found; ++k)
-                    {
-                        const std::uint32_t o = objects[neighbours[k]], c = charts[neighbours[k]];
-                        double total = 0.0;
-                        for (int m = 0; m < found; ++m)
-                            if (objects[neighbours[m]] == o && charts[neighbours[m]] == c)
-                                total += weightOf[m];
-                        if (total > best || (total == best && (o < object || (o == object && c < chart))))
-                        {
-                            best = total;
-                            object = o;
-                            chart = c;
-                        }
-                    }
-                }
-                glm::dvec3 sum(0.0);
-                double weights = 0.0;
-                for (int k = 0; k < found; ++k)
-                {
-                    const std::size_t q = neighbours[k];
-                    if (objects[q] != object || charts[q] != chart)
-                        continue;
-                    sum += weightOf[k] * glm::dvec3(texels.radiance[q]);
-                    weights += weightOf[k];
-                }
-                radiance[p] = glm::vec3(sum / weights);
-                nextDone[p] = 1;
-                nextSource[p] = (gbuffer.flags[p] & kLightmapTexelShared) == 0 ? 1 : 0;
-                nextObjects[p] = object;
-                nextCharts[p] = chart;
-                ++(inChart[p] != 0 ? invalid : empty);
-            }
-            invalidPerRow[r] = invalid;
-            gutterPerRow[r] = empty;
-        });
+        forEachRow(rows, tasks,
+                   [&](std::size_t r)
+                   {
+                       const std::size_t page = r / size;
+                       const auto y = static_cast<std::int64_t>(r % size);
+                       std::uint32_t invalid = 0, empty = 0;
+                       for (std::int64_t x = 0; x < size; ++x)
+                       {
+                           const std::size_t p = gbuffer.texelIndex(static_cast<std::uint32_t>(page), static_cast<std::uint32_t>(x),
+                                                                    static_cast<std::uint32_t>(y));
+                           if (done[p] != 0 || (inChart[p] == 0 && !gutter))
+                               continue;
+                           // Voisins sources, ordre fixe ; poids 2 par une arête, 1 par un coin.
+                           std::size_t neighbours[8];
+                           double weightOf[8];
+                           int found = 0;
+                           for (int dy = -1; dy <= 1; ++dy)
+                               for (int dx = -1; dx <= 1; ++dx)
+                               {
+                                   const std::int64_t qx = x + dx, qy = y + dy;
+                                   if ((dx == 0 && dy == 0) || qx < 0 || qy < 0 || qx >= size || qy >= size)
+                                       continue;
+                                   const std::size_t q = gbuffer.texelIndex(static_cast<std::uint32_t>(page),
+                                                                            static_cast<std::uint32_t>(qx), static_cast<std::uint32_t>(qy));
+                                   if (source[q] == 0)
+                                       continue;
+                                   if (inChart[p] != 0 && (objects[q] != objects[p] || charts[q] != charts[p]))
+                                       continue; // texel d'une chart : sa chart seulement
+                                   neighbours[found] = q;
+                                   weightOf[found] = dx == 0 || dy == 0 ? 2.0 : 1.0;
+                                   ++found;
+                               }
+                           if (found == 0)
+                               continue;
+                           // Texel vide : la chart voisine de plus grand poids (égalité : le plus petit couple (objet, chart)).
+                           std::uint32_t object = objects[p], chart = charts[p];
+                           if (inChart[p] == 0)
+                           {
+                               double best = -1.0;
+                               for (int k = 0; k < found; ++k)
+                               {
+                                   const std::uint32_t o = objects[neighbours[k]], c = charts[neighbours[k]];
+                                   double total = 0.0;
+                                   for (int m = 0; m < found; ++m)
+                                       if (objects[neighbours[m]] == o && charts[neighbours[m]] == c)
+                                           total += weightOf[m];
+                                   if (total > best || (total == best && (o < object || (o == object && c < chart))))
+                                   {
+                                       best = total;
+                                       object = o;
+                                       chart = c;
+                                   }
+                               }
+                           }
+                           glm::dvec3 sum(0.0);
+                           double weights = 0.0;
+                           for (int k = 0; k < found; ++k)
+                           {
+                               const std::size_t q = neighbours[k];
+                               if (objects[q] != object || charts[q] != chart)
+                                   continue;
+                               sum += weightOf[k] * glm::dvec3(texels.radiance[q]);
+                               weights += weightOf[k];
+                           }
+                           radiance[p] = glm::vec3(sum / weights);
+                           nextDone[p] = 1;
+                           nextSource[p] = (gbuffer.flags[p] & kLightmapTexelShared) == 0 ? 1 : 0;
+                           nextObjects[p] = object;
+                           nextCharts[p] = chart;
+                           ++(inChart[p] != 0 ? invalid : empty);
+                       }
+                       invalidPerRow[r] = invalid;
+                       gutterPerRow[r] = empty;
+                   });
         std::size_t invalid = 0, empty = 0;
         for (std::size_t r = 0; r < rows; ++r)
         {

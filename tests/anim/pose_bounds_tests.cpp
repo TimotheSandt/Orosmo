@@ -83,7 +83,7 @@ TEST_SUITE("anim/pose-bounds")
             CHECK(inside(box, p));
             outside = outside || glm::length(p - restBox.center()) > restBox.radius() * 1.5f;
         }
-        CHECK(outside); // la pose sort bien de l'ancien cadre (sphère au repos agrandie de moitié)
+        CHECK(outside);          // la pose sort bien de l'ancien cadre (sphère au repos agrandie de moitié)
         CHECK(box.max.x > 2.5f); // coude à 3 m, plié : la partie du coude va de x = 2,25 à 2,75
 
         // Un nœud non skinné : sa boîte posée par son nœud.

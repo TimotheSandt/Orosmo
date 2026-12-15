@@ -88,11 +88,8 @@ InputManager::InputManager(void *nativeWindow) : window(nativeWindow)
 {
     if (nativeWindow != nullptr)
     {
-        glfwSetScrollCallback(native(nativeWindow),
-                              [](GLFWwindow *w, double dx, double dy)
-                              {
-                                  pendingScroll()[w] += glm::vec2(static_cast<float>(dx), static_cast<float>(dy));
-                              });
+        glfwSetScrollCallback(native(nativeWindow), [](GLFWwindow *w, double dx, double dy)
+                              { pendingScroll()[w] += glm::vec2(static_cast<float>(dx), static_cast<float>(dy)); });
         glfwSetCharCallback(native(nativeWindow), [](GLFWwindow *w, unsigned int codepoint) { appendUtf8(pendingText()[w], codepoint); });
         glfwSetKeyCallback(native(nativeWindow),
                            [](GLFWwindow *w, int key, int, int action, int mods)
@@ -169,9 +166,9 @@ void InputManager::update()
     {
         bool isPressed = glfwGetKey(native(window), keyMap[it->first]) == GLFW_PRESS;
         it->second = isPressed ? ((it->second == InputState::kRelease || it->second == InputState::kPressEnd) ? InputState::kPressBegin
-                                                                                                            : InputState::kPressed)
+                                                                                                              : InputState::kPressed)
                                : ((it->second == InputState::kPressed || it->second == InputState::kPressBegin) ? InputState::kPressEnd
-                                                                                                              : InputState::kRelease);
+                                                                                                                : InputState::kRelease);
     }
 
     // Mouse
@@ -179,9 +176,9 @@ void InputManager::update()
     {
         bool isPressed = glfwGetMouseButton(native(window), mouseButtonMap[it->first]) == GLFW_PRESS;
         it->second = isPressed ? ((it->second == InputState::kRelease || it->second == InputState::kPressEnd) ? InputState::kPressBegin
-                                                                                                            : InputState::kPressed)
+                                                                                                              : InputState::kPressed)
                                : ((it->second == InputState::kPressed || it->second == InputState::kPressBegin) ? InputState::kPressEnd
-                                                                                                              : InputState::kRelease);
+                                                                                                                : InputState::kRelease);
     }
 
     // Mouse Position : celle que garde la Window (rappel de GLFW, sans aller-retour X11) ; relue chez GLFW pour une fenêtre
@@ -225,8 +222,9 @@ void InputManager::update()
                 {
                     if (code == raw.key)
                     {
-                        this->keyPresses.push_back({button, raw.repeat, (raw.mods & GLFW_MOD_SHIFT) != 0, (raw.mods & GLFW_MOD_CONTROL) != 0,
-                                                    (raw.mods & GLFW_MOD_ALT) != 0, (raw.mods & GLFW_MOD_SUPER) != 0, raw.textBefore});
+                        this->keyPresses.push_back({button, raw.repeat, (raw.mods & GLFW_MOD_SHIFT) != 0,
+                                                    (raw.mods & GLFW_MOD_CONTROL) != 0, (raw.mods & GLFW_MOD_ALT) != 0,
+                                                    (raw.mods & GLFW_MOD_SUPER) != 0, raw.textBefore});
                         break;
                     }
                 }
@@ -255,27 +253,46 @@ const char *InputManager::keyName(KeyButton key)
         return kDigits[k - static_cast<int>(KeyButton::kNumpad0)];
     switch (key)
     {
-    case KeyButton::kSpace: return "Space";
-    case KeyButton::kEnter:
-    case KeyButton::kNumpadEnter: return "Enter";
-    case KeyButton::kTab: return "Tab";
-    case KeyButton::kEscape: return "Escape";
-    case KeyButton::kBackspace: return "Backspace";
-    case KeyButton::kInsert: return "Insert";
-    case KeyButton::kDelete: return "Delete";
-    case KeyButton::kHome: return "Home";
-    case KeyButton::kEnd: return "End";
-    case KeyButton::kPageUp: return "PageUp";
-    case KeyButton::kPageDown: return "PageDown";
-    case KeyButton::kLeft: return "Left";
-    case KeyButton::kRight: return "Right";
-    case KeyButton::kUp: return "Up";
-    case KeyButton::kDown: return "Down";
-    case KeyButton::kMinus:
-    case KeyButton::kNumpadSubtract: return "-";
-    case KeyButton::kEquals: return "=";
-    case KeyButton::kNumpadAdd: return "+";
-    default: return nullptr;
+        case KeyButton::kSpace:
+            return "Space";
+        case KeyButton::kEnter:
+        case KeyButton::kNumpadEnter:
+            return "Enter";
+        case KeyButton::kTab:
+            return "Tab";
+        case KeyButton::kEscape:
+            return "Escape";
+        case KeyButton::kBackspace:
+            return "Backspace";
+        case KeyButton::kInsert:
+            return "Insert";
+        case KeyButton::kDelete:
+            return "Delete";
+        case KeyButton::kHome:
+            return "Home";
+        case KeyButton::kEnd:
+            return "End";
+        case KeyButton::kPageUp:
+            return "PageUp";
+        case KeyButton::kPageDown:
+            return "PageDown";
+        case KeyButton::kLeft:
+            return "Left";
+        case KeyButton::kRight:
+            return "Right";
+        case KeyButton::kUp:
+            return "Up";
+        case KeyButton::kDown:
+            return "Down";
+        case KeyButton::kMinus:
+        case KeyButton::kNumpadSubtract:
+            return "-";
+        case KeyButton::kEquals:
+            return "=";
+        case KeyButton::kNumpadAdd:
+            return "+";
+        default:
+            return nullptr;
     }
 }
 
@@ -345,10 +362,10 @@ void InputManager::autoDetectKeyLayout()
     // Linux, macOS : GLFW donne le caractère imprimé sur chaque touche physique d'après la disposition du système
     // (XKB, Wayland ou X11 ; TIS sur macOS). C'est ce que la démo utilisait mal : QWERTY en dur donnait Z -> « w » sur AZERTY.
     layout = detectKeyLayoutFromKeyNames([](int key) { return glfwGetKeyName(key, 0); });
-    const char *name = layout == KeyLayout::kAzerty  ? "AZERTY"
+    const char *name = layout == KeyLayout::kAzerty   ? "AZERTY"
                        : layout == KeyLayout::kQwertz ? "QWERTZ"
                        : layout == KeyLayout::kDvorak ? "Dvorak"
-                                                     : "QWERTY";
+                                                      : "QWERTY";
     LOG_INFO("Keyboard layout detected: ", name);
 #endif
 
@@ -357,7 +374,8 @@ void InputManager::autoDetectKeyLayout()
 
 KeyLayout InputManager::detectKeyLayoutFromKeyNames(const std::function<const char *(int)> &keyName)
 {
-    auto is = [&](int key, const char *expected) {
+    auto is = [&](int key, const char *expected)
+    {
         const char *name = keyName(key);
         return name != nullptr && std::string(name) == expected;
     };
@@ -520,7 +538,7 @@ void InputManager::setKeyLayout(KeyLayout layout)
             keyMap[KeyButton::kLeftBracket] = GLFW_KEY_MINUS;
             keyMap[KeyButton::kRightBracket] = GLFW_KEY_EQUAL;
             keyMap[KeyButton::kSlash] = GLFW_KEY_LEFT_BRACKET;
-            keyMap[KeyButton::kBackslash] = GLFW_KEY_BACKSLASH;  // Backslash remains Backslash
+            keyMap[KeyButton::kBackslash] = GLFW_KEY_BACKSLASH; // Backslash remains Backslash
             break;
 #pragma endregion DVORAK
 

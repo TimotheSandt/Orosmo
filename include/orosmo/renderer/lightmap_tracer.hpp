@@ -42,8 +42,8 @@
 // celle calculée ; la dilatation (L7c-5) la remplace. Ces rayons sont tirés même avec `bounces` = 0 (masque identique).
 //
 // Déterminisme (règle 9) : nombres aléatoires hachés sur (graine, point, rebond, échantillon, dimension), sans état ; chaque point
-// écrit sa case, aucune somme partagée entre threads ; aucune fonction transcendante de la libm (polynômes et sqrt seulement, `-ffp-contract=off`) : mêmes octets
-// avec 1 ou N threads, et entre plateformes (sommes de contrôle figées du direct et des rebonds dans
+// écrit sa case, aucune somme partagée entre threads ; aucune fonction transcendante de la libm (polynômes et sqrt seulement,
+// `-ffp-contract=off`) : mêmes octets avec 1 ou N threads, et entre plateformes (sommes de contrôle figées du direct et des rebonds dans
 // tests/renderer/lightmap_tracer_tests.cpp).
 #pragma once
 
@@ -140,10 +140,10 @@ struct LightmapSurfacePoint
 // écrites). `indirect` et `indirectVariance` servent au débruitage (L7c-5, lightmap_denoise.hpp), qui ne filtre que l'indirect.
 struct LightmapBakeTargets
 {
-    std::span<glm::vec3> radiance{};       // irradiance / π totale : direct + indirect
-    std::span<std::uint8_t> validity{};    // 1 point valide, 0 invalide (« Backface Tolerance »)
-    std::span<glm::vec3> indirect{};       // part indirecte seule (0 si `bounces` = 0) ; radiance = direct + indirect
-    std::span<float> indirectVariance{};   // variance de la luminance de `indirect` (variance de la moyenne des chemins)
+    std::span<glm::vec3> radiance{};     // irradiance / π totale : direct + indirect
+    std::span<std::uint8_t> validity{};  // 1 point valide, 0 invalide (« Backface Tolerance »)
+    std::span<glm::vec3> indirect{};     // part indirecte seule (0 si `bounces` = 0) ; radiance = direct + indirect
+    std::span<float> indirectVariance{}; // variance de la luminance de `indirect` (variance de la moyenne des chemins)
 };
 
 // Traceur de la cuisson (règle 14), en données simples : la scène (géométrie, matériaux, lumières, ciel), les points, les réglages

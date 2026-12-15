@@ -17,7 +17,8 @@ namespace
 Result<> unsupported(const char *what)
 {
     return makeError(ErrorCode::kUnsupported,
-                     std::string(what) + ": acceleration structures are not supported by this device (Capabilities::accelerationStructure)");
+                     std::string(what) +
+                         ": acceleration structures are not supported by this device (Capabilities::accelerationStructure)");
 }
 
 } // namespace
@@ -30,7 +31,8 @@ std::uint32_t triangleCount(const AccelerationStructureGeometry &geometry) noexc
 Result<> validateAccelerationStructureDesc(const AccelerationStructureDesc &desc)
 {
     const std::string name = " (" + desc.debugName + ")";
-    if (hasFlag(desc.flags, AccelerationStructureFlags::kPreferFastTrace) && hasFlag(desc.flags, AccelerationStructureFlags::kPreferFastBuild))
+    if (hasFlag(desc.flags, AccelerationStructureFlags::kPreferFastTrace) &&
+        hasFlag(desc.flags, AccelerationStructureFlags::kPreferFastBuild))
         return makeError(ErrorCode::kInvalidArgument, "acceleration structure: kPreferFastTrace and kPreferFastBuild are exclusive" + name);
     if (desc.type == AccelerationStructureType::kTopLevel)
     {
@@ -53,7 +55,8 @@ Result<> validateAccelerationStructureDesc(const AccelerationStructureDesc &desc
         if (g.vertexFormat != VertexFormat::kFloat3)
             return makeError(ErrorCode::kInvalidArgument, "acceleration structure: vertex positions must be kFloat3" + where);
         if (g.vertexStride < 12 || g.vertexStride % 4 != 0)
-            return makeError(ErrorCode::kInvalidArgument, "acceleration structure: vertex stride must be a multiple of 4, at least 12" + where);
+            return makeError(ErrorCode::kInvalidArgument,
+                             "acceleration structure: vertex stride must be a multiple of 4, at least 12" + where);
         if (g.vertexOffset % 4 != 0)
             return makeError(ErrorCode::kInvalidArgument, "acceleration structure: vertex offset must be a multiple of 4" + where);
         if (g.vertexCount == 0)
@@ -62,16 +65,19 @@ Result<> validateAccelerationStructureDesc(const AccelerationStructureDesc &desc
         {
             const std::uint64_t indexSize = g.indexType == IndexType::kUint16 ? 2 : 4;
             if (g.indexCount == 0 || g.indexCount % 3 != 0)
-                return makeError(ErrorCode::kInvalidArgument, "acceleration structure: indexCount must be a non-zero multiple of 3" + where);
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "acceleration structure: indexCount must be a non-zero multiple of 3" + where);
             if (g.indexOffset % indexSize != 0)
-                return makeError(ErrorCode::kInvalidArgument, "acceleration structure: index offset must be a multiple of the index size" + where);
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "acceleration structure: index offset must be a multiple of the index size" + where);
         }
         else
         {
             if (g.indexCount != 0)
                 return makeError(ErrorCode::kInvalidArgument, "acceleration structure: indexCount without an index buffer" + where);
             if (g.vertexCount % 3 != 0)
-                return makeError(ErrorCode::kInvalidArgument, "acceleration structure: non-indexed vertexCount must be a multiple of 3" + where);
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "acceleration structure: non-indexed vertexCount must be a multiple of 3" + where);
         }
     }
     return {};
@@ -82,8 +88,8 @@ Result<> validateAccelerationStructureInstance(const AccelerationStructureInstan
     if (!instance.blas)
         return makeError(ErrorCode::kInvalidArgument, "acceleration structure instance: null BLAS");
     if (instance.instanceId > kMaxAccelerationStructureInstanceId)
-        return makeError(ErrorCode::kOutOfRange, "acceleration structure instance: instanceId " + std::to_string(instance.instanceId) +
-                                                     " does not fit in 24 bits");
+        return makeError(ErrorCode::kOutOfRange,
+                         "acceleration structure instance: instanceId " + std::to_string(instance.instanceId) + " does not fit in 24 bits");
     for (const float v : instance.transform)
     {
         if (!std::isfinite(v))

@@ -255,7 +255,7 @@ TEST_SUITE("assets/lightmap_uv")
         CHECK(none.angleError == doctest::Approx(0.0f).epsilon(1e-6));
         CHECK(none.areaError == doctest::Approx(0.0f).epsilon(1e-6));
         const std::vector<Vec2> stretched{{0, 0}, {1.0f, 0}, {1.0f, 0.5f}, {0, 0.5f}};
-        CHECK(as::measureUvDistortion(positions, stretched, indices).angleError == doctest::Approx(1.0f)); // s1/s2 - 1 = 2 - 1
+        CHECK(as::measureUvDistortion(positions, stretched, indices).angleError == doctest::Approx(1.0f));              // s1/s2 - 1 = 2 - 1
         CHECK(as::measureUvDistortion(positions, stretched, indices).areaError == doctest::Approx(0.0f).epsilon(1e-6)); // uniforme
         const std::vector<Vec2> uneven{{0, 0}, {0.5f, 0}, {0.5f, 0.5f}, {0, 0.25f}}; // deux triangles d'aires différentes
         CHECK(as::measureUvDistortion(positions, uneven, indices).areaError > 0.1f);
@@ -373,21 +373,25 @@ TEST_SUITE("assets/lightmap_uv")
         model.scenes.push_back(scene);
         model.defaultScene = 0;
         REQUIRE(as::saveGltf(model, dir.path / "torus.glb").has_value());
-        const auto resolve = [](const char *json) { return tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(json, "t.object.json")))); };
+        const auto resolve = [](const char *json)
+        { return tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(json, "t.object.json")))); };
         as::CompileOptions fast;
         fast.texture.uastcLevel = 0;
         fast.texture.zstd = false;
 
-        const auto staticFile = tests::valueOf(as::compileObject(resolve(R"({"version":1,"name":"t","mesh":"torus.glb","shadow":{"static":true}})"), dir.path, fast));
+        const auto staticFile = tests::valueOf(
+            as::compileObject(resolve(R"({"version":1,"name":"t","mesh":"torus.glb","shadow":{"static":true}})"), dir.path, fast));
         const auto o = tests::valueOf(as::loadObject(staticFile));
         REQUIRE(o.model);
         const as::MeshPrimitive &prim = o.model->meshes.at(0).primitives.at(0);
         REQUIRE(prim.uv1.size() == prim.positions.size());
         CHECK(tests::rasterCharts(prim.uv1, prim.indices, as::LightmapUvOptions{}.resolution, 4).minDistance >= 3); // voir plus haut
-        CHECK((tests::valueOf(as::compileObject(resolve(R"({"version":1,"name":"t","mesh":"torus.glb","shadow":{"static":true}})"), dir.path, fast)) == staticFile));
+        CHECK((tests::valueOf(as::compileObject(resolve(R"({"version":1,"name":"t","mesh":"torus.glb","shadow":{"static":true}})"),
+                                                dir.path, fast)) == staticFile));
 
         // Objet qui bouge : pas d'UV2 (rien à cuire dans une lightmap).
-        const auto movingFile = tests::valueOf(as::compileObject(resolve(R"({"version":1,"name":"t","mesh":"torus.glb"})"), dir.path, fast));
+        const auto movingFile =
+            tests::valueOf(as::compileObject(resolve(R"({"version":1,"name":"t","mesh":"torus.glb"})"), dir.path, fast));
         CHECK(tests::valueOf(as::loadObject(movingFile)).model->meshes.at(0).primitives.at(0).uv1.empty());
 
         // Fichier de la version 1 : même conteneur, version 1, `.omesh` version 1 (le format d'avant ce lot).

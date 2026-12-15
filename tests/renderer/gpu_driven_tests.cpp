@@ -33,7 +33,8 @@ fs::path shaderDir() { return tests::repoRoot(__FILE__) / "shaders" / "rhi"; }
 
 glm::mat4 at(float x, float y, float z) { return glm::translate(glm::mat4(1.0f), glm::vec3(x, y, z)); }
 
-rd::ObjectDesc cubeDesc(const glm::mat4 &transform, std::vector<std::uint32_t> lods = {0}, std::uint32_t material = 0, std::uint32_t lodSettings = 0)
+rd::ObjectDesc cubeDesc(const glm::mat4 &transform, std::vector<std::uint32_t> lods = {0}, std::uint32_t material = 0,
+                        std::uint32_t lodSettings = 0)
 {
     rd::ObjectDesc d;
     d.lodMeshes = std::move(lods);
@@ -143,7 +144,8 @@ struct GpuDrivenScene
     }
 
     // Une image dessinée par le GPU (gpu = vrai) ou par le culling CPU + InstanceRenderer.
-    void render(TextureHandle out, rd::ObjectSet &objects, bool gpuDriven, float minScreenRadius = 0.0f, const rd::GpuDrivenOptions &options = {})
+    void render(TextureHandle out, rd::ObjectSet &objects, bool gpuDriven, float minScreenRadius = 0.0f,
+                const rd::GpuDrivenOptions &options = {})
     {
         gpu.run(
             [&](CommandEncoder &e)
@@ -344,8 +346,9 @@ TEST_SUITE("renderer/gpu-driven")
                     const float px = (static_cast<float>(x) - 24.5f) * 2.1f;
                     const float pz = 10.0f - static_cast<float>(z) * 2.1f;
                     const float scale = 0.4f + 0.05f * static_cast<float>((x * 7 + z * 3) % 9);
-                    REQUIRE(objects.add(cubeDesc(glm::scale(at(px, -1.5f + 0.1f * static_cast<float>(x % 5), pz), glm::vec3(scale)), {0, 1},
-                                                 static_cast<std::uint32_t>((x + z) % 2), lodId))
+                    REQUIRE(objects
+                                .add(cubeDesc(glm::scale(at(px, -1.5f + 0.1f * static_cast<float>(x % 5), pz), glm::vec3(scale)), {0, 1},
+                                              static_cast<std::uint32_t>((x + z) % 2), lodId))
                                 .has_value());
                 }
             }
@@ -421,8 +424,9 @@ TEST_SUITE("renderer/gpu-driven")
             const glm::vec4 colors[3] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0.2f, 0.4f, 1, 1}};
             for (int i = 0; i < 9; ++i)
             {
-                rd::ObjectDesc d = cubeDesc(at(static_cast<float>(i % 3) * 2.0f - 2.0f, static_cast<float>(i / 3) * 2.0f - 2.0f, -8.0f - static_cast<float>(i)),
-                                            {static_cast<std::uint32_t>(i % 2)}, static_cast<std::uint32_t>(i % 2));
+                rd::ObjectDesc d = cubeDesc(
+                    at(static_cast<float>(i % 3) * 2.0f - 2.0f, static_cast<float>(i / 3) * 2.0f - 2.0f, -8.0f - static_cast<float>(i)),
+                    {static_cast<std::uint32_t>(i % 2)}, static_cast<std::uint32_t>(i % 2));
                 d.color = colors[i % 3];
                 REQUIRE(objects.add(d).has_value());
             }
@@ -441,9 +445,9 @@ TEST_SUITE("renderer/gpu-driven")
                     CHECK_FALSE(scene.feature->draw(*scene.renderer, objects, scene.view()).has_value()); // une fois par image
                     REQUIRE(scene.renderer->endFrame({gpuOut, Format::kRGBA8Unorm, {32, 32}}).has_value());
                 });
-            CHECK(drawStats.pools == 1);              // les deux cubes ont la même disposition : un pool
-            CHECK(drawStats.commands == 4);           // 2 maillages × 2 matériaux
-            CHECK(drawStats.indirectCalls == 2);      // un appel multi-draw par matériau
+            CHECK(drawStats.pools == 1);         // les deux cubes ont la même disposition : un pool
+            CHECK(drawStats.commands == 4);      // 2 maillages × 2 matériaux
+            CHECK(drawStats.indirectCalls == 2); // un appel multi-draw par matériau
             auto cpuPixels = scene.gpu.device->readTexture(cpuOut);
             auto gpuPixels = scene.gpu.device->readTexture(gpuOut);
             REQUIRE(cpuPixels.has_value());

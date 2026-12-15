@@ -62,12 +62,12 @@ const char *backendName(rhi::Backend backend) noexcept
 {
     switch (backend)
     {
-    case rhi::Backend::kVulkan:
-        return "Vulkan";
-    case rhi::Backend::kOpenGL:
-        return "OpenGL";
-    case rhi::Backend::kMetal:
-        return "Metal";
+        case rhi::Backend::kVulkan:
+            return "Vulkan";
+        case rhi::Backend::kOpenGL:
+            return "OpenGL";
+        case rhi::Backend::kMetal:
+            return "Metal";
     }
     return "unknown";
 }
@@ -124,12 +124,15 @@ std::vector<float> parseFloatList(std::string_view text)
 core::Result<renderer::DepthOfFieldSettings> depthOfFieldSettings(float focusDistance, float aperture, float focalLength)
 {
     if (!std::isfinite(focusDistance) || focusDistance <= 0.0f)
-        return makeError(ErrorCode::kInvalidArgument, "depth of field: the focus distance is more than 0 metres, not " + std::to_string(focusDistance));
+        return makeError(ErrorCode::kInvalidArgument,
+                         "depth of field: the focus distance is more than 0 metres, not " + std::to_string(focusDistance));
     if (!std::isfinite(aperture) || aperture < kMinAperture || aperture > kMaxAperture)
-        return makeError(ErrorCode::kInvalidArgument, "depth of field: the aperture (f-stop) is from 0.7 to 32, not " + std::to_string(aperture));
+        return makeError(ErrorCode::kInvalidArgument,
+                         "depth of field: the aperture (f-stop) is from 0.7 to 32, not " + std::to_string(aperture));
     if (!std::isfinite(focalLength) || (focalLength != 0.0f && (focalLength < 1.0f || focalLength > kMaxFocalLength)))
         return makeError(ErrorCode::kInvalidArgument,
-                         "depth of field: the focal length is 0 (from the field of view) or from 1 to 1000 mm, not " + std::to_string(focalLength));
+                         "depth of field: the focal length is 0 (from the field of view) or from 1 to 1000 mm, not " +
+                             std::to_string(focalLength));
     renderer::DepthOfFieldSettings settings;
     settings.focusDistance = focusDistance;
     settings.aperture = aperture;
@@ -149,10 +152,11 @@ core::Result<renderer::MotionBlurSettings> motionBlurSettings(float intensity)
 core::Result<renderer::DynamicResolutionSettings> dynamicResolutionSettings(float targetFrameTimeMs, float minScale)
 {
     if (!std::isfinite(targetFrameTimeMs) || targetFrameTimeMs <= 0.0f || targetFrameTimeMs > kMaxFrameBudgetMs)
-        return makeError(ErrorCode::kInvalidArgument,
-                         "dynamic resolution: the frame budget is more than 0 and at most 1000 ms, not " + std::to_string(targetFrameTimeMs));
+        return makeError(ErrorCode::kInvalidArgument, "dynamic resolution: the frame budget is more than 0 and at most 1000 ms, not " +
+                                                          std::to_string(targetFrameTimeMs));
     if (!std::isfinite(minScale) || minScale < kMinRenderScale || minScale > 1.0f)
-        return makeError(ErrorCode::kInvalidArgument, "dynamic resolution: the smallest scale is from 0.25 to 1, not " + std::to_string(minScale));
+        return makeError(ErrorCode::kInvalidArgument,
+                         "dynamic resolution: the smallest scale is from 0.25 to 1, not " + std::to_string(minScale));
     renderer::DynamicResolutionSettings settings;
     settings.targetFrameTimeMs = targetFrameTimeMs;
     settings.minScale = minScale;
@@ -186,7 +190,8 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
                 return std::unexpected(text.error());
             const auto parsed = parseUint(*text);
             if (!parsed || *parsed == 0)
-                return makeError(ErrorCode::kInvalidArgument, "invalid value for " + std::string(arg) + " (expected a positive integer): " + std::string(*text));
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for " + std::string(arg) + " (expected a positive integer): " + std::string(*text));
             return *parsed;
         };
         if (arg == "--help" || arg == "-h")
@@ -287,7 +292,8 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
             const std::vector<float> numbers = parseFloatList(*text);
             if (numbers.size() < 2 || numbers.size() > 3)
                 return makeError(ErrorCode::kInvalidArgument,
-                                 "invalid value for --dof (expected distance,aperture[,focal length], e.g. 8,2.8 or 8,2.8,50): " + std::string(*text));
+                                 "invalid value for --dof (expected distance,aperture[,focal length], e.g. 8,2.8 or 8,2.8,50): " +
+                                     std::string(*text));
             auto dof = depthOfFieldSettings(numbers[0], numbers[1], numbers.size() == 3 ? numbers[2] : 0.0f);
             if (!dof)
                 return makeError(ErrorCode::kInvalidArgument, "invalid value for --dof: " + dof.error().message);
@@ -307,8 +313,11 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
             else if (checked)
                 checked = checkRenderScale(*number);
             if (!checked)
-                return makeError(ErrorCode::kInvalidArgument, "invalid value for " + std::string(arg) + " (" + checked.error().message + "): " + std::string(*text));
-            (arg == "--motion-blur" ? settings.motionBlur : arg == "--dynamic-resolution" ? settings.dynamicResolution : settings.renderScale) = *number;
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for " + std::string(arg) + " (" + checked.error().message + "): " + std::string(*text));
+            (arg == "--motion-blur"          ? settings.motionBlur
+             : arg == "--dynamic-resolution" ? settings.dynamicResolution
+                                             : settings.renderScale) = *number;
         }
         else if (arg == "--upscale") // REN-20
         {
@@ -322,7 +331,8 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
             else if (*text == "taau")
                 settings.upscaler = Upscaler::kTaau;
             else
-                return makeError(ErrorCode::kInvalidArgument, "invalid value for --upscale (bilinear, fsr1 or taau): " + std::string(*text));
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for --upscale (bilinear, fsr1 or taau): " + std::string(*text));
         }
         else if (arg == "--capture")
         {
@@ -533,8 +543,8 @@ struct Application::Impl
         std::unique_ptr<ui::Ui> ui;
         std::unique_ptr<ViewHost> host; // détruit avant son `ui`
     };
-    std::vector<std::unique_ptr<Overlay>> overlays; // par pointeur : un retrait ne réaffecte aucune couche
-    bool walkingOverlays = false;                   // parcours en cours : ni ajout ni retrait
+    std::vector<std::unique_ptr<Overlay>> overlays;    // par pointeur : un retrait ne réaffecte aucune couche
+    bool walkingOverlays = false;                      // parcours en cours : ni ajout ni retrait
     std::unique_ptr<ui::debug::DebugTools> debugTools; // API-25 : outils de debug (F12), avant l'interface et le monde
 
     renderer::RenderTarget composed;
@@ -587,7 +597,7 @@ struct Application::Impl
                 core::Profiler::SetGpuTimerFactory(nullptr);
             gpuTimers.reset();
         }
-        bake.reset();   // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
+        bake.reset(); // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
         bakePath.reset();
         system.reset(); // retire ses casters du plugin d'ombres
         resources.animatedModels.clear();
@@ -603,8 +613,8 @@ struct Application::Impl
         dof = nullptr;
         motionBlur = nullptr;
         dynamic.reset(); // ses minuteries sont au périphérique
-        scene.reset(); // ses effets tiennent `post` aussi
-        post.reset();  // API-40 : avant le contexte et le périphérique
+        scene.reset();   // ses effets tiennent `post` aussi
+        post.reset();    // API-40 : avant le contexte et le périphérique
         simulation.reset();
         context.reset();
         device.reset();
@@ -664,8 +674,9 @@ struct Application::Impl
 
         renderer::ShaderLibraryConfig shaderConfig;
         shaderConfig.cacheDirectory = shaderCacheDirectory(settings);
-        context = renderer::RenderContext::create(*device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory,
-                                                  std::move(shaderConfig));
+        context = renderer::RenderContext::create(
+            *device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory,
+            std::move(shaderConfig));
         auto createdScene = renderer::SceneRenderer::create(*context);
         if (!createdScene)
             return makeError(createdScene.error().code, "scene renderer: " + createdScene.error().message);
@@ -943,7 +954,7 @@ struct Application::Impl
                 return makeError(made.error().code, "TAAU upscaling: " + made.error().message);
             taauMade = true;
         }
-        const char *name = wanted == Upscaler::kFsr1 ? renderer::Fsr1UpscaleMode::kName
+        const char *name = wanted == Upscaler::kFsr1   ? renderer::Fsr1UpscaleMode::kName
                            : wanted == Upscaler::kTaau ? renderer::TaauUpscaleMode::kName
                                                        : "bilinear-blit";
         if (!scene->setActiveUpscaleMode(name))
@@ -1061,7 +1072,8 @@ struct Application::Impl
             system->setLightmaps(lightmaps);
         }
         const std::vector<bool> bare = followersWithoutLightmap();
-        auto applied = detail::applySceneLightmaps(*lightmaps, &system->lights(), data, *system, resources, lightmapGeometries, *scene, shadows);
+        auto applied =
+            detail::applySceneLightmaps(*lightmaps, &system->lights(), data, *system, resources, lightmapGeometries, *scene, shadows);
         if (!applied)
             return std::unexpected(applied.error());
         adoptLightmapPrograms(bare);
@@ -1126,7 +1138,8 @@ struct Application::Impl
         }
         auto started = renderer::GiBake::begin(*gi, system->lights(), bakePathSettings);
         if (!started)
-            return makeError(started.error().code, "bakeLighting: keyframe " + std::to_string(bakeKeyframe) + ": " + started.error().message);
+            return makeError(started.error().code,
+                             "bakeLighting: keyframe " + std::to_string(bakeKeyframe) + ": " + started.error().message);
         bake.emplace(std::move(*started));
         bakeStarted = std::chrono::steady_clock::now();
         bakeFrames = 0;
@@ -1262,7 +1275,8 @@ struct Application::Impl
         if (!lit)
             return;
         for (std::size_t i = 0; i < followers.size() && i < bare.size(); ++i)
-            if (const renderer::Mesh *mesh = resources.meshes.get(followers[i].mesh); bare[i] && mesh != nullptr && mesh->lightmapProgram() == *lit)
+            if (const renderer::Mesh *mesh = resources.meshes.get(followers[i].mesh);
+                bare[i] && mesh != nullptr && mesh->lightmapProgram() == *lit)
                 followers[i].lightmap = *lit;
     }
 
@@ -1348,7 +1362,8 @@ struct Application::Impl
         std::error_code ec;
         fs::create_directories(settings.captureDirectory, ec);
         if (ec || !fs::is_directory(settings.captureDirectory))
-            return makeError(ErrorCode::kIo, "capture: cannot create " + settings.captureDirectory.string() + (ec ? ": " + ec.message() : std::string()));
+            return makeError(ErrorCode::kIo,
+                             "capture: cannot create " + settings.captureDirectory.string() + (ec ? ": " + ec.message() : std::string()));
         const fs::path scenePath = settings.captureDirectory / "scene.png";
         const fs::path uiPath = settings.captureDirectory / "ui.png";
         if (auto saved = scene->saveColorPng(scenePath); !saved)
@@ -1711,7 +1726,7 @@ core::Result<bool> Application::frame()
     s.scene->setDeltaTime(dt);
     if (auto updated = s.system->update(s.animationsPaused ? 0.0f : dt); !updated)
         return std::unexpected(updated.error());
-    (void)s.system->applyCamera(s.camera); // sans caméra dans la scène : celle de l'application
+    (void)s.system->applyCamera(s.camera);      // sans caméra dans la scène : celle de l'application
     if (auto bloomed = s.syncBloom(); !bloomed) // API-40 : avant `beginFrame` (format de la scène)
         return std::unexpected(bloomed.error());
     if (auto followed = s.syncFollowers(); !followed) // G1295 : après tout ce qui peut changer les définitions de la scène
@@ -1719,9 +1734,9 @@ core::Result<bool> Application::frame()
 
     auto encoder = s.device->createCommandEncoder();
     if (s.gpuTimers)
-        s.gpuTimers->setEncoder(encoder.get()); // M10 L9 : les passes de cette image sont mesurées dans son encodeur
+        s.gpuTimers->setEncoder(encoder.get());       // M10 L9 : les passes de cette image sont mesurées dans son encodeur
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
-    bool dynamicBegun = false; // endFrame seulement après un beginFrame (dispatch refusé : aucune mesure ouverte)
+    bool dynamicBegun = false;                        // endFrame seulement après un beginFrame (dispatch refusé : aucune mesure ouverte)
     if (ok && s.dynamic) // REN-20 : échelle de rendu de cette image ; mesure GPU de l'image (ou temps CPU sans horodatages)
     {
         if (s.dynamic->enabled() && !s.dynamic->hasGpuTimer())
@@ -1845,8 +1860,8 @@ core::Result<bool> Application::frame()
     {
         if (capturing && s.frame < cfg.captureFrames)
         {
-            const std::string message = "capture not written: stopped after " + std::to_string(s.frame) + " frames, before captureFrames (" +
-                                        std::to_string(cfg.captureFrames) + ")";
+            const std::string message = "capture not written: stopped after " + std::to_string(s.frame) +
+                                        " frames, before captureFrames (" + std::to_string(cfg.captureFrames) + ")";
             LOG_ERROR(1, message);
             std::cerr << message << '\n';
             s.captureOk = false;
@@ -1985,10 +2000,7 @@ void Application::onUpdate(UpdateCallback callback)
 {
     impl_->onUpdate = callback ? std::make_shared<UpdateCallback>(std::move(callback)) : nullptr;
 }
-void Application::onUi(UiCallback callback)
-{
-    impl_->onUi = callback ? std::make_shared<UiCallback>(std::move(callback)) : nullptr;
-}
+void Application::onUi(UiCallback callback) { impl_->onUi = callback ? std::make_shared<UiCallback>(std::move(callback)) : nullptr; }
 void Application::onRender(RenderCallback callback) { impl_->onRender = std::move(callback); }
 void Application::onFrameStart(UpdateCallback callback)
 {
@@ -2111,10 +2123,7 @@ core::Result<> Application::setDynamicResolution(std::optional<renderer::Dynamic
     }
     return s.applyDynamicResolution(settings);
 }
-const renderer::DynamicResolution *Application::dynamicResolution() const noexcept
-{
-    return impl_->dynamic ? &*impl_->dynamic : nullptr;
-}
+const renderer::DynamicResolution *Application::dynamicResolution() const noexcept { return impl_->dynamic ? &*impl_->dynamic : nullptr; }
 core::Result<renderer::GiFeature *> Application::enableGlobalIllumination() { return enableGlobalIllumination(renderer::GiSettings{}); }
 core::Result<renderer::GiFeature *> Application::enableGlobalIllumination(const renderer::GiSettings &settings)
 {
@@ -2292,7 +2301,8 @@ core::Result<> Application::bakeLighting(const std::filesystem::path &file, cons
             LOG_INFO("bakeLighting: lightmaps only (", began.error().message, ")");
     }
     if (realtime > 0)
-        LOG_WARNING("bakeLighting: ", realtime, " real-time (Dynamic) light(s) are not baked: make them Mixed or Baked to bake their light");
+        LOG_WARNING("bakeLighting: ", realtime,
+                    " real-time (Dynamic) light(s) are not baked: make them Mixed or Baked to bake their light");
     s.bakeFile = file;
     s.bakeStarted = std::chrono::steady_clock::now();
     s.bakeFrames = 0;
@@ -2458,7 +2468,8 @@ core::Result<std::shared_ptr<renderer::PbrMaterial>> Application::createMaterial
     return renderer::PbrMaterial::create(*impl_->device, desc, (*loader)->defaults(), impl_->shadows);
 }
 
-core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshBuilder &builder, const renderer::PbrMaterialDesc &material)
+core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshBuilder &builder,
+                                                                const renderer::PbrMaterialDesc &material)
 {
     if (builder.layout() != renderer::MeshLayout::kPbr)
         return makeError(ErrorCode::kInvalidArgument, "Application::addMesh: a material needs the PBR layout (MeshLayout::kPbr)");
@@ -2517,7 +2528,8 @@ core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(c
     return loadAnimatedModel(path, anim::AnimatedModelOptions{});
 }
 
-core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(const fs::path &path, const anim::AnimatedModelOptions &options)
+core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(const fs::path &path,
+                                                                               const anim::AnimatedModelOptions &options)
 {
     auto loader = modelLoader();
     if (!loader)

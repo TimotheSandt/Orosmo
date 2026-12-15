@@ -88,7 +88,10 @@ class GlEncoder final : public CommandEncoder
     void applyState(const PipelineRes &pipeline);
     void detachVertexBuffers();
     // Vérifie `offset + count * stride` contre `size` sans débordement (offset, pas et taille déjà bornés à 64 bits).
-    static bool rangeFits(std::uint64_t offset, std::uint64_t required, std::uint64_t size) { return offset <= size && required <= size - offset; }
+    static bool rangeFits(std::uint64_t offset, std::uint64_t required, std::uint64_t size)
+    {
+        return offset <= size && required <= size - offset;
+    }
 
     GlDevice &device_;
     std::optional<Error> error_;
@@ -118,9 +121,9 @@ class GlEncoder final : public CommandEncoder
     std::array<std::array<std::bitset<kFlatBindingCount>, 4>, kGroupCount> provided_{};
     std::array<BindGroupHandle, kGroupCount> boundGroups_{}; // G1296 : groupe lié à chaque place (nommé dans le refus)
     bool storageTouched_ = false;
-    bool storageDrawInPass_ = false; // un dessin de la passe a utilisé un programme qui accède au stockage
+    bool storageDrawInPass_ = false;  // un dessin de la passe a utilisé un programme qui accède au stockage
     bool storageWriteInPass_ = false; // M10 bis L15 : un dessin depuis la dernière barrière peut avoir écrit dans le stockage
-    bool passToWindow_ = false;      // passe sur le framebuffer de la fenêtre (origine basse : rectangles retournés)
+    bool passToWindow_ = false;       // passe sur le framebuffer de la fenêtre (origine basse : rectangles retournés)
 };
 
 std::unique_ptr<CommandEncoder> GlDevice::createCommandEncoder() { return std::make_unique<GlEncoder>(*this); }
@@ -197,8 +200,8 @@ void GlEncoder::beginRenderPass(const RenderPassDesc &desc)
                    "beginRenderPass: wrong attachment kind for format " + std::string(toString(t->desc.format))) ||
             !check(mip < t->levels, ErrorCode::kOutOfRange, "beginRenderPass: mip level out of range") ||
             // Texture 3D : la « couche » est une tranche du niveau choisi ; tableau et cube : une couche.
-            !check(layer < (t->desc.dimension == TextureDimension::k3D ? mipDim(t->desc.size.depth, mip) : t->layers), ErrorCode::kOutOfRange,
-                   "beginRenderPass: layer or 3D slice out of range"))
+            !check(layer < (t->desc.dimension == TextureDimension::k3D ? mipDim(t->desc.size.depth, mip) : t->layers),
+                   ErrorCode::kOutOfRange, "beginRenderPass: layer or 3D slice out of range"))
         {
             return false;
         }
@@ -558,8 +561,9 @@ void GlEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                 {
                     return;
                 }
-                if (!check(e.type != BindingType::kStorageBuffer || unit < caps.maxStorageBufferBindings, ErrorCode::kOutOfRange,
-                           "setBindGroup: the flat storage buffer binding exceeds the device limit (Capabilities::maxStorageBufferBindings)"))
+                if (!check(
+                        e.type != BindingType::kStorageBuffer || unit < caps.maxStorageBufferBindings, ErrorCode::kOutOfRange,
+                        "setBindGroup: the flat storage buffer binding exceeds the device limit (Capabilities::maxStorageBufferBindings)"))
                 {
                     return;
                 }
@@ -572,7 +576,8 @@ void GlEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
             {
                 const TextureRes *t = device_.get(e.texture);
                 const SamplerRes *s = device_.get(e.sampler);
-                if (!check(t != nullptr && s != nullptr, ErrorCode::kNotFound, "setBindGroup: a texture or sampler of the group was destroyed"))
+                if (!check(t != nullptr && s != nullptr, ErrorCode::kNotFound,
+                           "setBindGroup: a texture or sampler of the group was destroyed"))
                 {
                     return;
                 }
@@ -609,7 +614,8 @@ void GlEncoder::setVertexBuffer(std::uint32_t slot, BufferHandle handle, std::ui
     const BufferRes *b = device_.get(handle);
     if (check(slot < vertexBuffers_.size(), ErrorCode::kOutOfRange, "setVertexBuffer: slot >= 16") &&
         check(b != nullptr, ErrorCode::kNotFound, "setVertexBuffer: stale or null buffer") &&
-        check(hasFlag(b->desc.usage, BufferUsage::kVertex), ErrorCode::kInvalidArgument, "setVertexBuffer: buffer lacks the Vertex usage") &&
+        check(hasFlag(b->desc.usage, BufferUsage::kVertex), ErrorCode::kInvalidArgument,
+              "setVertexBuffer: buffer lacks the Vertex usage") &&
         check(offset <= b->desc.size, ErrorCode::kOutOfRange, "setVertexBuffer: offset exceeds the buffer"))
     {
         vertexBuffers_[slot] = {handle, offset};
@@ -661,7 +667,7 @@ void GlEncoder::setScissor(const Rect &r)
         const std::int64_t targetH = passExtent_.height;
         const std::int64_t x0 = clampTo(r.x, targetW);
         const std::int64_t x1 = clampTo(static_cast<std::int64_t>(r.x) + static_cast<std::int64_t>(r.width), targetW);
-        std::int64_t y0 = static_cast<std::int64_t>(r.y);                                   // depuis le haut (A26)
+        std::int64_t y0 = static_cast<std::int64_t>(r.y); // depuis le haut (A26)
         std::int64_t y1 = static_cast<std::int64_t>(r.y) + static_cast<std::int64_t>(r.height);
         if (passToWindow_) // fenêtre : y depuis la ligne 0 du bas
         {
@@ -703,7 +709,8 @@ bool GlEncoder::bindingsProvided(const PipelineRes &pipeline, const char *comman
         const bool low = unit < kPushConstantBinding;
         const std::uint32_t high = unit - (kPushConstantBinding + 1);
         const std::uint32_t group = low ? unit / kLowBindingsPerGroup : high / (kBindingsPerGroup - kLowBindingsPerGroup);
-        const std::uint32_t binding = low ? unit % kLowBindingsPerGroup : kLowBindingsPerGroup + high % (kBindingsPerGroup - kLowBindingsPerGroup);
+        const std::uint32_t binding =
+            low ? unit % kLowBindingsPerGroup : kLowBindingsPerGroup + high % (kBindingsPerGroup - kLowBindingsPerGroup);
         const BindGroupRes *bound = device_.get(boundGroups_[group]);
         if (bound == nullptr)
         {
@@ -736,7 +743,8 @@ bool GlEncoder::beforeDraw(bool indexed)
         {
             return false;
         }
-        glBindVertexBuffer(binding, b->id, static_cast<GLintptr>(vertexBuffers_[binding].offset), static_cast<GLsizei>(p->strides[binding]));
+        glBindVertexBuffer(binding, b->id, static_cast<GLintptr>(vertexBuffers_[binding].offset),
+                           static_cast<GLsizei>(p->strides[binding]));
     }
     if (indexed)
     {
@@ -800,8 +808,8 @@ void GlEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint3
                "drawIndirect: args buffer is stale or lacks the Indirect usage") ||
         !check(offset % 4 == 0 && stride % 4 == 0 && (stride == 0 || stride >= sizeof(DrawIndirectCommand)), ErrorCode::kInvalidArgument,
                "drawIndirect: offset and stride must be multiples of 4, stride 0 or at least one command") ||
-        !check(drawCount > 0 && rangeFits(offset, step * (drawCount - 1) + sizeof(DrawIndirectCommand), b->desc.size), ErrorCode::kOutOfRange,
-               "drawIndirect: commands exceed the buffer") ||
+        !check(drawCount > 0 && rangeFits(offset, step * (drawCount - 1) + sizeof(DrawIndirectCommand), b->desc.size),
+               ErrorCode::kOutOfRange, "drawIndirect: commands exceed the buffer") ||
         !beforeDraw(false))
     {
         return;
@@ -818,7 +826,8 @@ void GlEncoder::drawIndexedIndirect(BufferHandle args, std::uint64_t offset, std
     const std::uint64_t step = stride != 0 ? stride : sizeof(DrawIndexedIndirectCommand);
     if (!check(b != nullptr && hasFlag(b->desc.usage, BufferUsage::kIndirect), ErrorCode::kInvalidArgument,
                "drawIndexedIndirect: args buffer is stale or lacks the Indirect usage") ||
-        !check(offset % 4 == 0 && stride % 4 == 0 && (stride == 0 || stride >= sizeof(DrawIndexedIndirectCommand)), ErrorCode::kInvalidArgument,
+        !check(offset % 4 == 0 && stride % 4 == 0 && (stride == 0 || stride >= sizeof(DrawIndexedIndirectCommand)),
+               ErrorCode::kInvalidArgument,
                "drawIndexedIndirect: offset and stride must be multiples of 4, stride 0 or at least one command") ||
         !check(drawCount > 0 && rangeFits(offset, step * (drawCount - 1) + sizeof(DrawIndexedIndirectCommand), b->desc.size),
                ErrorCode::kOutOfRange, "drawIndexedIndirect: commands exceed the buffer") ||
@@ -904,15 +913,15 @@ void GlEncoder::copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy 
         check(s != nullptr && d != nullptr, ErrorCode::kNotFound, "copyBuffer: stale or null buffer") &&
         check(hasFlag(s->desc.usage, BufferUsage::kCopySrc) && hasFlag(d->desc.usage, BufferUsage::kCopyDst), ErrorCode::kInvalidArgument,
               "copyBuffer: source needs CopySrc and destination CopyDst") &&
-        check(r.size > 0 && rangeFits(r.srcOffset, r.size, s->desc.size) && rangeFits(r.dstOffset, r.size, d->desc.size), ErrorCode::kOutOfRange,
-              "copyBuffer: empty range or range exceeds a buffer") &&
+        check(r.size > 0 && rangeFits(r.srcOffset, r.size, s->desc.size) && rangeFits(r.dstOffset, r.size, d->desc.size),
+              ErrorCode::kOutOfRange, "copyBuffer: empty range or range exceeds a buffer") &&
         check(src != dst || r.srcOffset + r.size <= r.dstOffset || r.dstOffset + r.size <= r.srcOffset, ErrorCode::kInvalidArgument,
               "copyBuffer: overlapping ranges in the same buffer"))
     {
         glBindBuffer(GL_COPY_READ_BUFFER, s->id);
         glBindBuffer(GL_COPY_WRITE_BUFFER, d->id);
-        glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, static_cast<GLintptr>(r.srcOffset), static_cast<GLintptr>(r.dstOffset),
-                            static_cast<GLsizeiptr>(r.size));
+        glCopyBufferSubData(GL_COPY_READ_BUFFER, GL_COPY_WRITE_BUFFER, static_cast<GLintptr>(r.srcOffset),
+                            static_cast<GLintptr>(r.dstOffset), static_cast<GLsizeiptr>(r.size));
     }
 }
 
@@ -931,7 +940,8 @@ void GlEncoder::copyBufferToTexture(BufferHandle src, TextureHandle dst, const T
     }
     auto region = resolveRegion(*t, copy);
     if (!check(region.has_value(), ErrorCode::kOutOfRange, region ? "" : region.error().message) ||
-        !check(!t->defaultFramebuffer, ErrorCode::kInvalidArgument, "copyBufferToTexture: the window backbuffer cannot be a copy destination"))
+        !check(!t->defaultFramebuffer, ErrorCode::kInvalidArgument,
+               "copyBufferToTexture: the window backbuffer cannot be a copy destination"))
     {
         return;
     }
@@ -988,8 +998,8 @@ void GlEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     const TextureRes *d = device_.get(dst);
     if (!check(!inPass_, ErrorCode::kInvalidArgument, "copyTexture: inside a render pass") ||
         !check(s != nullptr && d != nullptr, ErrorCode::kNotFound, "copyTexture: stale or null texture") ||
-        !check(hasFlag(s->desc.usage, TextureUsage::kCopySrc) && hasFlag(d->desc.usage, TextureUsage::kCopyDst), ErrorCode::kInvalidArgument,
-               "copyTexture: source needs CopySrc and destination CopyDst") ||
+        !check(hasFlag(s->desc.usage, TextureUsage::kCopySrc) && hasFlag(d->desc.usage, TextureUsage::kCopyDst),
+               ErrorCode::kInvalidArgument, "copyTexture: source needs CopySrc and destination CopyDst") ||
         !check(!formatInfo(s->desc.format).compressed() && !formatInfo(d->desc.format).compressed(), ErrorCode::kUnsupported,
                "copyTexture: compressed textures are not copied (block copies are not implemented)") ||
         !check(!s->defaultFramebuffer && !d->defaultFramebuffer, ErrorCode::kUnsupported,
@@ -1013,7 +1023,8 @@ void GlEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     }
     // `size.depth` : tranches (3D) ou couches (tableau, cube) ; la destination reçoit le même nombre.
     auto from = resolveRegion(*s, {.mipLevel = copy.srcMipLevel, .layer = copy.srcLayer, .offset = copy.srcOffset, .size = copy.size});
-    if (!check(from.has_value(), from ? ErrorCode::kOutOfRange : from.error().code, from ? "" : "copyTexture: source " + from.error().message))
+    if (!check(from.has_value(), from ? ErrorCode::kOutOfRange : from.error().code,
+               from ? "" : "copyTexture: source " + from.error().message))
     {
         return;
     }
@@ -1025,7 +1036,8 @@ void GlEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     // Une même texture : niveaux différents, ou couches disjointes du même niveau (une texture 3D n'a qu'une couche).
     const bool layered = s->desc.dimension == TextureDimension::k2DArray || s->desc.dimension == TextureDimension::kCube;
     const std::uint32_t count = from->size.depth;
-    const bool overlap = src == dst && from->mip == to->mip && (!layered || (from->layer < to->layer + count && to->layer < from->layer + count));
+    const bool overlap =
+        src == dst && from->mip == to->mip && (!layered || (from->layer < to->layer + count && to->layer < from->layer + count));
     if (!check(!overlap, ErrorCode::kUnsupported, "copyTexture: source and destination share a mip level and a layer of the same texture"))
     {
         return;
@@ -1034,9 +1046,9 @@ void GlEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     const GLint srcZ = src3D ? from->offset.z : static_cast<GLint>(from->layer);
     const GLint dstZ = dst3D ? to->offset.z : static_cast<GLint>(to->layer);
     glMemoryBarrier(GL_ALL_BARRIER_BITS); // écritures d'images de stockage visibles par la copie (conservateur, comme les lectures)
-    glCopyImageSubData(s->id, s->target, static_cast<GLint>(from->mip), from->offset.x, from->offset.y, srcZ, d->id, d->target, static_cast<GLint>(to->mip),
-                       to->offset.x, to->offset.y, dstZ, static_cast<GLsizei>(from->size.width), static_cast<GLsizei>(from->size.height),
-                       static_cast<GLsizei>(count));
+    glCopyImageSubData(s->id, s->target, static_cast<GLint>(from->mip), from->offset.x, from->offset.y, srcZ, d->id, d->target,
+                       static_cast<GLint>(to->mip), to->offset.x, to->offset.y, dstZ, static_cast<GLsizei>(from->size.width),
+                       static_cast<GLsizei>(from->size.height), static_cast<GLsizei>(count));
 }
 
 void GlEncoder::generateMips(TextureHandle handle)
@@ -1047,7 +1059,8 @@ void GlEncoder::generateMips(TextureHandle handle)
         check(!t->defaultFramebuffer, ErrorCode::kInvalidArgument, "generateMips: the window backbuffer has no mip chain") &&
         check(!formatInfo(t->desc.format).isDepth() && formatInfo(t->desc.format).kind != FormatKind::kUint, ErrorCode::kInvalidArgument,
               "generateMips: depth and integer formats have no mip generation") &&
-        check(!formatInfo(t->desc.format).compressed(), ErrorCode::kInvalidArgument, "generateMips: compressed formats carry their own mips"))
+        check(!formatInfo(t->desc.format).compressed(), ErrorCode::kInvalidArgument,
+              "generateMips: compressed formats carry their own mips"))
     {
         GlDevice::bindScratchTexture(t->target, t->id); // n'écrase pas une texture liée par setBindGroup
         glGenerateMipmap(t->target);

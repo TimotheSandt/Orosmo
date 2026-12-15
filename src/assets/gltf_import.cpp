@@ -35,26 +35,37 @@ const char *resultName(cgltf_result r) noexcept
 {
     switch (r)
     {
-        case cgltf_result_success: return "success";
-        case cgltf_result_data_too_short: return "data too short";
-        case cgltf_result_unknown_format: return "unknown format";
-        case cgltf_result_invalid_json: return "invalid JSON";
-        case cgltf_result_invalid_gltf: return "invalid glTF";
-        case cgltf_result_invalid_options: return "invalid options";
-        case cgltf_result_file_not_found: return "file not found";
-        case cgltf_result_io_error: return "I/O error";
-        case cgltf_result_out_of_memory: return "out of memory";
-        case cgltf_result_legacy_gltf: return "glTF 1.0 is not supported";
-        default: return "unknown error";
+        case cgltf_result_success:
+            return "success";
+        case cgltf_result_data_too_short:
+            return "data too short";
+        case cgltf_result_unknown_format:
+            return "unknown format";
+        case cgltf_result_invalid_json:
+            return "invalid JSON";
+        case cgltf_result_invalid_gltf:
+            return "invalid glTF";
+        case cgltf_result_invalid_options:
+            return "invalid options";
+        case cgltf_result_file_not_found:
+            return "file not found";
+        case cgltf_result_io_error:
+            return "I/O error";
+        case cgltf_result_out_of_memory:
+            return "out of memory";
+        case cgltf_result_legacy_gltf:
+            return "glTF 1.0 is not supported";
+        default:
+            return "unknown error";
     }
 }
 
 // Extensions comprises par l'import. Une extension *requise* hors de cette liste refuse le fichier (le rendu serait faux).
 // M10 bis L3 : clearcoat, sheen, transmission, volume et ior sont lus en données (le rendu vient en M10 bis L8 et L9, G1020).
 constexpr std::array<std::string_view, 9> kSupportedExtensions{
-    "KHR_lights_punctual",          "KHR_materials_unlit",  "KHR_materials_emissive_strength", "KHR_mesh_quantization",
-    "KHR_materials_clearcoat",      "KHR_materials_sheen",  "KHR_materials_transmission",      "KHR_materials_volume",
-    "KHR_materials_ior"};
+    "KHR_lights_punctual",        "KHR_materials_unlit",     "KHR_materials_emissive_strength",
+    "KHR_mesh_quantization",      "KHR_materials_clearcoat", "KHR_materials_sheen",
+    "KHR_materials_transmission", "KHR_materials_volume",    "KHR_materials_ior"};
 
 void appendUtf8(std::string &out, std::uint32_t cp)
 {
@@ -121,11 +132,21 @@ std::string nameOf(const char *name)
         const char e = in[++i];
         switch (e)
         {
-            case 'b': out += '\b'; break;
-            case 'f': out += '\f'; break;
-            case 'n': out += '\n'; break;
-            case 'r': out += '\r'; break;
-            case 't': out += '\t'; break;
+            case 'b':
+                out += '\b';
+                break;
+            case 'f':
+                out += '\f';
+                break;
+            case 'n':
+                out += '\n';
+                break;
+            case 'r':
+                out += '\r';
+                break;
+            case 't':
+                out += '\t';
+                break;
             case 'u':
             {
                 std::uint32_t cp = 0;
@@ -147,7 +168,8 @@ std::string nameOf(const char *name)
                 appendUtf8(out, cp);
                 break;
             }
-            default: out += e; // \" \\ \/
+            default:
+                out += e; // \" \\ \/
         }
     }
     return out;
@@ -184,9 +206,12 @@ WrapMode wrapOf(cgltf_wrap_mode mode) noexcept
 {
     switch (mode)
     {
-        case cgltf_wrap_mode_clamp_to_edge: return WrapMode::kClampToEdge;
-        case cgltf_wrap_mode_mirrored_repeat: return WrapMode::kMirroredRepeat;
-        default: return WrapMode::kRepeat;
+        case cgltf_wrap_mode_clamp_to_edge:
+            return WrapMode::kClampToEdge;
+        case cgltf_wrap_mode_mirrored_repeat:
+            return WrapMode::kMirroredRepeat;
+        default:
+            return WrapMode::kRepeat;
     }
 }
 
@@ -261,24 +286,32 @@ core::Result<MeshPrimitive> importPrimitive(const cgltf_data *data, const cgltf_
         switch (attr.type)
         {
             case cgltf_attribute_type_position:
-                if (auto v = unpack<core::Vec3>(acc, 3, what)) out.positions = std::move(*v);
-                else ok = std::unexpected(v.error());
+                if (auto v = unpack<core::Vec3>(acc, 3, what))
+                    out.positions = std::move(*v);
+                else
+                    ok = std::unexpected(v.error());
                 break;
             case cgltf_attribute_type_normal:
-                if (auto v = unpack<core::Vec3>(acc, 3, what)) out.normals = std::move(*v);
-                else ok = std::unexpected(v.error());
+                if (auto v = unpack<core::Vec3>(acc, 3, what))
+                    out.normals = std::move(*v);
+                else
+                    ok = std::unexpected(v.error());
                 break;
             case cgltf_attribute_type_tangent:
-                if (auto v = unpack<core::Vec4>(acc, 4, what)) out.tangents = std::move(*v);
-                else ok = std::unexpected(v.error());
+                if (auto v = unpack<core::Vec4>(acc, 4, what))
+                    out.tangents = std::move(*v);
+                else
+                    ok = std::unexpected(v.error());
                 break;
             case cgltf_attribute_type_texcoord:
                 if (attr.index > 1)
                 {
                     break; // TEXCOORD_2 et plus : non utilisés par les matériaux du moteur
                 }
-                if (auto v = unpack<core::Vec2>(acc, 2, what)) (attr.index == 0 ? out.uv0 : out.uv1) = std::move(*v);
-                else ok = std::unexpected(v.error());
+                if (auto v = unpack<core::Vec2>(acc, 2, what))
+                    (attr.index == 0 ? out.uv0 : out.uv1) = std::move(*v);
+                else
+                    ok = std::unexpected(v.error());
                 break;
             case cgltf_attribute_type_color:
                 if (attr.index != 0)
@@ -333,10 +366,13 @@ core::Result<MeshPrimitive> importPrimitive(const cgltf_data *data, const cgltf_
                 {
                     break;
                 }
-                if (auto v = unpack<core::Vec4>(acc, 4, what)) out.weights = std::move(*v);
-                else ok = std::unexpected(v.error());
+                if (auto v = unpack<core::Vec4>(acc, 4, what))
+                    out.weights = std::move(*v);
+                else
+                    ok = std::unexpected(v.error());
                 break;
-            default: break;
+            default:
+                break;
         }
         if (!ok)
         {
@@ -426,7 +462,8 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
                 return makeError(ErrorCode::kParse, "glTF: image " + std::to_string(i) + ": data URI is not base64");
             }
             const std::size_t chars = std::strlen(comma + 1);
-            const std::size_t size = chars / 4 * 3 - (chars >= 1 && comma[chars] == '=' ? 1 : 0) - (chars >= 2 && comma[chars - 1] == '=' ? 1 : 0);
+            const std::size_t size =
+                chars / 4 * 3 - (chars >= 1 && comma[chars] == '=' ? 1 : 0) - (chars >= 2 && comma[chars - 1] == '=' ? 1 : 0);
             void *decoded = nullptr;
             cgltf_options options{};
             if (cgltf_load_buffer_base64(&options, size, comma + 1, &decoded) != cgltf_result_success)
@@ -472,7 +509,8 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
         if (m.has_pbr_metallic_roughness)
         {
             const auto &pbr = m.pbr_metallic_roughness;
-            out.baseColorFactor = core::Vec4(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2], pbr.base_color_factor[3]);
+            out.baseColorFactor =
+                core::Vec4(pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2], pbr.base_color_factor[3]);
             out.baseColor = textureRef(data, pbr.base_color_texture, 1.0f);
             out.metallicFactor = pbr.metallic_factor;
             out.roughnessFactor = pbr.roughness_factor;
@@ -483,7 +521,7 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
         out.emissive = textureRef(data, m.emissive_texture, 1.0f);
         out.emissiveFactor = core::Vec3(m.emissive_factor[0], m.emissive_factor[1], m.emissive_factor[2]);
         out.emissiveStrength = m.has_emissive_strength ? m.emissive_strength.emissive_strength : 1.0f;
-        out.alphaMode = m.alpha_mode == cgltf_alpha_mode_mask ? AlphaMode::kMask
+        out.alphaMode = m.alpha_mode == cgltf_alpha_mode_mask    ? AlphaMode::kMask
                         : m.alpha_mode == cgltf_alpha_mode_blend ? AlphaMode::kBlend
                                                                  : AlphaMode::kOpaque;
         out.alphaCutoff = m.alpha_cutoff;
@@ -499,7 +537,8 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
             cc.roughnessFactor = c.clearcoat_roughness_factor;
             cc.roughnessTexture = textureRef(data, c.clearcoat_roughness_texture, 1.0f);
             // cgltf ne pose l'échelle par défaut (1) que si la carte est écrite.
-            cc.normalTexture = textureRef(data, c.clearcoat_normal_texture, c.clearcoat_normal_texture.texture != nullptr ? c.clearcoat_normal_texture.scale : 1.0f);
+            cc.normalTexture = textureRef(data, c.clearcoat_normal_texture,
+                                          c.clearcoat_normal_texture.texture != nullptr ? c.clearcoat_normal_texture.scale : 1.0f);
             out.clearcoat = cc;
         }
         if (m.has_sheen)
@@ -514,7 +553,8 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
         }
         if (m.has_transmission)
         {
-            out.transmission = TransmissionData{m.transmission.transmission_factor, textureRef(data, m.transmission.transmission_texture, 1.0f)};
+            out.transmission =
+                TransmissionData{m.transmission.transmission_factor, textureRef(data, m.transmission.transmission_texture, 1.0f)};
         }
         if (m.has_volume)
         {
@@ -523,7 +563,8 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
             vd.thicknessFactor = v.thickness_factor;
             vd.thicknessTexture = textureRef(data, v.thickness_texture, 1.0f);
             // cgltf : FLT_MAX quand la distance manque (infinie) ; ici 0 = infinie.
-            vd.attenuationDistance = v.attenuation_distance > 0.0f && v.attenuation_distance < std::numeric_limits<float>::max() ? v.attenuation_distance : 0.0f;
+            vd.attenuationDistance =
+                v.attenuation_distance > 0.0f && v.attenuation_distance < std::numeric_limits<float>::max() ? v.attenuation_distance : 0.0f;
             vd.attenuationColor = core::Vec3(v.attenuation_color[0], v.attenuation_color[1], v.attenuation_color[2]);
             out.volume = vd;
         }
@@ -700,15 +741,24 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
             channel.node = static_cast<int>(cgltf_node_index(data, ch.target_node));
             switch (ch.target_path)
             {
-                case cgltf_animation_path_type_translation: channel.path = AnimationPath::kTranslation; break;
-                case cgltf_animation_path_type_rotation: channel.path = AnimationPath::kRotation; break;
-                case cgltf_animation_path_type_scale: channel.path = AnimationPath::kScale; break;
-                case cgltf_animation_path_type_weights: channel.path = AnimationPath::kWeights; break;
-                default: continue;
+                case cgltf_animation_path_type_translation:
+                    channel.path = AnimationPath::kTranslation;
+                    break;
+                case cgltf_animation_path_type_rotation:
+                    channel.path = AnimationPath::kRotation;
+                    break;
+                case cgltf_animation_path_type_scale:
+                    channel.path = AnimationPath::kScale;
+                    break;
+                case cgltf_animation_path_type_weights:
+                    channel.path = AnimationPath::kWeights;
+                    break;
+                default:
+                    continue;
             }
             channel.interpolation = ch.sampler->interpolation == cgltf_interpolation_type_step           ? Interpolation::kStep
                                     : ch.sampler->interpolation == cgltf_interpolation_type_cubic_spline ? Interpolation::kCubicSpline
-                                                                                                          : Interpolation::kLinear;
+                                                                                                         : Interpolation::kLinear;
             auto times = unpackAll(ch.sampler->input, "animation input");
             auto values = unpackAll(ch.sampler->output, "animation output");
             if (!times || !values)
@@ -721,7 +771,8 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
             const std::size_t groups = channel.interpolation == Interpolation::kCubicSpline ? 3 : 1;
             if (keys == 0 || channel.values.size() % (keys * groups) != 0)
             {
-                return makeError(ErrorCode::kParse, "glTF: animation " + out.name + " channel " + std::to_string(c) + ": value count mismatch");
+                return makeError(ErrorCode::kParse,
+                                 "glTF: animation " + out.name + " channel " + std::to_string(c) + ": value count mismatch");
             }
             channel.componentCount = static_cast<std::uint32_t>(channel.values.size() / (keys * groups));
             out.duration = std::max(out.duration, channel.times.back());

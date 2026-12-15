@@ -20,8 +20,8 @@ core::Result<> RenderTarget::allocate()
     {
         if (format == rhi::Format::kUndefined || rhi::formatInfo(format).isDepth())
         {
-            return makeError(ErrorCode::kInvalidArgument, std::string("RenderTarget: ") + rhi::toString(format) +
-                                                              " is not a color format (" + info_.debugName + ")");
+            return makeError(ErrorCode::kInvalidArgument,
+                             std::string("RenderTarget: ") + rhi::toString(format) + " is not a color format (" + info_.debugName + ")");
         }
     }
     rhi::SamplerDesc sd;
@@ -170,7 +170,8 @@ rhi::RenderPassDesc RenderTarget::passDesc(const PassOptions &options) const
 
 namespace
 {
-core::Result<std::vector<std::byte>> readTexel(rhi::Device &device, rhi::TextureHandle texture, std::uint32_t x, std::uint32_t yTop, std::uint32_t height)
+core::Result<std::vector<std::byte>> readTexel(rhi::Device &device, rhi::TextureHandle texture, std::uint32_t x, std::uint32_t yTop,
+                                               std::uint32_t height)
 {
     rhi::TextureCopy region;
     (void)height; // repère du RHI (A26) : la ligne 0 est le haut, comme ici

@@ -64,7 +64,8 @@ std::vector<std::uint32_t> sortTransparents(std::span<const TransparentFeature::
     return order;
 }
 
-core::Result<std::unique_ptr<TransparentFeature>> TransparentFeature::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
+core::Result<std::unique_ptr<TransparentFeature>> TransparentFeature::create(rhi::Device &device, ShaderLibrary &library,
+                                                                             PipelineCache &pipelines,
                                                                              const std::filesystem::path &shaderDirectory)
 {
     auto program = library.loadGraphics(shaderDirectory / "mesh.vert", shaderDirectory / "mesh.frag", {{"OROSMO_TRANSPARENT", "1"}});
@@ -189,8 +190,8 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
     gs.vertexBuffers = mesh.vertexBuffers();
     gs.vertexAttributes = mesh.vertexAttributes();
     gs.raster.cull = pbr != nullptr ? mesh.cullMode() : rhi::CullMode::kNone; // PBR : face arrière éliminée sauf double face
-    gs.raster.frontFace = mesh.frontFace(); // gl_FrontFacing juste sous un miroir (matériaux double face)
-    gs.depth = {true, state.depthWrite, rhi::CompareOp::kGreater}; // reverse-Z
+    gs.raster.frontFace = mesh.frontFace();                                   // gl_FrontFacing juste sous un miroir (matériaux double face)
+    gs.depth = {true, state.depthWrite, rhi::CompareOp::kGreater};            // reverse-Z
     gs.depthFormat = info->depthFormat;
     gs.colorTargets.clear(); // le défaut de GraphicsState contient déjà une cible
     Entry e;
@@ -271,8 +272,9 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         }
         e.pipeline = *pipeline;
     }
-    e.pushSize = pbr != nullptr ? std::min<std::uint32_t>(static_cast<std::uint32_t>(sizeof(Push)), pipelines_->pushConstantSize(e.pipeline))
-                                : static_cast<std::uint32_t>(sizeof(Push));
+    e.pushSize = pbr != nullptr
+                     ? std::min<std::uint32_t>(static_cast<std::uint32_t>(sizeof(Push)), pipelines_->pushConstantSize(e.pipeline))
+                     : static_cast<std::uint32_t>(sizeof(Push));
     e.pbr = pbr;
     e.modelOffset = *slice;
     e.textureGroup = mesh.textureGroup();
@@ -326,7 +328,8 @@ core::Result<> TransparentFeature::declarePasses(RenderGraphBuilder &builder)
         declareScenePass(builder, kPassName, Draws::kDepthWriters);
     }
     RenderGraph &graph = builder.graph();
-    const RgTexture accumulation = graph.createTexture("transparents.oit.accumulation", {.format = kOitAccumulationFormat, .size = r.renderSize});
+    const RgTexture accumulation =
+        graph.createTexture("transparents.oit.accumulation", {.format = kOitAccumulationFormat, .size = r.renderSize});
     const RgTexture revealage = graph.createTexture("transparents.oit.revealage", {.format = kOitRevealageFormat, .size = r.renderSize});
     constexpr std::array<float, 4> kNothing{0.0f, 0.0f, 0.0f, 0.0f};
     constexpr std::array<float, 4> kAllRevealed{1.0f, 1.0f, 1.0f, 1.0f};
@@ -383,9 +386,15 @@ void TransparentFeature::takeFrame()
     {
         switch (groupOf(entry.material.mode))
         {
-        case 0: ++stats_.opaque; break;
-        case 1: ++stats_.blended; break;
-        default: ++stats_.additive; break;
+            case 0:
+                ++stats_.opaque;
+                break;
+            case 1:
+                ++stats_.blended;
+                break;
+            default:
+                ++stats_.additive;
+                break;
         }
         if (entry.weightedBlended)
         {
@@ -406,11 +415,19 @@ core::Result<> TransparentFeature::play(RenderPassContext &ctx, Draws draws)
         bool drawn = false;
         switch (draws)
         {
-        case Draws::kAll: drawn = true; break;
-        case Draws::kDepthWriters: drawn = group == 0; break;
-        case Draws::kOitAccumulate:
-        case Draws::kOitRevealage: drawn = entry.weightedBlended; break;
-        case Draws::kAdditive: drawn = group == 2; break;
+            case Draws::kAll:
+                drawn = true;
+                break;
+            case Draws::kDepthWriters:
+                drawn = group == 0;
+                break;
+            case Draws::kOitAccumulate:
+            case Draws::kOitRevealage:
+                drawn = entry.weightedBlended;
+                break;
+            case Draws::kAdditive:
+                drawn = group == 2;
+                break;
         }
         if (!drawn)
         {
@@ -491,8 +508,10 @@ core::Result<> TransparentFeature::resolve(RenderPassContext &ctx, RgTexture acc
     resolveGroups_.clear();
     rhi::BindGroupDesc desc;
     desc.debugName = "transparents.oit.resolve";
-    desc.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(accumulation), .sampler = sampler_});
-    desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(revealage), .sampler = sampler_});
+    desc.entries.push_back(
+        {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(accumulation), .sampler = sampler_});
+    desc.entries.push_back(
+        {.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(revealage), .sampler = sampler_});
     auto group = device_->createBindGroup(desc);
     if (!group)
     {

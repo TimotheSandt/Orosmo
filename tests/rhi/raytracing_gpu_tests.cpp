@@ -105,7 +105,8 @@ Mesh finMesh(std::vector<float> &positions)
 {
     positions = {-0.5f, 0.6f, 0.2f, 0.5f, 0.6f, 0.2f, 0.0f, 1.2f, 0.2f};
     Mesh m;
-    m.triangles.push_back({V3{positions[0], positions[1], positions[2]}, V3{positions[3], positions[4], positions[5]}, V3{positions[6], positions[7], positions[8]}});
+    m.triangles.push_back({V3{positions[0], positions[1], positions[2]}, V3{positions[3], positions[4], positions[5]},
+                           V3{positions[6], positions[7], positions[8]}});
     m.opaque = false;
     return m;
 }
@@ -131,7 +132,8 @@ Transform makeTransform(double scale, double angleY, double angleZ, V3 t)
 
 V3 apply(const Transform &m, V3 p)
 {
-    return {m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7], m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]};
+    return {m[0] * p.x + m[1] * p.y + m[2] * p.z + m[3], m[4] * p.x + m[5] * p.y + m[6] * p.z + m[7],
+            m[8] * p.x + m[9] * p.y + m[10] * p.z + m[11]};
 }
 
 struct CpuInstance
@@ -243,7 +245,8 @@ std::vector<Ray> makeRays()
             rays.push_back({{x, y, 10.0f, 0.001f}, {0.0f, 0.0f, -1.0f, 100.0f}});
             // Perspective depuis un point au-dessus, directions normalisées.
             const V3 dir = normalize(V3{x, y, -1.0} - V3{0.3, 0.2, 8.0});
-            rays.push_back({{0.3f, 0.2f, 8.0f, 0.001f}, {static_cast<float>(dir.x), static_cast<float>(dir.y), static_cast<float>(dir.z), 100.0f}});
+            rays.push_back(
+                {{0.3f, 0.2f, 8.0f, 0.001f}, {static_cast<float>(dir.x), static_cast<float>(dir.y), static_cast<float>(dir.z), 100.0f}});
         }
     }
     return rays;
@@ -332,7 +335,8 @@ std::unique_ptr<Device> makeRayQueryDevice(bool &skipped)
     if (!(*created)->capabilities().rayQuery)
     {
         // CI (Mesa trop ancien) : pas d'échec, même avec ENGINE_TEST_REQUIRE_GPU ; la capacité est lue, jamais supposée.
-        WARN_MESSAGE(false, "Skipped (no hardware ray query on ", (*created)->capabilities().deviceName, "): Capabilities::rayQuery is false");
+        WARN_MESSAGE(false, "Skipped (no hardware ray query on ", (*created)->capabilities().deviceName,
+                     "): Capabilities::rayQuery is false");
         skipped = true;
         return nullptr;
     }
@@ -349,12 +353,12 @@ std::unique_ptr<Device> makeRayQueryDevice(bool &skipped)
     return std::move(*created);
 }
 
-#define RAY_QUERY_DEVICE(var)                                                                                                      \
-    bool var##Skipped = false;                                                                                                     \
-    std::unique_ptr<Device> var##Owned = makeRayQueryDevice(var##Skipped);                                                          \
-    if (var##Skipped)                                                                                                              \
-        return;                                                                                                                    \
-    SKIP_TEST_IF_NULL(var##Owned.get(), "Vulkan 1.3 device");                                                                      \
+#define RAY_QUERY_DEVICE(var)                                                                                                              \
+    bool var##Skipped = false;                                                                                                             \
+    std::unique_ptr<Device> var##Owned = makeRayQueryDevice(var##Skipped);                                                                 \
+    if (var##Skipped)                                                                                                                      \
+        return;                                                                                                                            \
+    SKIP_TEST_IF_NULL(var##Owned.get(), "Vulkan 1.3 device");                                                                              \
     Gpu var(std::move(var##Owned))
 
 template <typename T> BufferHandle inputBuffer(Gpu &gpu, const std::vector<T> &data, const char *name)
@@ -395,7 +399,8 @@ Scene makeScene(Gpu &gpu)
 
     AccelerationStructureDesc a;
     a.debugName = "blas.cube+fin";
-    a.geometries.push_back({.vertexBuffer = cubeV, .vertexCount = 8, .indexBuffer = cubeI, .indexType = IndexType::kUint16, .indexCount = 36});
+    a.geometries.push_back(
+        {.vertexBuffer = cubeV, .vertexCount = 8, .indexBuffer = cubeI, .indexType = IndexType::kUint16, .indexCount = 36});
     a.geometries.push_back({.vertexBuffer = finV, .vertexCount = 3, .opaque = false});
     s.a = createAs(*gpu, a);
     AccelerationStructureDesc b;
@@ -478,7 +483,8 @@ struct Tracer
 };
 
 // Compare les hits du GPU à la référence CPU ; renvoie le nombre de rayons comparés strictement.
-std::size_t compareHits(const std::vector<Ray> &rays, const std::vector<GpuHit> &gpu, const std::vector<CpuInstance> &instances, std::size_t &hitCount)
+std::size_t compareHits(const std::vector<Ray> &rays, const std::vector<GpuHit> &gpu, const std::vector<CpuInstance> &instances,
+                        std::size_t &hitCount)
 {
     std::size_t compared = 0;
     hitCount = 0;
@@ -596,12 +602,14 @@ TEST_SUITE("rhi/vulkan/raytracing")
         AccelerationStructureDesc blasDesc;
         blasDesc.debugName = "cube";
         blasDesc.flags = AccelerationStructureFlags::kPreferFastBuild;
-        blasDesc.geometries.push_back({.vertexBuffer = v, .vertexCount = 8, .indexBuffer = i, .indexType = IndexType::kUint16, .indexCount = 36});
+        blasDesc.geometries.push_back(
+            {.vertexBuffer = v, .vertexCount = 8, .indexBuffer = i, .indexType = IndexType::kUint16, .indexCount = 36});
         const AccelerationStructureHandle blas = createAs(*gpu, blasDesc);
         const AccelerationStructureHandle tlas =
             createAs(*gpu, {.type = AccelerationStructureType::kTopLevel, .maxInstances = 1, .debugName = "shadow.tlas"});
         // Cube de côté 2 centré en (1.5, 2, 0) : ombre sur le sol pour x dans [0.5, 2.5], z dans [-1, 1] (symétrique en z).
-        const AccelerationStructureInstance instance{.transform = makeTransform(2.0, 0.0, 0.0, {1.5, 2.0, 0.0}), .instanceId = 1, .blas = blas};
+        const AccelerationStructureInstance instance{
+            .transform = makeTransform(2.0, 0.0, 0.0, {1.5, 2.0, 0.0}), .instanceId = 1, .blas = blas};
         REQUIRE(gpu->setTopLevelInstances(tlas, std::span(&instance, 1)).has_value());
 
         constexpr std::uint32_t kSize = 32;
@@ -609,8 +617,9 @@ TEST_SUITE("rhi/vulkan/raytracing")
         const ShaderHandle vs = gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450, "fullscreen.vert");
         const ShaderHandle fs = gpu.shader(ShaderStage::kFragment, kShadowFs, "shadow.frag");
         const PipelineHandle pipeline = gpu.pipeline(vs, fs, {ColorTargetState{}}, Format::kUndefined, false, "shadow");
-        auto group = gpu->createBindGroup({.entries = {{.binding = 0, .type = BindingType::kAccelerationStructure, .accelerationStructure = tlas}},
-                                           .debugName = "shadow"});
+        auto group =
+            gpu->createBindGroup({.entries = {{.binding = 0, .type = BindingType::kAccelerationStructure, .accelerationStructure = tlas}},
+                                  .debugName = "shadow"});
         REQUIRE(group.has_value());
         const float size[2] = {static_cast<float>(kSize), static_cast<float>(kSize)};
         gpu.run(
@@ -667,7 +676,8 @@ TEST_SUITE("rhi/vulkan/raytracing")
         CHECK((gpu->setTopLevelInstances(scene.a, three).error().code == ErrorCode::kInvalidArgument)); // pas une TLAS
 
         // Limite d'instances du périphérique ; tampon sans l'usage d'entrée.
-        AccelerationStructureDesc huge{.type = AccelerationStructureType::kTopLevel, .maxInstances = gpu->capabilities().maxAccelerationStructureInstances};
+        AccelerationStructureDesc huge{.type = AccelerationStructureType::kTopLevel,
+                                       .maxInstances = gpu->capabilities().maxAccelerationStructureInstances};
         if (huge.maxInstances < 0xFFFFFFFFu)
         {
             huge.maxInstances += 1;
@@ -684,7 +694,8 @@ TEST_SUITE("rhi/vulkan/raytracing")
         }
 
         // Une BLAS n'est pas liable ; une TLAS jamais construite est refusée à la liaison.
-        auto blasGroup = gpu->createBindGroup({.entries = {{.binding = 0, .type = BindingType::kAccelerationStructure, .accelerationStructure = scene.a}}});
+        auto blasGroup = gpu->createBindGroup(
+            {.entries = {{.binding = 0, .type = BindingType::kAccelerationStructure, .accelerationStructure = scene.a}}});
         CHECK((blasGroup.error().code == ErrorCode::kInvalidArgument));
         AccelerationStructureInstance one{.blas = scene.a};
         REQUIRE(gpu->setTopLevelInstances(tlas, std::span(&one, 1)).has_value());
@@ -730,7 +741,7 @@ TEST_SUITE("rhi/vulkan/raytracing")
 
     TEST_CASE("EXT-03: without enableRayQuery, Vulkan keeps ray queries off and refuses cleanly")
     {
-        auto device = [] () -> std::unique_ptr<Device>
+        auto device = []() -> std::unique_ptr<Device>
         {
             REQUIRE_GPU_ALLOWED();
             if (!isBackendCompiled(Backend::kVulkan))
@@ -744,7 +755,8 @@ TEST_SUITE("rhi/vulkan/raytracing")
         CHECK_FALSE(caps.rayQuery);
         CHECK_FALSE(caps.accelerationStructure);
         CHECK(caps.maxAccelerationStructureInstances == 0);
-        CHECK((gpu->createAccelerationStructure({.type = AccelerationStructureType::kTopLevel, .maxInstances = 1}).error().code == ErrorCode::kUnsupported));
+        CHECK((gpu->createAccelerationStructure({.type = AccelerationStructureType::kTopLevel, .maxInstances = 1}).error().code ==
+               ErrorCode::kUnsupported));
         CHECK((gpu->createBuffer({.size = 64, .usage = BufferUsage::kAccelerationStructureInput}).error().code == ErrorCode::kUnsupported));
         CHECK((gpu->setTopLevelInstances(AccelerationStructureHandle{0, 1}, {}).error().code == ErrorCode::kUnsupported));
         auto shader = createShaderFromGlsl(*gpu, ShaderStage::kCompute, kTraceCompute, {.name = "trace.comp"});
@@ -771,7 +783,8 @@ TEST_SUITE("rhi/opengl/raytracing")
         const Capabilities &caps = gpu->capabilities();
         CHECK_FALSE(caps.rayQuery);
         CHECK_FALSE(caps.accelerationStructure);
-        CHECK((gpu->createAccelerationStructure({.type = AccelerationStructureType::kTopLevel, .maxInstances = 1}).error().code == ErrorCode::kUnsupported));
+        CHECK((gpu->createAccelerationStructure({.type = AccelerationStructureType::kTopLevel, .maxInstances = 1}).error().code ==
+               ErrorCode::kUnsupported));
         CHECK((gpu->createBuffer({.size = 64, .usage = BufferUsage::kAccelerationStructureInput}).error().code == ErrorCode::kUnsupported));
         CHECK((gpu->setTopLevelInstances(AccelerationStructureHandle{0, 1}, {}).error().code == ErrorCode::kUnsupported));
         gpu->destroy(AccelerationStructureHandle{0, 1}); // sans effet

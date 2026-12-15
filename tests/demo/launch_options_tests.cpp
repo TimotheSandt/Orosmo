@@ -30,10 +30,7 @@ TEST_SUITE("Demo launch options")
         Assert(demo::parseBackend("metal").value() == Backend::kMetal, "metal should parse to Metal");
     }
 
-    TEST_CASE("invalid api token is rejected")
-    {
-        Assert(!demo::parseBackend("directx").has_value(), "Unknown API should be rejected");
-    }
+    TEST_CASE("invalid api token is rejected") { Assert(!demo::parseBackend("directx").has_value(), "Unknown API should be rejected"); }
 
     TEST_CASE("launch options default values")
     {
@@ -82,7 +79,8 @@ TEST_SUITE("Demo launch options")
         Assert(!parsed.has_value(), "an unknown argument should be refused");
         AssertEqual(parsed.error().message, std::string("Unknown argument: --frobnicate"), "the message should name the argument");
         const char *missing[] = {"Orosmo", "--api"};
-        AssertEqual(demo::parseLaunchOptions(2, missing).error().message, std::string("Missing value after --api"), "a missing value is named");
+        AssertEqual(demo::parseLaunchOptions(2, missing).error().message, std::string("Missing value after --api"),
+                    "a missing value is named");
         const char *removedSeed[] = {"Orosmo", "--seed", "42"};
         Assert(!demo::parseLaunchOptions(3, removedSeed).has_value(), "--seed was removed and must be refused");
     }
@@ -151,7 +149,8 @@ TEST_SUITE("Demo launch options")
             Assert(metal.refused && !metal.fellBack, "Metal outside macOS is refused");
             Assert(!metal.message.empty(), "the refusal says why");
         }
-        Assert(demo::resolveBackend(Backend::kOpenGL, false, BackendAvailability::kAvailable, "no 4.3 context").refused, "OpenGL has no fallback");
+        Assert(demo::resolveBackend(Backend::kOpenGL, false, BackendAvailability::kAvailable, "no 4.3 context").refused,
+               "OpenGL has no fallback");
     }
 
     TEST_CASE("backend display names follow the menu order")
@@ -218,7 +217,8 @@ TEST_SUITE("Demo launch options")
         {
             const char *argv[] = {"Orosmo", "--scene", "mixed", "--shadows", "on", "--transparent-shadow", c.name};
             const auto parsed = demo::parseLaunchOptions(7, argv);
-            Assert(parsed.has_value() && parsed->transparentShadow == c.mode && parsed->mixedScene && parsed->shadows, "--transparent-shadow parses each mode");
+            Assert(parsed.has_value() && parsed->transparentShadow == c.mode && parsed->mixedScene && parsed->shadows,
+                   "--transparent-shadow parses each mode");
         }
         const char *bad[] = {"Orosmo", "--transparent-shadow", "partial"};
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --transparent-shadow value is refused");
@@ -232,7 +232,8 @@ TEST_SUITE("Demo launch options")
         Assert(demo::parseLaunchOptions(1, none)->post == demo::PostMode::kNone, "No post-processing by default");
         const char *full[] = {"Orosmo", "--post", "FULL", "--scene", "mixed"};
         const auto parsed = demo::parseLaunchOptions(5, full);
-        Assert(parsed.has_value() && parsed->post == demo::PostMode::kFull && parsed->mixedScene, "--post full combines with --scene mixed");
+        Assert(parsed.has_value() && parsed->post == demo::PostMode::kFull && parsed->mixedScene,
+               "--post full combines with --scene mixed");
         const char *bad[] = {"Orosmo", "--post", "filmic"};
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "unknown post mode is refused");
         const char *missing[] = {"Orosmo", "--post"};
@@ -246,7 +247,8 @@ TEST_SUITE("Demo launch options")
         Assert(demo::parseLaunchOptions(1, none)->antiAliasing == AntiAliasingMode::kNone, "No anti-aliasing by default");
         const char *taa[] = {"Orosmo", "--aa", "TAA", "--post", "hdr"};
         const auto parsed = demo::parseLaunchOptions(5, taa);
-        Assert(parsed.has_value() && parsed->antiAliasing == AntiAliasingMode::kTaa && parsed->post == demo::PostMode::kHdr, "--aa taa combines with --post");
+        Assert(parsed.has_value() && parsed->antiAliasing == AntiAliasingMode::kTaa && parsed->post == demo::PostMode::kHdr,
+               "--aa taa combines with --post");
         const char *smaa[] = {"Orosmo", "--aa", "smaa"};
         Assert(demo::parseLaunchOptions(3, smaa)->antiAliasing == AntiAliasingMode::kSmaa, "--aa smaa");
         const char *bad[] = {"Orosmo", "--aa", "msaa"};
@@ -272,11 +274,14 @@ TEST_SUITE("Demo launch options")
         const char *none[] = {"Orosmo"};
         Assert(demo::parseLaunchOptions(1, none)->debugView == orosmo::renderer::DebugView::kNone, "No debug view by default");
         const char *cascades[] = {"Orosmo", "--debug-view", "cascades"};
-        Assert(demo::parseLaunchOptions(3, cascades)->debugView == orosmo::renderer::DebugView::kCascades, "--debug-view cascades is accepted");
+        Assert(demo::parseLaunchOptions(3, cascades)->debugView == orosmo::renderer::DebugView::kCascades,
+               "--debug-view cascades is accepted");
         const char *clusters[] = {"Orosmo", "--debug-view=clusters"};
-        Assert(demo::parseLaunchOptions(2, clusters)->debugView == orosmo::renderer::DebugView::kClusters, "--debug-view=clusters is accepted");
+        Assert(demo::parseLaunchOptions(2, clusters)->debugView == orosmo::renderer::DebugView::kClusters,
+               "--debug-view=clusters is accepted");
         const char *uv2[] = {"Orosmo", "--debug-view", "uv2"};
-        Assert(demo::parseLaunchOptions(3, uv2)->debugView == orosmo::renderer::DebugView::kLightmapUv, "--debug-view uv2 is still accepted");
+        Assert(demo::parseLaunchOptions(3, uv2)->debugView == orosmo::renderer::DebugView::kLightmapUv,
+               "--debug-view uv2 is still accepted");
         const char *bad[] = {"Orosmo", "--debug-view", "maybe"};
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --debug-view value is refused");
         const char *missing[] = {"Orosmo", "--debug-view"};
@@ -287,14 +292,17 @@ TEST_SUITE("Demo launch options")
     {
         const char *none[] = {"Orosmo"};
         Assert(demo::parseLaunchOptions(1, none)->shadowQuality == demo::ShadowQuality::kHigh, "High shadow quality by default");
-        const std::pair<const char *, demo::ShadowQuality> cases[] = {
-            {"low", demo::ShadowQuality::kLow}, {"medium", demo::ShadowQuality::kMedium}, {"high", demo::ShadowQuality::kHigh}, {"MeDiUm", demo::ShadowQuality::kMedium}};
+        const std::pair<const char *, demo::ShadowQuality> cases[] = {{"low", demo::ShadowQuality::kLow},
+                                                                      {"medium", demo::ShadowQuality::kMedium},
+                                                                      {"high", demo::ShadowQuality::kHigh},
+                                                                      {"MeDiUm", demo::ShadowQuality::kMedium}};
         for (const auto &[name, quality] : cases)
         {
             const char *argv[] = {"Orosmo", "--shadow-quality", name};
             const auto parsed = demo::parseLaunchOptions(3, argv);
             Assert(parsed.has_value() && parsed->shadowQuality == quality, "--shadow-quality parses each level (case-insensitive)");
-            AssertEqual(std::string(demo::shadowQualityName(quality)), std::string(demo::shadowQualityName(*demo::parseShadowQuality(name))),
+            AssertEqual(std::string(demo::shadowQualityName(quality)),
+                        std::string(demo::shadowQualityName(*demo::parseShadowQuality(name))),
                         "parseShadowQuality and shadowQualityName agree");
         }
         const char *equals[] = {"Orosmo", "--shadow-quality=low"};
@@ -352,22 +360,27 @@ TEST_SUITE("Demo launch options")
         const auto lighting = demo::parseLaunchOptions(3, scene);
         REQUIRE(lighting.has_value());
         Assert(lighting->lightingScene, "--scene lighting");
-        Assert(!lighting->mixedScene && !lighting->animScene && lighting->landscape == demo::SceneLandscape::kNone, "--scene lighting alone");
+        Assert(!lighting->mixedScene && !lighting->animScene && lighting->landscape == demo::SceneLandscape::kNone,
+               "--scene lighting alone");
         const demo::LightingEffects all = demo::lightingEffectsFor(*lighting);
         Assert(all.pointShadows && all.areaLights && all.reflections && all.softShadows && all.emissiveLighting && all.globalIllumination &&
                    all.dedicatedShadows,
                "Every effect on by default");
         Assert(!all.bakedLighting, "Baked lighting off by default (it needs a bake)");
-        AssertEqual(demo::describeLightingEffects(all),
-                    std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
-                                "dedicated-shadows on, gi-volumes off, gi-cascades off"),
-                    "describeLightingEffects");
+        AssertEqual(
+            demo::describeLightingEffects(all),
+            std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
+                        "dedicated-shadows on, gi-volumes off, gi-cascades off"),
+            "describeLightingEffects");
 
         // Chaque option éteint son effet seul ; la forme « = » et la casse sont acceptées.
         const std::pair<const char *, bool demo::LightingEffects::*> flags[] = {
-            {"--point-shadows", &demo::LightingEffects::pointShadows}, {"--area-lights", &demo::LightingEffects::areaLights},
-            {"--ssr", &demo::LightingEffects::reflections},             {"--soft-shadows", &demo::LightingEffects::softShadows},
-            {"--emissive-lighting", &demo::LightingEffects::emissiveLighting}, {"--gi", &demo::LightingEffects::globalIllumination},
+            {"--point-shadows", &demo::LightingEffects::pointShadows},
+            {"--area-lights", &demo::LightingEffects::areaLights},
+            {"--ssr", &demo::LightingEffects::reflections},
+            {"--soft-shadows", &demo::LightingEffects::softShadows},
+            {"--emissive-lighting", &demo::LightingEffects::emissiveLighting},
+            {"--gi", &demo::LightingEffects::globalIllumination},
             {"--dedicated-shadows", &demo::LightingEffects::dedicatedShadows},
         };
         for (const auto &[flag, member] : flags)
@@ -410,21 +423,23 @@ TEST_SUITE("Demo launch options")
         // --bake-lighting.
         const char *lightmapperWithoutBake[] = {"Orosmo", "--scene", "lighting", "--lightmapper", "gpu"};
         AssertEqual(demo::parseLaunchOptions(5, lightmapperWithoutBake).error().message,
-                    std::string("--lightmapper chooses the lightmap baker: it requires --bake-lighting"), "--lightmapper requires --bake-lighting");
+                    std::string("--lightmapper chooses the lightmap baker: it requires --bake-lighting"),
+                    "--lightmapper requires --bake-lighting");
         const char *lightmapperWithoutScene[] = {"Orosmo", "--lightmapper", "cpu"};
-        AssertEqual(demo::parseLaunchOptions(3, lightmapperWithoutScene).error().message, std::string("--lightmapper requires --scene lighting"),
-                    "--lightmapper alone requires --scene lighting");
+        AssertEqual(demo::parseLaunchOptions(3, lightmapperWithoutScene).error().message,
+                    std::string("--lightmapper requires --scene lighting"), "--lightmapper alone requires --scene lighting");
         const char *bakeLightmapperWithoutScene[] = {"Orosmo", "--bake-lighting", "--lightmapper", "gpu"};
         AssertEqual(demo::parseLaunchOptions(4, bakeLightmapperWithoutScene).error().message,
                     std::string("--lightmapper requires --scene lighting"), "--bake-lighting --lightmapper requires --scene lighting");
         const char *lightmapperOtherScene[] = {"Orosmo", "--scene", "mixed", "--bake-lighting", "--lightmapper", "gpu"};
-        AssertEqual(demo::parseLaunchOptions(6, lightmapperOtherScene).error().message, std::string("--lightmapper requires --scene lighting"),
-                    "--lightmapper refused with another scene");
+        AssertEqual(demo::parseLaunchOptions(6, lightmapperOtherScene).error().message,
+                    std::string("--lightmapper requires --scene lighting"), "--lightmapper refused with another scene");
 
         // Les options de la scène exigent la scène ; --soft-shadows reste une option de la cour (éteinte par défaut).
         const char *withoutScene[] = {"Orosmo", "--ssr", "off"};
         const auto refused = demo::parseLaunchOptions(3, withoutScene);
-        Assert(!refused.has_value() && refused.error().message.find("--scene lighting") != std::string::npos, "--ssr requires --scene lighting");
+        Assert(!refused.has_value() && refused.error().message.find("--scene lighting") != std::string::npos,
+               "--ssr requires --scene lighting");
         const char *bakeWithoutScene[] = {"Orosmo", "--bake-lighting"};
         Assert(!demo::parseLaunchOptions(2, bakeWithoutScene).has_value(), "--bake-lighting requires --scene lighting");
         const char *courtyardSoft[] = {"Orosmo", "--soft-shadows", "on"};
@@ -466,12 +481,14 @@ TEST_SUITE("Demo launch options")
         const char *vsyncOff[] = {"Orosmo", "--scene", "lighting", "--vsync", "off"};
         Assert(demo::parseLaunchOptions(5, vsyncOff).has_value(), "--vsync off is accepted with --scene lighting");
         const char *shadowsOn[] = {"Orosmo", "--scene", "lighting", "--shadows", "on"};
-        Assert(demo::parseLaunchOptions(5, shadowsOn).has_value(), "--shadows on is accepted with --scene lighting (its shadows are always on)");
+        Assert(demo::parseLaunchOptions(5, shadowsOn).has_value(),
+               "--shadows on is accepted with --scene lighting (its shadows are always on)");
         const char *bakeCapture[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--capture", "out"};
         Assert(!demo::parseLaunchOptions(6, bakeCapture).has_value(), "--bake-lighting with --capture is refused");
         const char *bakeAndRead[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--baked-lighting", "on"};
         Assert(!demo::parseLaunchOptions(6, bakeAndRead).has_value(), "--bake-lighting with --baked-lighting on is refused");
-        const char *capture[] = {"Orosmo", "--scene", "lighting", "--headless", "--capture", "out", "--capture-frames", "120", "--gi", "off"};
+        const char *capture[] = {"Orosmo", "--scene",          "lighting", "--headless", "--capture",
+                                 "out",    "--capture-frames", "120",      "--gi",       "off"};
         const auto captured = demo::parseLaunchOptions(10, capture);
         REQUIRE(captured.has_value());
         AssertEqual(captured->captureFrames, 120u, "--capture-frames with --scene lighting");
@@ -487,7 +504,8 @@ TEST_SUITE("Demo launch options")
         AssertEqual(low.spotResolution, 256u, "low: spotResolution");
         AssertEqual(low.pcfRadius, 0, "low: pcfRadius");
         AssertEqual(low.maxDistance, 40.0f, "low: maxDistance");
-        Assert(low.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 4, 8, 16}, "low: cascadeUpdateInterval");
+        Assert(low.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 4, 8, 16},
+               "low: cascadeUpdateInterval");
         AssertEqual(low.maxViewUpdatesPerFrame, 4u, "low: maxViewUpdatesPerFrame");
 
         const orosmo::renderer::ShadowSettings medium = demo::shadowSettingsForQuality(demo::ShadowQuality::kMedium);
@@ -497,7 +515,8 @@ TEST_SUITE("Demo launch options")
         AssertEqual(medium.spotResolution, 512u, "medium: spotResolution");
         AssertEqual(medium.pcfRadius, 1, "medium: pcfRadius");
         AssertEqual(medium.maxDistance, 60.0f, "medium: maxDistance");
-        Assert(medium.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 2, 4, 8}, "medium: cascadeUpdateInterval");
+        Assert(medium.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 2, 4, 8},
+               "medium: cascadeUpdateInterval");
         AssertEqual(medium.maxViewUpdatesPerFrame, 6u, "medium: maxViewUpdatesPerFrame");
 
         // Les autres champs (biais, fondu, projecteurs...) restent ceux du moteur.
@@ -522,7 +541,8 @@ TEST_SUITE("Demo launch options")
         AssertEqual(high.spotResolution, 1024u, "high: spotResolution");
         AssertEqual(high.pcfRadius, 1, "high: pcfRadius");
         AssertEqual(high.maxDistance, 80.0f, "high: maxDistance");
-        Assert(high.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 1, 2, 4}, "high: cascadeUpdateInterval");
+        Assert(high.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 1, 2, 4},
+               "high: cascadeUpdateInterval");
         AssertEqual(high.maxViewUpdatesPerFrame, 8u, "high: maxViewUpdatesPerFrame");
         Assert(demo::sameShadowSettings(high, engine), "high equals ShadowSettings{} field by field");
         AssertEqual(engine.cascadeResolution, 1024u, "engine default: cascadeResolution");
@@ -531,11 +551,13 @@ TEST_SUITE("Demo launch options")
         AssertEqual(engine.spotResolution, 1024u, "engine default: spotResolution");
         AssertEqual(engine.pcfRadius, 1, "engine default: pcfRadius");
         AssertEqual(engine.maxDistance, 80.0f, "engine default: maxDistance");
-        Assert(engine.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 1, 2, 4}, "engine default: cascadeUpdateInterval");
+        Assert(engine.cascadeUpdateInterval == std::array<std::uint32_t, orosmo::renderer::kMaxShadowCascades>{1, 1, 2, 4},
+               "engine default: cascadeUpdateInterval");
         AssertEqual(engine.maxViewUpdatesPerFrame, 8u, "engine default: maxViewUpdatesPerFrame");
         // Libellé du panneau de performances, retrouvé depuis les réglages.
         AssertEqual(std::string(demo::shadowQualityLabel(engine)), std::string("high"), "ShadowSettings{} is labelled high");
-        AssertEqual(std::string(demo::shadowQualityLabel(demo::shadowSettingsForQuality(demo::ShadowQuality::kLow))), std::string("low"), "low label");
+        AssertEqual(std::string(demo::shadowQualityLabel(demo::shadowSettingsForQuality(demo::ShadowQuality::kLow))), std::string("low"),
+                    "low label");
         orosmo::renderer::ShadowSettings custom{};
         custom.pcfRadius = 3;
         AssertEqual(std::string(demo::shadowQualityLabel(custom)), std::string("custom"), "other settings are labelled custom");
@@ -570,7 +592,8 @@ TEST_SUITE("Demo launch options")
         const char *plain[] = {"Orosmo", "--scene", "default"};
         Assert(!demo::parseLaunchOptions(3, plain)->mixedScene, "--scene default is parsed");
         const char *anim[] = {"Orosmo", "--scene", "anim"};
-        Assert(demo::parseLaunchOptions(3, anim)->animScene && !demo::parseLaunchOptions(3, anim)->mixedScene, "--scene anim is parsed (M6)");
+        Assert(demo::parseLaunchOptions(3, anim)->animScene && !demo::parseLaunchOptions(3, anim)->mixedScene,
+               "--scene anim is parsed (M6)");
         Assert(!demo::parseLaunchOptions(1, none)->animScene, "The default scene is not the anim one");
         const char *bad[] = {"Orosmo", "--scene", "other"};
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --scene is refused");
@@ -596,7 +619,8 @@ TEST_SUITE("Demo launch options")
         const char *invalid[] = {"Orosmo", "--ui", "minimal"};
         const char *missing[] = {"Orosmo", "--ui"};
         Assert(!demo::parseLaunchOptions(3, invalid).has_value(), "Unknown --ui mode should be rejected");
-        Assert(demo::parseLaunchOptions(3, invalid).error().code == orosmo::core::ErrorCode::kInvalidArgument, "Invalid --ui returns kInvalidArgument");
+        Assert(demo::parseLaunchOptions(3, invalid).error().code == orosmo::core::ErrorCode::kInvalidArgument,
+               "Invalid --ui returns kInvalidArgument");
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "Missing --ui value should be rejected");
     }
 
@@ -614,7 +638,8 @@ TEST_SUITE("Demo launch options")
         const char *invalid[] = {"Orosmo", "--hud", "all"};
         const char *missing[] = {"Orosmo", "--hud"};
         Assert(!demo::parseLaunchOptions(3, invalid).has_value(), "Unknown --hud level should be rejected");
-        Assert(demo::parseLaunchOptions(3, invalid).error().code == orosmo::core::ErrorCode::kInvalidArgument, "Invalid --hud returns kInvalidArgument");
+        Assert(demo::parseLaunchOptions(3, invalid).error().code == orosmo::core::ErrorCode::kInvalidArgument,
+               "Invalid --hud returns kInvalidArgument");
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "Missing --hud value should be rejected");
         std::ostringstream usage;
         demo::printUsage(usage);
@@ -661,7 +686,8 @@ TEST_SUITE("Demo launch options")
     {
         const char *hud[] = {"Orosmo", "--headless", "--capture", "out", "--focus", "detailMedium", "--capture-frames", "2"};
         Assert(!demo::parseLaunchOptions(8, hud).has_value(), "--focus without --ui full must be rejected");
-        const char *full[] = {"Orosmo", "--headless", "--ui", "full", "--capture", "out", "--focus", "detailMedium", "--capture-frames", "2"};
+        const char *full[] = {"Orosmo",       "--headless",       "--ui", "full", "--capture", "out", "--focus",
+                              "detailMedium", "--capture-frames", "2"};
         auto parsed = demo::parseLaunchOptions(10, full);
         Assert(parsed.has_value(), "--focus with --ui full is accepted");
         AssertEqual(parsed->focusId, std::string("detailMedium"), "--focus should be parsed");
@@ -683,7 +709,8 @@ TEST_SUITE("Demo launch options")
         Assert(rejected.error().code == orosmo::core::ErrorCode::kInvalidArgument, "Error code should be kInvalidArgument");
 
         const char *clickTooFewReversed[] = {"Orosmo", "--capture-frames", "2", "--click", "openDialog"};
-        Assert(!demo::parseLaunchOptions(5, clickTooFewReversed).has_value(), "--click with --capture-frames 2 must be rejected in any order");
+        Assert(!demo::parseLaunchOptions(5, clickTooFewReversed).has_value(),
+               "--click with --capture-frames 2 must be rejected in any order");
 
         const char *hoverOneFrame[] = {"Orosmo", "--hover", "volume", "--capture-frames", "1"};
         Assert(!demo::parseLaunchOptions(5, hoverOneFrame).has_value(), "--hover with --capture-frames 1 must be rejected");
@@ -716,7 +743,8 @@ TEST_SUITE("Demo launch options")
         const char *extraSep[] = {"Orosmo", "--size", "1280x720x1"};
         const char *negative[] = {"Orosmo", "--size", "-800x600"};
         const char *missing[] = {"Orosmo", "--size"};
-        for (const auto &args : {std::pair<const char *const *, int>{tooNarrow, 3}, {tooShort, 3}, {noSep, 3}, {extraSep, 3}, {negative, 3}, {missing, 2}})
+        for (const auto &args :
+             {std::pair<const char *const *, int>{tooNarrow, 3}, {tooShort, 3}, {noSep, 3}, {extraSep, 3}, {negative, 3}, {missing, 2}})
         {
             const auto parsed = demo::parseLaunchOptions(args.second, args.first);
             Assert(!parsed.has_value(), "Invalid --size should be refused");
@@ -778,7 +806,8 @@ TEST_SUITE("Demo launch options")
     {
         const char *none[] = {"Orosmo"};
         const auto defaults = demo::parseLaunchOptions(1, none);
-        Assert(defaults.has_value() && defaults->framesInFlight == 2 && defaults->graphCache, "two frames in flight and the graph cache by default");
+        Assert(defaults.has_value() && defaults->framesInFlight == 2 && defaults->graphCache,
+               "two frames in flight and the graph cache by default");
         for (const char *count : {"1", "2", "3"})
         {
             const char *args[] = {"Orosmo", "--frames-in-flight", count};
@@ -829,7 +858,8 @@ TEST_SUITE("Demo launch options")
         using demo::GpuTimingsMode;
         const char *none[] = {"Orosmo"};
         const auto defaults = demo::parseLaunchOptions(1, none);
-        Assert(defaults.has_value() && defaults->perfReport.empty() && defaults->perfFrames == demo::kDefaultPerfFrames, "no report by default");
+        Assert(defaults.has_value() && defaults->perfReport.empty() && defaults->perfFrames == demo::kDefaultPerfFrames,
+               "no report by default");
 
         const char *report[] = {"Orosmo", "--perf-report", "out/perf.json"};
         const auto parsed = demo::parseLaunchOptions(3, report);
@@ -850,7 +880,8 @@ TEST_SUITE("Demo launch options")
         const auto lit = demo::parseLaunchOptions(7, lighting);
         Assert(lit.has_value() && demo::perfSceneName(*lit) == "lighting", "the lighting scene accepts --perf-report");
         const auto options = demo::perfReportOptions(*lit);
-        Assert(!options.empty() && options.front().first == "gpuTimings", "options in a fixed order (framesInFlight comes from the device)");
+        Assert(!options.empty() && options.front().first == "gpuTimings",
+               "options in a fixed order (framesInFlight comes from the device)");
         bool effects = false;
         for (const auto &[name, value] : options)
         {
@@ -897,7 +928,9 @@ TEST_SUITE("Demo launch options")
         using demo::HudLevel;
         const char *none[] = {"Orosmo"};
         Assert(demo::parseLaunchOptions(1, none)->gpuTimings == GpuTimingsMode::kAuto, "auto by default");
-        for (const auto &[text, mode] : {std::pair<const char *, GpuTimingsMode>{"auto", GpuTimingsMode::kAuto}, {"ON", GpuTimingsMode::kOn}, {"off", GpuTimingsMode::kOff}})
+        for (const auto &[text, mode] : {std::pair<const char *, GpuTimingsMode>{"auto", GpuTimingsMode::kAuto},
+                                         {"ON", GpuTimingsMode::kOn},
+                                         {"off", GpuTimingsMode::kOff}})
         {
             const char *argv[] = {"Orosmo", "--gpu-timings", text};
             Assert(demo::parseLaunchOptions(3, argv)->gpuTimings == mode, "--gpu-timings value parsed");
@@ -958,8 +991,7 @@ TEST_SUITE("Demo launch options")
 
     TEST_CASE("opengl backend stays available")
     {
-        Assert(demo::backendAvailability(Backend::kOpenGL) == BackendAvailability::kAvailable,
-               "OpenGL backend should remain available");
+        Assert(demo::backendAvailability(Backend::kOpenGL) == BackendAvailability::kAvailable, "OpenGL backend should remain available");
         Assert(demo::isBackendAvailable(Backend::kOpenGL), "OpenGL should be runnable");
     }
 
@@ -1043,9 +1075,20 @@ TEST_SUITE("Demo launch options")
         REQUIRE(twoValues.has_value());
         CHECK(twoValues->depthOfField->focalLength == 0.0f); // déduite du champ de vision
         const std::pair<const char *, const char *> refused[] = {
-            {"--dof", "6"},          {"--dof", "6,2.8,50,1"}, {"--dof", "0,2.8"},  {"--dof", "6,0.1"}, {"--dof", "6,2.8,5000"},
-            {"--dof", "6;2.8"},      {"--dof", ""},           {"--motion-blur", "1.5"}, {"--motion-blur", "-1"}, {"--motion-blur", "x"},
-            {"--dynamic-resolution", "0"}, {"--dynamic-resolution", "-3"}, {"--dynamic-resolution", "5000"}, {"--dynamic-resolution", "fast"},
+            {"--dof", "6"},
+            {"--dof", "6,2.8,50,1"},
+            {"--dof", "0,2.8"},
+            {"--dof", "6,0.1"},
+            {"--dof", "6,2.8,5000"},
+            {"--dof", "6;2.8"},
+            {"--dof", ""},
+            {"--motion-blur", "1.5"},
+            {"--motion-blur", "-1"},
+            {"--motion-blur", "x"},
+            {"--dynamic-resolution", "0"},
+            {"--dynamic-resolution", "-3"},
+            {"--dynamic-resolution", "5000"},
+            {"--dynamic-resolution", "fast"},
         };
         for (const auto &[flag, bad] : refused)
         {

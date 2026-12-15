@@ -104,7 +104,7 @@ TEST_SUITE("rhi/raytracing")
         tlas.type = AccelerationStructureType::kTopLevel;
         CHECK((codeOf(tlas) == ErrorCode::kInvalidArgument)); // maxInstances 0
         tlas.maxInstances = 1;
-        tlas.geometries = {triangleGeometry()};               // une TLAS n'a pas de géométrie
+        tlas.geometries = {triangleGeometry()}; // une TLAS n'a pas de géométrie
         CHECK((codeOf(tlas) == ErrorCode::kInvalidArgument));
 
         struct Case
@@ -122,9 +122,25 @@ TEST_SUITE("rhi/raytracing")
             {"index count", [](AccelerationStructureGeometry &g) { g.indexCount = 4; }},
             {"no index", [](AccelerationStructureGeometry &g) { g.indexCount = 0; }},
             {"index offset", [](AccelerationStructureGeometry &g) { g.indexOffset = 1; }},
-            {"uint32 index offset", [](AccelerationStructureGeometry &g) { g.indexType = IndexType::kUint32; g.indexOffset = 2; }},
-            {"non-indexed vertex count", [](AccelerationStructureGeometry &g) { g.indexBuffer = {}; g.indexCount = 0; g.vertexCount = 4; }},
-            {"index count without indices", [](AccelerationStructureGeometry &g) { g.indexBuffer = {}; g.vertexCount = 3; }},
+            {"uint32 index offset",
+             [](AccelerationStructureGeometry &g)
+             {
+                 g.indexType = IndexType::kUint32;
+                 g.indexOffset = 2;
+             }},
+            {"non-indexed vertex count",
+             [](AccelerationStructureGeometry &g)
+             {
+                 g.indexBuffer = {};
+                 g.indexCount = 0;
+                 g.vertexCount = 4;
+             }},
+            {"index count without indices",
+             [](AccelerationStructureGeometry &g)
+             {
+                 g.indexBuffer = {};
+                 g.vertexCount = 3;
+             }},
         };
         for (const Case &c : cases)
         {

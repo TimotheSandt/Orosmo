@@ -572,7 +572,8 @@ TEST_SUITE("UI-09 navigation")
         CHECK(outer.scroll() == doctest::Approx(0.0f));
     }
 
-    TEST_CASE("UI-09 a widget taller than a ScrollView aligns its top on keyboard focus unless it already covers the view; mouse click does not scroll")
+    TEST_CASE("UI-09 a widget taller than a ScrollView aligns its top on keyboard focus unless it already covers the view; mouse click "
+              "does not scroll")
     {
         UiHarness h;
         useRingTheme(h);

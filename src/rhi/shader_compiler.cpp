@@ -29,9 +29,12 @@ shaderc_shader_kind kindOf(ShaderStage stage)
 {
     switch (stage)
     {
-        case ShaderStage::kVertex: return shaderc_vertex_shader;
-        case ShaderStage::kFragment: return shaderc_fragment_shader;
-        case ShaderStage::kCompute: return shaderc_compute_shader;
+        case ShaderStage::kVertex:
+            return shaderc_vertex_shader;
+        case ShaderStage::kFragment:
+            return shaderc_fragment_shader;
+        case ShaderStage::kCompute:
+            return shaderc_compute_shader;
     }
     return shaderc_vertex_shader;
 }
@@ -105,7 +108,8 @@ bool usesRayQuery(std::string_view preprocessed)
         std::string_view line = preprocessed.substr(0, end);
         preprocessed = end == std::string_view::npos ? std::string_view{} : preprocessed.substr(end + 1);
         line.remove_prefix(std::min(line.size(), line.find_first_not_of(" \t")));
-        if (line.starts_with("#") && line.find("extension") != std::string_view::npos && line.find("GL_EXT_ray_query") != std::string_view::npos)
+        if (line.starts_with("#") && line.find("extension") != std::string_view::npos &&
+            line.find("GL_EXT_ray_query") != std::string_view::npos)
         {
             return true;
         }
@@ -138,7 +142,8 @@ shaderc::CompileOptions baseOptions(const CompileOptions &options, std::vector<s
     return o;
 }
 
-core::Result<std::string> preprocess(ShaderStage stage, std::string_view source, const CompileOptions &options, std::vector<std::string> &included)
+core::Result<std::string> preprocess(ShaderStage stage, std::string_view source, const CompileOptions &options,
+                                     std::vector<std::string> &included)
 {
     shaderc::Compiler compiler;
     auto result = compiler.PreprocessGlsl(std::string(source), kindOf(stage), options.name.c_str(), baseOptions(options, included));
@@ -155,7 +160,8 @@ core::Result<std::vector<std::uint32_t>> toSpirv(ShaderStage stage, const std::s
     std::vector<std::string> unused;
     CompileOptions noInclude = options;
     noInclude.includeResolver = {}; // déjà développé par le prétraitement
-    auto result = compiler.CompileGlslToSpv(preprocessed, kindOf(stage), options.name.c_str(), baseOptions(noInclude, unused, usesRayQuery(preprocessed)));
+    auto result = compiler.CompileGlslToSpv(preprocessed, kindOf(stage), options.name.c_str(),
+                                            baseOptions(noInclude, unused, usesRayQuery(preprocessed)));
     if (result.GetCompilationStatus() != shaderc_compilation_status_success)
     {
         return makeError(ErrorCode::kParse, result.GetErrorMessage());
@@ -187,7 +193,8 @@ core::Result<ShaderReflection> reflect(const std::vector<std::uint32_t> &spirv, 
                 {
                     if (t.array[d] == 0 || !t.array_size_literal[d])
                     {
-                        problem = "'" + r.name + "' is an unsized or specialization-sized array of resources: not supported by the RHI binding model";
+                        problem = "'" + r.name +
+                                  "' is an unsized or specialization-sized array of resources: not supported by the RHI binding model";
                         count = 0;
                         break;
                     }
@@ -238,9 +245,9 @@ core::Result<ShaderReflection> reflect(const std::vector<std::uint32_t> &spirv, 
             if (b.set == a.set && b.binding < a.binding + a.count)
             {
                 return makeError(ErrorCode::kInvalidArgument, name + ": '" + b.name + "' and '" + a.name + "' overlap in set " +
-                                                                   std::to_string(b.set) + " (binding " + std::to_string(b.binding) +
-                                                                   " is used by '" + a.name + "', which spans " + std::to_string(a.count) +
-                                                                   " binding(s) from " + std::to_string(a.binding) + ")");
+                                                                  std::to_string(b.set) + " (binding " + std::to_string(b.binding) +
+                                                                  " is used by '" + a.name + "', which spans " + std::to_string(a.count) +
+                                                                  " binding(s) from " + std::to_string(a.binding) + ")");
             }
         }
         if (!resources.push_constant_buffers.empty())
@@ -263,11 +270,21 @@ core::Result<ShaderReflection> reflect(const std::vector<std::uint32_t> &spirv, 
                     m.arraySize = 0;
                 switch (member.basetype)
                 {
-                    case spirv_cross::SPIRType::Float: m.kind = ScalarKind::kFloat; break;
-                    case spirv_cross::SPIRType::Int: m.kind = ScalarKind::kInt; break;
-                    case spirv_cross::SPIRType::UInt: m.kind = ScalarKind::kUint; break;
-                    case spirv_cross::SPIRType::Boolean: m.kind = ScalarKind::kBool; break;
-                    default: m.kind = ScalarKind::kOther; break;
+                    case spirv_cross::SPIRType::Float:
+                        m.kind = ScalarKind::kFloat;
+                        break;
+                    case spirv_cross::SPIRType::Int:
+                        m.kind = ScalarKind::kInt;
+                        break;
+                    case spirv_cross::SPIRType::UInt:
+                        m.kind = ScalarKind::kUint;
+                        break;
+                    case spirv_cross::SPIRType::Boolean:
+                        m.kind = ScalarKind::kBool;
+                        break;
+                    default:
+                        m.kind = ScalarKind::kOther;
+                        break;
                 }
                 out.pushConstantMembers.push_back(std::move(m));
             }
@@ -292,7 +309,8 @@ core::Result<ShaderReflection> reflect(const std::vector<std::uint32_t> &spirv, 
     return out;
 }
 
-core::Result<CompiledShader> finish(ShaderStage stage, std::vector<std::uint32_t> spirv, std::vector<std::string> included, const std::string &name)
+core::Result<CompiledShader> finish(ShaderStage stage, std::vector<std::uint32_t> spirv, std::vector<std::string> included,
+                                    const std::string &name)
 {
     auto reflection = reflect(spirv, stage, name);
     if (!reflection)
@@ -551,13 +569,14 @@ core::Result<CompiledShader> ShaderHotReloader::build(const Entry &entry, std::v
     // Chaque include tenté devient une dépendance, même absent : le créer plus tard relance la compilation.
     if (mResolver)
     {
-        options.includeResolver = [&dependencies, resolver = mResolver](std::string_view requested, std::string_view requester) -> core::Result<IncludedSource>
+        options.includeResolver = [&dependencies, resolver = mResolver](std::string_view requested,
+                                                                        std::string_view requester) -> core::Result<IncludedSource>
         {
             auto found = resolver(requested, requester);
-            const std::string path = found ? found->path
-                                           : (requester.empty() ? std::filesystem::path(requested)
-                                                                : std::filesystem::path(requester).parent_path() / requested)
-                                                 .generic_string();
+            const std::string path =
+                found ? found->path
+                      : (requester.empty() ? std::filesystem::path(requested) : std::filesystem::path(requester).parent_path() / requested)
+                            .generic_string();
             if (std::ranges::find(dependencies, path) == dependencies.end())
             {
                 dependencies.push_back(path);
@@ -589,7 +608,8 @@ void ShaderHotReloader::watchFiles(std::size_t index, const std::vector<std::str
     {
         if (std::ranges::find_if(entry.watches, [&](const auto &watch) { return watch.first == path; }) == entry.watches.end())
         {
-            entry.watches.emplace_back(path, mWatcher.watch(path, [this, index](const core::FileEvent &) { mEntries[index].dirty = true; }));
+            entry.watches.emplace_back(path,
+                                       mWatcher.watch(path, [this, index](const core::FileEvent &) { mEntries[index].dirty = true; }));
         }
     }
 }

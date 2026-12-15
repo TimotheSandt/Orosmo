@@ -71,17 +71,15 @@ template <> struct orosmo::core::Reflect<MoverAdded>
     static constexpr int kVersion = 2;
     static constexpr auto fields()
     {
-        return std::make_tuple(field("hp", &MoverAdded::hp), field("armor", &MoverAdded::armor),
-                               field("speed", &MoverAdded::speed), field("ammo", &MoverAdded::ammo),
-                               field("inner", &MoverAdded::inner));
+        return std::make_tuple(field("hp", &MoverAdded::hp), field("armor", &MoverAdded::armor), field("speed", &MoverAdded::speed),
+                               field("ammo", &MoverAdded::ammo), field("inner", &MoverAdded::inner));
     }
 };
 template <> struct orosmo::core::Reflect<MoverChanged>
 {
     static constexpr auto fields()
     {
-        return std::make_tuple(field("hp", &MoverChanged::hp), field("speed", &MoverChanged::speed),
-                               field("inner", &MoverChanged::inner));
+        return std::make_tuple(field("hp", &MoverChanged::hp), field("speed", &MoverChanged::speed), field("inner", &MoverChanged::inner));
     }
 };
 
@@ -289,7 +287,8 @@ TEST_SUITE("scene/migration")
             std::int32_t hp;
             std::int8_t rank;
         };
-        const auto from = manual(8, {structure("stats", 0, 8, {scalar("hp", FieldType::kInt, 0, 4), scalar("rank", FieldType::kInt, 4, 4)})});
+        const auto from =
+            manual(8, {structure("stats", 0, 8, {scalar("hp", FieldType::kInt, 0, 4), scalar("rank", FieldType::kInt, 4, 4)})});
         const auto to = manual(8, {structure("stats", 0, 8, {scalar("hp", FieldType::kInt, 0, 4), scalar("rank", FieldType::kInt, 4, 1)})});
         const Old src{75, 300};
         New dst{1, 2};

@@ -13,8 +13,9 @@
 //     "material": { "texture": "albedo.png", "textureMode": "override|fallback", "tint": [r,g,b,a],
 //                   "glow": { "color": [r,g,b], "strength": 4, "emissiveLighting": true },   (`glow` : API-40 ; `emissiveLighting` : A133)
 //                   "clearcoat": { "factor": 1, "roughnessFactor": 0.1 }, "sheen": { "colorFactor": [r,g,b], "roughnessFactor": 0.5 },
-//                   "transmission": { "factor": 1 }, "volume": { "thicknessFactor": 0.2, "attenuationDistance": 1, "attenuationColor": [r,g,b] },
-//                   "ior": 1.5, "parallax": { "heightMap": "h.png", "heightScale": 0.02, "parallaxMinSteps": 8, "parallaxMaxSteps": 32 } },
+//                   "transmission": { "factor": 1 }, "volume": { "thicknessFactor": 0.2, "attenuationDistance": 1, "attenuationColor":
+//                   [r,g,b] }, "ior": 1.5, "parallax": { "heightMap": "h.png", "heightScale": 0.02, "parallaxMinSteps": 8,
+//                   "parallaxMaxSteps": 32 } },
 //     "scale": [x,y,z],
 //     (M10 bis L3 : clearcoat à ior = facteurs des extensions glTF de Khronos, sans le préfixe de l'extension ; ils remplacent ceux
 //     de chaque matériau du modèle ; `parallax` n'existe que dans ces fichiers. Données seulement : le rendu vient en M10 bis L8 et L9)
@@ -49,7 +50,7 @@ namespace orosmo::assets
 {
 
 inline constexpr int kObjectSchemaVersion = 1;
-inline constexpr int kMaxGroupDepth = 8; // groupes imbriqués
+inline constexpr int kMaxGroupDepth = 8;      // groupes imbriqués
 inline constexpr int kMaxParallaxSteps = 256; // M10 bis L3 : borne de `parallaxMinSteps` / `parallaxMaxSteps`
 
 enum class ShapeKind : std::uint8_t
@@ -104,8 +105,8 @@ struct AutoLodDesc
 // API-40 : lueur de l'objet (`material.glow` : `{"color": [r, g, b], "strength": 4}`), comme `oro::Entity::setGlow`. Deux feuilles.
 struct GlowDesc
 {
-    std::optional<core::Vec3> color;  // composantes >= 0 ; absente : blanc
-    std::optional<float> strength;    // >= 0 ; absente : 1
+    std::optional<core::Vec3> color;      // composantes >= 0 ; absente : blanc
+    std::optional<float> strength;        // >= 0 ; absente : 1
     std::optional<bool> emissiveLighting; // A133 (M10 bis L3) : la lueur éclaire les autres objets (`Entity::setEmissiveLighting`)
     bool operator==(const GlowDesc &) const = default;
 };
@@ -132,8 +133,8 @@ struct TransmissionDesc
 };
 struct VolumeDesc
 {
-    std::optional<float> thicknessFactor;      // >= 0
-    std::optional<float> attenuationDistance;  // > 0 (absente : infinie)
+    std::optional<float> thicknessFactor;       // >= 0
+    std::optional<float> attenuationDistance;   // > 0 (absente : infinie)
     std::optional<core::Vec3> attenuationColor; // composantes dans [0, 1]
     bool operator==(const VolumeDesc &) const = default;
 };
@@ -163,8 +164,8 @@ struct MaterialExtras
     SheenDesc sheen;
     TransmissionDesc transmission;
     VolumeDesc volume;
-    std::optional<float> ior;                  // >= 1
-    std::optional<ParallaxSettings> parallax;  // posé seulement avec une carte de hauteur
+    std::optional<float> ior;                 // >= 1
+    std::optional<ParallaxSettings> parallax; // posé seulement avec une carte de hauteur
     bool empty() const { return *this == MaterialExtras{}; }
     bool operator==(const MaterialExtras &) const = default;
 };
@@ -173,9 +174,9 @@ struct MaterialDesc
 {
     std::optional<std::string> texture; // texture de couleur de base, voir `textureMode`
     std::optional<TextureMode> textureMode;
-    std::optional<core::Vec4> tint;     // multiplie la couleur de base
-    GlowDesc glow;                      // API-40
-    ClearcoatDesc clearcoat;            // M10 bis L3
+    std::optional<core::Vec4> tint; // multiplie la couleur de base
+    GlowDesc glow;                  // API-40
+    ClearcoatDesc clearcoat;        // M10 bis L3
     SheenDesc sheen;
     TransmissionDesc transmission;
     VolumeDesc volume;
@@ -234,8 +235,8 @@ struct GroupRef
 struct GroupDesc
 {
     std::optional<std::string> name;
-    Placement placement;  // emplacement du groupe lui-même (facultatif ; le code du jeu l'emporte s'il en donne un)
-    ObjectDesc defaults;  // valeurs communes (ni name, ni mesh, ni shape)
+    Placement placement; // emplacement du groupe lui-même (facultatif ; le code du jeu l'emporte s'il en donne un)
+    ObjectDesc defaults; // valeurs communes (ni name, ni mesh, ni shape)
     std::vector<GroupRef> objects;
     std::vector<GroupRef> groups;
     bool operator==(const GroupDesc &) const = default;
@@ -268,9 +269,9 @@ struct ResolvedAutoLod
 struct ResolvedObject
 {
     std::string name;
-    std::string mesh;                 // vide si `shape`
+    std::string mesh; // vide si `shape`
     std::optional<ShapeKind> shape;
-    std::string texture;              // vide : celle du maillage
+    std::string texture; // vide : celle du maillage
     TextureMode textureMode = TextureMode::kOverride;
     core::Vec4 tint{1.0f};
     std::optional<core::Vec4> glow; // API-40 : couleur (x, y, z) et force (w) ; absente : aucune lueur à soi
@@ -292,7 +293,7 @@ struct ResolvedObject
     std::optional<ResolvedAutoLod> shadowAutoLod;
     std::string defaultAnimation; // API-41 ; vide : aucune
     float defaultAnimationFade = 0.0f;
-    std::optional<EndPose> endPose; // absent : le moteur décide (la dernière pose)
+    std::optional<EndPose> endPose;   // absent : le moteur décide (la dernière pose)
     bool generateLightmapUvs = false; // M10 L7c-8 : UV2 générées pour les primitives sans TEXCOORD_1 (compilation et sources)
     bool operator==(const ResolvedObject &) const = default;
 };
@@ -339,8 +340,8 @@ struct ResolvedGroup
 {
     std::string name;
     std::string path;
-    Placement placement; // celui du JSON du groupe (rien : (0,0,0), échelle 1)
-    ObjectDesc defaults;  // API-22 : `defaults` du groupe racine, tels qu'écrits (réglages communs du `oro::Group` chargé)
+    Placement placement;                // celui du JSON du groupe (rien : (0,0,0), échelle 1)
+    ObjectDesc defaults;                // API-22 : `defaults` du groupe racine, tels qu'écrits (réglages communs du `oro::Group` chargé)
     std::vector<ResolvedEntry> entries; // dans l'ordre : objets puis groupes imbriqués, chacun dans l'ordre du fichier
     bool operator==(const ResolvedGroup &) const = default;
 };

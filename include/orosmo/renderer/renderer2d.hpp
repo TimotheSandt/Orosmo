@@ -49,17 +49,17 @@ struct Sprite
 
 struct Renderer2DStats
 {
-    std::uint32_t sprites = 0;    // sprites déposés
-    std::uint32_t shapes = 0;     // formes déposées (une ligne, un cercle... = une forme)
-    std::uint32_t vertices = 0;   // sommets de formes
-    std::uint32_t drawCalls = 0;  // appels de dessin émis par `render`
+    std::uint32_t sprites = 0;   // sprites déposés
+    std::uint32_t shapes = 0;    // formes déposées (une ligne, un cercle... = une forme)
+    std::uint32_t vertices = 0;  // sommets de formes
+    std::uint32_t drawCalls = 0; // appels de dessin émis par `render`
     std::uint64_t bufferBytes = 0;
 };
 
 // Options d'un `render` (R2D-05). Sans profondeur ni matrice : dessin 2D plein cible, comme avant.
 struct Render2DOptions
 {
-    bool loadExisting = true;        // garde le contenu de la cible ; sinon effacée avec `clearColor`
+    bool loadExisting = true; // garde le contenu de la cible ; sinon effacée avec `clearColor`
     glm::vec4 clearColor{0, 0, 0, 0};
     // 2D dans le monde : profondeur de la scène (reverse-Z) testée en lecture seule (`kGreaterEqual`, jamais écrite). Nulle : pas de test.
     rhi::TextureHandle depth{};
@@ -104,17 +104,19 @@ class Renderer2D
     void rectOutline(const glm::vec2 &position, const glm::vec2 &size, float thickness, const glm::vec4 &color, float z = 0.0f);
     void circle(const glm::vec2 &center, float radius, const glm::vec4 &color, std::uint32_t segments = 0, float z = 0.0f);
     // Anneau : bord intérieur à `radius - thickness / 2`, extérieur à `radius + thickness / 2` (`thickness` <= 2 * radius).
-    void circleOutline(const glm::vec2 &center, float radius, float thickness, const glm::vec4 &color, std::uint32_t segments = 0, float z = 0.0f);
+    void circleOutline(const glm::vec2 &center, float radius, float thickness, const glm::vec4 &color, std::uint32_t segments = 0,
+                       float z = 0.0f);
     // Polygone plein, simple (sans croisement), convexe ou non, sens quelconque. Moins de 3 points ou polygone dégénéré : ignoré.
     void polygon(std::span<const glm::vec2> points, const glm::vec4 &color, float z = 0.0f);
 
     // Trie, regroupe et dessine tout ce qui a été déposé dans `target` (une passe). `loadExisting` garde le contenu ; sinon la cible
     // est effacée avec `clearColor`. La vue est la cible entière (la taille du viewport de la caméra est remplacée par la sienne).
     // L'encodeur ne doit avoir aucune passe ouverte. Les dépôts sont vidés à la fin, succès ou échec.
-    core::Result<> render(rhi::CommandEncoder &encoder, rhi::TextureHandle target, rhi::Format format, rhi::Extent2D size, bool loadExisting = true,
-                          const glm::vec4 &clearColor = {0, 0, 0, 0});
+    core::Result<> render(rhi::CommandEncoder &encoder, rhi::TextureHandle target, rhi::Format format, rhi::Extent2D size,
+                          bool loadExisting = true, const glm::vec4 &clearColor = {0, 0, 0, 0});
     // Idem avec profondeur et/ou matrice 3D (R2D-05).
-    core::Result<> render(rhi::CommandEncoder &encoder, rhi::TextureHandle target, rhi::Format format, rhi::Extent2D size, const Render2DOptions &options);
+    core::Result<> render(rhi::CommandEncoder &encoder, rhi::TextureHandle target, rhi::Format format, rhi::Extent2D size,
+                          const Render2DOptions &options);
 
     const Renderer2DStats &stats() const noexcept { return stats_; }
 
@@ -148,7 +150,8 @@ class Renderer2D
     void quad(const glm::vec2 &a, const glm::vec2 &b, const glm::vec2 &c, const glm::vec2 &d, const glm::vec4 &color);
     void ring(const glm::vec2 &center, float inner, float outer, const glm::vec4 &color, std::uint32_t segments);
     std::uint32_t segmentsFor(float radius, std::uint32_t requested) const;
-    core::Result<rhi::PipelineHandle> pipeline(const ShaderProgram &program, rhi::Format format, bool sprite, rhi::Format depthFormat = rhi::Format::kUndefined);
+    core::Result<rhi::PipelineHandle> pipeline(const ShaderProgram &program, rhi::Format format, bool sprite,
+                                               rhi::Format depthFormat = rhi::Format::kUndefined);
 
     rhi::Device &device_;
     PipelineCache &pipelines_;

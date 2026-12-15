@@ -1,8 +1,8 @@
 // Anneau de tampons par image en vol (perf M5, option B) : données réécrites à chaque image (blocs uniformes, tranches de modèle,
 // sommets) dans de la mémoire écrite directement par le CPU (`rhi::MemoryKind::kUpload`), un tampon par image en vol. L'image `n`
 // écrit la zone `n % framesInFlight` ; la zone qu'elle réécrit a été lue par l'image `n - framesInFlight`, que le périphérique a
-// terminée (Device::beginFrame / present limitent l'avance du CPU à `rhi::Device::framesInFlight()` images, docs/03 §3). Plus aucune écriture ne
-// vise une plage que le GPU lit encore, et une seule écriture (`updateBuffer`) suffit par image et par anneau.
+// terminée (Device::beginFrame / present limitent l'avance du CPU à `rhi::Device::framesInFlight()` images, docs/03 §3). Plus aucune
+// écriture ne vise une plage que le GPU lit encore, et une seule écriture (`updateBuffer`) suffit par image et par anneau.
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -29,7 +29,10 @@ class FrameRing
     FrameRing(rhi::BufferUsage usage, std::string debugName, std::uint32_t framesInFlight = kDefaultFramesInFlight);
 
     // Choisit la zone de l'image `frame` (frame % framesInFlight).
-    void beginFrame(std::uint64_t frame) noexcept { slot_ = framesInFlight_ == 0 ? 0 : static_cast<std::uint32_t>(frame % framesInFlight_); }
+    void beginFrame(std::uint64_t frame) noexcept
+    {
+        slot_ = framesInFlight_ == 0 ? 0 : static_cast<std::uint32_t>(frame % framesInFlight_);
+    }
     // Capacité d'au moins `bytes` pour la zone courante. Vrai si son tampon a été (re)créé : nouveau handle, les groupes de liaison
     // qui le visent sont à refaire. L'ancien tampon est détruit (destruction différée par le RHI : l'image qui le lit le garde).
     // kInvalidArgument si l'anneau est moins profond que `device.framesInFlight()`.
@@ -38,7 +41,10 @@ class FrameRing
     core::Result<> write(std::uint64_t offset, std::span<const std::byte> data);
 
     rhi::BufferHandle buffer() const noexcept { return slot_ < slots_.size() ? slots_[slot_].handle() : rhi::BufferHandle{}; }
-    rhi::BufferHandle buffer(std::uint32_t slot) const noexcept { return slot < slots_.size() ? slots_[slot].handle() : rhi::BufferHandle{}; }
+    rhi::BufferHandle buffer(std::uint32_t slot) const noexcept
+    {
+        return slot < slots_.size() ? slots_[slot].handle() : rhi::BufferHandle{};
+    }
     std::uint64_t capacity() const noexcept { return slot_ < slots_.size() ? slots_[slot_].size() : 0; }
     std::uint32_t slot() const noexcept { return slot_; }
     std::uint32_t framesInFlight() const noexcept { return framesInFlight_; }
