@@ -147,8 +147,7 @@ class LightingScene final : public oro::Scene
         apply();
         if (setup.dynamicResolutionMs)
         {
-            dynamicResolution_ = true;
-            applyDynamicResolution();
+            setDynamicResolutionOn(true);
         }
         if (setup.hud)
         {
@@ -201,9 +200,8 @@ class LightingScene final : public oro::Scene
         }
         if (keyPressed(Key::Num8))
         {
-            dynamicResolution_ = !dynamicResolution_;
-            applyDynamicResolution();
-            LOG_INFO("Lighting scene: dynamic resolution ", dynamicResolution_);
+            setDynamicResolutionOn(!dynamicResolutionOn());
+            LOG_INFO("Lighting scene: dynamic resolution ", dynamicResolutionOn());
         }
         if (changed)
         {
@@ -297,7 +295,7 @@ class LightingScene final : public oro::Scene
         s.intervalMs = hud_.shown.fpsAverage > 0.0 ? 1000.0 / hud_.shown.fpsAverage : 0.0;
         s.gpuMs = hud_.shown.gpuMs;
         s.vsync = data<LightingSetup>().vsync;
-        s.dynamicResolution = dynamicResolution_;
+        s.dynamicResolution = dynamicResolutionOn();
         s.drawCalls = stats.drawCalls;
         s.instances = stats.instances;
         s.shadowDrawCalls = stats.shadowDrawCalls;
@@ -344,16 +342,23 @@ class LightingScene final : public oro::Scene
     }
 
     // Résolution dynamique (REN-20) : la scène est rendue plus petite tant que le GPU dépasse le budget, puis agrandie par FSR 1.
-    void applyDynamicResolution()
+    void setDynamicResolutionOn(bool on)
     {
         const LightingSetup &setup = data<LightingSetup>();
         if (setup.game == nullptr)
             return;
-        setup.game->setUpscaler(dynamicResolution_ ? oro::Upscaler::Fsr1 : oro::Upscaler::Bilinear);
-        if (dynamicResolution_)
+        setup.game->setUpscaler(on ? oro::Upscaler::Fsr1 : oro::Upscaler::Bilinear);
+        if (on)
             setup.game->setDynamicResolution(setup.dynamicResolutionMs.value_or(kDefaultDynamicResolutionMs));
         else
             setup.game->disableDynamicResolution();
+    }
+
+    // État réel, pas celui demandé : elle reste éteinte si sa création échoue.
+    bool dynamicResolutionOn()
+    {
+        const auto *dynamic = app().dynamicResolution();
+        return dynamic != nullptr && dynamic->enabled();
     }
 
     // Les effets réglés par objet (et, en direct, ceux du jeu).
@@ -380,7 +385,6 @@ class LightingScene final : public oro::Scene
     }
 
     LightingEffects effects_{};
-    bool dynamicResolution_ = false; // touche 8, --dynamic-resolution
     Entity sun_, lamp_, rect_, disk_, rectStandIn_, diskStandIn_, glow_;
     std::vector<Entity> stool_;
     CameraController cameraController_; // lié aux touches du clavier et au clic droit dès la construction

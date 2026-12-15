@@ -171,6 +171,11 @@ Le release est ici plus lent que le debug parce que le GPU y tourne moins vite (
 le pilote signale la limite de puissance de crête (`throttle/reason_pl4`). La raison de l'écart entre les deux binaires n'est pas établie.
 Avec la vsync, ce bureau descend au palier du dessous : debug après, 29 FPS avec et 39 sans ; tout éteint avant, 59 et 116.
 
+**Image** : en 1080p sous OpenGL, 59 pixels sur deux millions diffèrent de plus d'un niveau, sur le contour de la boule de verre.
+Ils viennent de `area_lights.glsl` ; le disque de PCSS n'en change aucun. La nouvelle formule des arêtes (`ltcEdge`) est la plus
+juste : pour des arêtes presque opposées, erreur médiane 0,23 avec l'ancienne (cosinus borné à −0,9999), 0,004 avec la
+nouvelle (simple précision comparée à la double, deux millions de paires).
+
 **Budget proposé** : passe de scène de `lighting` ≤ 13 ms en 1080p (au lieu de 24).
 
 ## Gains du lot

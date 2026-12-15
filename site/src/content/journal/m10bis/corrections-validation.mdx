@@ -167,7 +167,8 @@ Dans la vraie fenêtre de l'auteur (1430 × 1683 pixels, debug, Vulkan, sans vsy
 **8** allume la résolution dynamique (*dynamic resolution*) : la scène est rendue plus petite puis agrandie par FSR 1, et le
 binaire release tient 60 FPS. L'image devient un peu plus douce, donc elle est éteinte au départ.
 
-L'image ne change presque pas : 60 pixels sur deux millions diffèrent de plus d'un niveau, tous sur le contour de la boule de verre.
+L'image ne change presque pas : 59 pixels sur deux millions diffèrent de plus d'un niveau, tous sur le contour de la boule de verre.
+Comparée à un calcul en double précision, la nouvelle formule est la plus juste des deux : l'ancienne bornait un cosinus.
 Ce portable limite aussi son GPU : il tourne vers 900 à 1100 MHz sur 2250 pendant la scène, à cause de sa limite de puissance.
 
 ## Tout le code formaté d'un coup
