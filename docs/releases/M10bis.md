@@ -102,8 +102,8 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 
 ## Identifiants
 
-Après les corrections de validation et les décisions de l'auteur (#178, A162) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) sur
-157 lignes suivies. Passent à Fait par les corrections : RHI-05, REN-35, UI-07, REN-20 et REN-21 (limites justifiées) et la
+Après les corrections de validation et les décisions de l'auteur (#178, A162, A163, A164) : **Fait 105, Partiel 19, Absent 33** sur
+157 lignes suivies. WEB-03 et RHI-14 passent à Fait (critères amendés, A163 et A164) ; REN-35 et UI-09 à « Fait, limite justifiée ». Passent à Fait par les corrections : RHI-05, REN-35, UI-07, REN-20 et REN-21 (limites justifiées) et la
 nouvelle ligne ANIM-07 ; RHI-15 passe à « Fait (OpenGL et Vulkan) ». REN-15, REN-16 et REN-43 attendent l'essai de l'auteur.
 
 Au lot L19 (`site/scripts/etat.mjs`) : **Fait 84, Partiel 39, Absent 33**, inchangés : la passe de confirmation ne change aucun état
@@ -126,7 +126,7 @@ make demo-package                                          # dist/orosmo-demo-<p
 À remplir à la fin du jalon (`docs/releases/M10bis-MR.md` : clone propre et CI).
 
 Après les corrections (détail : `docs/STATUS.md`, « M10 bis, corrections de validation … ») : `dev` à `b782291c` (même code que
-`f9695768`, où le compte a été fait) compte **1712 cas** (`apps/demo/bin/tests/tests -ltc`), dont ceux de #167 et #170. Chaque PR donne ses cas et
+`f9695768`, où le compte a été fait) compte **1712 cas** (`apps/demo/bin/tests/tests -ltc --no-skip` ; 1704 sans `--no-skip`, qui écarte les cas marqués `skip`), dont ceux de #167 et #170. Chaque PR donne ses cas et
 leur résultat ; la suite complète, ASan + UBSan, Windows et macOS sont vérifiés par la CI de chaque PR.
 
 Au lot L19 (détail : `docs/STATUS.md`, « M10 bis lot L19 ») : suite doctest complète **1631 / 1631 cas, 2 932 866 assertions**
@@ -156,7 +156,6 @@ puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan 
 - **A159** (L20) : noms et détails du verre de l'API simple et du receveur de transparents.
 - **A162** (L19) : 30 changements d'état ou de critère proposés par la passe de confirmation, `docs/03` §8.4 et §8.5, images
   de référence. Réponses de l'auteur le 2026-12-13, appliquées par les corrections ci-dessus.
-- **Encore ouvertes** : essai de REN-15, REN-16 et REN-43 par l'auteur ; reformatage de tout l'arbre (G1260) ; critère de
-  RHI-14 (une référence par backend, ou Vulkan comparé à OpenGL comme `docs/03` §8.5) ; **A163** : lecture du critère de WEB-03
-  (« chaque PR » ou « chaque PR qui peut changer l'image ») ; clang-tidy pour TEST-02 ; G1304 (`reappendBloomAndTonemap`)
-  maintenant ou plus tard.
+- **A163, A164** : réponses de l'auteur du 2026-12-14 (WEB-03 et RHI-14 Fait, critères amendés ; REN-35 et UI-09 « Fait,
+  limite justifiée » ; G1304 corrigé ; reformatage de l'arbre en un commit puis contrôle bloquant ; clang-tidy indicatif plus tard).
+- **Encore ouverte** : essai de REN-15, REN-16 et REN-43 par l'auteur.

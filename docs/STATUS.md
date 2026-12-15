@@ -29,9 +29,25 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M8 Interface avancée, scène, simulation, logique rechargeable** | **Fusionné dans `main` (PR #37), publié en `v0.7.0` (2026-11-29)** | `docs/releases/M8.md`, `docs/releases/M8-MR.md` : modules `scene`, `sim`, `app` ; clone propre (`8b255e6`) : `make all-debug` sans avertissement, `make demo-test` **924 / 924**, `make check`, `make e2e-init` (logique rechargée en 1,80 s sans perte d'état, `.cui` → vue recréée en 2,65 s), démo OpenGL et Vulkan sans message de validation, `--sim-agents 500 --seed 42` : même empreinte deux fois ; ASan + UBSan et TSan : voir « M8 lot L15 ». Totaux `docs/02` : Fait 68, Partiel 45, Absent 35 |
 | **API simple** (jeux en scènes, `oro::` ; A100, hors des jalons de `docs/05`) | **Fusionné dans `main` (PR #74, 2026-12-08) ; `v0.8.0` préparée, tag et release par l'auteur** ; aucun son écouté, aucun essai en fenêtre | `docs/releases/API.md`, `docs/releases/API-MR.md` |
 | **M10 Éclairage avancé** | **Livré côté code sur `milestone/M10` (lots L1 à L9, PR #81 à #141), fusionné dans `dev` (PR #142, 2026-12-11), correctifs #143 et #144 ; `v0.9.0` préparée, tag et release par l'auteur** ; REN-43 et REN-16 à valider par l'auteur, aucun essai en fenêtre par l'auteur | `docs/releases/M10.md`, `docs/releases/M10-MR.md` ; sections « M10 lot … » ci-dessous ; REN-42 Fait, REN-43 Fait (à valider), REN-09, REN-15, REN-16 Partiel en fin de M10 (REN-09 passe à « Fait, limite justifiée » en M10 bis L17) |
-| **M10 bis Finition** | **Tous les lots fusionnés dans `milestone/M10bis`** (L1 à L21 et L4b, PR #96 à #158), jalon fusionné dans `dev` (PR #159) et validé par l'auteur ; corrections de validation dans `dev` (PR #161 à #180, A157 point 7, A159 à A162) ; `v0.10.0` prévue, tag et release par l'auteur | Sections « M10 bis, corrections de validation … » et « M10 bis lot … » ci-dessous ; brouillon `docs/releases/M10bis.md` ; totaux de `docs/02` après les corrections et les décisions (#178) : Fait 103, Partiel 21, Absent 33, WEB-03 en attente de A163 (au lot L19 : Fait 84, Partiel 39, Absent 33) |
+| **M10 bis Finition** | **Tous les lots fusionnés dans `milestone/M10bis`** (L1 à L21 et L4b, PR #96 à #158), jalon fusionné dans `dev` (PR #159) et validé par l'auteur ; corrections de validation dans `dev` (PR #161 à #180, A157 point 7, A159 à A162) ; `v0.10.0` prévue, tag et release par l'auteur | Sections « M10 bis, corrections de validation … » et « M10 bis lot … » ci-dessous ; brouillon `docs/releases/M10bis.md` ; totaux de `docs/02` après les corrections et les décisions (#178) : Fait 105, Partiel 19, Absent 33 après les réponses A163 et A164 du 2026-12-14 (au lot L19 : Fait 84, Partiel 39, Absent 33) |
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
+
+## M10 bis, réponses de l'auteur du 2026-12-14 (A163, A164) : états de `docs/02`
+
+Branche `docs/M10bis-reponses-2026-12-14`, documentation seulement. Réponses de l'auteur aux questions ouvertes du brouillon
+`v0.10.0` (`docs/QUESTIONS.md`, A163 et A164) :
+- **WEB-03 → Fait** : critère lu comme « chaque PR qui peut changer l'image » (A163) ; le filtre de chemins de `site.yml` reste.
+- **RHI-14 → Fait** : critère amendé comme `docs/03` §8.5 (références OpenGL, Vulkan comparé à OpenGL) ; limite G1246. Résultat vérifié : `make demo-vulkan-check` vert en CI de `dev` (run `49440809912`, `2da8b5fb`, 2026-12-15, même code que cette PR : 7 configurations, 14 comparaisons « OK », dont 13 à 0,28 % ou moins et `hud/ui` à 2,63 % ; validation Vulkan silencieuse)
+  (`valley` et `valley-dusk` sans référence).
+- **REN-35 et UI-09 → « Fait, limite justifiée »** (G1288, G1277). Le tableau « Limites justifiées » du site reçoit aussi
+  RHI-08, RHI-11, TOOL-03 et TEST-03, déjà dans cet état.
+- TEST-02 reste Partiel : clang-tidy gardé dans le critère, job indicatif plus tard ; reformatage de l'arbre décidé (un commit,
+  puis contrôle bloquant, G1260), fait en dernier.
+- G1304 : corrigé par `fix/M10bis-bloom-recreate` (#183). REN-15, REN-16 et REN-43 : états gardés jusqu'à l'essai de l'auteur.
+- Totaux (`node site/scripts/etat.mjs`) : **Fait 105, Partiel 19, Absent 33** sur 157 lignes suivies (175 identifiants).
+- Compte des cas : sur `b782291c`, `apps/demo/bin/tests/tests -ltc --no-skip | tail -1` donne **1712** ; sans `--no-skip`,
+  `-ltc` écarte les 8 cas marqués `skip` et donne 1704 (les deux chiffres cités plus bas sont ceux de `--no-skip`).
 
 ## M10 bis, correction : bloom et tonemapping recréés sans être perdus (`fix/M10bis-bloom-recreate`, G1304, 2026-12-14)
 
@@ -107,11 +123,11 @@ change. Les PR #161 à #180 sont toutes fusionnées dans `dev`, qui est à `b782
 - **Nouvelle ligne ANIM-07** (LOD des modèles animés, P2) : **Fait** (`fix/M10bis-anim-lod`).
 - **Preuve à jour, état gardé** : REN-15, REN-16 et REN-43 (l'auteur teste après, A162 points 8, 9 et 14), RHI-14
   (Partiel : une référence par backend reste le critère, alors que `docs/03` §8.5 compare Vulkan à OpenGL ; `valley` sans
-  référence, G1246), TEST-02 (Partiel : clang-tidy absent, formatage indicatif, G1190, G1260).
-- Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) sur 157 lignes suivies (175 identifiants, dont 18 archivés ou hors moteur) ;
+  référence, G1246 ; puis Fait, critère amendé : A164 point 4, section du 2026-12-14 plus haut), TEST-02 (Partiel : clang-tidy absent, formatage indicatif, G1190, G1260).
+- Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : Fait 103, Partiel 21, Absent 33 à ce moment (puis **105 / 19 / 33** avec A163 et A164, section du dessus) sur 157 lignes suivies (175 identifiants, dont 18 archivés ou hors moteur) ;
   sans #178, les corrections seules donnaient Fait 90, Partiel 34, Absent 33.
 
-**Tests** : `apps/demo/bin/tests/tests -ltc | tail -1` donne **1712 cas** sur `dev` à `b782291c` (compté sur `f9695768`, qui a
+**Tests** : `apps/demo/bin/tests/tests -ltc --no-skip | tail -1` donne **1712 cas** sur `dev` à `b782291c` (compté sur `f9695768`, qui a
 le même code : `git diff --stat f9695768 b782291c -- src include tests apps shaders mk Makefile tools` est vide) ; 1675 sur `dev` à `67302f64`, avant #167 et #170. La suite
 complète et ASan + UBSan sont laissés à la CI de chaque PR (résultats dans la colonne de droite).
 
@@ -120,7 +136,6 @@ complète et ASan + UBSan sont laissés à la CI de chaque PR (résultats dans l
 
 **Nouvelle limite** : G1304 (`reappendBloomAndTonemap` retire le bloom et le tonemapping avant de les recréer ; même défaut
 que celui corrigé par #177 pour la profondeur de champ et le flou de mouvement).
-
 
 ## M10 bis, corrections de validation (2026-12-13) : décisions appliquées (A157.7, A159 à A162)
 
@@ -2508,7 +2523,6 @@ Non-régression : 24 captures (12 configurations × OpenGL et Vulkan : HUD, ombr
 
 Vérifications : `make all-debug` sans avertissement ; `make demo-test` : 718 cas, 718 verts (7 nouveaux), 1 ignoré ; ASan + UBSan sur les suites `renderer/*` et `assets/*` (`make demo-test SANITIZE=address,undefined TEST_ARGS='--test-suite=renderer/*,assets/*'`) : 260 cas verts, aucun rapport ; `make check` : OK ; `make demo-capture` : OK (références comparées) ; `make demo-vulkan-check` : OK, validation Vulkan silencieuse. Non vérifié : Windows et macOS (compilés par la CI au push).
 
-
 ## M8 lot L12a : API des contenus (A75.2, A75.11)
 
 Sur `feat/M8-L12a-api-contenus` (A79), fondé sur L11. Preuves sous Linux x64 (g++ 13.3, Mesa, OpenGL et Vulkan). Anciennes API gardées (`SkinnedModel`, `CrowdRenderer::create(…, render)`, `setAgents(worlds, poses)`). Tests : `tests/anim/animated_model_tests.cpp` (suite `anim/animated-model`, sur les deux backends) et `tests/apps/demo_anim_scene_tests.cpp`.
@@ -2524,7 +2538,6 @@ Sur `feat/M8-L12a-api-contenus` (A79), fondé sur L11. Preuves sous Linux x64 (g
 Non-régression : `--scene anim` capturée avant (anciens `anim_scene.*` de `dcbadf8` sur le même moteur) puis après, OpenGL et Vulkan, à 30 images et à 240 images (4 s : le fondu de 3 s vers « wave » est passé) : les 4 `scene.png` identiques au pixel près (`tools/compare_png.py --tolerance 0`) ; couches de validation Vulkan : 0 message.
 
 Vérifications : `make all-debug` sans avertissement ; `make demo-test` : 726 cas verts avant la fusion de `origin/dev`, 736 cas verts (1 ignoré) après ; ASan + UBSan sur les suites `anim/*`, `assets/*` et `apps/demo-anim` : 83 cas verts, aucun rapport ; `make check` : OK. Non vérifié : Windows et macOS (compilés par la CI au push) ; `clang-format` absent de la machine (formatage non appliqué).
-
 
 ## M8 lot L0 : `--shadow-quality` de la démo
 
