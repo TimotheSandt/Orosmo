@@ -510,6 +510,12 @@ TEST_SUITE("apps/demo-lighting/gpu")
     TEST_CASE("M10bis lighting HUD: the performance panel is shown with the scene's measures, and Ctrl+F changes its level")
     {
         REQUIRE_GPU_ALLOWED();
+        using orosmo::core::Profiler;
+        struct EnabledGuard // le panneau coupe le commutateur global (--gpu-timings off) : rendu même si un REQUIRE échoue
+        {
+            bool previous = Profiler::GpuTimingsEnabled();
+            ~EnabledGuard() { Profiler::SetGpuTimingsEnabled(previous); }
+        } guard;
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             INFO(std::string(tests::backendName(backend)));
@@ -570,6 +576,5 @@ TEST_SUITE("apps/demo-lighting/gpu")
             CHECK(game.error().empty());
             game.detach();
         }
-        orosmo::core::Profiler::SetGpuTimingsEnabled(true); // réglage global coupé par le panneau (--gpu-timings off)
     }
 }
