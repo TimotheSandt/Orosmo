@@ -285,7 +285,7 @@ float orosmoPcss(OrosmoPcssView v, vec3 p, vec3 n, float depth, float minRadius,
     {
         const vec2 o = spoke * (orosmoVogelRadius(i, inverseCount) * radius * texel);
         spoke = orosmoVogelTurn(spoke);
-        lit += texture(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, depth + dot(gradient, o))));
+        lit += textureLod(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, depth + dot(gradient, o))), 0.0);
     }
     return lit / float(count);
 }

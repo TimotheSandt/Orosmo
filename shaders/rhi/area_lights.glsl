@@ -45,6 +45,13 @@ AreaLightFrame areaLightFrame(LightStruct l, vec3 center, vec3 p, mat3 toCosine)
     return AreaLightFrame(toCosine * (center - p), toCosine * (l.axis * extent.x), toCosine * (b * extent.y));
 }
 
+// Sommet ramené sur la sphère ; confondu avec le point éclairé : 0, son arête ne compte pas.
+vec3 ltcDirection(vec3 q)
+{
+    float len = length(q);
+    return len > 1e-12 ? q / len : vec3(0.0);
+}
+
 // Arête (v1, v2) unitaires : θ / (2 π sin θ) × (v1 × v2).z. Ajustement rationnel de θ / sin θ (Hill et Heitz 2016, « Real-Time
 // Area Lighting: a Journey from Research to Production ») : ni acos ni sinus.
 float ltcEdge(vec3 v1, vec3 v2)
@@ -79,12 +86,12 @@ float ltcIntegrate(AreaLightFrame f, bool rectangle, bool twoSided)
     vec3 a = f.center + corner.x * f.t + corner.y * f.b;
     if (!clipped)
     {
-        first = normalize(a);
+        first = ltcDirection(a);
         previous = first;
         for (int i = 1; i < count; ++i)
         {
             corner = vec2(corner.x * turn.x - corner.y * turn.y, corner.x * turn.y + corner.y * turn.x);
-            vec3 v = normalize(f.center + corner.x * f.t + corner.y * f.b);
+            vec3 v = ltcDirection(f.center + corner.x * f.t + corner.y * f.b);
             sum += ltcEdge(previous, v);
             previous = v;
         }
@@ -114,8 +121,7 @@ float ltcIntegrate(AreaLightFrame f, bool rectangle, bool twoSided)
                 }
                 q = a + (b - a) * (a.z / (a.z - b.z));
             }
-            float len = length(q);
-            vec3 v = len > 1e-12 ? q / len : vec3(0.0);
+            vec3 v = ltcDirection(q);
             if (started)
             {
                 sum += ltcEdge(previous, v);
