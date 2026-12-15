@@ -123,7 +123,7 @@ change. Les PR #161 à #180 sont toutes fusionnées dans `dev`, qui est à `b782
 - **Nouvelle ligne ANIM-07** (LOD des modèles animés, P2) : **Fait** (`fix/M10bis-anim-lod`).
 - **Preuve à jour, état gardé** : REN-15, REN-16 et REN-43 (l'auteur teste après, A162 points 8, 9 et 14), RHI-14
   (Partiel : une référence par backend reste le critère, alors que `docs/03` §8.5 compare Vulkan à OpenGL ; `valley` sans
-  référence, G1246), TEST-02 (Partiel : clang-tidy absent, formatage indicatif, G1190, G1260).
+  référence, G1246 ; puis Fait, critère amendé : A164 point 4, section du 2026-12-14 plus haut), TEST-02 (Partiel : clang-tidy absent, formatage indicatif, G1190, G1260).
 - Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : Fait 103, Partiel 21, Absent 33 à ce moment (puis **105 / 19 / 33** avec A163 et A164, section du dessus) sur 157 lignes suivies (175 identifiants, dont 18 archivés ou hors moteur) ;
   sans #178, les corrections seules donnaient Fait 90, Partiel 34, Absent 33.
 
