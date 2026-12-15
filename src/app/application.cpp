@@ -815,21 +815,24 @@ struct Application::Impl
             scene->removeFeature(renderer::TonemapFeature::kName);
             bloomTonemap = hdrTonemap = nullptr;
         }
+        // Chaque ajout est tenté même si le précédent échoue : un bloom refusé ne fait pas perdre le tonemapping (première erreur
+        // rendue).
+        core::Result<> result;
         if (newBloom)
         {
-            auto back = scene->addFeature(std::move(newBloom));
-            if (!back)
-                return makeError(back.error().code, "bloom: " + back.error().message);
-            bloom = static_cast<renderer::BloomFeature *>(*back);
+            if (auto back = scene->addFeature(std::move(newBloom)); back)
+                bloom = static_cast<renderer::BloomFeature *>(*back);
+            else
+                result = makeError(back.error().code, "bloom: " + back.error().message);
         }
         if (newTonemap)
         {
-            auto back = scene->addFeature(std::move(newTonemap));
-            if (!back)
-                return makeError(back.error().code, "tonemapping: " + back.error().message);
-            (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
+            if (auto back = scene->addFeature(std::move(newTonemap)); back)
+                (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
+            else if (result)
+                result = makeError(back.error().code, "tonemapping: " + back.error().message);
         }
-        return {};
+        return result;
     }
 
     // REN-20 : la profondeur de champ puis le flou de mouvement, s'ils existent, retirés et refaits à la fin (mêmes réglages, même
