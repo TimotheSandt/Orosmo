@@ -87,8 +87,7 @@ struct DrivenL7
     Game game;
     std::unique_ptr<app::Application> application;
 
-    DrivenL7(rhi::Backend backend, bool bake, int argc = 0, char **argv = nullptr)
-        : game(settingsL7(backend, &clock, bake), argc, argv)
+    DrivenL7(rhi::Backend backend, bool bake, int argc = 0, char **argv = nullptr) : game(settingsL7(backend, &clock, bake), argc, argv)
     {
         game.addScene<ProbeL7>("probe");
     }
@@ -560,7 +559,7 @@ TEST_SUITE("app/simple/gpu")
             const auto start = at(0.0f);
             CHECK(d.application->bakedKeyframes() == static_cast<std::uint32_t>(kKeyframesL7d)); // lues au début de la scène
             const auto end = at(1.0f);
-            const auto middle = at(0.5f); // keyframe 1, exactement
+            const auto middle = at(0.5f);   // keyframe 1, exactement
             const auto quarter = at(0.25f); // entre les keyframes 0 et 1
             const auto further = at(0.75f);
             const auto back = at(0.25f); // aller-retour

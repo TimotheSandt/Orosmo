@@ -48,13 +48,13 @@ struct Prepared
 {
     std::filesystem::path root; // the assets folder and the kind of files read : objects and groups are used only if they match
     as::AssetFiles files = as::AssetFiles::kSources;
-    std::map<std::string, std::shared_ptr<const as::Model>, std::less<>> models;        // by file (resolved, generic)
+    std::map<std::string, std::shared_ptr<const as::Model>, std::less<>> models;         // by file (resolved, generic)
     std::map<std::string, std::shared_ptr<const as::LoadedObject>, std::less<>> objects; // by logical name
     std::map<std::string, std::shared_ptr<const as::OpenedGroup>, std::less<>> groups;   // by logical name
-    std::map<const as::Model *, std::vector<ModelHandle>> ready;                        // models made in advance, by their data
-    std::vector<std::shared_ptr<rd::Texture>> textures;                                 // the cache keeps them too
-    std::set<std::string, std::less<>> textureFiles;                                    // theirs (resolved, generic)
-    std::array<MeshHandle, 3> units{};                                                  // warm-up : cube, sphere, plane
+    std::map<const as::Model *, std::vector<ModelHandle>> ready;                         // models made in advance, by their data
+    std::vector<std::shared_ptr<rd::Texture>> textures;                                  // the cache keeps them too
+    std::set<std::string, std::less<>> textureFiles;                                     // theirs (resolved, generic)
+    std::array<MeshHandle, 3> units{};                                                   // warm-up : cube, sphere, plane
 };
 } // namespace detail
 
@@ -86,11 +86,16 @@ const char *kindName(Preload::Kind kind)
 {
     switch (kind)
     {
-    case Preload::Kind::Model: return "model";
-    case Preload::Kind::Object: return "object";
-    case Preload::Kind::Group: return "group";
-    case Preload::Kind::Texture: return "texture";
-    case Preload::Kind::Sound: return "sound";
+        case Preload::Kind::Model:
+            return "model";
+        case Preload::Kind::Object:
+            return "object";
+        case Preload::Kind::Group:
+            return "group";
+        case Preload::Kind::Texture:
+            return "texture";
+        case Preload::Kind::Sound:
+            return "sound";
     }
     return "?";
 }
@@ -141,9 +146,9 @@ struct ReadJob
     std::string name;           // as written by the game : messages, progress
     std::string key;            // resolved file, or logical name : where the scene finds it
     std::filesystem::path path; // models, textures, sounds
-    int copies = 1;    // API-32 : under `mutex` in `desyncStart` (the thread reads it when it takes the job)
-    int asked = 0;     // API-36 : times `desyncStart` asked it (a job seeded from the learned file : 0 at first)
-    bool done = false; // made (main thread)
+    int copies = 1;             // API-32 : under `mutex` in `desyncStart` (the thread reads it when it takes the job)
+    int asked = 0;              // API-36 : times `desyncStart` asked it (a job seeded from the learned file : 0 at first)
+    bool done = false;          // made (main thread)
     // API-40 (G810) : learned, not asked by `desyncStart` : released (main thread). A later call reads its file again.
     bool dropped = false;
     std::vector<std::shared_ptr<rd::Texture>> madeTextures; // API-40 : the textures it made (main thread), to release them
@@ -174,7 +179,8 @@ struct Reader
             if (!image.encoded.empty())
             {
                 if (auto decoded = as::decodeTexture(image.encoded, caps, image.name))
-                    job.images.push_back({{}, as::TextureCache::encodedKey(image.encoded), std::make_shared<const as::DecodedTexture>(std::move(*decoded))});
+                    job.images.push_back(
+                        {{}, as::TextureCache::encodedKey(image.encoded), std::make_shared<const as::DecodedTexture>(std::move(*decoded))});
             }
             else if (!image.path.empty())
             {
@@ -190,7 +196,8 @@ struct Reader
     void count(std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> &counts, const as::LoadedObject &object,
                int copies) const
     {
-        const auto add = [&](const std::shared_ptr<const as::Model> &model) {
+        const auto add = [&](const std::shared_ptr<const as::Model> &model)
+        {
             if (model)
             {
                 auto &[shared, n] = counts[model.get()];
@@ -221,7 +228,8 @@ struct Reader
         if (object->shapeTexture.empty())
             return;
         if (auto decoded = as::decodeTexture(object->shapeTexture, caps, name))
-            job.images.push_back({{}, as::TextureCache::encodedKey(object->shapeTexture), std::make_shared<const as::DecodedTexture>(std::move(*decoded))});
+            job.images.push_back(
+                {{}, as::TextureCache::encodedKey(object->shapeTexture), std::make_shared<const as::DecodedTexture>(std::move(*decoded))});
         job.shapeTextures.emplace_back(name, object);
     }
 
@@ -229,79 +237,84 @@ struct Reader
     {
         switch (job.kind)
         {
-        case Preload::Kind::Model: {
-            auto loaded = as::loadGltf(job.path);
-            if (!loaded)
+            case Preload::Kind::Model:
             {
-                job.error = "model " + job.name + ": " + loaded.error().message;
-                return;
-            }
-            job.model = std::make_shared<const as::Model>(std::move(*loaded));
-            decodeImages(job, *job.model);
-            for (int i = 0; i < copies; ++i)
-                job.toMake.emplace_back(job.model.get(), as::Model(*job.model));
-            return;
-        }
-        case Preload::Kind::Object: {
-            auto opened = as::openObject(root, job.name, files);
-            if (!opened)
-            {
-                job.error = "object \"" + job.name + "\": " + opened.error().message;
-                return;
-            }
-            job.object = std::make_shared<const as::LoadedObject>(std::move(*opened));
-            std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> counts;
-            count(counts, *job.object, copies);
-            makeLater(job, counts);
-            shapeTexture(job, job.name, job.object);
-            return;
-        }
-        case Preload::Kind::Group: {
-            auto opened = as::openGroup(root, job.name, files);
-            if (!opened)
-            {
-                job.error = "group \"" + job.name + "\": " + opened.error().message;
-                return;
-            }
-            job.group = std::make_shared<const as::OpenedGroup>(std::move(*opened));
-            std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> counts;
-            std::set<const as::LoadedObject *> textured;
-            for (const as::OpenedEntry &entry : job.group->entries)
-                if (entry.object)
+                auto loaded = as::loadGltf(job.path);
+                if (!loaded)
                 {
-                    count(counts, *entry.object, copies);
-                    if (textured.insert(entry.object.get()).second)
-                        shapeTexture(job, entry.path, entry.object);
+                    job.error = "model " + job.name + ": " + loaded.error().message;
+                    return;
                 }
-            makeLater(job, counts);
-            return;
-        }
-        case Preload::Kind::Texture: {
-            auto bytes = readBytes(job.path);
-            if (!bytes)
-            {
-                job.error = "texture " + job.name + ": " + bytes.error().message;
+                job.model = std::make_shared<const as::Model>(std::move(*loaded));
+                decodeImages(job, *job.model);
+                for (int i = 0; i < copies; ++i)
+                    job.toMake.emplace_back(job.model.get(), as::Model(*job.model));
                 return;
             }
-            auto decoded = as::decodeTexture(*bytes, caps, job.path.filename().generic_string());
-            if (!decoded)
+            case Preload::Kind::Object:
             {
-                job.error = "texture " + job.name + ": " + decoded.error().message;
+                auto opened = as::openObject(root, job.name, files);
+                if (!opened)
+                {
+                    job.error = "object \"" + job.name + "\": " + opened.error().message;
+                    return;
+                }
+                job.object = std::make_shared<const as::LoadedObject>(std::move(*opened));
+                std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> counts;
+                count(counts, *job.object, copies);
+                makeLater(job, counts);
+                shapeTexture(job, job.name, job.object);
                 return;
             }
-            job.texture = std::make_shared<const as::DecodedTexture>(std::move(*decoded));
-            return;
-        }
-        case Preload::Kind::Sound: {
-            auto clip = au::loadClip(job.path);
-            if (!clip)
+            case Preload::Kind::Group:
             {
-                job.error = "sound " + job.name + ": " + clip.error().message;
+                auto opened = as::openGroup(root, job.name, files);
+                if (!opened)
+                {
+                    job.error = "group \"" + job.name + "\": " + opened.error().message;
+                    return;
+                }
+                job.group = std::make_shared<const as::OpenedGroup>(std::move(*opened));
+                std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> counts;
+                std::set<const as::LoadedObject *> textured;
+                for (const as::OpenedEntry &entry : job.group->entries)
+                    if (entry.object)
+                    {
+                        count(counts, *entry.object, copies);
+                        if (textured.insert(entry.object.get()).second)
+                            shapeTexture(job, entry.path, entry.object);
+                    }
+                makeLater(job, counts);
                 return;
             }
-            job.clip = std::move(*clip);
-            return;
-        }
+            case Preload::Kind::Texture:
+            {
+                auto bytes = readBytes(job.path);
+                if (!bytes)
+                {
+                    job.error = "texture " + job.name + ": " + bytes.error().message;
+                    return;
+                }
+                auto decoded = as::decodeTexture(*bytes, caps, job.path.filename().generic_string());
+                if (!decoded)
+                {
+                    job.error = "texture " + job.name + ": " + decoded.error().message;
+                    return;
+                }
+                job.texture = std::make_shared<const as::DecodedTexture>(std::move(*decoded));
+                return;
+            }
+            case Preload::Kind::Sound:
+            {
+                auto clip = au::loadClip(job.path);
+                if (!clip)
+                {
+                    job.error = "sound " + job.name + ": " + clip.error().message;
+                    return;
+                }
+                job.clip = std::move(*clip);
+                return;
+            }
         }
     }
 };
@@ -331,7 +344,7 @@ struct Game::Preparation : detail::Reader
     std::string reading;   // the job being read
 
     // Main thread.
-    std::size_t next = 0;      // next job to make
+    std::size_t next = 0; // next job to make
     std::size_t jobsMade = 0;
     std::deque<std::function<orosmo::core::Result<>()>> steps; // of the job being made
     std::size_t stepsOfJob = 0;
@@ -448,7 +461,7 @@ Game &Game::prepareScene(const std::string &scene)
     if (const auto found = preparations_.find(scene); found != preparations_.end())
     {
         if (found->second->state != PrepareState::Failed)
-            return *this; // being prepared, or ready
+            return *this;           // being prepared, or ready
         preparations_.erase(found); // stopped and freed when it failed : again
     }
 
@@ -462,7 +475,8 @@ Game &Game::prepareScene(const std::string &scene)
     p.made->root = p.root;
     p.made->files = p.files;
     std::map<std::pair<int, std::string>, std::size_t> seen;
-    const auto job = [&](Preload::Kind kind, const std::string &name, std::string key, std::filesystem::path path, int copies) {
+    const auto job = [&](Preload::Kind kind, const std::string &name, std::string key, std::filesystem::path path, int copies)
+    {
         if (const auto found = seen.find({static_cast<int>(kind), key}); found != seen.end())
         {
             p.jobs[found->second].copies = std::max(p.jobs[found->second].copies, copies); // learned and listed : the larger
@@ -477,31 +491,36 @@ Game &Game::prepareScene(const std::string &scene)
         entry.copies = copies;
         p.jobs.push_back(std::move(entry));
     };
-    const auto item = [&](Preload::Kind kind, const std::string &name, int copies) {
+    const auto item = [&](Preload::Kind kind, const std::string &name, int copies)
+    {
         switch (kind)
         {
-        case Preload::Kind::Model: {
-            const std::filesystem::path file = resolved(*app_, name);
-            job(kind, name, file.generic_string(), file, copies);
-            break;
-        }
-        case Preload::Kind::Object:
-        case Preload::Kind::Group: {
-            auto stem = as::assetStem(name); // a wrong name : the thread reports it
-            job(kind, name, stem ? *stem : name, {}, copies);
-            break;
-        }
-        case Preload::Kind::Texture: {
-            const std::filesystem::path file = resolved(*app_, name);
-            job(kind, name, file.generic_string(), file, 1);
-            break;
-        }
-        case Preload::Kind::Sound: {
-            const std::filesystem::path file = soundPath(name);
-            if (!hasClip(file)) // already read (common sounds, a scene before) : nothing to do
-                job(kind, name, file.string(), file, 1);
-            break;
-        }
+            case Preload::Kind::Model:
+            {
+                const std::filesystem::path file = resolved(*app_, name);
+                job(kind, name, file.generic_string(), file, copies);
+                break;
+            }
+            case Preload::Kind::Object:
+            case Preload::Kind::Group:
+            {
+                auto stem = as::assetStem(name); // a wrong name : the thread reports it
+                job(kind, name, stem ? *stem : name, {}, copies);
+                break;
+            }
+            case Preload::Kind::Texture:
+            {
+                const std::filesystem::path file = resolved(*app_, name);
+                job(kind, name, file.generic_string(), file, 1);
+                break;
+            }
+            case Preload::Kind::Sound:
+            {
+                const std::filesystem::path file = soundPath(name);
+                if (!hasClip(file)) // already read (common sounds, a scene before) : nothing to do
+                    job(kind, name, file.string(), file, 1);
+                break;
+            }
         }
     };
     addLearnedJobs(scene, false, item); // API-33 : what playing taught `start` to load, in its order, first
@@ -676,33 +695,36 @@ void Game::seedDesync(Scene &scene, Preparation *from)
                 made.push_back(std::move(from->jobs[i]));
     }
     else
-        addLearnedJobs(sceneName_, true, [&](Preload::Kind kind, const std::string &name, int copies) {
-            Preparation::Job job;
-            job.kind = kind;
-            job.name = name;
-            job.copies = copies;
-            switch (kind)
-            {
-            case Preload::Kind::Model:
-            case Preload::Kind::Texture:
-                job.path = resolved(*app_, name);
-                job.key = job.path.generic_string();
-                break;
-            case Preload::Kind::Object:
-            case Preload::Kind::Group: {
-                const auto stem = as::assetStem(name);
-                job.key = stem ? *stem : name;
-                break;
-            }
-            case Preload::Kind::Sound:
-                job.path = soundPath(name);
-                job.key = job.path.string();
-                if (hasClip(job.path))
-                    return; // already read
-                break;
-            }
-            seeds.emplace_back(std::move(job), false);
-        });
+        addLearnedJobs(sceneName_, true,
+                       [&](Preload::Kind kind, const std::string &name, int copies)
+                       {
+                           Preparation::Job job;
+                           job.kind = kind;
+                           job.name = name;
+                           job.copies = copies;
+                           switch (kind)
+                           {
+                               case Preload::Kind::Model:
+                               case Preload::Kind::Texture:
+                                   job.path = resolved(*app_, name);
+                                   job.key = job.path.generic_string();
+                                   break;
+                               case Preload::Kind::Object:
+                               case Preload::Kind::Group:
+                               {
+                                   const auto stem = as::assetStem(name);
+                                   job.key = stem ? *stem : name;
+                                   break;
+                               }
+                               case Preload::Kind::Sound:
+                                   job.path = soundPath(name);
+                                   job.key = job.path.string();
+                                   if (hasClip(job.path))
+                                       return; // already read
+                                   break;
+                           }
+                           seeds.emplace_back(std::move(job), false);
+                       });
     if (seeds.empty() && made.empty())
         return;
     Preparation &p = openDesync(scene);
@@ -787,53 +809,64 @@ void Game::jobSteps(detail::ReadJob &job, detail::Prepared &made, as::TextureCac
                     std::deque<std::function<orosmo::core::Result<>()>> &steps)
 {
     // First : the decoded images for the cache, and what the scene will find by name.
-    steps.emplace_back([&job, &made, &textures] {
-        for (const detail::ReadImage &image : job.images)
-            if (!image.file.empty())
-                textures.provide(image.file, image.decoded);
-            else
-                textures.provideEncoded(image.encodedKey, image.decoded);
-        if (job.model)
-            made.models[job.key] = job.model;
-        if (job.object)
-            made.objects[job.key] = job.object;
-        if (job.group)
-            made.groups[job.key] = job.group;
-        return orosmo::core::Result<>{};
-    });
-    for (auto &[data, copy] : job.toMake)
-        steps.emplace_back([this, &made, data, &copy, &job]() -> orosmo::core::Result<> {
-            auto handle = app_->addAnimatedModel(std::move(copy));
-            if (!handle)
-                return orosmo::core::makeError(handle.error().code, std::string(kindName(job.kind)) + " " + job.name + ": " + handle.error().message);
-            made.ready[data].push_back(*handle);
-            return {};
-        });
-    for (const auto &[name, object] : job.shapeTextures)
-        steps.emplace_back([&textures, &made, &job, name, object]() -> orosmo::core::Result<> {
-            auto texture = textures.loadFromMemory("asset:" + name, object->shapeTexture);
-            if (!texture)
-                return orosmo::core::makeError(texture.error().code, "object " + name + ": " + texture.error().message);
-            made.textures.push_back(*texture);
-            job.madeTextures.push_back(*texture);
-            return {};
-        });
-    if (job.texture)
-        steps.emplace_back([&textures, &made, &job]() -> orosmo::core::Result<> {
-            textures.provide(job.path, job.texture);
-            auto texture = textures.load(job.path);
-            if (!texture)
-                return orosmo::core::makeError(texture.error().code, "texture " + job.name + ": " + texture.error().message);
-            made.textures.push_back(*texture);
-            job.madeTextures.push_back(*texture);
-            made.textureFiles.insert(job.key);
-            return {};
-        });
-    if (job.clip)
-        steps.emplace_back([this, &job] {
-            provideClip(job.path, job.clip);
+    steps.emplace_back(
+        [&job, &made, &textures]
+        {
+            for (const detail::ReadImage &image : job.images)
+                if (!image.file.empty())
+                    textures.provide(image.file, image.decoded);
+                else
+                    textures.provideEncoded(image.encodedKey, image.decoded);
+            if (job.model)
+                made.models[job.key] = job.model;
+            if (job.object)
+                made.objects[job.key] = job.object;
+            if (job.group)
+                made.groups[job.key] = job.group;
             return orosmo::core::Result<>{};
         });
+    for (auto &[data, copy] : job.toMake)
+        steps.emplace_back(
+            [this, &made, data, &copy, &job]() -> orosmo::core::Result<>
+            {
+                auto handle = app_->addAnimatedModel(std::move(copy));
+                if (!handle)
+                    return orosmo::core::makeError(handle.error().code,
+                                                   std::string(kindName(job.kind)) + " " + job.name + ": " + handle.error().message);
+                made.ready[data].push_back(*handle);
+                return {};
+            });
+    for (const auto &[name, object] : job.shapeTextures)
+        steps.emplace_back(
+            [&textures, &made, &job, name, object]() -> orosmo::core::Result<>
+            {
+                auto texture = textures.loadFromMemory("asset:" + name, object->shapeTexture);
+                if (!texture)
+                    return orosmo::core::makeError(texture.error().code, "object " + name + ": " + texture.error().message);
+                made.textures.push_back(*texture);
+                job.madeTextures.push_back(*texture);
+                return {};
+            });
+    if (job.texture)
+        steps.emplace_back(
+            [&textures, &made, &job]() -> orosmo::core::Result<>
+            {
+                textures.provide(job.path, job.texture);
+                auto texture = textures.load(job.path);
+                if (!texture)
+                    return orosmo::core::makeError(texture.error().code, "texture " + job.name + ": " + texture.error().message);
+                made.textures.push_back(*texture);
+                job.madeTextures.push_back(*texture);
+                made.textureFiles.insert(job.key);
+                return {};
+            });
+    if (job.clip)
+        steps.emplace_back(
+            [this, &job]
+            {
+                provideClip(job.path, job.clip);
+                return orosmo::core::Result<>{};
+            });
 }
 
 void Game::queueSteps(Preparation &q, std::size_t index, as::TextureCache &textures)
@@ -843,18 +876,20 @@ void Game::queueSteps(Preparation &q, std::size_t index, as::TextureCache &textu
     q.making = job.name;
     jobSteps(job, *q.made, textures, q.steps);
     // Last : the cache forgets the images (the textures stay), the thread's copies go.
-    q.steps.emplace_back([this, &q, &job, &textures] {
-        textures.withdrawProvided();
-        job.images.clear();
-        job.toMake.clear();
-        job.done = true;
-        ++q.jobsMade;
-        q.making.clear();
-        q.current = Preparation::kNone;
-        if (job.dropped) // API-40 (G810) : nobody asked for it while it was made
-            releaseJob(job, *q.made);
-        return orosmo::core::Result<>{};
-    });
+    q.steps.emplace_back(
+        [this, &q, &job, &textures]
+        {
+            textures.withdrawProvided();
+            job.images.clear();
+            job.toMake.clear();
+            job.done = true;
+            ++q.jobsMade;
+            q.making.clear();
+            q.current = Preparation::kNone;
+            if (job.dropped) // API-40 (G810) : nobody asked for it while it was made
+                releaseJob(job, *q.made);
+            return orosmo::core::Result<>{};
+        });
     q.stepsOfJob = q.steps.size();
     q.stepsDone = 0;
 }
@@ -936,8 +971,8 @@ void Game::pumpPreparations()
     if (p == nullptr && desync_ && !desync_->steps.empty())
         p = desync_.get();
     for (const std::string *name : {&loadingTarget_, &nextScene_}) // API-28 : the one a change waits for, or is about to
-        if (const auto wanted = preparations_.find(*name); p == nullptr && wanted != preparations_.end() &&
-                                                           wanted->second->state == PrepareState::Preparing)
+        if (const auto wanted = preparations_.find(*name);
+            p == nullptr && wanted != preparations_.end() && wanted->second->state == PrepareState::Preparing)
             p = wanted->second.get();
     if (p == nullptr && desync_ && desync_->state == PrepareState::Preparing)
         p = desync_.get();
@@ -953,7 +988,8 @@ void Game::pumpPreparations()
     if (background && prepareDesyncBudget_ <= 0.0f && p->steps.empty())
         return; // 0 : nothing more made before the scene starts
 
-    const auto failed = [this](Preparation &q, std::string message) {
+    const auto failed = [this](Preparation &q, std::string message)
+    {
         LOG_WARNING("prepareScene '", q.scene, "': ", message, " (changeScene loads it as if nothing had been prepared)");
         q.state = PrepareState::Failed;
         q.error = std::move(message);
@@ -968,7 +1004,8 @@ void Game::pumpPreparations()
     as::TextureCache &textures = (*loader)->textures();
 
     // The steps of the next job read by the thread ; false when there is none yet (or the preparation ended, or became ready).
-    const auto queue = [&](Preparation &q) -> bool {
+    const auto queue = [&](Preparation &q) -> bool
+    {
         if (q.desync)
             return queueDesync(q, textures);
         std::size_t read = 0;
@@ -995,19 +1032,22 @@ void Game::pumpPreparations()
         {
             q.warmQueued = true;
             q.making = "warm-up";
-            q.steps.emplace_back([this, &q] {
-                // The meshes of the shapes and their pipelines (`setWarmUp`, API-26) : made now, the scene takes them.
-                if (warmUp_ && !shapesAlone())
+            q.steps.emplace_back(
+                [this, &q]
                 {
-                    for (const int kind : {0, 1, 2})
-                        if (!(q.made->units[static_cast<std::size_t>(kind)] = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true)).valid())
-                            return orosmo::core::Result<>{}; // failed : the game stops, as it would at the start of the scene
-                    app_->sceneSystem().prepare(q.made->units);
-                }
-                q.warmed = true;
-                q.making.clear();
-                return orosmo::core::Result<>{};
-            });
+                    // The meshes of the shapes and their pipelines (`setWarmUp`, API-26) : made now, the scene takes them.
+                    if (warmUp_ && !shapesAlone())
+                    {
+                        for (const int kind : {0, 1, 2})
+                            if (!(q.made->units[static_cast<std::size_t>(kind)] = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true))
+                                     .valid())
+                                return orosmo::core::Result<>{}; // failed : the game stops, as it would at the start of the scene
+                        app_->sceneSystem().prepare(q.made->units);
+                    }
+                    q.warmed = true;
+                    q.making.clear();
+                    return orosmo::core::Result<>{};
+                });
             q.stepsOfJob = 1;
             q.stepsDone = 0;
             return true;
@@ -1071,9 +1111,9 @@ void Game::pumpPreparations()
             read = p->read;
         }
         const std::size_t counted = p->desync ? p->jobs.size() : p->waited;
-        const double partial = p->stepsOfJob > 0 && !p->steps.empty() ? static_cast<double>(p->stepsDone) / static_cast<double>(p->stepsOfJob) : 0.0;
-        const double done =
-            static_cast<double>(std::min(read, counted) + std::min(p->jobsMade, counted) + (p->warmed ? 1 : 0)) + partial;
+        const double partial =
+            p->stepsOfJob > 0 && !p->steps.empty() ? static_cast<double>(p->stepsDone) / static_cast<double>(p->stepsOfJob) : 0.0;
+        const double done = static_cast<double>(std::min(read, counted) + std::min(p->jobsMade, counted) + (p->warmed ? 1 : 0)) + partial;
         p->fraction = std::max(p->fraction, static_cast<float>(std::min(done / static_cast<double>(p->total()), 0.999)));
     }
 }
@@ -1151,16 +1191,16 @@ void Game::beginChange(const std::string &name, const SceneChange &change, bool 
     waitMode_ = mode;
     switch (mode)
     {
-    case WhileLoading::LoadingScene:
-        if (sceneName_ != loading || !scene_ || !scene_->started_) // already shown : it stays
-            switchScene(loading);
-        break;
-    case WhileLoading::StartAnyway:
-        if (sceneName_ != name || !scene_ || scene_->started_) // the same one, already waiting : it goes on waiting
-            switchScene(name, false);
-        break;
-    default: // Stay : the current scene goes on
-        break;
+        case WhileLoading::LoadingScene:
+            if (sceneName_ != loading || !scene_ || !scene_->started_) // already shown : it stays
+                switchScene(loading);
+            break;
+        case WhileLoading::StartAnyway:
+            if (sceneName_ != name || !scene_ || scene_->started_) // the same one, already waiting : it goes on waiting
+                switchScene(name, false);
+            break;
+        default: // Stay : the current scene goes on
+            break;
     }
 }
 
@@ -1247,7 +1287,8 @@ void Game::releaseJob(detail::ReadJob &job, detail::Prepared &made)
 {
     // The models made in advance from what it read : each kept in `ready` by its data.
     std::set<const as::Model *> data;
-    const auto addObject = [&data](const as::LoadedObject &object) {
+    const auto addObject = [&data](const as::LoadedObject &object)
+    {
         data.insert(object.model.get());
         for (const as::LoadedLevel &level : object.lod)
             data.insert(level.model.get());
@@ -1327,7 +1368,8 @@ void Game::readCollected(Scene &scene, std::size_t first)
     runDesyncThread(p);
 }
 
-std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key, std::filesystem::path path)
+std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key,
+                                         std::filesystem::path path)
 {
     if (kind != Preload::Kind::Sound) // API-33 : asked by the scene, wherever (sounds : `startSound`)
         learnUse(owner, kind, name);
@@ -1342,8 +1384,10 @@ std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const
     // Already there (its preparation, a scene before) : made now, as without `desyncStart`.
     if (const detail::Prepared *made = owner.prepared_.get();
         made != nullptr && made->root == assetDirectory() && made->files == toAssets(assetFiles()))
-        if ((kind == Preload::Kind::Model && made->models.contains(key)) || (kind == Preload::Kind::Object && made->objects.contains(key)) ||
-            (kind == Preload::Kind::Group && made->groups.contains(key)) || (kind == Preload::Kind::Texture && made->textureFiles.contains(key)))
+        if ((kind == Preload::Kind::Model && made->models.contains(key)) ||
+            (kind == Preload::Kind::Object && made->objects.contains(key)) ||
+            (kind == Preload::Kind::Group && made->groups.contains(key)) ||
+            (kind == Preload::Kind::Texture && made->textureFiles.contains(key)))
         {
             if (seeded)
                 ++desync_->jobs[*seeded].asked; // done : the thread no longer takes it
@@ -1481,7 +1525,8 @@ std::optional<Game::DesyncDelay> Game::parseDesyncDelay(std::string_view value)
     }
     // core::parseDouble et non std::from_chars : les flottants de from_chars manquent dans la libc++ des cibles macOS
     // anciennes (runner macOS Intel de la release, G891).
-    const auto number = [](std::string_view text, double &out) {
+    const auto number = [](std::string_view text, double &out)
+    {
         const std::optional<double> parsed = orosmo::core::parseDouble(text);
         if (!parsed)
             return false;
@@ -1546,11 +1591,11 @@ void Game::readDesyncOptions()
     if (seed)
         desyncDelay_.seed = *seed;
     if (delay)
-        LOG_INFO("--desync-delay: what desyncStart asks arrives ",
-                 delay->never ? std::string("never (loadNow only)")
-                 : delay->low == delay->high
-                     ? std::to_string(delay->low) + " s later"
-                     : std::to_string(delay->low) + " to " + std::to_string(delay->high) + " s later (seed " + std::to_string(desyncDelay_.seed) + ")");
+        LOG_INFO("--desync-delay: what desyncStart asks arrives ", delay->never ? std::string("never (loadNow only)")
+                                                                   : delay->low == delay->high
+                                                                       ? std::to_string(delay->low) + " s later"
+                                                                       : std::to_string(delay->low) + " to " + std::to_string(delay->high) +
+                                                                             " s later (seed " + std::to_string(desyncDelay_.seed) + ")");
 }
 
 // ── What a scene takes ───────────────────────────────────────────────────────
@@ -1590,7 +1635,8 @@ orosmo::core::Result<ModelHandle> Game::modelFromFile(Scene &owner, const std::f
 orosmo::core::Result<ModelHandle> Game::modelWithLightmapUvs(as::Model data, const std::string &name)
 {
     if (!data.skins.empty() || !data.animations.empty())
-        LOG_WARNING("model ", name, ": generateLightmapUvs is ignored for an animated model (a skin or an animation) : lightmaps are for static objects");
+        LOG_WARNING("model ", name,
+                    ": generateLightmapUvs is ignored for an animated model (a skin or an animation) : lightmaps are for static objects");
     else if (auto made = as::generateModelLightmapUvs(data, {}, "model " + name); !made) // primitive refusée : un avertissement
         LOG_WARNING("model ", name, ": generateLightmapUvs: ", made.error().message, " (the model keeps the lightmap UVs it has)");
     return app_->addAnimatedModel(std::move(data));
@@ -1817,21 +1863,22 @@ Loaded Loader::read(Preload::Kind kind, const std::string &name, int copies)
     job.copies = copies < 0 ? 0 : copies;
     switch (kind)
     {
-    case Preload::Kind::Model:
-    case Preload::Kind::Texture:
-        job.path = task_->resolve(name);
-        job.key = job.path.generic_string();
-        break;
-    case Preload::Kind::Object:
-    case Preload::Kind::Group: {
-        const auto stem = as::assetStem(name); // a wrong name : `openObject` / `openGroup` say why
-        job.key = stem ? *stem : name;
-        break;
-    }
-    case Preload::Kind::Sound:
-        job.path = task_->resolve(name);
-        job.key = job.path.string(); // as `Game::soundPath`
-        break;
+        case Preload::Kind::Model:
+        case Preload::Kind::Texture:
+            job.path = task_->resolve(name);
+            job.key = job.path.generic_string();
+            break;
+        case Preload::Kind::Object:
+        case Preload::Kind::Group:
+        {
+            const auto stem = as::assetStem(name); // a wrong name : `openObject` / `openGroup` say why
+            job.key = stem ? *stem : name;
+            break;
+        }
+        case Preload::Kind::Sound:
+            job.path = task_->resolve(name);
+            job.key = job.path.string(); // as `Game::soundPath`
+            break;
     }
     if (name.empty())
         job.error = std::string(kindName(kind)) + ": an empty name";
@@ -1938,8 +1985,8 @@ bool Scene::takeLoaded(const Loaded &loaded, Preload::Kind kind, const char *cal
     }
     if (data.job.kind != kind)
     {
-        game_->fail(std::string(call) + ": \"" + data.job.name + "\" was read as a " + kindName(data.job.kind) + " (Loader::" +
-                    kindName(data.job.kind) + ")");
+        game_->fail(std::string(call) + ": \"" + data.job.name + "\" was read as a " + kindName(data.job.kind) +
+                    " (Loader::" + kindName(data.job.kind) + ")");
         return false;
     }
     return game_->adopt(*this, data, call);
@@ -2021,8 +2068,10 @@ void Game::deliverBackground()
     const std::shared_ptr<detail::Background> keep = background_; // a callback may detach the game
     detail::Background &pool = *keep;
     const std::uint64_t picture = app_->frameIndex();
-    const auto alive = [this](std::uint64_t owner) {
-        return (scene_ && scene_->serial_ == owner) || std::ranges::any_of(monitors_, [owner](const auto &m) { return m->serial_ == owner; });
+    const auto alive = [this](std::uint64_t owner)
+    {
+        return (scene_ && scene_->serial_ == owner) ||
+               std::ranges::any_of(monitors_, [owner](const auto &m) { return m->serial_ == owner; });
     };
     std::vector<std::shared_ptr<detail::BackgroundTask>> due;
     for (auto it = pool.all.begin(); it != pool.all.end();)

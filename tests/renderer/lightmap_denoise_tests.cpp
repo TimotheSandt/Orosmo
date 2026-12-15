@@ -93,10 +93,7 @@ glm::mat4 frame(const glm::vec3 &xAxis, const glm::vec3 &yAxis, const glm::vec3 
     return glm::mat4(glm::vec4(xAxis, 0.0f), glm::vec4(yAxis, 0.0f), glm::vec4(zAxis, 0.0f), glm::vec4(origin, 1.0f));
 }
 
-glm::mat4 translation(const glm::vec3 &origin)
-{
-    return frame({1, 0, 0}, {0, 1, 0}, {0, 0, 1}, origin);
-}
+glm::mat4 translation(const glm::vec3 &origin) { return frame({1, 0, 0}, {0, 1, 0}, {0, 0, 1}, origin); }
 
 rd::LightmapSettings atlasSettings(float texelsPerUnit, std::uint32_t padding)
 {
@@ -162,13 +159,11 @@ rd::LightmapTexels syntheticTexels(const rd::LightmapGBuffer &g, const Value &va
         indirect[i] = value(g.texels[i]);
         radiance[i] = glm::vec3(direct) + indirect[i];
     }
-    return valueOf(rd::lightmapTexels(g, radiance, {}, indirect, variance >= 0.0f ? std::span<const float>(variances) : std::span<const float>()));
+    return valueOf(
+        rd::lightmapTexels(g, radiance, {}, indirect, variance >= 0.0f ? std::span<const float>(variances) : std::span<const float>()));
 }
 
-bool inChart(const rd::LightmapGBuffer &g, std::size_t i)
-{
-    return (g.flags[i] & rd::kLightmapTexelValid) != 0;
-}
+bool inChart(const rd::LightmapGBuffer &g, std::size_t i) { return (g.flags[i] & rd::kLightmapTexelValid) != 0; }
 
 // Triangles monde des instances pour le traceur ; matériau = `materials[instance]` (vide : 0).
 rd::LightmapScene sceneOf(const std::vector<rd::LightmapAtlasInstance> &instances, const std::vector<std::uint32_t> &materials = {})
@@ -199,8 +194,9 @@ rd::LightmapTexels bakeTexels(const rd::LightmapScene &scene, const rd::Lightmap
     std::vector<std::uint8_t> validity(n);
     std::vector<float> variance(n);
     rd::CpuLightmapTracer tracer(tasks);
-    const auto baked = tracer.bake(scene, g.points, settings,
-                                   rd::LightmapBakeTargets{.radiance = radiance, .validity = validity, .indirect = indirect, .indirectVariance = variance});
+    const auto baked = tracer.bake(
+        scene, g.points, settings,
+        rd::LightmapBakeTargets{.radiance = radiance, .validity = validity, .indirect = indirect, .indirectVariance = variance});
     INFO((baked ? std::string() : baked.error().message));
     REQUIRE(baked.has_value());
     return valueOf(rd::lightmapTexels(g, radiance, validity, indirect, variance));
@@ -292,7 +288,8 @@ TEST_SUITE("lightmap/denoise")
         CHECK(rd::LightmapSettings::fromQuality(rd::LightmapQuality::kPreview).denoiseIterations == 3);
         CHECK(rd::LightmapSettings::fromQuality(rd::LightmapQuality::kHigh).denoiseIterations == 1);
         CHECK(byDefault.validate().has_value());
-        const auto refused = [](auto change) {
+        const auto refused = [](auto change)
+        {
             rd::LightmapSettings s;
             change(s);
             return errorOf(s.validate()) == ErrorCode::kInvalidArgument;
@@ -376,7 +373,8 @@ TEST_SUITE("lightmap/denoise")
         CHECK(result.gutterFilled > 0u);
         CHECK(texels.valid == before.valid); // le masque ne change pas
 
-        const auto chebyshev = [&](std::size_t a, std::size_t b) {
+        const auto chebyshev = [&](std::size_t a, std::size_t b)
+        {
             const auto ax = static_cast<int>(a % g.pageSize), ay = static_cast<int>(a / g.pageSize);
             const auto bx = static_cast<int>(b % g.pageSize), by = static_cast<int>(b / g.pageSize);
             return std::max(std::abs(ax - bx), std::abs(ay - by));
@@ -450,11 +448,13 @@ TEST_SUITE("lightmap/denoise")
         rd::LightmapTexels wrong = before;
         wrong.radiance.pop_back();
         CHECK((errorOf(rd::dilateLightmap(g, wrong, 1)) == ErrorCode::kInvalidArgument));
-        CHECK((errorOf(rd::lightmapTexels(g, std::span<const glm::vec3>(radiance).first(radiance.size() - 1))) == ErrorCode::kInvalidArgument));
+        CHECK((errorOf(rd::lightmapTexels(g, std::span<const glm::vec3>(radiance).first(radiance.size() - 1))) ==
+               ErrorCode::kInvalidArgument));
         CHECK((errorOf(rd::lightmapTexels(g, radiance, std::span<const std::uint8_t>(validity).first(1))) == ErrorCode::kInvalidArgument));
     }
 
-    TEST_CASE("M10-L7c5 denoiser: noise of a uniformly lit floor divided by more than 3 in Medium, more with more passes, mean kept within 1 %")
+    TEST_CASE(
+        "M10-L7c5 denoiser: noise of a uniformly lit floor divided by more than 3 in Medium, more with more passes, mean kept within 1 %")
     {
         // Sol de 8 m × 8 m à 16 texels/m ; indirect 0,5 + bruit d'écart type 0,1 (même bruit sur R, G, B), variance connue ;
         // direct 0,3 (gardé tel quel).
@@ -484,8 +484,8 @@ TEST_SUITE("lightmap/denoise")
         REQUIRE(rd::denoiseLightmap(g, plain, settings, &tasks).has_value());
         const double plainRatio = noisy.deviation / statsOf(plain.indirect, safe).deviation;
         MESSAGE("uniform floor, " << noisy.count << " texels, Medium (" << settings.denoiseIterations << " passes): standard deviation "
-                                  << noisy.deviation << " -> " << clean.deviation << " (divided by " << ratio << "), without variance divided by "
-                                  << plainRatio << "; mean " << noisy.mean << " -> " << clean.mean);
+                                  << noisy.deviation << " -> " << clean.deviation << " (divided by " << ratio
+                                  << "), without variance divided by " << plainRatio << "; mean " << noisy.mean << " -> " << clean.mean);
         CHECK(ratio > 3.0); // mesuré : 3,42 en 2 passes (7,55 sans variance)
         CHECK(plainRatio > ratio);
         CHECK(std::abs(clean.mean - noisy.mean) < 0.01 * noisy.mean);
@@ -588,7 +588,8 @@ TEST_SUITE("lightmap/denoise")
         std::vector<float> cubeNoise(cg.flags.size());
         for (float &n : cubeNoise)
             n = random.noise(0.05f);
-        const auto faces = [&](std::uint32_t texel) { return glm::vec3(0.1f * static_cast<float>(cg.charts[texel] + 1) + cubeNoise[texel]); };
+        const auto faces = [&](std::uint32_t texel)
+        { return glm::vec3(0.1f * static_cast<float>(cg.charts[texel] + 1) + cubeNoise[texel]); };
         const auto faces3 = [&](std::uint32_t texel) { return cg.charts[texel] == 3 ? glm::vec3(9.0f) : faces(texel); };
         rd::LightmapTexels c = syntheticTexels(cg, faces, 0.0025f);
         rd::LightmapTexels d = syntheticTexels(cg, faces3, 0.0025f);
@@ -615,11 +616,12 @@ TEST_SUITE("lightmap/denoise")
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
         rd::LightmapScene scene = sceneOf(instances, {0, 1});
         scene.materials = {{.baseColor = glm::vec3(0.8f)}, {.baseColor = glm::vec3(0.7f, 0.3f, 0.2f)}};
-        scene.lights.push_back({.light = rd::directionalLight({.direction = {0.6f, -0.8f, 0.0f}, .color = {1, 1, 1}, .intensity = 3}),
-                                .sourceAngle = 0.0f});
+        scene.lights.push_back(
+            {.light = rd::directionalLight({.direction = {0.6f, -0.8f, 0.0f}, .color = {1, 1, 1}, .intensity = 3}), .sourceAngle = 0.0f});
         scene.sky.ambient = glm::vec3(0.2f, 0.25f, 0.3f);
 
-        const auto run = [&](core::TaskSystem *tasks) {
+        const auto run = [&](core::TaskSystem *tasks)
+        {
             const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas, {}, tasks));
             rd::LightmapTexels texels = bakeTexels(scene, g, settings, tasks);
             const std::uint64_t input = checksum(texels);
@@ -639,8 +641,8 @@ TEST_SUITE("lightmap/denoise")
         CHECK(dilationMany.invalidFilled == dilation.invalidFilled);
         CHECK(dilationMany.gutterFilled == dilation.gutterFilled);
         MESSAGE("lightmap finish: input checksum " << input << ", output checksum " << serial << "; " << dilation.invalidFilled
-                                                    << " invalid texels filled, " << dilation.invalidLeft << " left, " << dilation.gutterFilled
-                                                    << " border texels in " << dilation.passes << " passes");
+                                                   << " invalid texels filled, " << dilation.invalidLeft << " left, "
+                                                   << dilation.gutterFilled << " border texels in " << dilation.passes << " passes");
         CHECK(dilation.invalidFilled > 0u);
         CHECK(dilation.gutterFilled > 0u);
         for (const glm::vec3 &v : texels.radiance)
@@ -664,7 +666,8 @@ TEST_SUITE("lightmap/denoise")
         const rd::LightmapTexels before = syntheticTexels(g, [&](std::uint32_t texel) { return glm::vec3(0.5f + noise[texel]); }, 0.01f);
         const rd::LightmapSettings settings;
         const double texelCount = static_cast<double>(g.points.size());
-        const auto timed = [&](core::TaskSystem *tasks, bool dilate) {
+        const auto timed = [&](core::TaskSystem *tasks, bool dilate)
+        {
             rd::LightmapTexels texels = before;
             const auto start = std::chrono::steady_clock::now();
             if (dilate)
@@ -677,11 +680,12 @@ TEST_SUITE("lightmap/denoise")
         const double denoiseOne = timed(nullptr, false), denoiseMany = timed(&tasks, false);
         const double dilateOne = timed(nullptr, true), dilateMany = timed(&tasks, true);
         const double passes = static_cast<double>(settings.denoiseIterations);
-        MESSAGE("denoiser, " << g.points.size() << " texels (page " << g.pageSize << "), " << settings.denoiseIterations << " passes: one thread "
-                             << denoiseOne * 1e9 / texelCount / passes << " ns/texel/pass; " << tasks.threadCount() << " workers "
-                             << denoiseMany * 1e9 / texelCount / passes << " ns/texel/pass. Dilation (" << settings.padding
-                             << " border passes): one thread " << dilateOne * 1e9 / texelCount << " ns/texel; " << tasks.threadCount()
-                             << " workers " << dilateMany * 1e9 / texelCount << " ns/texel");
+        MESSAGE("denoiser, " << g.points.size() << " texels (page " << g.pageSize << "), " << settings.denoiseIterations
+                             << " passes: one thread " << denoiseOne * 1e9 / texelCount / passes << " ns/texel/pass; "
+                             << tasks.threadCount() << " workers " << denoiseMany * 1e9 / texelCount / passes
+                             << " ns/texel/pass. Dilation (" << settings.padding << " border passes): one thread "
+                             << dilateOne * 1e9 / texelCount << " ns/texel; " << tasks.threadCount() << " workers "
+                             << dilateMany * 1e9 / texelCount << " ns/texel");
         CHECK(denoiseOne > 0.0);
     }
 
@@ -691,11 +695,11 @@ TEST_SUITE("lightmap/denoise")
         // gauche rouge, droit vert ; rectangle de 0,3 m sous le plafond. Medium (64 chemins, 2 rebonds), référence à 1024 chemins.
         const Shape wall = plane({1.0f, 1.0f});
         const std::vector<rd::LightmapAtlasInstance> instances{
-            wall.instance(translation({0.5f, 0.0f, 0.5f})),                                      // sol, normale +y
-            wall.instance(frame({1, 0, 0}, {0, -1, 0}, {0, 0, -1}, {0.5f, 1.0f, 0.5f})),         // plafond, -y
-            wall.instance(frame({1, 0, 0}, {0, 0, 1}, {0, -1, 0}, {0.5f, 0.5f, 0.0f})),          // fond, +z
-            wall.instance(frame({0, -1, 0}, {1, 0, 0}, {0, 0, 1}, {0.0f, 0.5f, 0.5f})),          // gauche, +x
-            wall.instance(frame({0, 1, 0}, {-1, 0, 0}, {0, 0, 1}, {1.0f, 0.5f, 0.5f}))};         // droite, -x
+            wall.instance(translation({0.5f, 0.0f, 0.5f})),                              // sol, normale +y
+            wall.instance(frame({1, 0, 0}, {0, -1, 0}, {0, 0, -1}, {0.5f, 1.0f, 0.5f})), // plafond, -y
+            wall.instance(frame({1, 0, 0}, {0, 0, 1}, {0, -1, 0}, {0.5f, 0.5f, 0.0f})),  // fond, +z
+            wall.instance(frame({0, -1, 0}, {1, 0, 0}, {0, 0, 1}, {0.0f, 0.5f, 0.5f})),  // gauche, +x
+            wall.instance(frame({0, 1, 0}, {-1, 0, 0}, {0, 0, 1}, {1.0f, 0.5f, 0.5f}))}; // droite, -x
         rd::LightmapSettings settings = rd::LightmapSettings::fromQuality(rd::LightmapQuality::kMedium);
         settings.texelsPerUnit = 32.0f;
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
@@ -729,7 +733,8 @@ TEST_SUITE("lightmap/denoise")
         // Erreur quadratique moyenne contre la référence, et énergie (moyenne), sur les texels sûrs ; bruit du sol : écart moyen
         // entre deux texels voisins du sol (haute fréquence).
         const auto safe = [&](std::size_t i) { return raw.valid[i] != 0; };
-        const auto rmse = [&](const std::vector<glm::vec3> &values, bool total = false) {
+        const auto rmse = [&](const std::vector<glm::vec3> &values, bool total = false)
+        {
             const std::vector<glm::vec3> &expected = total ? reference.radiance : reference.indirect;
             double sum = 0.0;
             std::size_t n = 0;
@@ -742,7 +747,8 @@ TEST_SUITE("lightmap/denoise")
                 }
             return std::sqrt(sum / static_cast<double>(n));
         };
-        const auto floorNoise = [&](const std::vector<glm::vec3> &values) {
+        const auto floorNoise = [&](const std::vector<glm::vec3> &values)
+        {
             double sum = 0.0;
             std::size_t n = 0;
             for (std::size_t i = 0; i + 1 < values.size(); ++i)
@@ -764,9 +770,9 @@ TEST_SUITE("lightmap/denoise")
             meanAfter += statsOf(finished.radiance, safe, c).mean;
         }
         MESSAGE("Cornell box, " << g.points.size() << " texels (page " << g.pageSize << "), Medium: bake " << bakeSeconds << " s, finish "
-                                << filterSeconds << " s on " << tasks.threadCount() << " workers; indirect RMSE vs 1024 paths " << errorBefore
-                                << " -> " << errorAfter << " (total " << totalBefore << " -> " << totalAfter << "); floor indirect neighbour difference "
-                                << noiseBefore << " -> " << noiseAfter << " (reference "
+                                << filterSeconds << " s on " << tasks.threadCount() << " workers; indirect RMSE vs 1024 paths "
+                                << errorBefore << " -> " << errorAfter << " (total " << totalBefore << " -> " << totalAfter
+                                << "); floor indirect neighbour difference " << noiseBefore << " -> " << noiseAfter << " (reference "
                                 << noiseReference << "); mean " << meanBefore / 3.0 << " -> " << meanAfter / 3.0 << "; dilation "
                                 << finishedDilation.invalidFilled << " invalid, " << finishedDilation.gutterFilled << " border texels");
         CHECK(errorAfter < 0.6 * errorBefore);
@@ -793,8 +799,10 @@ TEST_SUITE("lightmap/denoise")
             (void)rd::savePng(pageImage(g, reference.radiance, charts, kExposure, kZoom, crop), dir / "m10-l7c5-4-reference-1024.png");
             // Indirect seul, plus exposé (×8) : c'est lui que le filtre touche.
             (void)rd::savePng(pageImage(g, raw.indirect, charts, 8.0f * kExposure, kZoom, crop), dir / "m10-l7c5-5-indirect-raw.png");
-            (void)rd::savePng(pageImage(g, finished.indirect, charts, 8.0f * kExposure, kZoom, crop), dir / "m10-l7c5-6-indirect-denoised.png");
-            (void)rd::savePng(pageImage(g, reference.indirect, charts, 8.0f * kExposure, kZoom, crop), dir / "m10-l7c5-7-indirect-reference.png");
+            (void)rd::savePng(pageImage(g, finished.indirect, charts, 8.0f * kExposure, kZoom, crop),
+                              dir / "m10-l7c5-6-indirect-denoised.png");
+            (void)rd::savePng(pageImage(g, reference.indirect, charts, 8.0f * kExposure, kZoom, crop),
+                              dir / "m10-l7c5-7-indirect-reference.png");
         }
     }
 }

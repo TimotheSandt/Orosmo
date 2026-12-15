@@ -54,7 +54,8 @@ struct InstanceDrawStats
 GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, const SceneDrawInfo &info, bool lines);
 // M10 bis L10 : même état pour `program`, comme un maillage de la passe de scène : les AOV actifs (`info.aovs`) que le programme écrit
 // (sorties réfléchies ; aucun en filaire) et l'état du mode de debug (`applyDebugViewState`).
-GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, const SceneDrawInfo &info, bool lines, const ShaderProgram &program);
+GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, const SceneDrawInfo &info, bool lines,
+                                     const ShaderProgram &program);
 // M10 bis L10 : le programme lit-il l'historique des instances (`GpuInstanceHistory`, groupe 2, liaison 0 : tampon de stockage) ?
 bool readsInstanceHistory(const ShaderProgram &program) noexcept;
 // Le périphérique peut-il lier ce tampon au vertex shader (OpenGL : emplacement plat de stockage `flatBinding(2, 0)`) ? Sans lui,
@@ -63,7 +64,8 @@ bool readsInstanceHistory(const ShaderProgram &program) noexcept;
 bool instanceHistorySupported(const rhi::Capabilities &capabilities) noexcept;
 // Push constants d'un matériau pour `pipeline` (taille réfléchie du programme, zéros au-delà des octets du matériau ; premier
 // entier = drapeau fil de fer, convention de mesh.frag). Vide si le programme n'a pas de push constants.
-std::vector<std::byte> instancedPushConstants(PipelineCache &pipelines, rhi::PipelineHandle pipeline, const InstanceMaterial &material, bool lines);
+std::vector<std::byte> instancedPushConstants(PipelineCache &pipelines, rhi::PipelineHandle pipeline, const InstanceMaterial &material,
+                                              bool lines);
 
 class InstanceRenderer
 {

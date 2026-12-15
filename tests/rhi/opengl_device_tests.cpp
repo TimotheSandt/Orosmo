@@ -46,7 +46,8 @@ TEST_SUITE("rhi/opengl/device")
         SKIP_TEST_IF_NULL(gpu.device.get(), "OpenGL 4.3 context");
         const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {4, 4});
         const TextureHandle other = gpu.target(Format::kRGBA8Unorm, {4, 4}, "other");
-        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+        const PipelineHandle pipe =
+            gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
         gpu.run(
             [&](CommandEncoder &e)
             {

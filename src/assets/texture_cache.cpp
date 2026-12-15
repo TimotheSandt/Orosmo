@@ -56,7 +56,8 @@ std::vector<std::span<const std::byte>> spansOf(const TextureLevels &levels)
     return spans;
 }
 
-renderer::TextureInfo infoFor(rhi::Format format, std::uint32_t width, std::uint32_t height, const TextureRequest &request, std::string debugName)
+renderer::TextureInfo infoFor(rhi::Format format, std::uint32_t width, std::uint32_t height, const TextureRequest &request,
+                              std::string debugName)
 {
     renderer::TextureInfo info;
     info.format = format;
@@ -122,8 +123,8 @@ core::Result<renderer::Texture> createTexture(rhi::Device &device, const Decoded
     {
         return makeError(ErrorCode::kInvalidArgument, "createTexture: empty or inconsistent image (" + debugName + ")");
     }
-    return renderer::Texture::create(device, infoFor(textureFormatFor(request.role), image.width, image.height, request, std::move(debugName)),
-                                     image.rgba8);
+    return renderer::Texture::create(
+        device, infoFor(textureFormatFor(request.role), image.width, image.height, request, std::move(debugName)), image.rgba8);
 }
 
 core::Result<renderer::Texture> createTexture(rhi::Device &device, const TextureLevels &levels, const TextureRequest &request,
@@ -139,10 +140,12 @@ core::Result<renderer::Texture> createTexture(rhi::Device &device, const Texture
         effective.filter = renderer::FilterMode::kLinearNoMipmaps; // un seul niveau fourni : pas de mips à échantillonner
     }
     const auto spans = spansOf(levels);
-    return renderer::Texture::createWithLevels(device, infoFor(levels.format, levels.width, levels.height, effective, std::move(debugName)), spans);
+    return renderer::Texture::createWithLevels(device, infoFor(levels.format, levels.width, levels.height, effective, std::move(debugName)),
+                                               spans);
 }
 
-core::Result<renderer::Texture> TextureCache::build(std::span<const std::byte> encoded, const TextureRequest &request, const std::string &name)
+core::Result<renderer::Texture> TextureCache::build(std::span<const std::byte> encoded, const TextureRequest &request,
+                                                    const std::string &name)
 {
     if (isKtx2(encoded))
     {
@@ -161,7 +164,8 @@ core::Result<renderer::Texture> TextureCache::build(std::span<const std::byte> e
     return createTexture(*device_, *image, request, name);
 }
 
-core::Result<renderer::Texture> TextureCache::buildDecoded(const DecodedTexture &decoded, const TextureRequest &request, const std::string &name)
+core::Result<renderer::Texture> TextureCache::buildDecoded(const DecodedTexture &decoded, const TextureRequest &request,
+                                                           const std::string &name)
 {
     ++providedUsed_;
     if (decoded.levels)
@@ -240,7 +244,7 @@ core::Result<std::shared_ptr<renderer::Texture>> TextureCache::load(const std::f
 }
 
 core::Result<std::shared_ptr<renderer::Texture>> TextureCache::loadFromMemory(const std::string &key, std::span<const std::byte> encoded,
-                                                                             const TextureRequest &request)
+                                                                              const TextureRequest &request)
 {
     Key k{"mem:" + key, request.role, request.filter, request.address};
     if (auto it = entries_.find(k); it != entries_.end())
@@ -277,7 +281,8 @@ std::size_t TextureCache::reloadChanged()
         auto bytes = readFile(entry.file);
         if (!bytes)
         {
-            LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(), " failed, the previous texture is kept: ", bytes.error().message);
+            LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(),
+                " failed, the previous texture is kept: ", bytes.error().message);
             continue;
         }
         renderer::Texture &current = *entry.texture;
@@ -287,7 +292,8 @@ std::size_t TextureCache::reloadChanged()
             auto levels = decodeKtx2(*bytes, device_->capabilities(), name);
             if (!levels)
             {
-                LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(), " failed, the previous texture is kept: ", levels.error().message);
+                LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(),
+                    " failed, the previous texture is kept: ", levels.error().message);
                 continue;
             }
             if (levels->format == current.format() && levels->width == current.width() && levels->height == current.height() &&
@@ -301,7 +307,8 @@ std::size_t TextureCache::reloadChanged()
             auto image = decodeImage(*bytes, name);
             if (!image)
             {
-                LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(), " failed, the previous texture is kept: ", image.error().message);
+                LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(),
+                    " failed, the previous texture is kept: ", image.error().message);
                 continue;
             }
             if (image->width == current.width() && image->height == current.height() && current.format() == textureFormatFor(request.role))
@@ -315,10 +322,12 @@ std::size_t TextureCache::reloadChanged()
             auto fresh = build(*bytes, request, name);
             if (!fresh)
             {
-                LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(), " failed, the previous texture is kept: ", fresh.error().message);
+                LOG(::orosmo::core::L_ERROR, "TextureCache: reload of ", entry.file.generic_string(),
+                    " failed, the previous texture is kept: ", fresh.error().message);
                 continue;
             }
-            LOG_WARNING("TextureCache: ", entry.file.generic_string(), " changed size or format; materials using it must rebuild their bind group");
+            LOG_WARNING("TextureCache: ", entry.file.generic_string(),
+                        " changed size or format; materials using it must rebuild their bind group");
             current = std::move(*fresh);
         }
         // Métadonnées enregistrées seulement après installation : un échec transitoire laisse le rechargement récupérable.

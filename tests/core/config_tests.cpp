@@ -40,8 +40,7 @@ template <> struct orosmo::core::Reflect<Terrain>
     [[maybe_unused]] static constexpr int kVersion = 1;
     static constexpr auto fields()
     {
-        return std::make_tuple(field("octaves", &Terrain::octaves), field("name", &Terrain::name),
-                               field("frequency", &Terrain::frequency));
+        return std::make_tuple(field("octaves", &Terrain::octaves), field("name", &Terrain::name), field("frequency", &Terrain::frequency));
     }
 };
 

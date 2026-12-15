@@ -46,7 +46,7 @@ struct Gradient
 struct Curve
 {
     std::vector<glm::vec2> points{{0.0f, 0.0f}, {1.0f, 1.0f}}; // dans [0, 1]², triés par x
-    bool smooth = true; // interpolation cubique monotone (pas de dépassement) ; sinon linéaire
+    bool smooth = true;                                        // interpolation cubique monotone (pas de dépassement) ; sinon linéaire
     float evaluate(float x) const;
     bool operator==(const Curve &) const = default;
 };

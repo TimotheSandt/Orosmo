@@ -25,7 +25,8 @@ glm::ivec3 positiveMod(const glm::ivec3 &value, int n) noexcept
 
 core::Result<> validateCascades(const GiCascadeSettings &settings)
 {
-    const auto bad = [](const char *what) { return core::makeError(core::ErrorCode::kInvalidArgument, std::string("GI cascades: ") + what); };
+    const auto bad = [](const char *what)
+    { return core::makeError(core::ErrorCode::kInvalidArgument, std::string("GI cascades: ") + what); };
     if (settings.count > kMaxGiCascades)
     {
         return bad("at most kMaxGiCascades (4) cascades");
@@ -52,10 +53,7 @@ core::Result<> validateCascades(const GiCascadeSettings &settings)
 }
 
 // Grille vide (GiCascadeGrid{}) : aucun décalage (pas de modulo par zéro).
-glm::ivec3 GiCascadeGrid::scroll() const noexcept
-{
-    return counts_ == 0 ? glm::ivec3(0) : positiveMod(origin_, static_cast<int>(counts_));
-}
+glm::ivec3 GiCascadeGrid::scroll() const noexcept { return counts_ == 0 ? glm::ivec3(0) : positiveMod(origin_, static_cast<int>(counts_)); }
 
 glm::ivec3 GiCascadeGrid::originFor(const glm::dvec3 &camera) const noexcept
 {

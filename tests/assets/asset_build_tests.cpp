@@ -40,10 +40,12 @@ void makeProject(const fs::path &root)
             image.rgba.push_back(c);
     fs::create_directories(root / "props");
     REQUIRE(orosmo::renderer::savePng(image, root / "props" / "t.png").has_value());
-    write(root / "props" / "crate.object.json", R"({"version":1,"shape":"cube","material":{"texture":"t.png"},"shadow":{"maxDistance":20}})");
+    write(root / "props" / "crate.object.json",
+          R"({"version":1,"shape":"cube","material":{"texture":"t.png"},"shadow":{"maxDistance":20}})");
     write(root / "props" / "ball.object.json", R"({"version":1,"shape":"sphere","scale":[2,2,2]})");
-    write(root / "scene.group.json",
-          R"({"version":1,"name":"scene","defaults":{"shadow":{"maxDistance":30}},"objects":["props/crate.object.json",{"ref":"props/ball.object.json","position":[4,0,0]}]})");
+    write(
+        root / "scene.group.json",
+        R"({"version":1,"name":"scene","defaults":{"shadow":{"maxDistance":30}},"objects":["props/crate.object.json",{"ref":"props/ball.object.json","position":[4,0,0]}]})");
 }
 
 as::BuildOptions options(const fs::path &root, const fs::path &out)
@@ -79,8 +81,8 @@ TEST_SUITE("assets/asset_build")
         const auto sceneBytes = tests::valueOf(as::fileBytesReader(dir.path / "out")("scene.asset"));
         const auto group = tests::valueOf(as::loadGroup(sceneBytes, as::fileBytesReader(dir.path / "out")));
         REQUIRE(group.objects.size() == 2);
-        CHECK(*group.objects[0]->maxDistance == 20.0f);   // la valeur de l'objet l'emporte sur `defaults` du groupe
-        CHECK(*group.objects[1]->maxDistance == 30.0f);   // la balle n'en a pas : celle du groupe, par-dessus l'objet partagé
+        CHECK(*group.objects[0]->maxDistance == 20.0f); // la valeur de l'objet l'emporte sur `defaults` du groupe
+        CHECK(*group.objects[1]->maxDistance == 30.0f); // la balle n'en a pas : celle du groupe, par-dessus l'objet partagé
         CHECK(group.index.entries[1].local.position == orosmo::core::Vec3{4, 0, 0});
     }
 
@@ -146,7 +148,8 @@ TEST_SUITE("assets/asset_build")
         const auto out = dir.path / "out";
         CHECK_FALSE(fs::exists(out)); // aucune sortie
         (void)tests::valueOf(as::buildAssets(options(dir.path / "assets", out)));
-        const auto compiled = tests::valueOf(as::loadGroup(tests::valueOf(as::fileBytesReader(out)("scene.asset")), as::fileBytesReader(out)));
+        const auto compiled =
+            tests::valueOf(as::loadGroup(tests::valueOf(as::fileBytesReader(out)("scene.asset")), as::fileBytesReader(out)));
         for (std::size_t i = 0; i < 2; ++i)
         {
             CHECK(src.objects[i]->shape == compiled.objects[i]->shape);
@@ -174,9 +177,8 @@ TEST_SUITE("assets/asset_build")
 
         const auto report = tests::valueOf(as::buildAssets(options(dir.path / "assets", dir.path / "out")));
         CHECK(report.ok());
-        CHECK(report.written ==
-              std::vector<std::string>{"lighting/salle.oglight", "props/ball.asset", "props/crate.asset", "scene.asset",
-                                       "shaders/common.glsl", "shaders/erosion.comp"});
+        CHECK(report.written == std::vector<std::string>{"lighting/salle.oglight", "props/ball.asset", "props/crate.asset", "scene.asset",
+                                                         "shaders/common.glsl", "shaders/erosion.comp"});
         CHECK(read(dir.path / "out" / "shaders" / "erosion.comp") == kernel);
         CHECK(read(dir.path / "out" / "lighting" / "salle.oglight") == baked);
         CHECK_FALSE(fs::exists(dir.path / "first" / "lighting" / "salle.oglight"));

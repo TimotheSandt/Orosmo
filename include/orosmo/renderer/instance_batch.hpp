@@ -65,7 +65,7 @@ struct GpuInstanceHistory
     std::uint32_t info[4]{};
 };
 static_assert(sizeof(GpuInstanceHistory) == 80, "GpuInstanceHistory : un mat4 et un uvec4 (std430)");
-inline constexpr std::uint32_t kInstanceHistoryGroup = 2;   // groupe du tampon d'historique (liaison 0) des programmes instanciés
+inline constexpr std::uint32_t kInstanceHistoryGroup = 2; // groupe du tampon d'historique (liaison 0) des programmes instanciés
 inline constexpr std::uint32_t kInstanceHistoryBinding = 0;
 // Plus grand rang lisible dans `normal[2].w` (entiers exacts d'un flottant 32 bits).
 inline constexpr std::uint32_t kMaxInstanceHistoryIndex = 1u << 24;

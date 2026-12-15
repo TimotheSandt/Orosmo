@@ -149,8 +149,10 @@ core::Result<> AutoExposureFeature::declare(RenderGraphBuilder &builder)
                          }
                      }
                      rhi::BindGroupDesc desc;
-                     desc.entries.push_back(
-                         {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(scene), .sampler = context_->nearestSampler()});
+                     desc.entries.push_back({.binding = 0,
+                                             .type = rhi::BindingType::kSampledTexture,
+                                             .texture = ctx.texture(scene),
+                                             .sampler = context_->nearestSampler()});
                      desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kStorageBuffer, .buffer = histogramBuffer_});
                      desc.entries.push_back({.binding = 2, .type = rhi::BindingType::kStorageBuffer, .buffer = exposureBuffer_});
                      desc.debugName = "post.auto-exposure";

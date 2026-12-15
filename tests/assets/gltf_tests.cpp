@@ -289,8 +289,8 @@ TEST_SUITE("assets/gltf")
     {
         tests::TempDir dir("engine_gltf");
         as::Model model = makeArm(dir.path);
-        // Racine : translation (10,0,0) et échelle 2 sur Y. Le coude est à (0,1.5,0) dans le repère de son parent : composé « parent d'abord »,
-        // il vaut y = 2 * 1.5 = 3 ; composé dans l'ordre inverse (enfant d'abord) il resterait à 1.5.
+        // Racine : translation (10,0,0) et échelle 2 sur Y. Le coude est à (0,1.5,0) dans le repère de son parent : composé « parent
+        // d'abord », il vaut y = 2 * 1.5 = 3 ; composé dans l'ordre inverse (enfant d'abord) il resterait à 1.5.
         model.nodes[0].translation = Vec3(10.0f, 0.0f, 0.0f);
         model.nodes[0].scale = Vec3(1.0f, 2.0f, 1.0f);
         const auto world = model.worldMatrices();
@@ -316,7 +316,8 @@ TEST_SUITE("assets/gltf")
             }
         }
         const std::string json = R"({"asset":{"version":"2.0"},
- "buffers":[{"byteLength":48,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
+ "buffers":[{"byteLength":48,"uri":"data:application/octet-stream;base64,)" +
+                                 b64 + R"("}],
  "bufferViews":[{"buffer":0,"byteLength":48}],
  "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[0,0,0],"max":[1,1,0]}],
  "images":[{"uri":"textures/my%20albedo.png"}],

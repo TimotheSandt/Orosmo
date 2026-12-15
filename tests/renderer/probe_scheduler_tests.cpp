@@ -32,10 +32,7 @@ std::vector<glm::vec3> grid(int nx, int ny, int nz)
     return positions;
 }
 
-bool unique(const std::vector<std::uint32_t> &batch)
-{
-    return std::set<std::uint32_t>(batch.begin(), batch.end()).size() == batch.size();
-}
+bool unique(const std::vector<std::uint32_t> &batch) { return std::set<std::uint32_t>(batch.begin(), batch.end()).size() == batch.size(); }
 
 // Trajet de caméra reproductible (aucune horloge) : un cercle au-dessus de la grille, regard vers le centre.
 rd::ProbeScheduleView pathView(int frame)
@@ -180,8 +177,8 @@ TEST_SUITE("renderer/gi/scheduler")
               "a change wakes it; changes every frame keep it updating with the age guarantee")
     {
         const auto positions = grid(6, 2, 5); // 60 sondes
-        const rd::ProbeScheduleSettings settings{.budget = 8, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 3,
-                                                 .prioritizeCamera = true, .maxProbeAge = 10};
+        const rd::ProbeScheduleSettings settings{
+            .budget = 8, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 3, .prioritizeCamera = true, .maxProbeAge = 10};
         const rd::ProbeScheduleView view{.position = {0.0f, 0.0f, 0.0f}, .forward = {1.0f, 0.0f, 0.0f}, .unit = 1.0f};
         rd::ProbeScheduler scheduler;
         scheduler.reset(positions);

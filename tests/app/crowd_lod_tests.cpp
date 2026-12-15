@@ -110,7 +110,10 @@ as::Model tube(int rings, int sides, const char *low, const char *high, std::vec
 
 as::Model fullTube() { return tube(16, 16, "low", "high", {lean("sway", 2, Vec3(0, 0, 1), 1.0f), lean("bow", 2, Vec3(1, 0, 0), 1.0f)}); }
 as::Model sameBonesTube() { return tube(3, 6, "low", "high", {}); } // (a)
-as::Model ownClipsTube() { return tube(3, 6, "root", "top", {lean("bow", 2, Vec3(1, 0, 0), 2.0f), lean("sway", 2, Vec3(0, 0, 1), 2.0f)}); } // (b)
+as::Model ownClipsTube()
+{
+    return tube(3, 6, "root", "top", {lean("bow", 2, Vec3(1, 0, 0), 2.0f), lean("sway", 2, Vec3(0, 0, 1), 2.0f)});
+} // (b)
 
 std::unique_ptr<app::Application> crowdApp(rhi::Backend backend, bool shadows)
 {
@@ -154,7 +157,8 @@ void spawnMembers(app::Application &a, Handle<an::AnimatedModel> drawn, const st
 {
     for (int i = 0; i < 3; ++i)
     {
-        app::AnimatedModelComponent c{.model = drawn, .mode = app::DrawMode::kCrowd, .clip = clips[static_cast<std::size_t>(i)], .time = 0.3f};
+        app::AnimatedModelComponent c{
+            .model = drawn, .mode = app::DrawMode::kCrowd, .clip = clips[static_cast<std::size_t>(i)], .time = 0.3f};
         c.castShadows = shadows;
         REQUIRE_FALSE(a.spawn(c, {.position = {-1.0 + static_cast<double>(i), 0.0, 0.0}}).isNull());
     }
@@ -338,7 +342,8 @@ TEST_SUITE("app/crowd-lod/gpu")
             auto application = crowdApp(backend, false);
             app::Application &a = *application;
             auto first = a.addAnimatedModel(fullTube());
-            auto slow = a.addAnimatedModel(tube(16, 16, "low", "high", {lean("sway", 2, Vec3(0, 0, 1), 3.0f), lean("bow", 2, Vec3(1, 0, 0), 3.0f)}));
+            auto slow = a.addAnimatedModel(
+                tube(16, 16, "low", "high", {lean("sway", 2, Vec3(0, 0, 1), 3.0f), lean("bow", 2, Vec3(1, 0, 0), 3.0f)}));
             auto twin = a.addAnimatedModel(fullTube());
             auto own = a.addAnimatedModel(ownClipsTube());
             auto other = a.addAnimatedModel(tube(3, 6, "root", "top", {}));
@@ -377,7 +382,8 @@ TEST_SUITE("app/crowd-lod/gpu")
         }
     }
 
-    TEST_CASE("ANIM-07 crowd LOD (review of #167): a clip the model or the level gains after setCrowdLod is looked up by name, else drawn by the model")
+    TEST_CASE("ANIM-07 crowd LOD (review of #167): a clip the model or the level gains after setCrowdLod is looked up by name, else drawn "
+              "by the model")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {

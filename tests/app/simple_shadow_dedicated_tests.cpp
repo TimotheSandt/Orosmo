@@ -169,7 +169,8 @@ TEST_SUITE("app/simple/gpu")
             {
                 CAPTURE(hero);
                 Entity boxes[2]{};
-                const auto start = [&](Scene &scene) {
+                const auto start = [&](Scene &scene)
+                {
                     ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                     s.plane({.size = {20.0f, 1.0f, 20.0f}});
                     for (int i = 0; i < 2; ++i)
@@ -206,7 +207,8 @@ TEST_SUITE("app/simple/gpu")
             for (const bool dedicated : {false, true})
             {
                 CAPTURE(dedicated);
-                const auto start = [dedicated](Scene &scene) {
+                const auto start = [dedicated](Scene &scene)
+                {
                     ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                     s.plane({.size = {20.0f, 1.0f, 20.0f}});
                     const Entity post = s.cube({.position = {0.0f, 1.5f, 0.0f}, .size = {1.0f, 3.0f, 1.0f}, .color = Color::grey});
@@ -225,8 +227,8 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.stats().dedicatedViews == (dedicated ? 2u : 0u)); // one under each light
                 CHECK(d.application->shadows()->gpuData().points.y == (dedicated ? 2.0f : 0.0f));
                 CHECK(d.application->shadows()->gpuData().atlas.w == 0.0f); // no sun
-                CHECK(darker(shadowed, unshadowed, 64, 128) > 300); // the spot (left) casts to the right (about 650 pixels)
-                CHECK(darker(shadowed, unshadowed, 0, 64) > 300);   // the point light (right) to the left
+                CHECK(darker(shadowed, unshadowed, 64, 128) > 300);         // the spot (left) casts to the right (about 650 pixels)
+                CHECK(darker(shadowed, unshadowed, 0, 64) > 300);           // the point light (right) to the left
             }
         }
     }
@@ -237,8 +239,10 @@ TEST_SUITE("app/simple/gpu")
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(std::string(tests::backendName(backend)));
-            const auto start = [](bool dedicated) {
-                return [dedicated](Scene &scene) {
+            const auto start = [](bool dedicated)
+            {
+                return [dedicated](Scene &scene)
+                {
                     ProbeL8 &s = static_cast<ProbeL8 &>(scene);
                     s.plane({.size = {20.0f, 1.0f, 20.0f}});
                     const Entity arm = s.model(makeReachingArm(), {.position = {0.0f, 0.5f, 0.0f}});

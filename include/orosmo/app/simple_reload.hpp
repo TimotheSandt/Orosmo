@@ -78,16 +78,16 @@ enum class ReloadScene : std::uint8_t
 // Counted since the game started.
 struct ReloadStats
 {
-    std::uint32_t builds = 0;          // compilations run by the game (auto, F5, `reload`), finished
-    std::uint32_t failedBuilds = 0;    // compilations in error : the old code goes on
-    std::uint32_t reloads = 0;         // new versions of the scenes taken
-    std::uint32_t failedReloads = 0;   // libraries refused (not loaded, no `OROSMO_SCENES`) : the old code goes on
-    std::uint32_t kept = 0;            // scenes and monitors that went on with their values
-    std::uint32_t restarted = 0;       // scenes and monitors started again
-    double lastBuildMilliseconds = 0;  // the last compilation
-    double lastReloadMilliseconds = 0; // the last change of code in the game (library taken, scenes switched)
-    double lastTotalMilliseconds = 0;  // from the start of the compilation to the new code running (0 : not built by the game)
-    std::string lastError{};           // the last error (compilation, library), empty when the last attempt went well
+    std::uint32_t builds = 0;                // compilations run by the game (auto, F5, `reload`), finished
+    std::uint32_t failedBuilds = 0;          // compilations in error : the old code goes on
+    std::uint32_t reloads = 0;               // new versions of the scenes taken
+    std::uint32_t failedReloads = 0;         // libraries refused (not loaded, no `OROSMO_SCENES`) : the old code goes on
+    std::uint32_t kept = 0;                  // scenes and monitors that went on with their values
+    std::uint32_t restarted = 0;             // scenes and monitors started again
+    double lastBuildMilliseconds = 0;        // the last compilation
+    double lastReloadMilliseconds = 0;       // the last change of code in the game (library taken, scenes switched)
+    double lastTotalMilliseconds = 0;        // from the start of the compilation to the new code running (0 : not built by the game)
+    std::string lastError{};                 // the last error (compilation, library), empty when the last attempt went well
     std::vector<std::string> lastMessages{}; // what the last reload said about the values (field not found, type changed...)
 };
 
@@ -97,21 +97,51 @@ struct KeepState; // the values being saved or read back (simple_reload.cpp)
 struct Reloading; // the state of the reload in a game (simple_reload.cpp)
 
 template <class T> inline constexpr bool kAlwaysFalse = false;
-template <class T> struct IsStdVector : std::false_type {};
-template <class T, class A> struct IsStdVector<std::vector<T, A>> : std::true_type {};
-template <class T> struct IsStdArray : std::false_type {};
-template <class T, std::size_t N> struct IsStdArray<std::array<T, N>> : std::true_type {};
-template <class T> struct IsStdOptional : std::false_type {};
-template <class T> struct IsStdOptional<std::optional<T>> : std::true_type {};
-template <class T> struct IsStdAtomic : std::false_type {};
-template <class T> struct IsStdAtomic<std::atomic<T>> : std::true_type {};
-template <class T> struct Numbers : std::integral_constant<std::size_t, 0> {};
-template <> struct Numbers<orosmo::core::Vec2> : std::integral_constant<std::size_t, 2> {};
-template <> struct Numbers<orosmo::core::Vec3> : std::integral_constant<std::size_t, 3> {};
-template <> struct Numbers<orosmo::core::Vec4> : std::integral_constant<std::size_t, 4> {};
-template <> struct Numbers<orosmo::core::DVec3> : std::integral_constant<std::size_t, 3> {};
-template <> struct Numbers<orosmo::core::Quat> : std::integral_constant<std::size_t, 4> {};
-template <> struct Numbers<orosmo::core::DQuat> : std::integral_constant<std::size_t, 4> {};
+template <class T> struct IsStdVector : std::false_type
+{
+};
+template <class T, class A> struct IsStdVector<std::vector<T, A>> : std::true_type
+{
+};
+template <class T> struct IsStdArray : std::false_type
+{
+};
+template <class T, std::size_t N> struct IsStdArray<std::array<T, N>> : std::true_type
+{
+};
+template <class T> struct IsStdOptional : std::false_type
+{
+};
+template <class T> struct IsStdOptional<std::optional<T>> : std::true_type
+{
+};
+template <class T> struct IsStdAtomic : std::false_type
+{
+};
+template <class T> struct IsStdAtomic<std::atomic<T>> : std::true_type
+{
+};
+template <class T> struct Numbers : std::integral_constant<std::size_t, 0>
+{
+};
+template <> struct Numbers<orosmo::core::Vec2> : std::integral_constant<std::size_t, 2>
+{
+};
+template <> struct Numbers<orosmo::core::Vec3> : std::integral_constant<std::size_t, 3>
+{
+};
+template <> struct Numbers<orosmo::core::Vec4> : std::integral_constant<std::size_t, 4>
+{
+};
+template <> struct Numbers<orosmo::core::DVec3> : std::integral_constant<std::size_t, 3>
+{
+};
+template <> struct Numbers<orosmo::core::Quat> : std::integral_constant<std::size_t, 4>
+{
+};
+template <> struct Numbers<orosmo::core::DQuat> : std::integral_constant<std::size_t, 4>
+{
+};
 
 class Keeper; // allocation, layout, the code of each version (simple_reload.cpp)
 } // namespace detail
@@ -187,12 +217,8 @@ class Keep
 namespace detail
 {
 // `std::in_range` refuses the character types (char, wchar_t, char8_t...) : the standard integer of the same size and sign.
-template <class T>
-using StandardInteger = std::conditional_t<std::is_signed_v<T>, std::make_signed_t<T>, std::make_unsigned_t<T>>;
-template <class T, class V> constexpr bool fitsIn(V v) noexcept
-{
-    return std::in_range<StandardInteger<T>>(v);
-}
+template <class T> using StandardInteger = std::conditional_t<std::is_signed_v<T>, std::make_signed_t<T>, std::make_unsigned_t<T>>;
+template <class T, class V> constexpr bool fitsIn(V v) noexcept { return std::in_range<StandardInteger<T>>(v); }
 } // namespace detail
 
 template <class T> void Keep::one(std::string_view name, T &value)
@@ -287,12 +313,13 @@ template <class T> void Keep::one(std::string_view name, T &value)
             value = Color{static_cast<float>(numbers[0]), static_cast<float>(numbers[1]), static_cast<float>(numbers[2]),
                           static_cast<float>(numbers[3])};
     }
-    else if constexpr (std::is_same_v<T, Entity> || std::is_same_v<T, Group> || std::is_same_v<T, Compute> || std::is_same_v<T, GpuBuffer> ||
-                       std::is_same_v<T, GpuImage> || std::is_same_v<T, Effect>)
+    else if constexpr (std::is_same_v<T, Entity> || std::is_same_v<T, Group> || std::is_same_v<T, Compute> ||
+                       std::is_same_v<T, GpuBuffer> || std::is_same_v<T, GpuImage> || std::is_same_v<T, Effect>)
         (void)io(name, value);
     else if constexpr (detail::IsStdVector<T>::value)
     {
-        static_assert(std::is_default_constructible_v<typename T::value_type>, "OROSMO_KEEP: the items of a vector must have a default value");
+        static_assert(std::is_default_constructible_v<typename T::value_type>,
+                      "OROSMO_KEEP: the items of a vector must have a default value");
         std::size_t count = value.size();
         if (!beginList(name, count))
             return;
@@ -378,7 +405,7 @@ struct SceneBuilder
     virtual ~SceneBuilder() = default;
     // The files watched : none (`Off`), the `.cui` views (`Manual`, as without API-29), every source of src/ (`Auto`).
     virtual void watch(HotReload mode) = 0;
-    virtual void request() = 0;            // build as soon as possible
+    virtual void request() = 0; // build as soon as possible
     virtual bool building() const noexcept = 0;
     struct Outcome
     {
@@ -429,7 +456,8 @@ class SceneList
         code.size = sizeof(S);
         code.align = alignof(S);
         if constexpr (requires(S &s, Keep &k) { s.keep(k); })
-            code.keep = [](Scene &scene, Keep &keep) {
+            code.keep = [](Scene &scene, Keep &keep)
+            {
                 S &self = static_cast<S &>(scene);
                 keep.setBase(std::addressof(self));
                 self.keep(keep);
@@ -461,17 +489,17 @@ struct ProjectScenes
 // writes `OROSMO_GAME_EXPORT void orosmoScenes(oro::SceneList &scenes)` instead.
 OROSMO_GAME_EXPORT void orosmoScenes(oro::SceneList &scenes);
 
-#define OROSMO_SCENES(list)                                                                                                        \
-    OROSMO_GAME_EXPORT const OrosmoGameApi *orosmoGameApi()                                                                        \
-    {                                                                                                                              \
-        static constexpr OrosmoGameApi kOrosmoScenesApi{orosmo::app::kGameAbiVersion, "scenes", &oro::detail::scenesInit, nullptr, \
-                                                        nullptr, nullptr};                                                         \
-        return &kOrosmoScenesApi;                                                                                                  \
-    }                                                                                                                              \
+#define OROSMO_SCENES(list)                                                                                                                \
+    OROSMO_GAME_EXPORT const OrosmoGameApi *orosmoGameApi()                                                                                \
+    {                                                                                                                                      \
+        static constexpr OrosmoGameApi kOrosmoScenesApi{                                                                                   \
+            orosmo::app::kGameAbiVersion, "scenes", &oro::detail::scenesInit, nullptr, nullptr, nullptr};                                  \
+        return &kOrosmoScenesApi;                                                                                                          \
+    }                                                                                                                                      \
     OROSMO_GAME_EXPORT void orosmoScenes(oro::SceneList &list)
 
 // The fields a scene (or a struct of it) keeps when its code is reloaded : `OROSMO_KEEP(ball, speedY, bounces)`.
-#define OROSMO_KEEP(...)                                                                                                           \
+#define OROSMO_KEEP(...)                                                                                                                   \
     void keep(oro::Keep &orosmoKeep) { orosmoKeep.fields(#__VA_ARGS__, __VA_ARGS__); }
 
 namespace oro

@@ -98,7 +98,7 @@ struct InputFrame
     // fin de l'image reste un retour en arrière). Non vide : remplace `keys` et `text` (readWindowInput le remplit).
     struct Event
     {
-        int key = 0;      // Key ; kKeyNone (0) pour du texte
+        int key = 0; // Key ; kKeyNone (0) pour du texte
         bool shift = false;
         std::string text; // UTF-8, si key == kKeyNone
     };

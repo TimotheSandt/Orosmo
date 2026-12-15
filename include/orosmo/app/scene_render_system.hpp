@@ -91,9 +91,9 @@ struct SceneRenderStats
     std::uint32_t modelDraws = 0;       // API-26 : appels de dessin de ces modèles (un par nœud et primitive)
     std::uint32_t crowds = 0;           // foules dessinées (une par modèle `kCrowd`)
     std::uint32_t crowdAgents = 0;
-    std::uint32_t lights = 0;      // lumières envoyées par le dernier `update` (ambiante non comptée ; objets lumineux compris)
-    std::uint32_t skipped = 0;     // poignée vide ou périmée, clip hors limites, foule non prise en charge
-    std::uint32_t shadowCasters = 0; // casters inscrits par le système (une entité `kInstanced` compte pour un)
+    std::uint32_t lights = 0;           // lumières envoyées par le dernier `update` (ambiante non comptée ; objets lumineux compris)
+    std::uint32_t skipped = 0;          // poignée vide ou périmée, clip hors limites, foule non prise en charge
+    std::uint32_t shadowCasters = 0;    // casters inscrits par le système (une entité `kInstanced` compte pour un)
     std::uint32_t instancedCasters = 0; // API-26 : entités `kInstanced` dont l'ombre est dessinée par instances
     std::uint32_t crowdCasters = 0;     // M10 L8c : membres de foules qui projettent (compris dans `shadowCasters`)
     std::uint32_t crowdLodAgents = 0;   // ANIM-07 : membres de foules dessinés par un niveau de détail réduit (`setCrowdLod`)
@@ -177,7 +177,8 @@ class SceneRenderSystem
     // jour), dans leur ordre : une `LightmapLight` par lumière allumée et cuite (Mixed ou Baked, `sourceRadius` et `sourceAngle`
     // compris) et son rôle dans `roles` ; les lumières Realtime ne sont pas rendues. `ambient` : couleur × intensité de la dernière
     // lumière ambiante allumée (0 sans elle). Les lumières des objets lumineux (M10 L5) ne sont pas cuites.
-    void lightmapLights(std::vector<renderer::LightmapLight> &lights, std::vector<renderer::LightBakeRole> &roles, glm::vec3 &ambient) const;
+    void lightmapLights(std::vector<renderer::LightmapLight> &lights, std::vector<renderer::LightBakeRole> &roles,
+                        glm::vec3 &ambient) const;
 
     renderer::LightManager &lights() noexcept;
     const RenderComponentTypes &types() const noexcept;

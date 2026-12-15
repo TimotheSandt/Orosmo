@@ -169,7 +169,7 @@ class SsrFeature final : public PostEffect
 {
   public:
     static constexpr const char *kName = "post.ssr";
-    static constexpr const char *kPyramidTexture = "post.ssr.hiz";          // profondeur la plus proche
+    static constexpr const char *kPyramidTexture = "post.ssr.hiz";             // profondeur la plus proche
     static constexpr const char *kFarthestPyramidTexture = "post.ssr.hiz.far"; // la plus lointaine
     // Les programmes des deux marches (et la pyramide, si le compute existe) sont compilés ici.
     static core::Result<std::unique_ptr<SsrFeature>> create(std::shared_ptr<PostContext> context);

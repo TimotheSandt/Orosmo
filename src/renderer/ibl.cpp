@@ -254,7 +254,8 @@ ShIrradiance ProbeSet::sample(const glm::vec3 &position, const ShIrradiance &env
     }
     for (std::size_t k = 0; k < 9; ++k)
     {
-        mixed.coefficients[k] = total >= 1.0f ? mixed.coefficients[k] / total : mixed.coefficients[k] + (1.0f - total) * environment.coefficients[k];
+        mixed.coefficients[k] =
+            total >= 1.0f ? mixed.coefficients[k] / total : mixed.coefficients[k] + (1.0f - total) * environment.coefficients[k];
     }
     return mixed;
 }
@@ -601,16 +602,20 @@ core::Result<> IblFeature::declarePasses(RenderGraphBuilder &builder)
         }
         paramsDirty_ = false;
     }
-    if (auto r = builder.addFrameBinding({.binding = kIblEnvironmentBinding, .type = rhi::BindingType::kSampledTexture, .texture = cube_, .sampler = cubeSampler_});
+    if (auto r = builder.addFrameBinding(
+            {.binding = kIblEnvironmentBinding, .type = rhi::BindingType::kSampledTexture, .texture = cube_, .sampler = cubeSampler_});
         !r)
     {
         return r;
     }
-    if (auto r = builder.addFrameBinding({.binding = kIblBrdfLutBinding, .type = rhi::BindingType::kSampledTexture, .texture = lut_, .sampler = lutSampler_}); !r)
+    if (auto r = builder.addFrameBinding(
+            {.binding = kIblBrdfLutBinding, .type = rhi::BindingType::kSampledTexture, .texture = lut_, .sampler = lutSampler_});
+        !r)
     {
         return r;
     }
-    return builder.addFrameBinding({.binding = kIblParamsBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = params_.handle(), .size = sizeof(GpuIblBlock)});
+    return builder.addFrameBinding(
+        {.binding = kIblParamsBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = params_.handle(), .size = sizeof(GpuIblBlock)});
 }
 
 } // namespace orosmo::renderer

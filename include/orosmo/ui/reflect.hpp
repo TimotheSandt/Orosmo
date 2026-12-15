@@ -50,7 +50,8 @@ template <int N, typename V> std::unique_ptr<Widget> vectorFields(V &v)
     Widget *rowPtr = row.get();
     for (int i = 0; i < N; ++i)
     {
-        Binding<double> b{[p = &v, i] { return static_cast<double>((*p)[i]); }, [p = &v, i](const double &x) { (*p)[i] = static_cast<float>(x); }};
+        Binding<double> b{[p = &v, i] { return static_cast<double>((*p)[i]); },
+                          [p = &v, i](const double &x) { (*p)[i] = static_cast<float>(x); }};
         auto &field = row->emplace<NumberField>(std::move(b), false, -floatFieldLimit<float>(), floatFieldLimit<float>());
         field.setWidth(SizeSpec::fill());
         field.onChange([rowPtr](const Event &) { rowPtr->fire(EventKind::kChange); });
@@ -59,8 +60,7 @@ template <int N, typename V> std::unique_ptr<Widget> vectorFields(V &v)
 }
 } // namespace detail
 
-template <core::Reflected T>
-std::unique_ptr<Widget> reflectedPanel(T &object, std::string_view idPrefix = {}, const T *defaults = nullptr);
+template <core::Reflected T> std::unique_ptr<Widget> reflectedPanel(T &object, std::string_view idPrefix = {}, const T *defaults = nullptr);
 
 namespace detail
 {
@@ -193,7 +193,8 @@ template <core::Reflected T> std::unique_ptr<Widget> reflectedPanel(T &object, s
                     section.columnSpan = 2;
                     section.setTooltip(help);
                     section.setId(std::string(idPrefix) + f.name);
-                    auto inner = reflectedPanel(member, std::string(idPrefix) + f.name + ".", reference != nullptr ? &(reference->*(f.member)) : nullptr);
+                    auto inner = reflectedPanel(member, std::string(idPrefix) + f.name + ".",
+                                                reference != nullptr ? &(reference->*(f.member)) : nullptr);
                     inner->onChange([&panel](const Event &) { panel.fire(EventKind::kChange); });
                     section.body().add(std::move(inner));
                 }

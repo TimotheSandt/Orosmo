@@ -99,7 +99,7 @@ inline constexpr std::size_t kNoModelItem = static_cast<std::size_t>(-1);
 struct LightmapContributor
 {
     scene::Entity entity{};
-    core::Handle<renderer::Mesh> mesh{}; // une forme (`MeshRenderer`) ; nul pour un dessin de modèle
+    core::Handle<renderer::Mesh> mesh{};       // une forme (`MeshRenderer`) ; nul pour un dessin de modèle
     core::Handle<anim::AnimatedModel> model{}; // M10 L7c-8 : un dessin de modèle (`AnimatedModelComponent`)
     std::size_t item = kNoModelItem;           // son dessin dans `RenderModel::items()`
     std::shared_ptr<const LightmapGeometry> geometry;
@@ -119,7 +119,7 @@ struct LightmapContributors
 {
     std::vector<LightmapContributor> objects; // les `receivers` récepteurs d'abord
     std::size_t receivers = 0;
-    std::size_t skipped = 0; // contribuent mais ignorés (instanciés, sans géométrie gardée, UV2 invalides…), journalisés
+    std::size_t skipped = 0;       // contribuent mais ignorés (instanciés, sans géométrie gardée, UV2 invalides…), journalisés
     std::size_t skippedModels = 0; // M10 L7c-8 : modèles ignorés (animés, en foule), journalisés
 };
 
@@ -151,9 +151,10 @@ core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job,
 // lues. Erreurs de `applyLightmaps`. M10 L7c-8 : les dessins des modèles reçoivent leur place par
 // `SceneRenderSystem::setModelLightmaps`, et leur modèle la variante avec lightmap de ses programmes
 // (`RenderModel::setLightmapDefines` ; un échec de compilation est journalisé, le modèle garde alors ses programmes).
-core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights, const renderer::LightmapData &data,
-                                       SceneRenderSystem &system, SceneResources &resources, const LightmapGeometries &geometries,
-                                       const renderer::SceneRenderer &scene, renderer::ShadowFeature *shadows);
+core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights,
+                                       const renderer::LightmapData &data, SceneRenderSystem &system, SceneResources &resources,
+                                       const LightmapGeometries &geometries, const renderer::SceneRenderer &scene,
+                                       renderer::ShadowFeature *shadows);
 
 // Plus aucun index de lightmap dans les composants ni de place de modèle (`clearBakedLighting`, repli, nouvelles données).
 void clearLightmapIndices(SceneRenderSystem &system);

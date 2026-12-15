@@ -8,7 +8,8 @@
 #       vérifie sans rien écrire (clang-format --dry-run --Werror) : code 0 si tout est formaté, 1 sinon, 2 si l'outil manque
 #       ou si un argument est faux. Sans fichier : tous ceux de include/, src/ et tests/ (avec --base : ceux qui ont changé
 #       depuis <rev>). Avec --base <rev>, seules les lignes changées depuis <rev> (git diff -U0) sont vérifiées : un fichier
-#       ancien jamais formaté ne fait pas échouer une modification d'une ligne (la CI l'emploie ainsi, job « Format »).
+#       ancien jamais formaté ne fait pas échouer une modification d'une ligne. La CI (job « Format ») vérifie tous les
+#       fichiers, sans --base, depuis le reformatage de l'arbre (G1260).
 #       Seuls les fichiers .h, .hpp, .c et .cpp de include/, src/ et tests/ sont pris, comme pour le formatage.
 # L'exécutable vient de --clang-format (ou de l'argument du formatage), sinon de CLANG_FORMAT, sinon « clang-format ».
 set -eu

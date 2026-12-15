@@ -45,7 +45,8 @@ std::vector<std::vector<tests::CountingDevice::Write>> renderFrames(Gpu &gpu, st
     tests::CountingDevice counting(*gpu.device);
     rd::ShaderLibrary library(counting);
     rd::PipelineCache pipelines(counting);
-    auto created = rd::SceneRenderer::create(counting, library, pipelines, {.shaderDirectory = shaderDir(), .framesInFlight = framesInFlight});
+    auto created =
+        rd::SceneRenderer::create(counting, library, pipelines, {.shaderDirectory = shaderDir(), .framesInFlight = framesInFlight});
     INFO((created ? std::string() : created.error().message));
     REQUIRE(created.has_value());
     auto renderer = std::move(*created);
@@ -149,7 +150,8 @@ TEST_SUITE("renderer/frame-ring")
         }
     }
 
-    TEST_CASE("BatchArena: distinct ranges within an encoder, a new encoder takes the next zone, a zone comes back after framesInFlight encoders")
+    TEST_CASE(
+        "BatchArena: distinct ranges within an encoder, a new encoder takes the next zone, a zone comes back after framesInFlight encoders")
     {
         FOR_EACH_BACKEND(backend)
         {

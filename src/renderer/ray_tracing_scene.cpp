@@ -34,14 +34,14 @@ const char *rayTracingModeName(RayTracingMode mode) noexcept
 {
     switch (mode)
     {
-    case RayTracingMode::kHardware:
-        return "hardware";
-    case RayTracingMode::kSoftware:
-        return "software";
-    case RayTracingMode::kDisabled:
-        return "disabled";
-    case RayTracingMode::kCustom:
-        return "custom";
+        case RayTracingMode::kHardware:
+            return "hardware";
+        case RayTracingMode::kSoftware:
+            return "software";
+        case RayTracingMode::kDisabled:
+            return "disabled";
+        case RayTracingMode::kCustom:
+            return "custom";
     }
     return "?";
 }
@@ -54,12 +54,13 @@ RayTracingMode chooseRayTracingMode(const rhi::Capabilities &caps, RayTracingFal
     }
     switch (fallback)
     {
-    case RayTracingFallback::kSoftware:
-        return caps.compute && caps.maxStorageBufferBindings >= kRayTracingBindingCount ? RayTracingMode::kSoftware : RayTracingMode::kDisabled;
-    case RayTracingFallback::kDisable:
-        return RayTracingMode::kDisabled;
-    case RayTracingFallback::kCustom:
-        return RayTracingMode::kCustom;
+        case RayTracingFallback::kSoftware:
+            return caps.compute && caps.maxStorageBufferBindings >= kRayTracingBindingCount ? RayTracingMode::kSoftware
+                                                                                            : RayTracingMode::kDisabled;
+        case RayTracingFallback::kDisable:
+            return RayTracingMode::kDisabled;
+        case RayTracingFallback::kCustom:
+            return RayTracingMode::kCustom;
     }
     return RayTracingMode::kDisabled;
 }
@@ -188,7 +189,8 @@ core::Result<RayTracingMeshId> RayTracingScene::addMesh(std::span<const RayTraci
         }
         if (geometries.size() > caps.maxAccelerationStructureGeometries || triangleCount > caps.maxAccelerationStructurePrimitives)
         {
-            return makeError(ErrorCode::kOutOfRange, "RayTracingScene::addMesh: too many geometries or triangles for one BLAS on this device");
+            return makeError(ErrorCode::kOutOfRange,
+                             "RayTracingScene::addMesh: too many geometries or triangles for one BLAS on this device");
         }
         std::vector<glm::vec3> positions;
         std::vector<std::uint32_t> indices;
@@ -197,7 +199,8 @@ core::Result<RayTracingMeshId> RayTracingScene::addMesh(std::span<const RayTraci
             positions.insert(positions.end(), g.positions.begin(), g.positions.end());
             indices.insert(indices.end(), g.indices.begin(), g.indices.end());
         }
-        const std::string base = desc_.debugName + "." + (name.empty() ? std::string("mesh") + std::to_string(impl.meshCount) : std::string(name));
+        const std::string base =
+            desc_.debugName + "." + (name.empty() ? std::string("mesh") + std::to_string(impl.meshCount) : std::string(name));
         Impl::HardwareMesh mesh;
         rhi::BufferDesc vb{.size = positions.size() * sizeof(glm::vec3),
                            .usage = rhi::BufferUsage::kAccelerationStructureInput,
@@ -364,7 +367,10 @@ core::Result<bool> ensureStorage(rhi::Device &device, GpuBuffer &buffer, std::ui
         return false;
     }
     const std::uint64_t grown = buffer.valid() ? std::max(size, buffer.size() + buffer.size() / 2) : size;
-    rhi::BufferDesc desc{.size = grown, .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst, .memory = rhi::MemoryKind::kGpuOnly, .debugName = name};
+    rhi::BufferDesc desc{.size = grown,
+                         .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst,
+                         .memory = rhi::MemoryKind::kGpuOnly,
+                         .debugName = name};
     auto created = GpuBuffer::create(device, desc);
     if (!created)
     {
@@ -485,7 +491,8 @@ core::Result<> RayTracingScene::commitHardware(rhi::CommandEncoder &encoder)
     {
         auto t = ensureStorage(device_, impl.triangles, std::span<const BvhPackedTriangle>(impl.primitiveTriangles).size_bytes(),
                                desc_.debugName + ".triangles");
-        auto g = ensureStorage(device_, impl.geometries, impl.geometryFirst.size() * sizeof(std::uint32_t), desc_.debugName + ".geometries");
+        auto g =
+            ensureStorage(device_, impl.geometries, impl.geometryFirst.size() * sizeof(std::uint32_t), desc_.debugName + ".geometries");
         if (!t || !g)
         {
             return std::unexpected(!t ? t.error() : g.error());
@@ -546,8 +553,8 @@ core::Result<> RayTracingScene::commitHardware(rhi::CommandEncoder &encoder)
     bool rebuild = !impl.tlasBuilt || !impl.transformsOnly || count != impl.tlasCount;
     if (impl.tlas.isNull() || count > impl.tlasCapacity)
     {
-        const std::uint32_t capacity =
-            std::min(std::max({count, desc_.instanceCapacity, impl.tlasCapacity * 2}), std::max(1u, device_.capabilities().maxAccelerationStructureInstances));
+        const std::uint32_t capacity = std::min(std::max({count, desc_.instanceCapacity, impl.tlasCapacity * 2}),
+                                                std::max(1u, device_.capabilities().maxAccelerationStructureInstances));
         if (count > capacity)
         {
             return makeError(ErrorCode::kOutOfRange, "RayTracingScene: more instances than the device TLAS limit");
@@ -573,7 +580,8 @@ core::Result<> RayTracingScene::commitHardware(rhi::CommandEncoder &encoder)
     {
         return ok;
     }
-    encoder.buildAccelerationStructure(impl.tlas, rebuild ? rhi::AccelerationStructureBuildMode::kBuild : rhi::AccelerationStructureBuildMode::kUpdate);
+    encoder.buildAccelerationStructure(impl.tlas, rebuild ? rhi::AccelerationStructureBuildMode::kBuild
+                                                          : rhi::AccelerationStructureBuildMode::kUpdate);
     impl.tlasBuilt = true;
     impl.tlasCount = count;
 
@@ -598,12 +606,12 @@ std::vector<std::pair<std::string, std::string>> RayTracingScene::shaderDefines(
 {
     switch (mode_)
     {
-    case RayTracingMode::kHardware:
-        return {{"OROSMO_RT_HARDWARE", "1"}};
-    case RayTracingMode::kSoftware:
-        return {{"OROSMO_RT_SOFTWARE", "1"}};
-    default:
-        return {};
+        case RayTracingMode::kHardware:
+            return {{"OROSMO_RT_HARDWARE", "1"}};
+        case RayTracingMode::kSoftware:
+            return {{"OROSMO_RT_SOFTWARE", "1"}};
+        default:
+            return {};
     }
 }
 

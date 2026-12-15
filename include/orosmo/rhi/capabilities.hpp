@@ -48,7 +48,7 @@ struct Capabilities
     bool bc7Textures = false;  // Format::kBC7* échantillonnables (OpenGL : BPTC, cœur 4.2 ; Vulkan : textureCompressionBC)
     bool astcTextures = false; // Format::kASTC4x4* (OpenGL : GL_KHR_texture_compression_astc_ldr ; Vulkan : textureCompressionASTC_LDR)
     bool wireframe = false;
-    bool spirvShaders = false; // ShaderLanguage::kSpirv accepté
+    bool spirvShaders = false;  // ShaderLanguage::kSpirv accepté
     bool shaderFloat64 = false; // `double` dans les shaders (OpenGL 4.0+, Vulkan shaderFloat64)
     // REN-40 (M10 bis L5) : mélange et masque d'écriture différents par cible de couleur d'un même pipeline
     // (`ColorTargetState::blend`, `writeMask`). Vulkan : `independentBlend` de VkPhysicalDeviceFeatures ; OpenGL : toujours vrai

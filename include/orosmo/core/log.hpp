@@ -51,7 +51,7 @@ class Logger
         std::string file;
         int line;
 #endif
-        int errorCode = 0; // 0 = no error
+        int errorCode = 0;          // 0 = no error
         std::uint64_t sequence = 0; // numéro d'ordre du message (RecordsSince), hors comparaison des doublons
         std::string message;
 #ifdef DEBUG

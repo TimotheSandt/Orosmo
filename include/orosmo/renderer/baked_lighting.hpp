@@ -112,9 +112,10 @@ struct GiBakeSettings
 //     saveBakedLighting("scene.oglight", *data);
 //
 // `begin` règle le plugin (captures à chaque image, sans hystérésis, `captureResolution`, sondes de reflet coupées, M10 bis L12 :
-// cascades coupées, tous les volumes manuels cuits ensemble, tour à tour), recapture tout et met les lumières en cuisson (`BakedLightingState::kBaking` : seules les Static et Stationary éclairent les captures).
-// Phase 1 : `bounces` passes de la grille ; phase 2 : chaque sonde de reflet capturée une fois, la grille convergée. `finish` (ou
-// la destruction) rend au plugin ses réglages et aux lumières leur état d'avant.
+// cascades coupées, tous les volumes manuels cuits ensemble, tour à tour), recapture tout et met les lumières en cuisson
+// (`BakedLightingState::kBaking` : seules les Static et Stationary éclairent les captures). Phase 1 : `bounces` passes de la grille ; phase
+// 2 : chaque sonde de reflet capturée une fois, la grille convergée. `finish` (ou la destruction) rend au plugin ses réglages et aux
+// lumières leur état d'avant.
 class GiBake
 {
   public:

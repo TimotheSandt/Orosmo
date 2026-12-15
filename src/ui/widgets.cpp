@@ -180,12 +180,15 @@ void Checkbox::drawContent(const Ui &ui, renderer::DrawList &list, const Style &
     if (checked())
     {
         const float m = std::round(box * 0.25f);
-        list.rect(renderer::DrawRect{.position = boxRect.position + glm::vec2(m), .size = boxRect.size - glm::vec2(2.0f * m), .color = style.accent,
+        list.rect(renderer::DrawRect{.position = boxRect.position + glm::vec2(m),
+                                     .size = boxRect.size - glm::vec2(2.0f * m),
+                                     .color = style.accent,
                                      .radius = style.radius * 0.5f});
     }
     if (!text_.empty())
     {
-        const Rect textRect{{boxRect.end().x + style.spacing, content.position.y}, {content.end().x - boxRect.end().x - style.spacing, content.size.y}};
+        const Rect textRect{{boxRect.end().x + style.spacing, content.position.y},
+                            {content.end().x - boxRect.end().x - style.spacing, content.size.y}};
         drawText(ui, list, text_, textRect, style, Align::kStart);
     }
 }
@@ -220,7 +223,8 @@ std::string Slider::formatted() const
         std::snprintf(buffer, sizeof buffer, "%.4g", value());
         return prefix_ + buffer;
     }
-    const int decimals = std::abs(step_ - std::round(step_)) < 1e-9 ? 0 : std::clamp(static_cast<int>(std::ceil(-std::log10(step_) - 1e-9)), 0, 6);
+    const int decimals =
+        std::abs(step_ - std::round(step_)) < 1e-9 ? 0 : std::clamp(static_cast<int>(std::ceil(-std::log10(step_) - 1e-9)), 0, 6);
     return prefix_ + formatNumber(value(), decimals);
 }
 
@@ -234,14 +238,16 @@ void Slider::write(Ui &ui, double v)
     pending_ = q;
     hasPending_ = true;
     // Jeton de vie vérifié avant et après le setter (un gestionnaire ou le setter lui-même peut détruire le curseur).
-    ui.defer([this, alive = lifetimeToken(), q] {
-        if (alive.expired())
-            return;
-        const auto set = value_.set; // copie : le setter peut détruire le curseur, et donc value_
-        set(q);
-        if (!alive.expired())
-            hasPending_ = false;
-    });
+    ui.defer(
+        [this, alive = lifetimeToken(), q]
+        {
+            if (alive.expired())
+                return;
+            const auto set = value_.set; // copie : le setter peut détruire le curseur, et donc value_
+            set(q);
+            if (!alive.expired())
+                hasPending_ = false;
+        });
     emit(ui, EventKind::kChange);
 }
 
@@ -327,8 +333,10 @@ void Slider::drawContent(const Ui &ui, renderer::DrawList &list, const Style &st
     const float t = range > 0.0 ? static_cast<float>((value() - min_) / range) : 0.0f;
     if (t > 0.0f)
     {
-        list.rect(renderer::DrawRect{.position = track.position, .size = {track.size.x * std::clamp(t, 0.0f, 1.0f), track.size.y},
-                                     .color = style.accent, .radius = style.radius});
+        list.rect(renderer::DrawRect{.position = track.position,
+                                     .size = {track.size.x * std::clamp(t, 0.0f, 1.0f), track.size.y},
+                                     .color = style.accent,
+                                     .radius = style.radius});
     }
     drawText(ui, list, formatted(), inset(rect_, style.padding), style, Align::kCenter);
 }
@@ -559,73 +567,85 @@ void TextField::onKey(Ui &ui, int key)
     const bool extend = ui.shiftHeld();
     switch (key)
     {
-    case kKeyBackspace:
-        if (edit_.hasSelection() || edit_.caret > 0)
+        case kKeyBackspace:
+            if (edit_.hasSelection() || edit_.caret > 0)
+            {
+                edit_.beginEdit(TextEditState::EditKind::kDeleting);
+                if (!edit_.hasSelection())
+                    edit_.anchor = utf8Previous(edit_.text, edit_.caret);
+                edit_.eraseSelection();
+            }
+            break;
+        case kKeyDelete:
+            if (edit_.hasSelection() || edit_.caret < edit_.text.size())
+            {
+                edit_.beginEdit(TextEditState::EditKind::kDeleting);
+                if (!edit_.hasSelection())
+                    edit_.anchor = edit_.caret + utf8Length(edit_.text, edit_.caret);
+                edit_.eraseSelection();
+            }
+            break;
+        case kKeyUndo:
+            (void)edit_.undo();
+            break;
+        case kKeyRedo:
+            (void)edit_.redo();
+            break;
+        case kKeyLeft:
+            edit_.moveTo(edit_.hasSelection() && !extend ? edit_.selectionStart() : utf8Previous(edit_.text, edit_.caret), extend);
+            break;
+        case kKeyRight:
+            edit_.moveTo(edit_.hasSelection() && !extend
+                             ? edit_.selectionEnd()
+                             : (edit_.caret < edit_.text.size() ? edit_.caret + utf8Length(edit_.text, edit_.caret) : edit_.caret),
+                         extend);
+            break;
+        case kKeyHome:
+            edit_.moveTo(0, extend);
+            break;
+        case kKeyEnd:
+            edit_.moveTo(edit_.text.size(), extend);
+            break;
+        case kKeySelectAll:
+            edit_.selectAll();
+            break;
+        case kKeyCopy:
+            if (edit_.hasSelection())
+                ui.setClipboardText(edit_.selected());
+            break;
+        case kKeyCut:
+            if (edit_.hasSelection())
+            {
+                ui.setClipboardText(edit_.selected());
+                edit_.beginEdit(TextEditState::EditKind::kOther);
+                edit_.eraseSelection();
+            }
+            break;
+        case kKeyPaste:
         {
-            edit_.beginEdit(TextEditState::EditKind::kDeleting);
-            if (!edit_.hasSelection())
-                edit_.anchor = utf8Previous(edit_.text, edit_.caret);
-            edit_.eraseSelection();
+            std::string pasted = ui.clipboardText();
+            std::erase_if(pasted, [](char c) { return c == '\n' || c == '\r'; }); // une seule ligne
+            if (!pasted.empty() || edit_.hasSelection())
+            {
+                edit_.beginEdit(TextEditState::EditKind::kOther);
+                edit_.insert(pasted);
+            }
+            break;
         }
-        break;
-    case kKeyDelete:
-        if (edit_.hasSelection() || edit_.caret < edit_.text.size())
-        {
-            edit_.beginEdit(TextEditState::EditKind::kDeleting);
-            if (!edit_.hasSelection())
-                edit_.anchor = edit_.caret + utf8Length(edit_.text, edit_.caret);
-            edit_.eraseSelection();
-        }
-        break;
-    case kKeyUndo: (void)edit_.undo(); break;
-    case kKeyRedo: (void)edit_.redo(); break;
-    case kKeyLeft:
-        edit_.moveTo(edit_.hasSelection() && !extend ? edit_.selectionStart() : utf8Previous(edit_.text, edit_.caret), extend);
-        break;
-    case kKeyRight:
-        edit_.moveTo(edit_.hasSelection() && !extend ? edit_.selectionEnd()
-                                                     : (edit_.caret < edit_.text.size() ? edit_.caret + utf8Length(edit_.text, edit_.caret) : edit_.caret),
-                     extend);
-        break;
-    case kKeyHome: edit_.moveTo(0, extend); break;
-    case kKeyEnd: edit_.moveTo(edit_.text.size(), extend); break;
-    case kKeySelectAll: edit_.selectAll(); break;
-    case kKeyCopy:
-        if (edit_.hasSelection())
-            ui.setClipboardText(edit_.selected());
-        break;
-    case kKeyCut:
-        if (edit_.hasSelection())
-        {
-            ui.setClipboardText(edit_.selected());
-            edit_.beginEdit(TextEditState::EditKind::kOther);
-            edit_.eraseSelection();
-        }
-        break;
-    case kKeyPaste:
-    {
-        std::string pasted = ui.clipboardText();
-        std::erase_if(pasted, [](char c) { return c == '\n' || c == '\r'; }); // une seule ligne
-        if (!pasted.empty() || edit_.hasSelection())
-        {
-            edit_.beginEdit(TextEditState::EditKind::kOther);
-            edit_.insert(pasted);
-        }
-        break;
-    }
-    case kKeyEnter:
-        if (!commit(ui, edit_.text))
-        {
-            edit_.text = current();
-        }
-        edit_.moveTo(edit_.text.size(), false);
-        break;
-    case kKeyEscape:
-        edit_.text = current(); // annule : la perte du focus ne change rien
-        edit_.moveTo(edit_.text.size(), false);
-        ui.focus(nullptr);
-        break;
-    default: break;
+        case kKeyEnter:
+            if (!commit(ui, edit_.text))
+            {
+                edit_.text = current();
+            }
+            edit_.moveTo(edit_.text.size(), false);
+            break;
+        case kKeyEscape:
+            edit_.text = current(); // annule : la perte du focus ne change rien
+            edit_.moveTo(edit_.text.size(), false);
+            ui.focus(nullptr);
+            break;
+        default:
+            break;
     }
 }
 
@@ -653,14 +673,16 @@ void TextField::drawContent(const Ui &ui, renderer::DrawList &list, const Style 
     list.pushClip(content.position, content.size);
     if (editing_ && edit_.hasSelection())
     {
-        auto xAt = [&](std::size_t pos) { return ui.font().measure(std::string_view(edit_.text).substr(0, pos), style.fontSize, style.font.get()).x; };
+        auto xAt = [&](std::size_t pos)
+        { return ui.font().measure(std::string_view(edit_.text).substr(0, pos), style.fontSize, style.font.get()).x; };
         Color selection = style.accent;
         selection.a *= 0.35f;
         const float a = xAt(edit_.selectionStart());
         const float b = xAt(edit_.selectionEnd());
         list.rect({content.position.x + a - offset, top}, {b - a, h}, selection);
     }
-    drawText(ui, list, shown, {{content.position.x - offset, content.position.y}, {content.size.x + offset, content.size.y}}, style, Align::kStart);
+    drawText(ui, list, shown, {{content.position.x - offset, content.position.y}, {content.size.x + offset, content.size.y}}, style,
+             Align::kStart);
     if (editing_ && std::fmod(ui.time(), 1.0f) < 0.6f)
     {
         list.rect(renderer::DrawRect{.position = {std::round(content.position.x + caretX - offset), top},
@@ -686,7 +708,8 @@ std::string NumberField::current() const
     }
     char buffer[64];
     // Écriture la plus courte qui relit la même valeur en float (les paramètres sont des float) : 0.35 et non 0.3499999940.
-    auto [end, ec] = doublePrecision_ ? std::to_chars(buffer, buffer + sizeof buffer, v) : std::to_chars(buffer, buffer + sizeof buffer, static_cast<float>(v));
+    auto [end, ec] = doublePrecision_ ? std::to_chars(buffer, buffer + sizeof buffer, v)
+                                      : std::to_chars(buffer, buffer + sizeof buffer, static_cast<float>(v));
     return ec == std::errc() ? std::string(buffer, end) : formatNumber(v, 6);
 }
 
@@ -797,13 +820,14 @@ void ColorPicker::openEditor(Ui &ui)
     auto content = std::make_unique<VBox>("popup");
     auto &editor = content->emplace<ColorEditor>(value_, alpha_);
     // Modifier la couleur dans la fenêtre = la modifier ici ; la fenêtre peut survivre au sélecteur le temps d'une image.
-    editor.onChange([this, alive = lifetimeToken()](const Event &)
-                    {
-                        if (!alive.expired())
-                        {
-                            fire(EventKind::kChange);
-                        }
-                    });
+    editor.onChange(
+        [this, alive = lifetimeToken()](const Event &)
+        {
+            if (!alive.expired())
+            {
+                fire(EventKind::kChange);
+            }
+        });
     ui.openPopup(*this, std::move(content), swatch_);
 }
 

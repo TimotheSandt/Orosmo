@@ -22,7 +22,8 @@ Result<> checkComponentType(const ComponentDesc &desc, std::size_t size, std::si
         return core::makeError(ErrorCode::kInvalidArgument,
                                "component " + desc.name + ": the C++ type does not match the registered size or alignment");
     if (fields != nullptr && !sameFieldLayout(*fields, desc.fields))
-        return core::makeError(ErrorCode::kInvalidArgument, "component " + desc.name + ": the C++ type does not match the registered fields");
+        return core::makeError(ErrorCode::kInvalidArgument,
+                               "component " + desc.name + ": the C++ type does not match the registered fields");
     return {};
 }
 } // namespace detail
@@ -130,8 +131,7 @@ Result<> World::resetEntities(const EntityTable &table)
             return core::makeError(ErrorCode::kInvalidArgument,
                                    "entity table: free index " + std::to_string(index) + " is outside the table");
         if (isFree[index])
-            return core::makeError(ErrorCode::kInvalidArgument,
-                                   "entity table: free index " + std::to_string(index) + " is listed twice");
+            return core::makeError(ErrorCode::kInvalidArgument, "entity table: free index " + std::to_string(index) + " is listed twice");
         isFree[index] = true;
     }
     for (Slot &slot : slots_)
@@ -189,10 +189,7 @@ ComponentPool *World::pool(ComponentId id) noexcept
     return &slots_[id.index].pool;
 }
 
-const ComponentPool *World::pool(ComponentId id) const noexcept
-{
-    return const_cast<World *>(this)->pool(id);
-}
+const ComponentPool *World::pool(ComponentId id) const noexcept { return const_cast<World *>(this)->pool(id); }
 
 Result<ComponentId> World::registerComponent(ComponentDesc desc)
 {
@@ -451,15 +448,9 @@ Result<> World::setParent(Entity child, Entity parent)
     return {};
 }
 
-Entity World::parent(Entity entity) const noexcept
-{
-    return alive(entity) ? entityAt(records_[entity.index].parent) : kNullEntity;
-}
+Entity World::parent(Entity entity) const noexcept { return alive(entity) ? entityAt(records_[entity.index].parent) : kNullEntity; }
 
-Entity World::firstChild(Entity entity) const noexcept
-{
-    return alive(entity) ? entityAt(records_[entity.index].firstChild) : kNullEntity;
-}
+Entity World::firstChild(Entity entity) const noexcept { return alive(entity) ? entityAt(records_[entity.index].firstChild) : kNullEntity; }
 
 Entity World::nextSibling(Entity entity) const noexcept
 {

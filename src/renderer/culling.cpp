@@ -264,7 +264,8 @@ void Bvh::refit(std::span<const Aabb> boxes)
     }
 }
 
-void Bvh::acceptAll(const Node &node, const CullView &view, std::span<const Aabb> boxes, std::vector<std::uint32_t> &visible, CullStats &stats) const
+void Bvh::acceptAll(const Node &node, const CullView &view, std::span<const Aabb> boxes, std::vector<std::uint32_t> &visible,
+                    CullStats &stats) const
 {
     if (node.count > 0)
     {

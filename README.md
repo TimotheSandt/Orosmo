@@ -193,7 +193,7 @@ make all-debug
 | `make clean` / `make fclean` / `make demo-fclean` | Nettoyage |
 | `sh tools/check-repo.sh` | Contrôle d'hygiène du dépôt (binaires, casse, CRLF) |
 | `sh tools/format_sources.sh` | Formatage (`clang-format`) de tout `include/`, `src/` et `tests/` (écrit les fichiers) |
-| `sh tools/format_sources.sh --check [--base <rev>] [fichiers]` | Vérifie le formatage sans rien écrire (`clang-format --dry-run --Werror` ; code 1 si un fichier est à formater, 2 si clang-format manque) ; `--base origin/dev` : seulement les lignes changées depuis `origin/dev`, comme le job « Format » de la CI (l'arbre n'est pas encore formaté en entier). Exécutable : `--clang-format <exe>` ou `CLANG_FORMAT` (la CI prend `clang-format-19`) ; Windows : `tools/format_sources.ps1 -ClangFormat <exe> -Check` (fichiers entiers) |
+| `sh tools/format_sources.sh --check [--base <rev>] [fichiers]` | Vérifie le formatage sans rien écrire (`clang-format --dry-run --Werror` ; code 1 si un fichier est à formater, 2 si clang-format manque) ; sans `--base`, comme le job « Format » de la CI (bloquant : l'arbre est formaté par clang-format 19.1.1, G1260) ; `--base origin/dev` : seulement les lignes changées depuis `origin/dev`. Exécutable : `--clang-format <exe>` ou `CLANG_FORMAT` (la CI prend `clang-format-19`) ; Windows : `tools/format_sources.ps1 -ClangFormat <exe> -Check` (fichiers entiers) |
 
 ## Organisation
 

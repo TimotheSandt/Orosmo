@@ -30,8 +30,7 @@ namespace
 {
 fs::path builtGame(const std::string &variant)
 {
-    return core::system::executablePath().parent_path() /
-           ("test_game_" + variant + std::string(platform::DynamicLibrary::extension()));
+    return core::system::executablePath().parent_path() / ("test_game_" + variant + std::string(platform::DynamicLibrary::extension()));
 }
 
 // Dossier propre par test : la bibliothèque « game<ext> » y est remplacée comme le ferait l'éditeur de liens.
@@ -86,10 +85,12 @@ struct Host
         auto type = simulation.world().componentType<Counter>("Counter");
         REQUIRE(type.has_value());
         int count = 0;
-        simulation.world().view(*type).each([&](scene::Entity, Counter &c) {
-            out = c;
-            ++count;
-        });
+        simulation.world().view(*type).each(
+            [&](scene::Entity, Counter &c)
+            {
+                out = c;
+                ++count;
+            });
         CHECK(count == 1);
         return out;
     }
@@ -107,9 +108,7 @@ bool staticInit(app::GameContext *context)
     const scene::ComponentType<Counter> counter = *type;
     return context
         ->addSystem({"static.count", sim::Phase::kUpdate, 0,
-                     [counter](sim::StepContext &step) {
-                         step.world.view(counter).each([](scene::Entity, Counter &c) { c.value += 2; });
-                     }})
+                     [counter](sim::StepContext &step) { step.world.view(counter).each([](scene::Entity, Counter &c) { c.value += 2; }); }})
         .has_value();
 }
 constexpr OrosmoGameApi kStaticApi{app::kGameAbiVersion, "static game", &staticInit, nullptr, nullptr, nullptr};
@@ -392,10 +391,12 @@ template <typename T> T only(scene::World &world, const char *name)
     REQUIRE_MESSAGE(type.has_value(), (type ? std::string() : type.error().describe()));
     T out{};
     int count = 0;
-    world.view(*type).each([&](scene::Entity, T &value) {
-        out = value;
-        ++count;
-    });
+    world.view(*type).each(
+        [&](scene::Entity, T &value)
+        {
+            out = value;
+            ++count;
+        });
     CHECK(count == 1);
     return out;
 }
@@ -408,8 +409,8 @@ struct MoverV1
 };
 struct MoverChanged
 {
-    double hp = -1.0;       // entier -> réel : converti
-    core::Vec3 speed{3.f};  // réel -> vecteur : valeur par défaut
+    double hp = -1.0;      // entier -> réel : converti
+    core::Vec3 speed{3.f}; // réel -> vecteur : valeur par défaut
 };
 } // namespace
 
@@ -419,10 +420,7 @@ template <> struct orosmo::core::Reflect<MoverV1>
 };
 template <> struct orosmo::core::Reflect<MoverChanged>
 {
-    static constexpr auto fields()
-    {
-        return std::make_tuple(field("hp", &MoverChanged::hp), field("speed", &MoverChanged::speed));
-    }
+    static constexpr auto fields() { return std::make_tuple(field("hp", &MoverChanged::hp), field("speed", &MoverChanged::speed)); }
 };
 
 namespace
@@ -447,9 +445,8 @@ template <bool kFail> bool moverChangedInit(app::GameContext *context)
     if (!type)
         return false;
     const scene::ComponentType<MoverChanged> mover = *type;
-    if (!context->addSystem({"move", sim::Phase::kUpdate, 0, [mover](sim::StepContext &step) {
-                                 step.world.view(mover).each([](scene::Entity, MoverChanged &m) { m.hp += 0.5; });
-                             }}))
+    if (!context->addSystem({"move", sim::Phase::kUpdate, 0, [mover](sim::StepContext &step)
+                             { step.world.view(mover).each([](scene::Entity, MoverChanged &m) { m.hp += 0.5; }); }}))
         return false;
     if constexpr (kFail)
     {
@@ -592,7 +589,7 @@ TEST_SUITE("app/game_module")
         REQUIRE(game.has_value());
         // Système de l'hôte qui émet un événement par pas : les événements non repris survivent au refus (revue PR #37, G405).
         REQUIRE(host.simulation.addSystem({"host.ping", sim::Phase::kPostUpdate, 0, [](sim::StepContext &ctx) { ctx.emit("ping"); }}));
-        host.simulation.run(3); // hp = 10
+        host.simulation.run(3);                                                     // hp = 10
         REQUIRE(host.simulation.advance(host.simulation.settings().step / 2) == 0); // demi-pas accumulé, gardé lui aussi
         const double alphaBefore = host.simulation.alpha();
         REQUIRE(alphaBefore > 0.0);
@@ -651,8 +648,8 @@ TEST_SUITE("app/game_module")
         auto hostType = host.simulation.world().registerComponent<MoverV1>("Mover");
         REQUIRE(hostType.has_value());
         auto game = app::GameModule::fromApi(&kMoverV1, {.simulation = &host.simulation});
-        REQUIRE(game.has_value()); // même disposition : accepté
-        CHECK(game->components().empty()); // mais pas noté parmi les types du jeu
+        REQUIRE(game.has_value());                    // même disposition : accepté
+        CHECK(game->components().empty());            // mais pas noté parmi les types du jeu
         auto refused = game->replace(&kMoverChanged); // autre disposition : jamais migré
         REQUIRE_FALSE(refused.has_value());
         CHECK((refused.error().code == ErrorCode::kCancelled));

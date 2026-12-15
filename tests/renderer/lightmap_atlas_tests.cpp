@@ -100,7 +100,8 @@ bool expectedPosition(const Shape &shape, const glm::dmat4 &transform, const glm
         const double wa = 1.0 - wb - wc;
         if (wa < -1e-9 || wb < -1e-9 || wc < -1e-9)
             continue;
-        const glm::dvec3 local = wa * glm::dvec3(shape.positions[shape.indices[t]]) + wb * glm::dvec3(shape.positions[shape.indices[t + 1]]) +
+        const glm::dvec3 local = wa * glm::dvec3(shape.positions[shape.indices[t]]) +
+                                 wb * glm::dvec3(shape.positions[shape.indices[t + 1]]) +
                                  wc * glm::dvec3(shape.positions[shape.indices[t + 2]]);
         out = glm::dvec3(transform * glm::dvec4(local, 1.0));
         return true;
@@ -172,8 +173,9 @@ TEST_SUITE("lightmap/atlas")
         CHECK(settings.padding == 2u);
         const std::uint32_t one[] = {8};
         CHECK(valueOf(rd::packLightmapAtlas(one, settings)).pageCount == 1u);
-        for (const rd::LightmapSettings &bad : {atlasSettings(0.0f, 1024, 2), atlasSettings(1001.0f, 1024, 2), atlasSettings(NAN, 1024, 2),
-                                                atlasSettings(10.0f, 15, 2), atlasSettings(10.0f, 16385, 2), atlasSettings(10.0f, 1024, 65)})
+        for (const rd::LightmapSettings &bad :
+             {atlasSettings(0.0f, 1024, 2), atlasSettings(1001.0f, 1024, 2), atlasSettings(NAN, 1024, 2), atlasSettings(10.0f, 15, 2),
+              atlasSettings(10.0f, 16385, 2), atlasSettings(10.0f, 1024, 65)})
             CHECK((errorOf(rd::packLightmapAtlas(one, bad)) == ErrorCode::kInvalidArgument));
 
         const Shape quad = plane({2.0f, 2.0f});
@@ -217,7 +219,8 @@ TEST_SUITE("lightmap/atlas")
 
         const Shape quad = plane({2.0f, 2.0f});
         const Shape cube = box(glm::vec3(0.5f));
-        const std::vector<rd::LightmapAtlasInstance> instances{quad.instance(), cube.instance(glm::scale(glm::mat4(1.0f), glm::vec3(3.0f)))};
+        const std::vector<rd::LightmapAtlasInstance> instances{quad.instance(),
+                                                               cube.instance(glm::scale(glm::mat4(1.0f), glm::vec3(3.0f)))};
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
         for (std::size_t i = 0; i < instances.size(); ++i)
         {
@@ -230,7 +233,8 @@ TEST_SUITE("lightmap/atlas")
         CHECK(valueOf(rd::measureLightmapInstance(instances[1])).worldArea == doctest::Approx(54.0));
     }
 
-    TEST_CASE("M10-L7c2 skyline packing: pages within maxAtlasSize, no overlap, padding kept, several pages, ties by index, same result twice")
+    TEST_CASE(
+        "M10-L7c2 skyline packing: pages within maxAtlasSize, no overlap, padding kept, several pages, ties by index, same result twice")
     {
         SUBCASE("small set: bottom-left, padding between rectangles, page shrunk to a power of two")
         {
@@ -238,8 +242,8 @@ TEST_SUITE("lightmap/atlas")
             const std::uint32_t sizes[] = {10, 10, 20};
             const rd::LightmapAtlas atlas = valueOf(rd::packLightmapAtlas(sizes, settings));
             CHECK(atlas.pageCount == 1u);
-            CHECK(atlas.pageSize == 64u); // 20 + 2 + 10 + 2 + 10 = 44
-            CHECK((atlas.rects[2].x == 0u && atlas.rects[2].y == 0u)); // plus grand d'abord
+            CHECK(atlas.pageSize == 64u);                               // 20 + 2 + 10 + 2 + 10 = 44
+            CHECK((atlas.rects[2].x == 0u && atlas.rects[2].y == 0u));  // plus grand d'abord
             CHECK((atlas.rects[0].x == 22u && atlas.rects[0].y == 0u)); // à taille égale, l'indice le plus petit d'abord
             CHECK((atlas.rects[1].x == 34u && atlas.rects[1].y == 0u));
             CHECK(atlas.rects[0].scaleOffset == glm::vec4(10.0f / 64.0f, 10.0f / 64.0f, 22.0f / 64.0f, 0.0f));
@@ -279,8 +283,9 @@ TEST_SUITE("lightmap/atlas")
                         }
                     }
                     MESSAGE("padding " << padding << ", max " << maxSize << ": " << atlas.pageCount << " pages of " << atlas.pageSize
-                                       << ", filled " << static_cast<double>(used) /
-                                                             (static_cast<double>(atlas.pageCount) * atlas.pageSize * atlas.pageSize));
+                                       << ", filled "
+                                       << static_cast<double>(used) /
+                                              (static_cast<double>(atlas.pageCount) * atlas.pageSize * atlas.pageSize));
                     const rd::LightmapAtlas again = valueOf(rd::packLightmapAtlas(sizes, settings));
                     for (std::size_t i = 0; i < sizes.size(); ++i)
                         REQUIRE((again.rects[i].page == atlas.rects[i].page && again.rects[i].x == atlas.rects[i].x &&
@@ -311,7 +316,8 @@ TEST_SUITE("lightmap/atlas")
         const Shape quad = plane({3.0f, 2.0f});
         const Shape cube = box(glm::vec3(0.5f, 1.0f, 0.25f));
         const Shape ball = sphere(1.0f);
-        const glm::mat4 turned = glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 1.0f, -2.0f)), 0.7f, glm::vec3(0.3f, 1.0f, 0.2f));
+        const glm::mat4 turned =
+            glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 1.0f, -2.0f)), 0.7f, glm::vec3(0.3f, 1.0f, 0.2f));
         const std::vector<rd::LightmapAtlasInstance> instances{quad.instance(), cube.instance(turned), ball.instance()};
         const rd::LightmapSettings settings = atlasSettings(20.0f, 1024, 2);
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
@@ -446,9 +452,9 @@ TEST_SUITE("lightmap/atlas")
     {
         const glm::vec3 half(0.5f, 1.0f, 0.75f);
         const Shape cube = box(half);
-        const glm::mat4 transform = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(-1.0f, 2.0f, 0.5f)), 0.9f,
-                                                           glm::normalize(glm::vec3(1.0f, 2.0f, -0.5f))),
-                                               glm::vec3(1.0f, 0.5f, 2.0f));
+        const glm::mat4 transform = glm::scale(
+            glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(-1.0f, 2.0f, 0.5f)), 0.9f, glm::normalize(glm::vec3(1.0f, 2.0f, -0.5f))),
+            glm::vec3(1.0f, 0.5f, 2.0f));
         const std::vector<rd::LightmapAtlasInstance> instances{cube.instance(transform)};
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, atlasSettings(12.0f, 1024, 2)));
         const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
@@ -497,7 +503,8 @@ TEST_SUITE("lightmap/atlas")
         for (int copy = 0; copy < 6; ++copy)
             for (std::size_t s = 0; s < shapes.size(); ++s)
             {
-                const glm::mat4 t = glm::translate(glm::mat4(1.0f), glm::vec3(static_cast<float>(copy) * 3.0f, 0.0f, static_cast<float>(s) * 3.0f));
+                const glm::mat4 t =
+                    glm::translate(glm::mat4(1.0f), glm::vec3(static_cast<float>(copy) * 3.0f, 0.0f, static_cast<float>(s) * 3.0f));
                 rd::LightmapAtlasInstance instance = shapes[s].instance(t);
                 instance.lightmapScale = 0.5f + 0.25f * static_cast<float>(copy);
                 instances.push_back(instance);
@@ -516,7 +523,8 @@ TEST_SUITE("lightmap/atlas")
         CHECK(checksum(parallel) == sum);
         CHECK(checksum(again) == sum);
         CHECK(parallel.texels == serial.texels);
-        MESSAGE("G-buffer checksum " << sum << ", " << serial.texels.size() << " texels in " << atlas.pageCount << " pages of " << atlas.pageSize);
+        MESSAGE("G-buffer checksum " << sum << ", " << serial.texels.size() << " texels in " << atlas.pageCount << " pages of "
+                                     << atlas.pageSize);
         CHECK(sum == 1943683323413489875u);
     }
 
@@ -526,7 +534,7 @@ TEST_SUITE("lightmap/atlas")
         const Shape quad = plane({2.0f, 2.0f});
         std::vector<rd::LightmapAtlasInstance> instances{quad.instance(), cube.instance(), cube.instance(), quad.instance()};
         instances[1].lightmapScale = 4.0f; // plus dense que demandé : rouge
-        instances[2].resolution = 8;      // moins dense : bleu
+        instances[2].resolution = 8;       // moins dense : bleu
         const rd::LightmapSettings settings = atlasSettings(10.0f, 1024, 2);
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
         const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
@@ -539,7 +547,8 @@ TEST_SUITE("lightmap/atlas")
 
         const auto pixel = [&](std::size_t index)
         {
-            const std::uint32_t x = static_cast<std::uint32_t>(index % g.pageSize), y = static_cast<std::uint32_t>((index / g.pageSize) % g.pageSize);
+            const std::uint32_t x = static_cast<std::uint32_t>(index % g.pageSize),
+                                y = static_cast<std::uint32_t>((index / g.pageSize) % g.pageSize);
             const std::uint8_t *p = &image.rgba[(static_cast<std::size_t>(y) * image.width + x) * 4];
             return glm::ivec3(p[0], p[1], p[2]);
         };
@@ -580,7 +589,8 @@ TEST_SUITE("lightmap/atlas")
         // traceur de L7c-3 ; la scène du traceur est faite des mêmes triangles, objet = indice de l'instance.
         const Shape floor = plane({4.0f, 4.0f});
         const Shape cube = box(glm::vec3(0.5f));
-        const std::vector<rd::LightmapAtlasInstance> instances{floor.instance(), cube.instance(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.5f, 0)))};
+        const std::vector<rd::LightmapAtlasInstance> instances{floor.instance(),
+                                                               cube.instance(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.5f, 0)))};
         rd::LightmapSettings settings = atlasSettings(8.0f, 1024, 2);
         settings.directSamples = settings.environmentSamples = 4;
         settings.bounces = 0; // le direct seul (L7c-3) : tout ou rien sous un soleil net ; avec les rebonds de L7c-4, l'ombre s'éclaire
@@ -596,14 +606,15 @@ TEST_SUITE("lightmap/atlas")
             {
                 rd::LightmapTriangle triangle;
                 for (int k = 0; k < 3; ++k)
-                    triangle.positions[static_cast<std::size_t>(k)] =
-                        glm::vec3(instance.transform * glm::vec4(instance.positions[instance.indices[t + static_cast<std::size_t>(k)]], 1.0f));
+                    triangle.positions[static_cast<std::size_t>(k)] = glm::vec3(
+                        instance.transform * glm::vec4(instance.positions[instance.indices[t + static_cast<std::size_t>(k)]], 1.0f));
                 triangle.object = i;
                 scene.triangles.push_back(triangle);
             }
         }
         const glm::vec3 propagation = glm::normalize(glm::vec3(0.3f, -1.0f, 0.2f));
-        scene.lights.push_back({.light = rd::directionalLight({.direction = propagation, .color = {1, 1, 1}, .intensity = 2}), .sourceAngle = 0.0f});
+        scene.lights.push_back(
+            {.light = rd::directionalLight({.direction = propagation, .color = {1, 1, 1}, .intensity = 2}), .sourceAngle = 0.0f});
 
         core::TaskSystem tasks(4);
         rd::CpuLightmapTracer tracer(&tasks);

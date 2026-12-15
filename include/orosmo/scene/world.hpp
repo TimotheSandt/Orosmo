@@ -256,10 +256,10 @@ class World
     std::size_t liveCount_ = 0;
     std::vector<Slot> slots_;
     ComponentType<Transform> transformType_;
-    DirtyQueues queued_;               // entités marquées, une file par fil
-    std::vector<std::uint32_t> dirty_; // files réunies par `updateTransforms` (reprises s'il échoue)
+    DirtyQueues queued_;                                             // entités marquées, une file par fil
+    std::vector<std::uint32_t> dirty_;                               // files réunies par `updateTransforms` (reprises s'il échoue)
     std::vector<std::pair<std::uint32_t, const Transform *>> stack_; // parcours de updateTransforms, réutilisé
-    std::vector<std::uint32_t> path_;                                 // remontée des ancêtres de updateTransforms, réutilisée
+    std::vector<std::uint32_t> path_;                                // remontée des ancêtres de updateTransforms, réutilisée
     std::uint32_t coverPass_ = 0;
 };
 
@@ -360,7 +360,8 @@ void View<T...>::each(Fn &&fn) const
     ComponentPool &leader = *pools[lead];
     const World::IterationGuard guard(world_->iterating_);
     const std::span<const Entity> entities = leader.entities();
-    [&]<std::size_t... I>(std::index_sequence<I...>) {
+    [&]<std::size_t... I>(std::index_sequence<I...>)
+    {
         for (std::size_t i = 0; i < entities.size(); ++i)
         {
             const Entity e = entities[i];

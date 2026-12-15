@@ -22,7 +22,8 @@ core::Result<> StateMachine::addState(AnimState state)
     }
     if (state.clip == nullptr || state.clip->nodeCount() != rest_.nodes.size())
     {
-        return makeError(ErrorCode::kInvalidArgument, "StateMachine: state '" + state.name + "' has no clip or a clip for another node count");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "StateMachine: state '" + state.name + "' has no clip or a clip for another node count");
     }
     states_.push_back(std::move(state));
     return {};
@@ -32,11 +33,13 @@ core::Result<> StateMachine::addTransition(AnimTransition transition)
 {
     if ((!transition.from.empty() && find(transition.from) == nullptr) || find(transition.to) == nullptr)
     {
-        return makeError(ErrorCode::kNotFound, "StateMachine: transition '" + transition.from + "' -> '" + transition.to + "' names an unknown state");
+        return makeError(ErrorCode::kNotFound,
+                         "StateMachine: transition '" + transition.from + "' -> '" + transition.to + "' names an unknown state");
     }
     if (transition.condition.empty() && !transition.atEnd)
     {
-        return makeError(ErrorCode::kInvalidArgument, "StateMachine: transition to '" + transition.to + "' has neither a condition nor atEnd");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "StateMachine: transition to '" + transition.to + "' has neither a condition nor atEnd");
     }
     transition.duration = std::max(transition.duration, 0.0f);
     transitions_.push_back(std::move(transition));

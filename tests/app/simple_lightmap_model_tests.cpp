@@ -246,7 +246,8 @@ std::size_t refusedWarnings8()
 {
     std::size_t count = 0;
     for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
-        if (record.message.find("left without lightmap UVs") != std::string::npos && record.message.find("mesh 0, primitive 0") != std::string::npos)
+        if (record.message.find("left without lightmap UVs") != std::string::npos &&
+            record.message.find("mesh 0, primitive 0") != std::string::npos)
             count += record.repetition;
     return count;
 }
@@ -607,14 +608,17 @@ TEST_SUITE("app/simple/gpu")
                     StepsLm8 &steps = s.data<StepsLm8>();
                     steps.made.push_back(s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey}).setContributeGI());
                     // A closed box (a slab alone, seen from behind, would let the light through) ; no UV2 asked.
-                    const Entity cover = s.model(crateModel({2.0f, 0.1f, 2.0f}, {0.5f, 0.5f, 0.5f, 1.0f}), {.position = {0.0f, 2.0f, 0.0f}});
+                    const Entity cover =
+                        s.model(crateModel({2.0f, 0.1f, 2.0f}, {0.5f, 0.5f, 0.5f, 1.0f}), {.position = {0.0f, 2.0f, 0.0f}});
                     if (roof)
                         cover.setContributeGI();
                     steps.made.push_back(cover);
-                    steps.made.push_back(s.model(movingSlab(), {.position = {40.0f, 0.0f, 0.0f}, .generateLightmapUvs = true}).setContributeGI());
+                    steps.made.push_back(
+                        s.model(movingSlab(), {.position = {40.0f, 0.0f, 0.0f}, .generateLightmapUvs = true}).setContributeGI());
                     const Group decor = s.group("decor");
                     // Its first primitive is degenerate (refused by the unwrap) : the slab after it still gets its UV2 and a place.
-                    steps.made.push_back(decor.model(slabAfterDegenerate(2.0f), {.position = {-4.5f, 0.5f, 0.0f}, .generateLightmapUvs = true}));
+                    steps.made.push_back(
+                        decor.model(slabAfterDegenerate(2.0f), {.position = {-4.5f, 0.5f, 0.0f}, .generateLightmapUvs = true}));
                     steps.made.push_back(decor.model(movingSlab(), {.position = {44.0f, 0.0f, 0.0f}}));
                     decor.setContributeGI();
                     s.sunLight({0.0f, -1.0f, 0.0f}, Color::white, 0.8f).setLightMode(LightMode::Baked);
@@ -659,7 +663,7 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.application->lightmaps()->active());
                 const std::vector<Entity> &made = d.steps().made;
                 CHECK(made.at(1).contributeGI() == roof);
-                CHECK(d.places(made.at(1)).empty()); // no lightmap UVs : no place
+                CHECK(d.places(made.at(1)).empty());    // no lightmap UVs : no place
                 CHECK_FALSE(made.at(2).contributeGI()); // animated : refused
                 CHECK(d.places(made.at(2)).empty());
                 CHECK(made.at(3).contributeGI()); // by its group
@@ -745,7 +749,8 @@ TEST_SUITE("app/simple/gpu")
         const fs::path out = dir.path / "bin" / "assets";
         fs::create_directories(root / "props");
         REQUIRE(as::saveGltf(slabModel(30.0f), root / "props" / "floor.glb").has_value());
-        std::ofstream(root / "props" / "floor.object.json", std::ios::binary) << R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true})";
+        std::ofstream(root / "props" / "floor.object.json", std::ios::binary)
+            << R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true})";
         as::BuildOptions options;
         options.root = root;
         options.out = out;
@@ -755,7 +760,8 @@ TEST_SUITE("app/simple/gpu")
         for (const auto &failure : report.failures)
             MESSAGE(failure.file, ": ", failure.error.message);
         REQUIRE(report.ok());
-        const auto reading = [&](AssetFiles files) { return [&, files](Game &game) { game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out); }; };
+        const auto reading = [&](AssetFiles files)
+        { return [&, files](Game &game) { game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out); }; };
         // What changed (G1090) : the compiled geometry is not the one of the sources, their fingerprint of the sources is the same.
         {
             std::ifstream in(out / "props" / "floor.asset", std::ios::binary);
@@ -893,8 +899,8 @@ TEST_SUITE("app/simple/gpu")
                 const rd::Image picture = d.picture(5);
                 CHECK(d.application->lightmaps() != nullptr);
                 CHECK(d.application->device().validationErrorCount() == 0);
-                CHECK(rd::savePng(picture, dir / (std::string("m10-l7c8-") + (lightmapped ? "apres-modele-lightmap-" : "avant-modele-sans-lightmap-") +
-                                                  tag + ".png"))
+                CHECK(rd::savePng(picture, dir / (std::string("m10-l7c8-") +
+                                                  (lightmapped ? "apres-modele-lightmap-" : "avant-modele-sans-lightmap-") + tag + ".png"))
                           .has_value());
                 fs::remove(file, ec);
             }

@@ -715,8 +715,9 @@ TEST_SUITE("renderer/gi/gpu")
             continuous.prioritizeCamera = false;
             rd::GiFeature &reference = scene.addGi(continuous);
             REQUIRE(reference.setVolume(kSmallCornellVolume).has_value());
-            REQUIRE(reference.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
-                        .has_value());
+            REQUIRE(
+                reference.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                    .has_value());
             const std::vector<std::uint8_t> continuousImage = readImage(scene, scene.render(100));
             CHECK(reference.stats().probesCaptured == 16);
             CHECK(reference.stats().updating);
@@ -1052,7 +1053,7 @@ TEST_SUITE("renderer/gi/gpu")
                 continue;
             }
             buildCornell(scene);
-            rd::GiSettings settings; // budget par défaut (8 sondes de 6 × 16²), kOnChange
+            rd::GiSettings settings;        // budget par défaut (8 sondes de 6 × 16²), kOnChange
             settings.convergencePasses = 8; // phase courte pour la mesure (125 sondes : 16 images par passage)
             rd::GiFeature &gi = scene.addGi(settings);
             REQUIRE(gi.setVolume(kCornellVolume).has_value());
@@ -1120,8 +1121,10 @@ TEST_SUITE("renderer/gi/gpu")
             const double second = phase(secondFrames);
             MESSAGE(std::string(tests::backendName(backend)), " GI on change, budget ", settings.probesPerFrame, " probes x 6 x ",
                     settings.captureResolution, "^2, ", gi.stats().convergencePasses, " passes: first phase ", firstFrames, " frames at ",
-                    first, " ms/frame (captures + projection + reflection), still scene 0 GI passes over 30 frames (0 ms), after the "
-                    "light moved ", secondFrames, " frames at ", second, " ms/frame (scene ", ms("scene"), " ms)");
+                    first,
+                    " ms/frame (captures + projection + reflection), still scene 0 GI passes over 30 frames (0 ms), after the "
+                    "light moved ",
+                    secondFrames, " frames at ", second, " ms/frame (scene ", ms("scene"), " ms)");
             CHECK(firstFrames >= 8 * 125 / 8);
             CHECK(secondFrames >= 8 * 125 / 8);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
@@ -1176,7 +1179,7 @@ BakeRun bake(GiScene &scene, const rd::GiBakeSettings &settings)
     run.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     run.data = std::move(*data);
     CHECK((scene.lights->bakedLighting() == rd::BakedLightingState::kNone)); // état d'avant rendu
-    CHECK(scene.gi->settings().dynamicUpdates);                            // réglages d'avant rendus
+    CHECK(scene.gi->settings().dynamicUpdates);                              // réglages d'avant rendus
     return run;
 }
 
@@ -1242,15 +1245,18 @@ TEST_SUITE("renderer/baked-lighting/gpu")
             rd::GiFeature &gi = scene.addGi(fastSettings());
             REQUIRE(gi.setVolume(kCornellVolume).has_value());
             const BakeRun first = bake(scene, {.bounces = 8, .captureResolution = 16});
-            MESSAGE(std::string(tests::backendName(backend)), " bake of the Cornell box (125 probes, 8 bounces, 6 x 16^2 per probe, "
-                    "6 draws): ", first.frames, " frames, ", first.milliseconds, " ms (shared GPU: indicative)");
+            MESSAGE(std::string(tests::backendName(backend)),
+                    " bake of the Cornell box (125 probes, 8 bounces, 6 x 16^2 per probe, "
+                    "6 draws): ",
+                    first.frames, " frames, ", first.milliseconds, " ms (shared GPU: indicative)");
             CHECK(first.frames == static_cast<int>(first.planned));
             REQUIRE(first.data.volume.has_value());
             CHECK(first.data.reflections.empty());
             CHECK(std::ranges::count(first.data.volume->state, rd::kProbeValid) > 0);
 
             // Fichier : écrit, relu, mêmes octets.
-            const fs::path file = fs::temp_directory_path() / ("orosmo_l7_cornell_" + std::string(tests::backendName(backend)) + ".oglight");
+            const fs::path file =
+                fs::temp_directory_path() / ("orosmo_l7_cornell_" + std::string(tests::backendName(backend)) + ".oglight");
             REQUIRE(rd::saveBakedLighting(file, first.data).has_value());
             auto loaded = rd::loadBakedLighting(file);
             INFO((loaded ? std::string() : loaded.error().message));
@@ -1709,7 +1715,7 @@ TEST_SUITE("renderer/gi/gpu")
                 CHECK(gi.volumeProbeCount() == rd::kMaxIrradianceProbes);
                 CHECK_FALSE(gi.cascadesActive());
                 CHECK(gi.cascade(0) == nullptr); // pas rangées
-                CHECK(gi.cascades().count == 4);  // réglage gardé
+                CHECK(gi.cascades().count == 4); // réglage gardé
                 // Les garder maintenant dépasserait la limite : refusé, réglage d'avant gardé.
                 rd::GiCascadeSettings keep = four;
                 keep.keepWithBakedData = true;
@@ -1803,7 +1809,8 @@ TEST_SUITE("renderer/baked-lighting/gpu")
             CHECK(largest <= 1e-4f);
 
             // Fichier : deux OGIV, relu tel quel.
-            const fs::path file = fs::temp_directory_path() / ("orosmo_l12_two_volumes_" + std::string(tests::backendName(backend)) + ".oglight");
+            const fs::path file =
+                fs::temp_directory_path() / ("orosmo_l12_two_volumes_" + std::string(tests::backendName(backend)) + ".oglight");
             REQUIRE(rd::saveBakedLighting(file, first.data).has_value());
             auto loaded = rd::loadBakedLighting(file);
             REQUIRE(loaded.has_value());

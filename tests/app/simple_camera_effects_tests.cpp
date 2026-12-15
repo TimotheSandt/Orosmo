@@ -158,8 +158,8 @@ TEST_SUITE("app/simple")
         CHECK_FALSE(defaults.renderScale.has_value());
 
         app::ApplicationSettings s;
-        const char *all[] = {"game", "--dof", "8,2.8,50", "--motion-blur", "0.25", "--dynamic-resolution", "12.5", "--upscale", "fsr1",
-                             "--render-scale", "0.75"};
+        const char *all[] = {"game", "--dof",     "8,2.8,50", "--motion-blur",  "0.25", "--dynamic-resolution",
+                             "12.5", "--upscale", "fsr1",     "--render-scale", "0.75"};
         auto parsed = app::parseArguments(s, 11, all);
         INFO((parsed ? std::string() : parsed.error().message));
         REQUIRE(parsed.has_value());
@@ -453,14 +453,16 @@ TEST_SUITE("app/simple/gpu")
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(std::string(rhi::toString(backend)));
-            DrivenCam d(backend, [](app::ApplicationSettings &s) {
-                s.hdr = true;
-                s.depthOfField = app::depthOfFieldSettings(3.0f, 2.0f, 40.0f).value();
-                s.motionBlur = 0.4f;
-                s.dynamicResolution = 25.0f;
-                s.upscaler = app::Upscaler::kFsr1;
-                s.renderScale = 0.6f;
-            });
+            DrivenCam d(backend,
+                        [](app::ApplicationSettings &s)
+                        {
+                            s.hdr = true;
+                            s.depthOfField = app::depthOfFieldSettings(3.0f, 2.0f, 40.0f).value();
+                            s.motionBlur = 0.4f;
+                            s.dynamicResolution = 25.0f;
+                            s.upscaler = app::Upscaler::kFsr1;
+                            s.renderScale = 0.6f;
+                        });
             d.game.enableReflections(); // ajoutées par `attach`, après les effets de caméra de la création
             d.game.setDepthOfField(9.0f, 16.0f).setMotionBlur(0.9f).setUpscaler(Upscaler::Bilinear, 1.0f).setDynamicResolution(5.0f, 0.75f);
             d.start();
@@ -478,7 +480,7 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(application.dynamicResolution() != nullptr);
             CHECK(application.dynamicResolution()->settings().targetFrameTimeMs == 25.0f); // le budget de l'option
             CHECK(application.dynamicResolution()->settings().minScale == 0.75f);          // le reste, du jeu
-            d.game.disableDepthOfField().disableMotionBlur().disableDynamicResolution(); // l'option garde l'effet allumé
+            d.game.disableDepthOfField().disableMotionBlur().disableDynamicResolution();   // l'option garde l'effet allumé
             CHECK(dof->enabled());
             CHECK(blur->enabled());
             CHECK(application.dynamicResolution()->enabled());

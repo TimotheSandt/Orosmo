@@ -42,30 +42,33 @@ constexpr const char *lightmapperName(Lightmapper lightmapper) noexcept
 {
     switch (lightmapper)
     {
-        case Lightmapper::kCpu: return "cpu";
-        case Lightmapper::kGpu: return "gpu";
-        case Lightmapper::kAuto: return "auto";
+        case Lightmapper::kCpu:
+            return "cpu";
+        case Lightmapper::kGpu:
+            return "gpu";
+        case Lightmapper::kAuto:
+            return "auto";
     }
     return "?";
 }
 
 struct LightmapSettings
 {
-    float texelsPerUnit = 10.0f;            // texels par mètre de surface (L7c-2)
-    std::uint32_t maxAtlasSize = 1024;      // côté maximal d'une page de l'atlas, en texels (L7c-2)
-    std::uint32_t padding = 2;              // texels libres entre deux îlots d'UV2 (L7c-2)
-    std::uint32_t directSamples = 64;       // échantillons par texel et par lumière étendue (surface, soleil, source de rayon > 0)
-    std::uint32_t indirectSamples = 64;     // chemins par texel pour les rebonds (L7c-4)
-    std::uint32_t environmentSamples = 64;  // rayons par texel vers le ciel (ambiante et environnement)
-    std::uint32_t bounces = 2;              // rebonds de la lumière indirecte (L7c-4) ; 0 : lumière directe seule (L7c-3)
-    float backfaceTolerance = 0.9f;         // part minimale des impacts des rayons indirects sur des faces avant (L7c-4) ;
-                                            // en dessous, le texel est invalide (dans un objet), comblé par dilatation (L7c-5)
-    bool denoise = true;                    // débruitage à-trous de la lumière indirecte après le calcul (L7c-5)
-    std::uint32_t denoiseIterations = 2;    // passes du filtre à-trous (pas 1, 2, 4, 8… texels ; rayon 2 (2^n - 1) texels)
-    std::uint32_t denoiseNormalPower = 128; // poids de normale max(0, n·n')^p (SVGF : σn = 128) ; plus grand : arêtes plus nettes
-    float denoisePositionSigma = 0.2f;      // poids de position exp(-|n·(x' - x)| / (σ |x' - x|)) : écart au plan du texel
-    float denoiseLuminanceSigma = 2.0f;     // poids de luminance exp(-|l - l'| / (σ √variance)) (SVGF : σl = 4)
-    std::uint64_t seed = 0;                 // graine du hasard haché (lightmapRandom) : même graine, mêmes octets
+    float texelsPerUnit = 10.0f;                 // texels par mètre de surface (L7c-2)
+    std::uint32_t maxAtlasSize = 1024;           // côté maximal d'une page de l'atlas, en texels (L7c-2)
+    std::uint32_t padding = 2;                   // texels libres entre deux îlots d'UV2 (L7c-2)
+    std::uint32_t directSamples = 64;            // échantillons par texel et par lumière étendue (surface, soleil, source de rayon > 0)
+    std::uint32_t indirectSamples = 64;          // chemins par texel pour les rebonds (L7c-4)
+    std::uint32_t environmentSamples = 64;       // rayons par texel vers le ciel (ambiante et environnement)
+    std::uint32_t bounces = 2;                   // rebonds de la lumière indirecte (L7c-4) ; 0 : lumière directe seule (L7c-3)
+    float backfaceTolerance = 0.9f;              // part minimale des impacts des rayons indirects sur des faces avant (L7c-4) ;
+                                                 // en dessous, le texel est invalide (dans un objet), comblé par dilatation (L7c-5)
+    bool denoise = true;                         // débruitage à-trous de la lumière indirecte après le calcul (L7c-5)
+    std::uint32_t denoiseIterations = 2;         // passes du filtre à-trous (pas 1, 2, 4, 8… texels ; rayon 2 (2^n - 1) texels)
+    std::uint32_t denoiseNormalPower = 128;      // poids de normale max(0, n·n')^p (SVGF : σn = 128) ; plus grand : arêtes plus nettes
+    float denoisePositionSigma = 0.2f;           // poids de position exp(-|n·(x' - x)| / (σ |x' - x|)) : écart au plan du texel
+    float denoiseLuminanceSigma = 2.0f;          // poids de luminance exp(-|l - l'| / (σ √variance)) (SVGF : σl = 4)
+    std::uint64_t seed = 0;                      // graine du hasard haché (lightmapRandom) : même graine, mêmes octets
     Lightmapper lightmapper = Lightmapper::kCpu; // traceur de la cuisson (M10 bis L14) ; CPU par défaut (mêmes octets partout)
 
     // Préréglage : mêmes échantillons pour le direct, l'indirect et le ciel ; passes du débruitage selon le bruit (moins de
@@ -82,7 +85,8 @@ struct LightmapSettings
                 s.bounces = 1;
                 s.denoiseIterations = 3;
                 break;
-            case LightmapQuality::kMedium: break;
+            case LightmapQuality::kMedium:
+                break;
             case LightmapQuality::kHigh:
                 s.texelsPerUnit = 20.0f;
                 s.directSamples = s.indirectSamples = s.environmentSamples = 256;

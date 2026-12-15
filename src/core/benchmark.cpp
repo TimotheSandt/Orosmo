@@ -281,10 +281,7 @@ Statistics computeStatistics(std::vector<double> samples)
     return stats;
 }
 
-void CounterSink::add(const std::string &name, double value)
-{
-    mSums[name] += value;
-}
+void CounterSink::add(const std::string &name, double value) { mSums[name] += value; }
 
 std::map<std::string, double> CounterSink::averages(std::size_t sampleCount) const
 {
@@ -301,15 +298,9 @@ std::map<std::string, double> CounterSink::averages(std::size_t sampleCount) con
     return result;
 }
 
-void ScenarioRegistry::registerScenario(const std::string &name, ScenarioFactory factory)
-{
-    mFactories[name] = std::move(factory);
-}
+void ScenarioRegistry::registerScenario(const std::string &name, ScenarioFactory factory) { mFactories[name] = std::move(factory); }
 
-bool ScenarioRegistry::contains(const std::string &name) const
-{
-    return mFactories.count(name) != 0;
-}
+bool ScenarioRegistry::contains(const std::string &name) const { return mFactories.count(name) != 0; }
 
 std::unique_ptr<Scenario> ScenarioRegistry::create(const std::string &name) const
 {

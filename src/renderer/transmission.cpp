@@ -29,7 +29,8 @@ glm::vec2 transmissionUv(const glm::vec4 &clip) noexcept
     return {0.5f + 0.5f * ndc.x, 0.5f - 0.5f * ndc.y};
 }
 
-glm::vec3 volumeAttenuation(const glm::vec3 &radiance, float distance, const glm::vec3 &attenuationColor, float attenuationDistance) noexcept
+glm::vec3 volumeAttenuation(const glm::vec3 &radiance, float distance, const glm::vec3 &attenuationColor,
+                            float attenuationDistance) noexcept
 {
     if (attenuationDistance <= 0.0f)
     {

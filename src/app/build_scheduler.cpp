@@ -13,9 +13,8 @@ namespace orosmo::app
 BuildScheduler::BuildScheduler(BuildSchedulerSettings settings) : settings_(std::move(settings))
 {
     if (!settings_.startBuild)
-        settings_.startBuild = [](const std::string &command, const std::filesystem::path &directory) {
-            return std::async(std::launch::async, [command, directory] { return platform::runCommand(command, directory); });
-        };
+        settings_.startBuild = [](const std::string &command, const std::filesystem::path &directory)
+        { return std::async(std::launch::async, [command, directory] { return platform::runCommand(command, directory); }); };
 }
 
 BuildScheduler::~BuildScheduler()

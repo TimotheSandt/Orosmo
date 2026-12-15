@@ -340,7 +340,8 @@ TEST_SUITE("apps/demo-lighting/gpu")
                 setup.effects.*effect.member = false;
                 const Rendered without = renderLighting(backend, setup);
                 const std::size_t changed = changedPixels(reference.image, without.image);
-                MESSAGE(std::string(tests::backendName(backend)), " ", std::string(effect.name), " off: ", changed, " pixels changed of ", kWidth * kHeight);
+                MESSAGE(std::string(tests::backendName(backend)), " ", std::string(effect.name), " off: ", changed, " pixels changed of ",
+                        kWidth * kHeight);
                 CHECK(changed >= effect.minChanged);
                 if (effect.member == &demo::LightingEffects::reflections)
                     CHECK_FALSE(hasPass(without, "post.ssr"));
@@ -402,7 +403,8 @@ TEST_SUITE("apps/demo-lighting/gpu")
             off.effects.globalIllumination = false; // sans touches : le plugin n'est pas créé, aucun programme ne lit les sondes
             const Rendered started = renderLighting(backend, off, 10);
             const std::size_t changed = changedPixels(toggled.image, started.image);
-            MESSAGE(std::string(tests::backendName(backend)), " GI off by key vs started off: ", changed, " pixels changed of ", kWidth * kHeight);
+            MESSAGE(std::string(tests::backendName(backend)), " GI off by key vs started off: ", changed, " pixels changed of ",
+                    kWidth * kHeight);
             CHECK(changed <= 50);
         }
     }
@@ -508,6 +510,12 @@ TEST_SUITE("apps/demo-lighting/gpu")
     TEST_CASE("M10bis lighting HUD: the performance panel is shown with the scene's measures, and Ctrl+F changes its level")
     {
         REQUIRE_GPU_ALLOWED();
+        using orosmo::core::Profiler;
+        struct EnabledGuard // le panneau coupe le commutateur global (--gpu-timings off) : rendu même si un REQUIRE échoue
+        {
+            bool previous = Profiler::GpuTimingsEnabled();
+            ~EnabledGuard() { Profiler::SetGpuTimingsEnabled(previous); }
+        } guard;
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             INFO(std::string(tests::backendName(backend)));
@@ -568,6 +576,5 @@ TEST_SUITE("apps/demo-lighting/gpu")
             CHECK(game.error().empty());
             game.detach();
         }
-        orosmo::core::Profiler::SetGpuTimingsEnabled(true); // réglage global coupé par le panneau (--gpu-timings off)
     }
 }

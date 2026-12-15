@@ -85,7 +85,8 @@ rhi::Format storedFormat(ktxTexture2 *t, bool srgb)
                                                       KHR_DF_CHANNEL_RGBSDA_ALPHA};
         for (std::uint32_t i = 0; i < 4; ++i)
         {
-            if (KHR_DFDSVAL(bdb, i, CHANNELID) != kOrder[i] || KHR_DFDSVAL(bdb, i, BITOFFSET) != 8 * i || KHR_DFDSVAL(bdb, i, BITLENGTH) != 7 ||
+            if (KHR_DFDSVAL(bdb, i, CHANNELID) != kOrder[i] || KHR_DFDSVAL(bdb, i, BITOFFSET) != 8 * i ||
+                KHR_DFDSVAL(bdb, i, BITLENGTH) != 7 ||
                 (KHR_DFDSVAL(bdb, i, QUALIFIERS) & (KHR_DF_SAMPLE_DATATYPE_SIGNED | KHR_DF_SAMPLE_DATATYPE_FLOAT)) != 0)
             {
                 return rhi::Format::kUndefined;
@@ -168,10 +169,12 @@ core::Result<TextureLevels> decodeKtx2(std::span<const std::byte> bytes, const r
     {
         return makeError(ErrorCode::kUnsupported, "decodeKtx2: only 2D textures are supported (" + std::string(name) + ")");
     }
-    // Le contrat est « première ligne en haut » : un fichier dont l'origine est en bas (ou à gauche) est refusé, sans réordonner les lignes.
+    // Le contrat est « première ligne en haut » : un fichier dont l'origine est en bas (ou à gauche) est refusé, sans réordonner les
+    // lignes.
     if (texture->orientation.x == KTX_ORIENT_X_LEFT || texture->orientation.y == KTX_ORIENT_Y_UP)
     {
-        return makeError(ErrorCode::kUnsupported, "decodeKtx2: only top-left origin (KTXorientation=rd) is supported (" + std::string(name) + ")");
+        return makeError(ErrorCode::kUnsupported,
+                         "decodeKtx2: only top-left origin (KTXorientation=rd) is supported (" + std::string(name) + ")");
     }
     const bool srgb = ktxTexture2_GetTransferFunction_e(texture.get()) == KHR_DF_TRANSFER_SRGB;
     rhi::Format format = rhi::Format::kUndefined;
@@ -212,11 +215,11 @@ core::Result<TextureLevels> decodeKtx2(std::span<const std::byte> bytes, const r
             return makeError(ErrorCode::kParse, ktxMessage("decodeKtx2: missing level", name, r));
         }
         const ktx_size_t size = ktxTexture_GetImageSize(ktxTexture(texture.get()), level);
-        const std::uint64_t expected =
-            rhi::imageBytes(format, std::max(1u, out.width >> level), std::max(1u, out.height >> level));
+        const std::uint64_t expected = rhi::imageBytes(format, std::max(1u, out.width >> level), std::max(1u, out.height >> level));
         if (size != expected || offset + size > texture->dataSize)
         {
-            return makeError(ErrorCode::kParse, "decodeKtx2: level " + std::to_string(level) + " has an unexpected size (" + std::string(name) + ")");
+            return makeError(ErrorCode::kParse,
+                             "decodeKtx2: level " + std::to_string(level) + " has an unexpected size (" + std::string(name) + ")");
         }
         const auto *p = reinterpret_cast<const std::byte *>(texture->pData + offset);
         out.levels.emplace_back(p, p + size);
@@ -300,19 +303,26 @@ core::Result<std::vector<std::byte>> encodeKtx2(const DecodedImage &image, const
 
     // Champs dans l'ordre de ktxTextureCreateInfo : glInternalformat, vkFormat, pDfd, largeur, hauteur, profondeur, dimensions,
     // niveaux, couches, faces, tableau, mips générés au chargement.
-    ktxTextureCreateInfo info{0,       space == ColorSpace::kSrgb ? kKtxRgba8Srgb : kKtxRgba8Unorm,
-                              nullptr, image.width,
-                              image.height, 1,
-                              2,       static_cast<ktx_uint32_t>(chain.size()),
-                              1,       1,
-                              KTX_FALSE, KTX_FALSE};
+    ktxTextureCreateInfo info{0,
+                              space == ColorSpace::kSrgb ? kKtxRgba8Srgb : kKtxRgba8Unorm,
+                              nullptr,
+                              image.width,
+                              image.height,
+                              1,
+                              2,
+                              static_cast<ktx_uint32_t>(chain.size()),
+                              1,
+                              1,
+                              KTX_FALSE,
+                              KTX_FALSE};
     ktxTexture2 *raw = nullptr;
     if (const KTX_error_code r = ktxTexture2_Create(&info, KTX_TEXTURE_CREATE_ALLOC_STORAGE, &raw); r != KTX_SUCCESS)
     {
         return makeError(ErrorCode::kInvalidArgument, ktxMessage("encodeKtx2: cannot create", "image", r));
     }
     KtxPtr texture(raw);
-    // Origine explicite en haut à gauche (« rd ») : c'est l'ordre des lignes de nos niveaux, et la seule orientation que decodeKtx2 accepte.
+    // Origine explicite en haut à gauche (« rd ») : c'est l'ordre des lignes de nos niveaux, et la seule orientation que decodeKtx2
+    // accepte.
     ktxHashList_AddKVPair(&texture->kvDataHead, KTX_ORIENTATION_KEY, 3, "rd");
     for (std::size_t level = 0; level < chain.size(); ++level)
     {

@@ -133,9 +133,9 @@ struct LightmapBakeReport
 {
     std::uint32_t pageSize = 0;
     std::uint32_t pageCount = 0;
-    std::size_t texels = 0;        // texels des charts (points donnés au traceur)
-    std::size_t invalidTexels = 0; // dont invalides (« Backface Tolerance »), remplis par la dilatation
-    std::size_t sharedTexels = 0;  // touchés par deux charts d'un même objet (marge des UV2 trop faible, G1036)
+    std::size_t texels = 0;         // texels des charts (points donnés au traceur)
+    std::size_t invalidTexels = 0;  // dont invalides (« Backface Tolerance »), remplis par la dilatation
+    std::size_t sharedTexels = 0;   // touchés par deux charts d'un même objet (marge des UV2 trop faible, G1036)
     std::uint32_t tracerPasses = 0; // 1, ou 2 avec au moins une lumière Mixed
     LightmapDilation dilation;
 };

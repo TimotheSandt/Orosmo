@@ -279,7 +279,14 @@ TEST_SUITE("app/simple")
     TEST_CASE("API-27 Preload lists each thing once, in order, with the larger number of copies")
     {
         Preload p;
-        p.model("a.glb").object("props/rock", 2).group("rocks").texture("t.png").sound("s.ogg").object("props/rock", 1).model("a.glb", 3).model("");
+        p.model("a.glb")
+            .object("props/rock", 2)
+            .group("rocks")
+            .texture("t.png")
+            .sound("s.ogg")
+            .object("props/rock", 1)
+            .model("a.glb", 3)
+            .model("");
         const auto &items = p.items();
         REQUIRE(items.size() == 5);
         CHECK((items[0].kind == Preload::Kind::Model));
@@ -362,11 +369,12 @@ TEST_SUITE("app/simple/gpu")
             const double preparedChange = d.frame();
             REQUIRE(d.game.sceneName() == "level");
             const LoadStats after = d.game.loadStats();
-            std::printf("API-27 [%s] example's files: change without preparation %.2f ms ; prepared in %zu pictures, worst %.2f ms ; change "
-                        "once prepared %.2f ms ; taken from the preparation: %llu, read: %llu\n",
-                        rhi::toString(backend), plainChange, took.size(), *std::max_element(took.begin(), took.end()), preparedChange,
-                        static_cast<unsigned long long>(after.fromPreparation - before.fromPreparation),
-                        static_cast<unsigned long long>(after.fromFiles - before.fromFiles));
+            std::printf(
+                "API-27 [%s] example's files: change without preparation %.2f ms ; prepared in %zu pictures, worst %.2f ms ; change "
+                "once prepared %.2f ms ; taken from the preparation: %llu, read: %llu\n",
+                rhi::toString(backend), plainChange, took.size(), *std::max_element(took.begin(), took.end()), preparedChange,
+                static_cast<unsigned long long>(after.fromPreparation - before.fromPreparation),
+                static_cast<unsigned long long>(after.fromFiles - before.fromFiles));
             CHECK(after.fromFiles == before.fromFiles); // nothing read again
             CHECK(after.fromPreparation > before.fromPreparation);
             CHECK(d.models() == plainModels); // every model made in advance was taken, none made twice

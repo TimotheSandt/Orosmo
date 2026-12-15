@@ -34,14 +34,16 @@ ViewState captureViewState(const Ui &ui)
     if (Widget *root = ui.root())
     {
         std::set<std::string, std::less<>> seen; // premier widget de chaque identifiant, même sans état à garder
-        forEachWidget(*root, [&](Widget &w) {
-            if (w.id().empty() || !seen.insert(w.id()).second)
-                return;
-            RetainedState retained;
-            w.saveRetained(retained);
-            if (!empty(retained))
-                state.widgets.emplace(w.id(), retained);
-        });
+        forEachWidget(*root,
+                      [&](Widget &w)
+                      {
+                          if (w.id().empty() || !seen.insert(w.id()).second)
+                              return;
+                          RetainedState retained;
+                          w.saveRetained(retained);
+                          if (!empty(retained))
+                              state.widgets.emplace(w.id(), retained);
+                      });
     }
     return state;
 }
@@ -51,12 +53,14 @@ void restoreViewState(Ui &ui, const ViewState &state)
     if (Widget *root = ui.root())
     {
         std::map<std::string, bool, std::less<>> done; // premier widget de chaque identifiant seulement
-        forEachWidget(*root, [&](Widget &w) {
-            if (w.id().empty() || !done.emplace(w.id(), true).second)
-                return;
-            if (auto it = state.widgets.find(w.id()); it != state.widgets.end())
-                w.restoreRetained(ui, it->second);
-        });
+        forEachWidget(*root,
+                      [&](Widget &w)
+                      {
+                          if (w.id().empty() || !done.emplace(w.id(), true).second)
+                              return;
+                          if (auto it = state.widgets.find(w.id()); it != state.widgets.end())
+                              w.restoreRetained(ui, it->second);
+                      });
     }
     if (!state.focused.empty())
     {

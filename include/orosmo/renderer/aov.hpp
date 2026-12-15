@@ -32,8 +32,9 @@ namespace orosmo::renderer
 
 enum class Aov : std::uint8_t
 {
-    kMotion,      // RG16Float : (NDC courant - NDC précédent) / 2, sans le jitter ; (0, 0) = immobile / pas de géométrie
-    kNormals,     // RG16Float : normale monde, encodage octaédrique (coords.glsl octEncode, valeurs dans [0, 1]) ; la couverture se lit dans la profondeur linéaire ou l'identifiant
+    kMotion,  // RG16Float : (NDC courant - NDC précédent) / 2, sans le jitter ; (0, 0) = immobile / pas de géométrie
+    kNormals, // RG16Float : normale monde, encodage octaédrique (coords.glsl octEncode, valeurs dans [0, 1]) ; la couverture se lit dans la
+              // profondeur linéaire ou l'identifiant
     kMaterial,    // RG8Unorm : rugosité, métal
     kObjectId,    // R32Uint : identifiant d'objet (Mesh::setObjectId) ; 0 = aucun objet
     kLinearDepth, // R32Float : distance le long de l'axe de la vue, en unités monde ; 0 = pas de géométrie

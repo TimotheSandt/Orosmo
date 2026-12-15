@@ -101,7 +101,8 @@ std::shared_ptr<void> &Game::dataSlot(detail::TypeKeyView key)
         if (other.name == key.name)
         {
             LOG_WARNING("data<T>: the type " + std::string(key.name) + " changed size (" + std::to_string(other.size) + " -> " +
-                        std::to_string(key.size) + " bytes) : a new value of its own, the other one is not shared (rebuild and restart "
+                        std::to_string(key.size) +
+                        " bytes) : a new value of its own, the other one is not shared (rebuild and restart "
                         "the program to share it again)");
             break;
         }
@@ -169,7 +170,7 @@ struct KeepState
     KeepNode root{};
     std::vector<Level> levels;
     std::vector<KeptField> layout;
-    std::vector<std::string> path;     // names, for the messages
+    std::vector<std::string> path;           // names, for the messages
     std::set<std::string, std::less<>> seen; // fields of the scene itself named by the code reading back
     std::vector<std::string> messages;
 
@@ -259,28 +260,28 @@ bool Keep::io(std::string_view name, std::int64_t &value)
         return false;
     switch (node->kind)
     {
-    case Kind::Int:
-        value = node->integer;
-        return true;
-    case Kind::UInt:
-        if (std::in_range<std::int64_t>(node->natural))
-        {
-            value = static_cast<std::int64_t>(node->natural);
+        case Kind::Int:
+            value = node->integer;
             return true;
-        }
-        outOfRange(name);
-        return false;
-    case Kind::Real:
-        if (std::isfinite(node->real) && node->real >= -9.2e18 && node->real <= 9.2e18)
-        {
-            value = std::llround(node->real);
-            return true;
-        }
-        outOfRange(name);
-        return false;
-    default:
-        s.changed(name);
-        return false;
+        case Kind::UInt:
+            if (std::in_range<std::int64_t>(node->natural))
+            {
+                value = static_cast<std::int64_t>(node->natural);
+                return true;
+            }
+            outOfRange(name);
+            return false;
+        case Kind::Real:
+            if (std::isfinite(node->real) && node->real >= -9.2e18 && node->real <= 9.2e18)
+            {
+                value = std::llround(node->real);
+                return true;
+            }
+            outOfRange(name);
+            return false;
+        default:
+            s.changed(name);
+            return false;
     }
 }
 
@@ -297,28 +298,28 @@ bool Keep::io(std::string_view name, std::uint64_t &value)
         return false;
     switch (node->kind)
     {
-    case Kind::UInt:
-        value = node->natural;
-        return true;
-    case Kind::Int:
-        if (node->integer >= 0)
-        {
-            value = static_cast<std::uint64_t>(node->integer);
+        case Kind::UInt:
+            value = node->natural;
             return true;
-        }
-        outOfRange(name);
-        return false;
-    case Kind::Real:
-        if (std::isfinite(node->real) && node->real >= 0.0 && node->real <= 1.8e19)
-        {
-            value = static_cast<std::uint64_t>(std::llround(std::min(node->real, 9.2e18)));
-            return true;
-        }
-        outOfRange(name);
-        return false;
-    default:
-        s.changed(name);
-        return false;
+        case Kind::Int:
+            if (node->integer >= 0)
+            {
+                value = static_cast<std::uint64_t>(node->integer);
+                return true;
+            }
+            outOfRange(name);
+            return false;
+        case Kind::Real:
+            if (std::isfinite(node->real) && node->real >= 0.0 && node->real <= 1.8e19)
+            {
+                value = static_cast<std::uint64_t>(std::llround(std::min(node->real, 9.2e18)));
+                return true;
+            }
+            outOfRange(name);
+            return false;
+        default:
+            s.changed(name);
+            return false;
     }
 }
 
@@ -335,18 +336,18 @@ bool Keep::io(std::string_view name, double &value)
         return false;
     switch (node->kind)
     {
-    case Kind::Real:
-        value = node->real;
-        return true;
-    case Kind::Int:
-        value = static_cast<double>(node->integer);
-        return true;
-    case Kind::UInt:
-        value = static_cast<double>(node->natural);
-        return true;
-    default:
-        s.changed(name);
-        return false;
+        case Kind::Real:
+            value = node->real;
+            return true;
+        case Kind::Int:
+            value = static_cast<double>(node->integer);
+            return true;
+        case Kind::UInt:
+            value = static_cast<double>(node->natural);
+            return true;
+        default:
+            s.changed(name);
+            return false;
     }
 }
 
@@ -455,7 +456,10 @@ template <class T> bool keepHandle(detail::KeepState &s, std::string_view name, 
 } // namespace
 
 bool Keep::io(std::string_view name, Compute &value) { return keepHandle(*state_, name, value, Kind::Compute, &detail::KeepNode::compute); }
-bool Keep::io(std::string_view name, GpuBuffer &value) { return keepHandle(*state_, name, value, Kind::GpuBuffer, &detail::KeepNode::buffer); }
+bool Keep::io(std::string_view name, GpuBuffer &value)
+{
+    return keepHandle(*state_, name, value, Kind::GpuBuffer, &detail::KeepNode::buffer);
+}
 bool Keep::io(std::string_view name, GpuImage &value) { return keepHandle(*state_, name, value, Kind::GpuImage, &detail::KeepNode::image); }
 bool Keep::io(std::string_view name, Effect &value) { return keepHandle(*state_, name, value, Kind::Effect, &detail::KeepNode::effect); }
 
@@ -555,8 +559,8 @@ struct Reloading
     std::vector<std::string> registered;
     std::size_t firstMonitor = 0;
     std::size_t monitorCount = 0;
-    std::uint32_t version = 0;      // of the game module, taken
-    std::uint32_t failuresSeen = 0; // of the game module
+    std::uint32_t version = 0;                         // of the game module, taken
+    std::uint32_t failuresSeen = 0;                    // of the game module
     std::vector<std::shared_ptr<const void>> retained; // every version taken : its code may hold what is still alive
     bool asked = false;
 
@@ -588,12 +592,12 @@ const char *modeName(HotReload mode)
 {
     switch (mode)
     {
-    case HotReload::Off:
-        return "off";
-    case HotReload::Auto:
-        return "auto";
-    case HotReload::Manual:
-        break;
+        case HotReload::Off:
+            return "off";
+        case HotReload::Auto:
+            return "auto";
+        case HotReload::Manual:
+            break;
     }
     return "manual";
 }
@@ -632,7 +636,6 @@ void Keeper::swapBase(Scene &a, Scene &b) noexcept
     std::swap(a.monitor_, b.monitor_);
     std::swap(a.started_, b.started_); // API-28 : a scene that waits for its preparation goes on waiting
 }
-
 
 // How a scene goes on with its values : saved from the old code, and where the new object is built.
 struct Keeper::Plan
@@ -694,14 +697,16 @@ void Keeper::apply(Game &game, Reloading &r, std::vector<SceneCode> entries)
     {
         // Made by the engine from the pointers of that version (kept loaded) : no code of the library in the factories.
         if (code.monitor)
-            listed.push_back(Game::MonitorType{[construct = code.construct, size = code.size, align = code.align] {
+            listed.push_back(Game::MonitorType{[construct = code.construct, size = code.size, align = code.align]
+                                               {
                                                    void *room = Scene::operator new(size, std::align_val_t(align));
                                                    return std::unique_ptr<Monitor>(static_cast<Monitor *>(construct(room)));
                                                },
                                                code.actions, code.sounds});
         else
         {
-            game.factories_[code.name] = Game::SceneType{[construct = code.construct, size = code.size, align = code.align] {
+            game.factories_[code.name] = Game::SceneType{[construct = code.construct, size = code.size, align = code.align]
+                                                         {
                                                              void *room = Scene::operator new(size, std::align_val_t(align));
                                                              return std::unique_ptr<Scene>(construct(room));
                                                          },
@@ -721,9 +726,10 @@ orosmo::core::Result<> Keeper::takeFirst(Game &game, app::GameModule &module)
     auto symbol = module.findSymbol("orosmoScenes");
     if (!symbol)
         return orosmo::core::makeError(orosmo::core::ErrorCode::kNotFound,
-                                       "the game library lists no scenes (OROSMO_SCENES in src/game/scenes.cpp): " + symbol.error().message);
+                                       "the game library lists no scenes (OROSMO_SCENES in src/game/scenes.cpp): " +
+                                           symbol.error().message);
     SceneList list;
-    std::bit_cast<void (*)(SceneList &)>(*symbol)(list);
+    std::bit_cast<void (*)(SceneList &)> (*symbol)(list);
     Reloading &r = state(game);
     if (std::shared_ptr<const void> code = module.retainCode())
         r.retained.push_back(std::move(code));
@@ -868,7 +874,7 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
         return;
     }
     SceneList list;
-    std::bit_cast<void (*)(SceneList &)>(*symbol)(list);
+    std::bit_cast<void (*)(SceneList &)> (*symbol)(list);
     {
         // API-38 : the names of the new scenes are those of their preload files : a name refused keeps the old code.
         std::vector<std::string> names;
@@ -908,15 +914,15 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
     // The scene : the old code of its name and type, the new code of its name.
     if (game.scene_)
     {
-        const auto before = std::find_if(old.begin(), old.end(), [&game](const SceneCode &code) {
-            return !code.monitor && code.name == game.sceneName_ && code.typeKey == game.sceneType_;
-        });
+        const auto before = std::find_if(old.begin(), old.end(), [&game](const SceneCode &code)
+                                         { return !code.monitor && code.name == game.sceneName_ && code.typeKey == game.sceneType_; });
         const auto after = std::find_if(r.list.begin(), r.list.end(),
                                         [&game](const SceneCode &code) { return !code.monitor && code.name == game.sceneName_; });
         if (before != old.end() && after != r.list.end())
             reloadScene(game, r, *before, *after);
         else if (before != old.end())
-            r.stats.lastMessages.push_back("scene '" + game.sceneName_ + "': no longer listed, it goes on with its old code until it is left");
+            r.stats.lastMessages.push_back("scene '" + game.sceneName_ +
+                                           "': no longer listed, it goes on with its old code until it is left");
     }
     // The monitors of the list, by their place in it.
     std::vector<const SceneCode *> olds;
@@ -1015,7 +1021,8 @@ std::unique_ptr<Keeper::Plan> Keeper::plan(Game &game, Reloading &r, Scene &old,
         const KeptField *now = field != nullptr ? fieldNamed(described.layout, field->name) : nullptr;
         if (now == nullptr || now->offset != field->offset || now->size != field->size || now->type != field->type)
         {
-            why = "its view points to " + (field != nullptr ? "'" + field->name + "', not kept in the same place" : std::string("a field not kept"));
+            why = "its view points to " +
+                  (field != nullptr ? "'" + field->name + "', not kept in the same place" : std::string("a field not kept"));
             return nullptr;
         }
     }

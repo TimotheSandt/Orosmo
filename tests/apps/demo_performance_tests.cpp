@@ -114,7 +114,8 @@ TEST_SUITE("apps/demo")
         h.frame();
         CHECK(shown(h, "fps"));
         CHECK(labelText(h, "fps") == "FPS: 250");
-        for (const char *id : {"fpsDetail", "frame", "gpu", "passes0", "cpu", "draws", "objects", "device", "resolution", "modes", "memory", "hint"})
+        for (const char *id :
+             {"fpsDetail", "frame", "gpu", "passes0", "cpu", "draws", "objects", "device", "resolution", "modes", "memory", "hint"})
         {
             CHECK_MESSAGE(!shown(h, id), id);
         }
@@ -124,8 +125,8 @@ TEST_SUITE("apps/demo")
 
         stats.level = HudLevel::kFull;
         h.frame();
-        for (const char *id : {"fps", "fpsDetail", "frame", "gpu", "passes0", "passes1", "cpu", "draws", "objects", "device", "resolution", "modes",
-                               "memory", "hint"})
+        for (const char *id : {"fps", "fpsDetail", "frame", "gpu", "passes0", "passes1", "cpu", "draws", "objects", "device", "resolution",
+                               "modes", "memory", "hint"})
         {
             CHECK_MESSAGE(shown(h, id), id);
         }

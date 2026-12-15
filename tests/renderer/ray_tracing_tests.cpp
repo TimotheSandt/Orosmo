@@ -74,7 +74,8 @@ struct Meshes
             {
                 const double theta = std::numbers::pi * i / stacks;
                 const double phi = 2.0 * std::numbers::pi * j / slices;
-                spherePos.push_back({static_cast<float>(radius * std::sin(theta) * std::cos(phi)), static_cast<float>(radius * std::cos(theta)),
+                spherePos.push_back({static_cast<float>(radius * std::sin(theta) * std::cos(phi)),
+                                     static_cast<float>(radius * std::cos(theta)),
                                      static_cast<float>(radius * std::sin(theta) * std::sin(phi))});
             }
         }
@@ -155,7 +156,8 @@ std::vector<Ray> makeRays()
             const float y = -4.0f + 8.0f * (static_cast<float>(j) + 0.61f) / kGrid;
             rays.push_back({{x, y, 10.0f, 0.001f}, {0.0f, 0.0f, -1.0f, 100.0f}});
             const D3 dir = normalize(D3{x, y, -1.0} - D3{0.3, 0.2, 8.0});
-            rays.push_back({{0.3f, 0.2f, 8.0f, 0.001f}, {static_cast<float>(dir.x), static_cast<float>(dir.y), static_cast<float>(dir.z), 100.0f}});
+            rays.push_back(
+                {{0.3f, 0.2f, 8.0f, 0.001f}, {static_cast<float>(dir.x), static_cast<float>(dir.y), static_cast<float>(dir.z), 100.0f}});
         }
     }
     return rays;
@@ -301,7 +303,8 @@ rd::RayTracingBvh checksumBvh()
             m[2] = glm::vec4(1.2f, 0.0f, 0.9f, 0.0f);
         }
         m[3] = glm::vec4(static_cast<float>(k % 8) * 3.0f - 10.0f, static_cast<float>(k / 8) * 2.5f, next() * 4.0f, 1.0f);
-        instances.push_back({static_cast<std::uint32_t>(k % 3 == 0 ? 1 : 0), m, static_cast<std::uint32_t>(k * 7), static_cast<std::uint8_t>(1u << (k % 8))});
+        instances.push_back({static_cast<std::uint32_t>(k % 3 == 0 ? 1 : 0), m, static_cast<std::uint32_t>(k * 7),
+                             static_cast<std::uint8_t>(1u << (k % 8))});
     }
     REQUIRE(bvh.setInstances(instances).has_value());
     return bvh;
@@ -353,7 +356,8 @@ TEST_SUITE("raytracing/bvh")
     {
         const Meshes meshes;
         const std::vector<Ray> rays = makeRays();
-        for (const std::vector<TestInstance> &instances : {sceneInstances(makeTransform(1.0, 0.0, 0.0, {-2.0, 0.3, 0.0})), movedInstances()})
+        for (const std::vector<TestInstance> &instances :
+             {sceneInstances(makeTransform(1.0, 0.0, 0.0, {-2.0, 0.3, 0.0})), movedInstances()})
         {
             const rd::RayTracingBvh bvh = buildCpuBvh(meshes, instances);
             CHECK(bvh.header().instanceCount == 5u);
@@ -402,8 +406,8 @@ TEST_SUITE("raytracing/bvh")
         CHECK(std::memcmp(first.triangles().data(), second.triangles().data(), first.triangles().size_bytes()) == 0);
         CHECK(std::memcmp(first.instances().data(), second.instances().data(), first.instances().size_bytes()) == 0);
         const std::uint64_t sum = checksum(first);
-        MESSAGE("two-level BVH checksum ", sum, " (", first.nodes().size(), " nodes, ", first.triangles().size(),
-                " triangles, ", first.instances().size(), " instances, TLAS depth ", first.tlasStats().depth, ")");
+        MESSAGE("two-level BVH checksum ", sum, " (", first.nodes().size(), " nodes, ", first.triangles().size(), " triangles, ",
+                first.instances().size(), " instances, TLAS depth ", first.tlasStats().depth, ")");
         // Somme figée : la CI la vérifie sur toutes les plateformes ; un écart est un bug de déterminisme (règle 9).
         CHECK(sum == 0x8d105cd1a12f780full);
         CHECK(checksum(second) == sum);
@@ -475,7 +479,8 @@ TEST_SUITE("raytracing/bvh")
         rd::rayTracingRows(m, to, from);
         const glm::vec3 p(0.3f, -0.7f, 1.1f);
         const glm::vec3 w(glm::dot(to[0], glm::vec4(p, 1.0f)), glm::dot(to[1], glm::vec4(p, 1.0f)), glm::dot(to[2], glm::vec4(p, 1.0f)));
-        const glm::vec3 back(glm::dot(from[0], glm::vec4(w, 1.0f)), glm::dot(from[1], glm::vec4(w, 1.0f)), glm::dot(from[2], glm::vec4(w, 1.0f)));
+        const glm::vec3 back(glm::dot(from[0], glm::vec4(w, 1.0f)), glm::dot(from[1], glm::vec4(w, 1.0f)),
+                             glm::dot(from[2], glm::vec4(w, 1.0f)));
         CHECK(glm::length(back - p) < 1e-5f);
     }
 }
@@ -631,8 +636,8 @@ struct Tracer
 
 // Compare les hits du GPU à la référence en double et au parcours CPU de la BVH (logiciel seulement) ; renvoie les rayons
 // comparés.
-std::size_t compareHits(const std::vector<Ray> &rays, const std::vector<GpuHit> &gpu, const Meshes &meshes, const std::vector<TestInstance> &instances,
-                        std::size_t &hitCount)
+std::size_t compareHits(const std::vector<Ray> &rays, const std::vector<GpuHit> &gpu, const Meshes &meshes,
+                        const std::vector<TestInstance> &instances, std::size_t &hitCount)
 {
     std::size_t compared = 0;
     hitCount = 0;
@@ -645,8 +650,8 @@ std::size_t compareHits(const std::vector<Ray> &rays, const std::vector<GpuHit> 
         if (!ref.robust)
             continue;
         ++compared;
-        INFO("ray ", i, " origin (", rays[i].origin[0], ", ", rays[i].origin[1], ", ", rays[i].origin[2], ") dir (", rays[i].dir[0], ", ", rays[i].dir[1],
-             ", ", rays[i].dir[2], ")");
+        INFO("ray ", i, " origin (", rays[i].origin[0], ", ", rays[i].origin[1], ", ", rays[i].origin[2], ") dir (", rays[i].dir[0], ", ",
+             rays[i].dir[1], ", ", rays[i].dir[2], ")");
         REQUIRE(h.hit == (ref.hit ? 1u : 0u));
         if (!ref.hit)
             continue;
@@ -832,7 +837,8 @@ rd::Image shade(Gpu &gpu, rd::RayTracingScene &scene, bool rays, std::uint32_t a
     REQUIRE(shader.has_value());
     auto pipeline = gpu->createComputePipeline({.compute = *shader, .debugName = "rt.shade"});
     REQUIRE(pipeline.has_value());
-    const BufferHandle pixels = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, std::uint64_t{kImageWidth} * kImageHeight * 4, "rt.pixels");
+    const BufferHandle pixels =
+        gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, std::uint64_t{kImageWidth} * kImageHeight * 4, "rt.pixels");
     QueryPoolHandle timer;
     if (gpu->capabilities().timestampQueries)
         timer = gpu->createQueryPool(2, "rt.shade.timer").value();
@@ -844,7 +850,8 @@ rd::Image shade(Gpu &gpu, rd::RayTracingScene &scene, bool rays, std::uint32_t a
     g.entries.push_back({.binding = 4, .type = BindingType::kStorageBuffer, .buffer = pixels});
     const BindGroupHandle group = gpu->createBindGroup(g).value();
     const Camera camera;
-    ShadePush push{camera.origin, camera.forward, camera.right, camera.up, glm::vec4(kSun, 0.0f), {kImageWidth, kImageHeight, rays ? 1u : 0u, aoSamples}};
+    ShadePush push{camera.origin, camera.forward,        camera.right,
+                   camera.up,     glm::vec4(kSun, 0.0f), {kImageWidth, kImageHeight, rays ? 1u : 0u, aoSamples}};
     if (!timer.isNull())
         encoder->writeTimestamp(timer, 0);
     encoder->bindComputePipeline(*pipeline);
@@ -933,7 +940,8 @@ void checkShadows(const rd::Image &before, const rd::Image &after, const rd::Ray
             }
         }
     }
-    MESSAGE("shadow check: ", darker, " of ", shadowed, " shadowed ground pixels darker with rays; ", same, " of ", lit, " lit ones not brighter");
+    MESSAGE("shadow check: ", darker, " of ", shadowed, " shadowed ground pixels darker with rays; ", same, " of ", lit,
+            " lit ones not brighter");
     CHECK(shadowed >= 100);
     CHECK(darker >= shadowed * 98 / 100);
     CHECK(same == lit); // l'occlusion ambiante n'éclaircit jamais
@@ -1107,7 +1115,8 @@ TEST_SUITE("renderer/raytracing")
             for (rd::RayTracingFallback fallback : {rd::RayTracingFallback::kDisable, rd::RayTracingFallback::kCustom})
             {
                 auto scene = rd::RayTracingScene::create(*gpu, {.fallback = fallback}).value();
-                const rd::RayTracingMode expected = fallback == rd::RayTracingFallback::kDisable ? rd::RayTracingMode::kDisabled : rd::RayTracingMode::kCustom;
+                const rd::RayTracingMode expected =
+                    fallback == rd::RayTracingFallback::kDisable ? rd::RayTracingMode::kDisabled : rd::RayTracingMode::kCustom;
                 CHECK(scene->mode() == expected);
                 CHECK_FALSE(scene->supported());
                 CHECK(scene->shaderDefines().empty());
@@ -1159,10 +1168,10 @@ TEST_SUITE("renderer/raytracing")
             checkShadows(before, after, cpu);
             const double rays = static_cast<double>(kImageWidth) * kImageHeight * (2.0 + kAo);
             const double timed = afterMs > 0.01 ? afterMs : afterWall; // horodatages absents ou incohérents : temps mur
-            MESSAGE(name, " on ", gpu->capabilities().deviceName, ": ", scene->stats().triangles, " triangles, CPU build ", scene->stats().lastMeshBuildMs,
-                    " ms (meshes) + ", scene->stats().lastInstanceBuildMs, " ms (instances); GPU timestamps ", beforeMs, " ms primary only, ", afterMs,
-                    " ms with shadows + AO x", kAo, "; submit to read-back ", beforeWall, " / ", afterWall, " ms; at most ", rays / (timed * 1e3),
-                    " Mrays/s");
+            MESSAGE(name, " on ", gpu->capabilities().deviceName, ": ", scene->stats().triangles, " triangles, CPU build ",
+                    scene->stats().lastMeshBuildMs, " ms (meshes) + ", scene->stats().lastInstanceBuildMs,
+                    " ms (instances); GPU timestamps ", beforeMs, " ms primary only, ", afterMs, " ms with shadows + AO x", kAo,
+                    "; submit to read-back ", beforeWall, " / ", afterWall, " ms; at most ", rays / (timed * 1e3), " Mrays/s");
             afters.emplace_back(name, after);
             gpu->waitIdle();
             gpu.expectNoValidationErrors();
@@ -1186,7 +1195,8 @@ TEST_SUITE("renderer/raytracing")
         {
             auto diff = rd::compareImages(afters[0].second, afters[i].second, 24);
             REQUIRE(diff.has_value());
-            MESSAGE(afters[0].first, " vs ", afters[i].first, ": ", diff->outOfTolerance, " of ", diff->pixels, " pixels beyond 24/255, mean ", diff->meanDelta);
+            MESSAGE(afters[0].first, " vs ", afters[i].first, ": ", diff->outOfTolerance, " of ", diff->pixels,
+                    " pixels beyond 24/255, mean ", diff->meanDelta);
             CHECK(diff->outOfTolerance * 100 <= diff->pixels);
         }
     }

@@ -28,8 +28,10 @@ std::uint32_t crc32(std::span<const std::byte> bytes) noexcept;
 // Étiquette de section : quatre caractères, première lettre dans l'octet de poids faible (« META » -> 0x4154454D).
 constexpr std::uint32_t fourcc(const char (&s)[5]) noexcept
 {
-    return static_cast<std::uint32_t>(static_cast<unsigned char>(s[0])) | (static_cast<std::uint32_t>(static_cast<unsigned char>(s[1])) << 8) |
-           (static_cast<std::uint32_t>(static_cast<unsigned char>(s[2])) << 16) | (static_cast<std::uint32_t>(static_cast<unsigned char>(s[3])) << 24);
+    return static_cast<std::uint32_t>(static_cast<unsigned char>(s[0])) |
+           (static_cast<std::uint32_t>(static_cast<unsigned char>(s[1])) << 8) |
+           (static_cast<std::uint32_t>(static_cast<unsigned char>(s[2])) << 16) |
+           (static_cast<std::uint32_t>(static_cast<unsigned char>(s[3])) << 24);
 }
 
 inline constexpr std::size_t kContainerHeaderSize = 64;

@@ -113,7 +113,8 @@ struct DrivenL5
 
 TEST_SUITE("app/simple/gpu")
 {
-    TEST_CASE("M10bis-L5 setTransparencyMode : Sorted by default ; kept until attach, applied at once after ; detach gives the default back")
+    TEST_CASE(
+        "M10bis-L5 setTransparencyMode : Sorted by default ; kept until attach, applied at once after ; detach gives the default back")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())

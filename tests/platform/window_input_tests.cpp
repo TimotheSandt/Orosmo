@@ -153,7 +153,7 @@ TEST_SUITE("platform/window")
         const int frame = window.getFrame();
         CHECK(window.pollEvents());
         CHECK(window.input().getMouseScroll() == glm::vec2(0.0f, 2.0f)); // InputManager::update a eu lieu
-        CHECK(window.getFrame() == frame);                                // aucune image comptée
+        CHECK(window.getFrame() == frame);                               // aucune image comptée
         CHECK(window.newFrame());
         CHECK(window.input().getMouseScroll() == glm::vec2(0.0f, 0.0f));
         CHECK(window.getFrame() == frame + 1);

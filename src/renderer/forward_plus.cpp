@@ -18,7 +18,10 @@ namespace
 // Taille maximale d'un tampon de clusters : 256 Mio (au-delà, les réglages sont refusés plutôt qu'une allocation hasardeuse).
 constexpr std::uint64_t kMaxClusterBufferBytes = 256ull * 1024ull * 1024ull;
 
-std::uint64_t gridBytes(const ForwardPlusSettings &s) { return sizeof(GpuClusterHeader) + std::uint64_t{s.clusterCount()} * sizeof(std::uint32_t); }
+std::uint64_t gridBytes(const ForwardPlusSettings &s)
+{
+    return sizeof(GpuClusterHeader) + std::uint64_t{s.clusterCount()} * sizeof(std::uint32_t);
+}
 std::uint64_t listBytes(const ForwardPlusSettings &s)
 {
     return std::uint64_t{s.clusterCount()} * std::uint64_t{s.maxLightsPerCluster} * sizeof(std::uint32_t);
@@ -123,13 +126,15 @@ core::Result<> validateSettings(const ForwardPlusSettings &s)
     constexpr std::uint64_t kMaxClusters = 1u << 20;
     if (s.gridX > kMaxClusters || s.gridY > kMaxClusters || s.gridZ > kMaxClusters || std::uint64_t{s.gridX} * s.gridY > kMaxClusters)
     {
-        return makeError(ErrorCode::kInvalidArgument, "ForwardPlusSettings: the cluster grid exceeds " + std::to_string(kMaxClusters) + " clusters");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "ForwardPlusSettings: the cluster grid exceeds " + std::to_string(kMaxClusters) + " clusters");
     }
     const std::uint64_t clusters = std::uint64_t{s.gridX} * s.gridY * s.gridZ; // gridX * gridY <= 2^20 et gridZ <= 2^20 : tient en 64 bits
     if (clusters > kMaxClusters || clusters * s.maxLightsPerCluster * sizeof(std::uint32_t) > kMaxClusterBufferBytes)
     {
-        return makeError(ErrorCode::kInvalidArgument, "ForwardPlusSettings: the cluster buffers would exceed 256 MiB (" + std::to_string(clusters) +
-                                                          " clusters x " + std::to_string(s.maxLightsPerCluster) + " lights)");
+        return makeError(ErrorCode::kInvalidArgument, "ForwardPlusSettings: the cluster buffers would exceed 256 MiB (" +
+                                                          std::to_string(clusters) + " clusters x " +
+                                                          std::to_string(s.maxLightsPerCluster) + " lights)");
     }
     return {};
 }
@@ -156,9 +161,10 @@ bool ForwardPlusLighting::supportedBy(const rhi::Capabilities &caps) noexcept
            caps.maxComputeWorkGroupSize[0] >= kClusterWorkgroupSize;
 }
 
-core::Result<std::unique_ptr<ForwardPlusLighting>> ForwardPlusLighting::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
-                                                                                const std::filesystem::path &shaderDirectory,
-                                                                                const ForwardPlusSettings &settings)
+core::Result<std::unique_ptr<ForwardPlusLighting>> ForwardPlusLighting::create(rhi::Device &device, ShaderLibrary &library,
+                                                                               PipelineCache &pipelines,
+                                                                               const std::filesystem::path &shaderDirectory,
+                                                                               const ForwardPlusSettings &settings)
 {
     if (!supportedBy(device.capabilities()))
     {
@@ -253,18 +259,22 @@ core::Result<> ForwardPlusLighting::declarePasses(RenderGraphBuilder &builder)
     {
         return r;
     }
-    if (auto r = builder.addFrameBinding({.binding = kClusterGridBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = grid_.handle()}); !r)
+    if (auto r =
+            builder.addFrameBinding({.binding = kClusterGridBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = grid_.handle()});
+        !r)
     {
         return r;
     }
-    if (auto r = builder.addFrameBinding({.binding = kClusterLightsBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = lightLists_.handle()});
+    if (auto r = builder.addFrameBinding(
+            {.binding = kClusterLightsBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = lightLists_.handle()});
         !r)
     {
         return r;
     }
     RenderGraph &graph = builder.graph();
     const RgBuffer grid = graph.importBuffer("forwardplus.grid", grid_.handle(), {.size = grid_.size(), .usage = grid_.desc().usage});
-    const RgBuffer lists = graph.importBuffer("forwardplus.lights", lightLists_.handle(), {.size = lightLists_.size(), .usage = lightLists_.desc().usage});
+    const RgBuffer lists =
+        graph.importBuffer("forwardplus.lights", lightLists_.handle(), {.size = lightLists_.size(), .usage = lightLists_.desc().usage});
     const std::uint32_t groups = (settings_.clusterCount() + kClusterWorkgroupSize - 1) / kClusterWorkgroupSize;
     graph
         .addPass("forwardplus.clusters", PassType::kGeneric,
@@ -272,7 +282,8 @@ core::Result<> ForwardPlusLighting::declarePasses(RenderGraphBuilder &builder)
                  {
                      if (ctx.frame() == nullptr || ctx.frame()->group.isNull())
                      {
-                         return makeError(ErrorCode::kInvalidArgument, "forwardplus.clusters: the frame has no group 0 (lights, FrameData)");
+                         return makeError(ErrorCode::kInvalidArgument,
+                                          "forwardplus.clusters: the frame has no group 0 (lights, FrameData)");
                      }
                      auto pipeline = pipelines_.compute(*program_);
                      if (!pipeline)
@@ -314,7 +325,8 @@ core::Result<std::vector<std::uint32_t>> ForwardPlusLighting::readClusterLights(
 {
     if (cluster >= bufferSettings_.clusterCount())
     {
-        return makeError(ErrorCode::kOutOfRange, "readClusterLights: cluster " + std::to_string(cluster) + " >= " + std::to_string(bufferSettings_.clusterCount()));
+        return makeError(ErrorCode::kOutOfRange,
+                         "readClusterLights: cluster " + std::to_string(cluster) + " >= " + std::to_string(bufferSettings_.clusterCount()));
     }
     if (!grid_.valid() || !lightLists_.valid())
     {
@@ -333,7 +345,8 @@ core::Result<std::vector<std::uint32_t>> ForwardPlusLighting::readClusterLights(
     {
         return lights;
     }
-    auto listBytesRead = lightLists_.read(std::uint64_t{cluster} * bufferSettings_.maxLightsPerCluster * sizeof(std::uint32_t), std::uint64_t{count} * sizeof(std::uint32_t));
+    auto listBytesRead = lightLists_.read(std::uint64_t{cluster} * bufferSettings_.maxLightsPerCluster * sizeof(std::uint32_t),
+                                          std::uint64_t{count} * sizeof(std::uint32_t));
     if (!listBytesRead)
     {
         return std::unexpected(listBytesRead.error());
@@ -352,8 +365,9 @@ core::Result<ClusterStats> ForwardPlusLighting::readClusterStats() const
     return summarizeClusterCounts(*counts, bufferSettings_.maxLightsPerCluster);
 }
 
-core::Result<ForwardPlusLighting *> enableForwardPlus(SceneRenderer &renderer, rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
-                                                      const std::filesystem::path &shaderDirectory, const ForwardPlusSettings &settings)
+core::Result<ForwardPlusLighting *> enableForwardPlus(SceneRenderer &renderer, rhi::Device &device, ShaderLibrary &library,
+                                                      PipelineCache &pipelines, const std::filesystem::path &shaderDirectory,
+                                                      const ForwardPlusSettings &settings)
 {
     auto feature = ForwardPlusLighting::create(device, library, pipelines, shaderDirectory, settings);
     if (!feature)

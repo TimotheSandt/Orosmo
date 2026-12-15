@@ -54,8 +54,8 @@ class PipelineCache
     struct Entry
     {
         rhi::PipelineHandle pipeline;
-        std::uint64_t revision = 0;       // révision du programme pour laquelle `pipeline` a été construit
-        std::uint64_t failedRevision = 0; // révision qui n'a pas pu être construite (pas de nouvel essai pour elle)
+        std::uint64_t revision = 0;         // révision du programme pour laquelle `pipeline` a été construit
+        std::uint64_t failedRevision = 0;   // révision qui n'a pas pu être construite (pas de nouvel essai pour elle)
         std::uint32_t pushConstantSize = 0; // de la révision `revision`
     };
     template <typename Build> core::Result<rhi::PipelineHandle> lookup(std::string key, const ShaderProgram &program, Build &&build);

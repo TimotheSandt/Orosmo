@@ -162,11 +162,13 @@ TEST_SUITE("assets/object_asset")
 
     TEST_CASE("API-20 the compiled file does not depend on where the sources are : same bytes twice, and from another folder")
     {
-        auto compileIn = [](const char *prefix) {
+        auto compileIn = [](const char *prefix)
+        {
             tests::TempDir dir(prefix);
             save(gridModel(8, dir.path, true), dir.path / "a.glb");
             writePng(dir.path / "t.png", 7);
-            const auto r = object(R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[0.5],"distances":[30]},"material":{"texture":"t.png"}})", dir.path);
+            const auto r = object(
+                R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[0.5],"distances":[30]},"material":{"texture":"t.png"}})", dir.path);
             return tests::valueOf(as::compileObject(r, dir.path, fast()));
         };
         const auto a = compileIn("assetA");
@@ -182,8 +184,10 @@ TEST_SUITE("assets/object_asset")
         save(gridModel(2, dir.path, false), dir.path / "plain.glb");
         writePng(dir.path / "obj.png", 33);
 
-        auto load = [&](const char *mesh, const char *mode) {
-            const std::string json = std::string(R"({"version":1,"mesh":")") + mesh + R"(","material":{"texture":"obj.png","textureMode":")" + mode + R"("}})";
+        auto load = [&](const char *mesh, const char *mode)
+        {
+            const std::string json =
+                std::string(R"({"version":1,"mesh":")") + mesh + R"(","material":{"texture":"obj.png","textureMode":")" + mode + R"("}})";
             const auto r = object(json, dir.path);
             auto bytes = tests::valueOf(as::compileObject(r, dir.path, fast()));
             return std::make_pair(tests::valueOf(as::loadObject(bytes)), tests::valueOf(as::loadObjectSource(r, dir.path)));
@@ -283,7 +287,8 @@ TEST_SUITE("assets/object_asset")
     TEST_CASE("API-41 the animation keys of an object are kept, compiled or from source ; absent in an older file")
     {
         tests::TempDir dir;
-        const auto r = object(R"({"version":1,"shape":"cube","defaultAnimation":"respire","defaultAnimationFade":0.25,"animationEndPose":"rest"})", dir.path);
+        const auto r = object(
+            R"({"version":1,"shape":"cube","defaultAnimation":"respire","defaultAnimationFade":0.25,"animationEndPose":"rest"})", dir.path);
         const auto c = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast()))));
         const auto s = tests::valueOf(as::loadObjectSource(r, dir.path));
         for (const auto *o : {&c, &s})
@@ -427,7 +432,7 @@ TEST_SUITE("assets/object_asset")
         const auto reader = as::fileReader(dir.path.string());
         const auto group = tests::valueOf(as::resolveGroup("decor.group.json", reader));
         REQUIRE(group.entries.size() == 3);
-        CHECK(group.entries[0].shared);   // la teinte du groupe est celle de l'objet
+        CHECK(group.entries[0].shared);       // la teinte du groupe est celle de l'objet
         CHECK_FALSE(group.entries[2].shared); // rock : la teinte du groupe change son matériau
 
         const auto compiled = tests::valueOf(as::compileGroup(group, dir.path, fast()));
@@ -448,7 +453,8 @@ TEST_SUITE("assets/object_asset")
         std::map<std::string, std::vector<std::byte>> out;
         for (const auto &f : compiled.objects)
             out[f.path] = f.bytes;
-        const as::ReadBytes read = [&](const std::string &p) -> orosmo::core::Result<std::vector<std::byte>> {
+        const as::ReadBytes read = [&](const std::string &p) -> orosmo::core::Result<std::vector<std::byte>>
+        {
             const auto it = out.find(p);
             if (it == out.end())
                 return orosmo::core::makeError(ErrorCode::kNotFound, p);
@@ -504,7 +510,8 @@ TEST_SUITE("assets/object_asset")
         const auto inUnitSquare = [](const as::MeshPrimitive &p)
         {
             return p.uv1.size() == p.positions.size() &&
-                   std::all_of(p.uv1.begin(), p.uv1.end(), [](const orosmo::core::Vec2 &uv) { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
+                   std::all_of(p.uv1.begin(), p.uv1.end(),
+                               [](const orosmo::core::Vec2 &uv) { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
         };
 
         const auto plain = object(R"({"version":1,"mesh":"wall.glb"})", dir.path);
@@ -538,10 +545,12 @@ TEST_SUITE("assets/object_asset")
             const as::MeshPrimitive &made = o->model->meshes[0].primitives[0];
             const as::MeshPrimitive &kept = o->model->meshes[0].primitives[1];
             CHECK(inUnitSquare(made));
-            const auto [low, high] = std::minmax_element(made.uv1.begin(), made.uv1.end(), [](const auto &a, const auto &b) { return a.x < b.x; });
+            const auto [low, high] =
+                std::minmax_element(made.uv1.begin(), made.uv1.end(), [](const auto &a, const auto &b) { return a.x < b.x; });
             CHECK(high->x - low->x > 0.5f); // unwrapped over the square, not left at one point
             CHECK(inUnitSquare(kept));
-            CHECK(std::all_of(kept.uv1.begin(), kept.uv1.end(), [](const orosmo::core::Vec2 &uv) { return uv.x <= 0.5001f && uv.y <= 0.5001f; }));
+            CHECK(std::all_of(kept.uv1.begin(), kept.uv1.end(),
+                              [](const orosmo::core::Vec2 &uv) { return uv.x <= 0.5001f && uv.y <= 0.5001f; }));
         }
         const as::MeshPrimitive &a = source.model->meshes[0].primitives[0];
         const as::MeshPrimitive &b = again.model->meshes[0].primitives[0];
@@ -553,11 +562,16 @@ TEST_SUITE("assets/object_asset")
         // A group's defaults give it to its objects (a leaf like the others) ; the object's own value wins.
         const auto group = tests::valueOf(as::parseGroup(R"({"version":1,"defaults":{"generateLightmapUvs":true}})", "g.group.json"));
         const as::ObjectDesc *chain[] = {&group.defaults};
-        CHECK(tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(R"({"version":1,"mesh":"wall.glb"})", "o.object.json")), chain)).generateLightmapUvs);
-        CHECK_FALSE(tests::valueOf(as::resolveObject(
-                                       tests::valueOf(as::parseObject(R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":false})", "o.object.json")), chain))
-                        .generateLightmapUvs);
-        CHECK((tests::errorOf(as::parseObject(R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":1})", "o.object.json")) == ErrorCode::kParse));
+        CHECK(
+            tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(R"({"version":1,"mesh":"wall.glb"})", "o.object.json")), chain))
+                .generateLightmapUvs);
+        CHECK_FALSE(
+            tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(
+                                                 R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":false})", "o.object.json")),
+                                             chain))
+                .generateLightmapUvs);
+        CHECK((tests::errorOf(as::parseObject(R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":1})", "o.object.json")) ==
+               ErrorCode::kParse));
     }
 
     TEST_CASE("M10bis-G1090 source fingerprint of an object file : the same read from the sources and from the compiled .asset "
@@ -565,7 +579,8 @@ TEST_SUITE("assets/object_asset")
     {
         tests::TempDir dir;
         save(gridModel(6, dir.path, false), dir.path / "floor.glb");
-        const auto r = object(R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true,"autoLod":{"ratios":[0.5],"distances":[30]}})", dir.path);
+        const auto r =
+            object(R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true,"autoLod":{"ratios":[0.5],"distances":[30]}})", dir.path);
         const auto compiled = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast()))));
         const auto source = tests::valueOf(as::loadObjectSource(r, dir.path));
         const as::MeshPrimitive &c = compiled.model->meshes.at(0).primitives.at(0);
@@ -626,7 +641,8 @@ TEST_SUITE("assets/object_asset")
         const auto container = tests::valueOf(orosmo::core::ContainerReader::open(file, read, "floor"));
         const orosmo::core::SectionView *metaSection = container.find(orosmo::core::fourcc("META"));
         REQUIRE(metaSection != nullptr);
-        const auto meta = orosmo::core::Json::parse(std::string(reinterpret_cast<const char *>(metaSection->data.data()), metaSection->data.size()));
+        const auto meta =
+            orosmo::core::Json::parse(std::string(reinterpret_cast<const char *>(metaSection->data.data()), metaSection->data.size()));
         REQUIRE(meta.at("models").at(0).at("meshes").at(0).contains("sources"));
         for (const char *bad : {R"("x")", R"([])", R"([[1, 2]])", R"([[1, 2, -3]])", R"([[1, 2, 4294967296]])", R"([[1.5, 2, 3]])"})
         {
@@ -770,13 +786,16 @@ TEST_SUITE("assets/object_asset")
             {
                 const as::MeshPrimitive &made = o->model->meshes[0].primitives[p];
                 CHECK(made.uv1.size() == made.positions.size());
-                CHECK(std::all_of(made.uv1.begin(), made.uv1.end(),
-                                  [](const orosmo::core::Vec2 &uv) { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; }));
+                CHECK(std::all_of(made.uv1.begin(), made.uv1.end(), [](const orosmo::core::Vec2 &uv)
+                                  { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; }));
             }
         }
         CHECK(source.model->meshes[0].primitives[2].uv1 == sourceAgain.model->meshes[0].primitives[2].uv1);
         // A static object (`shadow.static`, UV2 made at the compilation since L7c-1) is compiled too, no longer refused.
         const auto still = object(R"({"version":1,"mesh":"wall.glb","shadow":{"static":true}})", dir.path);
-        CHECK(tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(still, dir.path, fast())))).model->meshes.at(0).primitives.at(2).uv1.size() > 0);
+        CHECK(tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(still, dir.path, fast()))))
+                  .model->meshes.at(0)
+                  .primitives.at(2)
+                  .uv1.size() > 0);
     }
 }

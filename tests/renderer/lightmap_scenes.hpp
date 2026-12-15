@@ -19,13 +19,15 @@
 namespace tests::lightmap_scenes
 {
 
-inline void addTriangle(orosmo::renderer::LightmapScene &scene, const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &c, std::uint32_t object = 0)
+inline void addTriangle(orosmo::renderer::LightmapScene &scene, const glm::vec3 &a, const glm::vec3 &b, const glm::vec3 &c,
+                        std::uint32_t object = 0)
 {
     scene.triangles.push_back(orosmo::renderer::LightmapTriangle{.positions = {a, b, c}, .object = object, .material = 0});
 }
 
 // Quadrilatère (coin, deux arêtes) en deux triangles.
-inline void addQuad(orosmo::renderer::LightmapScene &scene, const glm::vec3 &corner, const glm::vec3 &u, const glm::vec3 &v, std::uint32_t object = 0)
+inline void addQuad(orosmo::renderer::LightmapScene &scene, const glm::vec3 &corner, const glm::vec3 &u, const glm::vec3 &v,
+                    std::uint32_t object = 0)
 {
     addTriangle(scene, corner, corner + u, corner + u + v, object);
     addTriangle(scene, corner, corner + u + v, corner + v, object);
@@ -89,33 +91,35 @@ inline orosmo::renderer::LightmapScene checksumScene()
         const glm::vec3 size = draw3(random, {0.3f, 1.2f}, {0.3f, 2.0f}, {0.3f, 1.2f});
         addBox(scene, lo, lo + size, i + 1);
     }
-    scene.lights.push_back({.light = orosmo::renderer::pointLight({.position = {-2, 3, 1}, .color = {1, 0.9f, 0.8f}, .intensity = 4, .range = 12}),
-                            .sourceRadius = 0.2f});
+    scene.lights.push_back(
+        {.light = orosmo::renderer::pointLight({.position = {-2, 3, 1}, .color = {1, 0.9f, 0.8f}, .intensity = 4, .range = 12}),
+         .sourceRadius = 0.2f});
     scene.lights.push_back({.light = orosmo::renderer::spotLight({.position = {3, 4, -2},
-                                                    .direction = {-0.3f, -1, 0.2f},
-                                                    .color = {0.6f, 0.7f, 1},
-                                                    .intensity = 6,
-                                                    .range = 15,
-                                                    .outerAngleDegrees = 40,
-                                                    .innerAngleDegrees = 30}),
+                                                                  .direction = {-0.3f, -1, 0.2f},
+                                                                  .color = {0.6f, 0.7f, 1},
+                                                                  .intensity = 6,
+                                                                  .range = 15,
+                                                                  .outerAngleDegrees = 40,
+                                                                  .innerAngleDegrees = 30}),
                             .sourceRadius = 0.0f});
-    scene.lights.push_back({.light = orosmo::renderer::directionalLight({.direction = {0.4f, -1, 0.3f}, .color = {1, 0.95f, 0.9f}, .intensity = 1.5f}),
-                            .sourceAngle = 2.0f});
+    scene.lights.push_back(
+        {.light = orosmo::renderer::directionalLight({.direction = {0.4f, -1, 0.3f}, .color = {1, 0.95f, 0.9f}, .intensity = 1.5f}),
+         .sourceAngle = 2.0f});
     scene.lights.push_back({.light = orosmo::renderer::rectLight({.position = {0, 3.5f, 0},
-                                                    .direction = {0, -1, 0},
-                                                    .widthAxis = {1, 0, 0.3f},
-                                                    .width = 1.5f,
-                                                    .height = 0.8f,
-                                                    .color = {1, 0.8f, 0.6f},
-                                                    .intensity = 3,
-                                                    .range = 20})});
+                                                                  .direction = {0, -1, 0},
+                                                                  .widthAxis = {1, 0, 0.3f},
+                                                                  .width = 1.5f,
+                                                                  .height = 0.8f,
+                                                                  .color = {1, 0.8f, 0.6f},
+                                                                  .intensity = 3,
+                                                                  .range = 20})});
     scene.lights.push_back({.light = orosmo::renderer::diskLight({.position = {-4, 2.5f, -3},
-                                                    .direction = {0.2f, -1, 0},
-                                                    .radius = 0.4f,
-                                                    .color = {0.8f, 1, 0.8f},
-                                                    .intensity = 2,
-                                                    .range = 10,
-                                                    .twoSided = true})});
+                                                                  .direction = {0.2f, -1, 0},
+                                                                  .radius = 0.4f,
+                                                                  .color = {0.8f, 1, 0.8f},
+                                                                  .intensity = 2,
+                                                                  .range = 10,
+                                                                  .twoSided = true})});
     scene.sky.ambient = glm::vec3(0.05f, 0.07f, 0.1f);
     scene.sky.environment = orosmo::renderer::ShIrradiance::uniform({0.2f, 0.25f, 0.3f}).coefficients;
     scene.sky.environment[1] = glm::vec3(0.1f, 0.12f, 0.15f); // Y1-1 : ciel plus clair vers +y
@@ -144,8 +148,8 @@ inline std::vector<orosmo::renderer::LightmapSurfacePoint> checksumPoints()
 // ── L7c-4 : rebonds ──
 
 // Quadrilatère orienté : face avant du côté de u × v (sens trigonométrique, comme `LightmapTriangle`).
-inline void addFacingQuad(orosmo::renderer::LightmapScene &scene, const glm::vec3 &corner, const glm::vec3 &u, const glm::vec3 &v, std::uint32_t material,
-                   std::uint32_t object = 0)
+inline void addFacingQuad(orosmo::renderer::LightmapScene &scene, const glm::vec3 &corner, const glm::vec3 &u, const glm::vec3 &v,
+                          std::uint32_t material, std::uint32_t object = 0)
 {
     scene.triangles.push_back(
         orosmo::renderer::LightmapTriangle{.positions = {corner, corner + u, corner + u + v}, .object = object, .material = material});
@@ -166,7 +170,7 @@ enum Face : std::uint32_t
 
 // Boîte fermée (ou sans les faces de `skip`), faces avant vers l'intérieur (`inward`) ou l'extérieur ; matériau par face.
 inline void addOrientedBox(orosmo::renderer::LightmapScene &scene, const glm::vec3 &lo, const glm::vec3 &hi, bool inward,
-                    const std::array<std::uint32_t, 6> &materials, std::uint32_t skip = 0)
+                           const std::array<std::uint32_t, 6> &materials, std::uint32_t skip = 0)
 {
     const glm::vec3 d = hi - lo;
     const glm::vec3 x(d.x, 0, 0);
@@ -234,11 +238,11 @@ inline constexpr float kCornellLightSize = 0.3f;
 inline orosmo::renderer::LightmapLight cornellLight()
 {
     return {.light = orosmo::renderer::rectLight({.position = {0.5f, 0.99f, 0.5f},
-                                    .direction = {0, -1, 0},
-                                    .width = kCornellLightSize,
-                                    .height = kCornellLightSize,
-                                    .intensity = 10.0f,
-                                    .range = std::numeric_limits<float>::infinity()})};
+                                                  .direction = {0, -1, 0},
+                                                  .width = kCornellLightSize,
+                                                  .height = kCornellLightSize,
+                                                  .intensity = 10.0f,
+                                                  .range = std::numeric_limits<float>::infinity()})};
 }
 
 inline orosmo::renderer::LightmapScene cornellBox()
@@ -262,12 +266,24 @@ inline std::vector<orosmo::renderer::LightmapSurfacePoint> cornellFace(Face face
             const float b = (static_cast<float>(j) + 0.5f) / static_cast<float>(n);
             switch (face)
             {
-                case kBottom: points.push_back({{a, 0.0f, b}, {0, 1, 0}}); break;
-                case kTop: points.push_back({{a, 1.0f, b}, {0, -1, 0}}); break;
-                case kLeft: points.push_back({{0.0f, a, b}, {1, 0, 0}}); break;
-                case kRight: points.push_back({{1.0f, a, b}, {-1, 0, 0}}); break;
-                case kBack: points.push_back({{a, b, 0.0f}, {0, 0, 1}}); break;
-                case kFront: points.push_back({{a, b, 1.0f}, {0, 0, -1}}); break;
+                case kBottom:
+                    points.push_back({{a, 0.0f, b}, {0, 1, 0}});
+                    break;
+                case kTop:
+                    points.push_back({{a, 1.0f, b}, {0, -1, 0}});
+                    break;
+                case kLeft:
+                    points.push_back({{0.0f, a, b}, {1, 0, 0}});
+                    break;
+                case kRight:
+                    points.push_back({{1.0f, a, b}, {-1, 0, 0}});
+                    break;
+                case kBack:
+                    points.push_back({{a, b, 0.0f}, {0, 0, 1}});
+                    break;
+                case kFront:
+                    points.push_back({{a, b, 1.0f}, {0, 0, -1}});
+                    break;
             }
         }
     }

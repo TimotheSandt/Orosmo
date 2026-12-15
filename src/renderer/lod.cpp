@@ -58,8 +58,8 @@ LodSelection selectLod(const LodSettings &settings, std::uint8_t levelCount, flo
     if (crossing)
     {
         out.count = 2;
-        out.draws[0] = {level, crossT};                                         // s'efface
-        out.draws[1] = {static_cast<std::uint8_t>(level + 1), -crossT};        // apparaît
+        out.draws[0] = {level, crossT};                                 // s'efface
+        out.draws[1] = {static_cast<std::uint8_t>(level + 1), -crossT}; // apparaît
         return out;
     }
     out.count = 1;

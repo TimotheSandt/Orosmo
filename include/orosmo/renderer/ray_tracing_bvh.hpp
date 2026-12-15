@@ -82,13 +82,13 @@ void rayTracingRows(const glm::mat4 &transform, std::array<glm::vec4, 3> &object
 
 struct RayTracingBvhMesh
 {
-    std::uint32_t root = 0;          // nœud racine dans nodes()
+    std::uint32_t root = 0; // nœud racine dans nodes()
     std::uint32_t nodeCount = 0;
     std::uint32_t firstTriangle = 0; // premier triangle dans triangles()
     std::uint32_t triangleCount = 0;
-    std::uint32_t geometryBase = 0;  // première géométrie dans la table des géométries
+    std::uint32_t geometryBase = 0; // première géométrie dans la table des géométries
     std::uint32_t geometryCount = 0;
-    BvhBounds bounds{};              // boîte de la racine (repère du maillage)
+    BvhBounds bounds{}; // boîte de la racine (repère du maillage)
     BvhStats stats{};
 };
 
@@ -99,10 +99,10 @@ struct RayTracingHit
     std::uint32_t instanceIndex = 0; // position dans instances()
     std::uint32_t instanceId = 0;
     std::uint32_t geometry = 0;
-    std::uint32_t primitive = 0;     // dans la géométrie
+    std::uint32_t primitive = 0; // dans la géométrie
     float u = 0.0f;
     float v = 0.0f;
-    std::uint32_t triangle = 0;      // dans triangles()
+    std::uint32_t triangle = 0; // dans triangles()
 
     friend bool operator==(const RayTracingHit &, const RayTracingHit &) = default;
 };

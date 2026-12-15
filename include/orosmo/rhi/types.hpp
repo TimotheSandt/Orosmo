@@ -25,7 +25,8 @@ enum class Backend : std::uint8_t
 const char *toString(Backend backend) noexcept;
 
 // ── Masques de bits ─────────────────────────────────────────────────────────────────────────────────────────────
-template <typename E> concept FlagEnum = std::is_enum_v<E> && requires { E::kNone; };
+template <typename E>
+concept FlagEnum = std::is_enum_v<E> && requires { E::kNone; };
 
 template <FlagEnum E> constexpr E operator|(E a, E b) noexcept
 {
@@ -200,7 +201,7 @@ struct TextureDesc
 {
     TextureDimension dimension = TextureDimension::k2D;
     Format format = Format::kRGBA8Unorm;
-    Extent3D size{1, 1, 1}; // depth = profondeur pour k3D, ignoré sinon
+    Extent3D size{1, 1, 1};      // depth = profondeur pour k3D, ignoré sinon
     std::uint32_t mipLevels = 1; // 0 = chaîne complète
     std::uint32_t layers = 1;    // k2DArray ; 6 pour kCube (forcé)
     TextureUsage usage = TextureUsage::kSampled;
@@ -246,7 +247,7 @@ struct SamplerDesc
     AddressMode addressU = AddressMode::kRepeat;
     AddressMode addressV = AddressMode::kRepeat;
     AddressMode addressW = AddressMode::kRepeat;
-    float maxAnisotropy = 1.0f; // > 1 exige Capabilities::anisotropy
+    float maxAnisotropy = 1.0f;         // > 1 exige Capabilities::anisotropy
     std::optional<CompareOp> compare{}; // échantillonneur de comparaison (ombres)
     std::array<float, 4> borderColor{0.0f, 0.0f, 0.0f, 0.0f};
     float minLod = 0.0f;
@@ -463,12 +464,13 @@ struct BindGroupEntry
     // tampons
     BufferHandle buffer{};
     std::uint64_t offset = 0;
-    std::uint64_t size = 0; // 0 : jusqu'à la fin du tampon
+    std::uint64_t size = 0;     // 0 : jusqu'à la fin du tampon
     bool dynamicOffset = false; // consomme une valeur de `dynamicOffsets` dans setBindGroup, dans l'ordre des entrées
     // textures
     TextureHandle texture{};
     SamplerHandle sampler{}; // kSampledTexture
-    std::uint32_t mipLevel = 0; // kStorageImage ; tableaux, cubes et 3D sont liés en entier (toutes les couches) ; un cube se lit en imageCube
+    std::uint32_t mipLevel =
+        0; // kStorageImage ; tableaux, cubes et 3D sont liés en entier (toutes les couches) ; un cube se lit en imageCube
     // kAccelerationStructure : une TLAS construite (une BLAS est refusée).
     AccelerationStructureHandle accelerationStructure{};
 };
@@ -620,15 +622,15 @@ enum class AccelerationStructureBuildMode : std::uint8_t
 struct AccelerationStructureGeometry
 {
     BufferHandle vertexBuffer{};
-    std::uint64_t vertexOffset = 0;                 // multiple de 4
+    std::uint64_t vertexOffset = 0;                    // multiple de 4
     VertexFormat vertexFormat = VertexFormat::kFloat3; // position : kFloat3 seulement
-    std::uint32_t vertexStride = 12;                // octets entre deux sommets : multiple de 4, au moins 12
+    std::uint32_t vertexStride = 12;                   // octets entre deux sommets : multiple de 4, au moins 12
     std::uint32_t vertexCount = 0;
-    BufferHandle indexBuffer{};                     // nul : triangles non indexés (vertexCount multiple de 3)
-    std::uint64_t indexOffset = 0;                  // multiple de la taille d'un indice
+    BufferHandle indexBuffer{};    // nul : triangles non indexés (vertexCount multiple de 3)
+    std::uint64_t indexOffset = 0; // multiple de la taille d'un indice
     IndexType indexType = IndexType::kUint32;
-    std::uint32_t indexCount = 0;                   // multiple de 3 (indexé)
-    bool opaque = true;                             // VK_GEOMETRY_OPAQUE_BIT_KHR : pas de candidat non opaque à confirmer
+    std::uint32_t indexCount = 0; // multiple de 3 (indexé)
+    bool opaque = true;           // VK_GEOMETRY_OPAQUE_BIT_KHR : pas de candidat non opaque à confirmer
 };
 
 struct AccelerationStructureDesc

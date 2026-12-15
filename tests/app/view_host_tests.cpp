@@ -41,8 +41,7 @@ namespace
 
 fs::path builtView(const std::string &variant)
 {
-    return core::system::executablePath().parent_path() /
-           ("test_view_" + variant + std::string(platform::DynamicLibrary::extension()));
+    return core::system::executablePath().parent_path() / ("test_view_" + variant + std::string(platform::DynamicLibrary::extension()));
 }
 
 // Dossier propre par test : la bibliothèque « game<ext> » y est remplacée comme le ferait l'éditeur de liens.
@@ -107,7 +106,8 @@ struct FakeBuild
                 .buildCommand = "make game",
                 .settleDelay = std::chrono::milliseconds(0),
                 .pollInterval = std::chrono::milliseconds(0),
-                .startBuild = [this](const std::string &line, const fs::path &) {
+                .startBuild = [this](const std::string &line, const fs::path &)
+                {
                     ++started;
                     command = line;
                     promise = {};
@@ -440,7 +440,6 @@ TEST_SUITE("app/view_host")
         }
         CHECK(host.harness.ui.root() == nullptr);
     }
-
 }
 
 // Suite séparée : crée un périphérique (GPU_TEST_SUITES, Makefile).
@@ -478,8 +477,8 @@ TEST_SUITE("app/view_host/gpu")
             } // l'arbre part avant la bibliothèque qui l'a construit (sinon : code déchargé appelé à la destruction)
 
             { // jeu lié statiquement : pas de bibliothèque d'où recharger, la vue liée aussi
-                static constexpr OrosmoGameApi kStatic{app::kGameAbiVersion, "static", [](app::GameContext *) { return true; },
-                                                            nullptr, nullptr, nullptr};
+                static constexpr OrosmoGameApi kStatic{
+                    app::kGameAbiVersion, "static", [](app::GameContext *) { return true; }, nullptr, nullptr, nullptr};
                 auto settings = uiSettings(backend);
                 settings.game = app::GameSource::fromApi(&kStatic);
                 settings.game->required = true;
@@ -505,7 +504,6 @@ TEST_SUITE("app/view_host/gpu")
             REQUIRE(a.frame().has_value());
         }
     }
-
 }
 
 TEST_SUITE("app/view_host")

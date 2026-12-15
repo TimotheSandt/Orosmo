@@ -85,7 +85,7 @@ struct ImageStyle
 {
     std::string name;
     std::shared_ptr<const renderer::AtlasImage> image; // RGBA8, ligne 0 = haut
-    float left = 0.0f;  // largeur du coin gauche (texels)
+    float left = 0.0f;                                 // largeur du coin gauche (texels)
     float top = 0.0f;
     float right = 0.0f;
     float bottom = 0.0f;
@@ -123,9 +123,9 @@ struct Style
     float shadowSize = 0.0f;
     float shadowOffset = 0.0f;
     float width = 0.0f;
-    ImageRef image;          // fond en neuf parties, dessiné par-dessus `background` (nul : aucun)
+    ImageRef image; // fond en neuf parties, dessiné par-dessus `background` (nul : aucun)
     Color imageTint{1.0f};
-    FontRef font;            // police du texte (nulle : celle par défaut)
+    FontRef font; // police du texte (nulle : celle par défaut)
 
     // Écrit une propriété (couleur, nombre ou image selon la propriété ; un mauvais type est ignoré).
     void set(StyleProperty property, const TokenValue &value) noexcept;

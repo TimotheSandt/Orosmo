@@ -141,7 +141,8 @@ TEST_SUITE("ui/review3")
         CHECK(v.offset.x == -3e38f);
     }
 
-    TEST_CASE("an integer field takes a range of integers inside its type; any other range refuses the field (placeholder, nothing written)")
+    TEST_CASE(
+        "an integer field takes a range of integers inside its type; any other range refuses the field (placeholder, nothing written)")
     {
         UiHarness h;
         Numbers v;
@@ -238,7 +239,7 @@ TEST_SUITE("ui/review3")
         CHECK(utf8Length("\xF4\x90\x80\x80", 0) == 1); // au-delà de U+10FFFF
         CHECK(utf8Length("\xF8\x80\x80\x80", 0) == 1); // F8–FF
         CHECK(utf8Length("\xFF", 0) == 1);
-        CHECK(utf8Length("\xC3", 0) == 1);             // tronquée
+        CHECK(utf8Length("\xC3", 0) == 1); // tronquée
 
         const std::string e = "a\xC3\xA9";
         CHECK(utf8Previous(e, 3) == 1);

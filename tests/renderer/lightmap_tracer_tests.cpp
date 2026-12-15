@@ -141,7 +141,8 @@ TEST_SUITE("lightmap/tracer")
         CHECK(tracer.bake(scene, points, {}, radiance).has_value());
     }
 
-    TEST_CASE("M10-L7c3 BVH: same hits as a brute-force search on random scenes (fixed seed), masks, same tree twice, flat layout, bad input")
+    TEST_CASE(
+        "M10-L7c3 BVH: same hits as a brute-force search on random scenes (fixed seed), masks, same tree twice, flat layout, bad input")
     {
         core::Random random(2026);
         for (const std::uint32_t count : {1u, 7u, 64u, 3000u})
@@ -304,8 +305,12 @@ TEST_SUITE("lightmap/tracer")
         addFloor(scene);
         const rd::TriangleBvh tracer = tracerFor(scene);
         const std::array<rd::Light, 3> lights = {
-            rd::rectLight({.position = {0, 2, 0}, .direction = glm::normalize(glm::vec3(0.2f, -1, 0.1f)), .width = 2, .height = 1,
-                           .intensity = 3, .range = 30}),
+            rd::rectLight({.position = {0, 2, 0},
+                           .direction = glm::normalize(glm::vec3(0.2f, -1, 0.1f)),
+                           .width = 2,
+                           .height = 1,
+                           .intensity = 3,
+                           .range = 30}),
             rd::diskLight({.position = {1, 1.5f, -1}, .direction = {0, -1, 0}, .radius = 0.7f, .intensity = 2, .range = 30}),
             rd::rectLight({.position = {0.3f, 1, 0.2f}, .direction = {1, 0, 0}, .width = 1, .height = 1, .range = 30, .twoSided = true}),
         };
@@ -316,7 +321,8 @@ TEST_SUITE("lightmap/tracer")
             for (const glm::vec3 p : {glm::vec3(0, 0, 0), glm::vec3(1.5f, 0, 0.5f), glm::vec3(-2, 0, 1), glm::vec3(4, 0, -3)})
             {
                 CAPTURE(p.x);
-                const float expected = lights[l].strength * rd::areaLightWindow(lights[l], p) * rd::areaLightFormFactor(lights[l], p, {0, 1, 0});
+                const float expected =
+                    lights[l].strength * rd::areaLightWindow(lights[l], p) * rd::areaLightFormFactor(lights[l], p, {0, 1, 0});
                 const glm::vec3 value = directAt(scene, tracer, p, {0, 1, 0}, samples(16, 1));
                 CHECK(value.x == doctest::Approx(expected).epsilon(2e-3));
             }
@@ -330,7 +336,8 @@ TEST_SUITE("lightmap/tracer")
     {
         // Rectangle 1 × 1 à 4 m, face au sol. Boîte x ∈ [-1.5, 0], y ∈ [1.5, 2] : l'ombre commence (ombre totale) à x = -0,3
         // (arête basse) et finit (pleine lumière) à x = 0,5 (arête haute) : pénombre de 0,8 m.
-        const rd::Light light = rd::rectLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .width = 1, .height = 1, .intensity = 5, .range = 40});
+        const rd::Light light =
+            rd::rectLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .width = 1, .height = 1, .intensity = 5, .range = 40});
         rd::LightmapScene open;
         addFloor(open);
         open.lights = {{.light = light}};
@@ -401,7 +408,8 @@ TEST_SUITE("lightmap/tracer")
             {.light = rd::pointLight({.position = {0, 4, 0}, .intensity = 10, .range = 50}), .sourceRadius = 0.0f},
             {.light = rd::pointLight({.position = {1, 4, 0}, .intensity = 10, .range = 50}), .sourceRadius = 0.5f},
             {.light = rd::directionalLight({.direction = {0.2f, -1, 0}, .intensity = 3}), .sourceAngle = 10.0f},
-            {.light = rd::rectLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .width = 2, .height = 2, .intensity = 4, .range = 50})},
+            {.light =
+                 rd::rectLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .width = 2, .height = 2, .intensity = 4, .range = 50})},
             {.light = rd::diskLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .radius = 1, .intensity = 4, .range = 50})},
         };
         scene.sky.ambient = glm::vec3(1.0f);
@@ -418,7 +426,8 @@ TEST_SUITE("lightmap/tracer")
         const rd::TriangleBvh openTracer = tracerFor(open);
         const std::array<rd::LightmapLight, 3> partial = {{
             {.light = rd::diskLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .radius = 0.5f, .intensity = 4, .range = 50})},
-            {.light = rd::rectLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .width = 1, .height = 1, .intensity = 4, .range = 50})},
+            {.light =
+                 rd::rectLight({.position = {0, 4, 0}, .direction = {0, -1, 0}, .width = 1, .height = 1, .intensity = 4, .range = 50})},
             {.light = rd::pointLight({.position = {0, 4, 0}, .intensity = 10, .range = 50}), .sourceRadius = 0.5f},
         }};
         for (std::size_t l = 0; l < partial.size(); ++l)
@@ -479,7 +488,8 @@ TEST_SUITE("lightmap/tracer")
         rd::LightmapSettings settings = samples(16, 16);
         settings.seed = 0x5eed;
         settings.bounces = 0; // L7c-4 : sans rebond, la cuisson rend exactement le direct de L7c-3 (même somme figée)
-        const auto bake = [&](core::TaskSystem *tasks) {
+        const auto bake = [&](core::TaskSystem *tasks)
+        {
             std::vector<glm::vec3> radiance(points.size(), glm::vec3(-1.0f));
             rd::CpuLightmapTracer tracer(tasks);
             REQUIRE(tracer.bake(scene, points, settings, radiance).has_value());
@@ -604,9 +614,9 @@ TEST_SUITE("lightmap/tracer")
         const auto t2 = std::chrono::steady_clock::now();
         const double closest = kRays / std::chrono::duration<double>(t1 - t0).count();
         const double occlusion = kRays / std::chrono::duration<double>(t2 - t1).count();
-        MESSAGE(scene.triangles.size() << " triangles, BVH " << tracer.stats().nodes << " nodes, depth " << tracer.stats().depth << ", built in "
-                                       << buildMs << " ms; one thread: " << closest / 1e6 << " M closest-hit rays/s, " << occlusion / 1e6
-                                       << " M occlusion rays/s");
+        MESSAGE(scene.triangles.size() << " triangles, BVH " << tracer.stats().nodes << " nodes, depth " << tracer.stats().depth
+                                       << ", built in " << buildMs << " ms; one thread: " << closest / 1e6 << " M closest-hit rays/s, "
+                                       << occlusion / 1e6 << " M occlusion rays/s");
         CHECK(hits == blocked);
         CHECK(hits > kRays / 2);
     }
@@ -620,7 +630,8 @@ TEST_SUITE("lightmap/tracer")
             CAPTURE(rho.x);
             CAPTURE(rho.z);
             const rd::LightmapScene scene = whiteFurnace(rho, emission);
-            const auto series = [&](std::uint32_t bounces) {
+            const auto series = [&](std::uint32_t bounces)
+            {
                 glm::vec3 sum(0.0f);
                 glm::vec3 power(1.0f);
                 for (std::uint32_t k = 0; k <= bounces; ++k)
@@ -657,8 +668,8 @@ TEST_SUITE("lightmap/tracer")
                 const glm::vec3 expected = series(bounces);
                 const glm::vec3 measured = mean(many.radiance);
                 MESSAGE("white furnace rho " << rho.x << " " << rho.y << " " << rho.z << ", " << bounces << " bounces: measured "
-                                             << measured.x << " " << measured.y << " " << measured.z << ", expected " << expected.x
-                                             << " " << expected.y << " " << expected.z);
+                                             << measured.x << " " << measured.y << " " << measured.z << ", expected " << expected.x << " "
+                                             << expected.y << " " << expected.z);
                 for (int c = 0; c < 3; ++c)
                 {
                     CHECK(measured[c] == doctest::Approx(expected[c]).epsilon(0.02));
@@ -789,12 +800,12 @@ TEST_SUITE("lightmap/tracer")
         scene.lights.push_back({.light = rd::directionalLight({.direction = {0.3f, -1, 0.2f}, .intensity = 2.0f})});
         scene.sky.ambient = glm::vec3(0.2f);
         const std::vector<rd::LightmapSurfacePoint> points = {
-            {{0.0f, 0.0f, 0.0f}, {0, 1, 0}},  // sol sous la boîte : dans l'objet
-            {{0.1f, 0.5f, 0.0f}, {1, 0, 0}},  // dans la boîte, normale quelconque
-            {{2.0f, 0.0f, 0.0f}, {0, 1, 0}},  // sol dehors
-            {{0.6f, 0.0f, 0.0f}, {0, 1, 0}},  // sol dehors, au pied de la boîte (faces avant)
-            {{0.0f, 1.0f, 0.0f}, {0, 1, 0}},  // dessus de la boîte
-            {{3.0f, 0.0f, 0.0f}, {0, 0, 0}},  // normale nulle
+            {{0.0f, 0.0f, 0.0f}, {0, 1, 0}}, // sol sous la boîte : dans l'objet
+            {{0.1f, 0.5f, 0.0f}, {1, 0, 0}}, // dans la boîte, normale quelconque
+            {{2.0f, 0.0f, 0.0f}, {0, 1, 0}}, // sol dehors
+            {{0.6f, 0.0f, 0.0f}, {0, 1, 0}}, // sol dehors, au pied de la boîte (faces avant)
+            {{0.0f, 1.0f, 0.0f}, {0, 1, 0}}, // dessus de la boîte
+            {{3.0f, 0.0f, 0.0f}, {0, 0, 0}}, // normale nulle
         };
         const std::array<std::uint8_t, 6> expected = {0, 0, 1, 1, 1, 0};
         for (const std::uint32_t bounces : {0u, 1u, 2u})
@@ -836,12 +847,12 @@ TEST_SUITE("lightmap/tracer")
                                    .uvs = {glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(0, 1)}});
         scene.triangles.push_back({.positions = {glm::vec3(0, 1, 0), glm::vec3(1, 1, 0), glm::vec3(0, 1, 1)}, .material = 1});
         scene.triangles.push_back({.positions = {glm::vec3(0, 2, 0), glm::vec3(1, 2, 0), glm::vec3(0, 2, 1)}, .material = 9});
-        CHECK(rd::lightmapAlbedo(scene, 0, 0.25f, 0.25f) == glm::vec3(0.5f, 0.0f, 0.0f));   // centre du texel haut gauche
-        CHECK(rd::lightmapAlbedo(scene, 0, 0.75f, 0.25f) == glm::vec3(0.0f, 0.5f, 0.0f));   // haut droite
-        CHECK(rd::lightmapAlbedo(scene, 0, 0.25f, 0.75f) == glm::vec3(0.0f, 0.0f, 0.5f));   // bas gauche
-        CHECK(rd::lightmapAlbedo(scene, 0, 0.5f, 0.25f) == glm::vec3(0.25f, 0.25f, 0.0f));  // entre rouge et vert
-        CHECK(rd::lightmapAlbedo(scene, 0, 0.0f, 0.25f) == glm::vec3(0.25f, 0.25f, 0.0f));  // bord : répétition
-        CHECK(rd::lightmapAlbedo(scene, 1, 0.3f, 0.3f) == glm::vec3(0.25f, 0.5f, 1.0f));    // sans texture
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.25f, 0.25f) == glm::vec3(0.5f, 0.0f, 0.0f));    // centre du texel haut gauche
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.75f, 0.25f) == glm::vec3(0.0f, 0.5f, 0.0f));    // haut droite
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.25f, 0.75f) == glm::vec3(0.0f, 0.0f, 0.5f));    // bas gauche
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.5f, 0.25f) == glm::vec3(0.25f, 0.25f, 0.0f));   // entre rouge et vert
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.0f, 0.25f) == glm::vec3(0.25f, 0.25f, 0.0f));   // bord : répétition
+        CHECK(rd::lightmapAlbedo(scene, 1, 0.3f, 0.3f) == glm::vec3(0.25f, 0.5f, 1.0f));     // sans texture
         CHECK(rd::lightmapAlbedo(scene, 2, 0.3f, 0.3f) == rd::LightmapMaterial{}.baseColor); // matériau hors du tableau
         CHECK(rd::lightmapAlbedo(scene, 99, 0.3f, 0.3f) == rd::LightmapMaterial{}.baseColor);
 
@@ -954,7 +965,8 @@ TEST_SUITE("lightmap/tracer")
             points.insert(points.end(), grid.begin(), grid.end());
         }
         const rd::LightmapSettings medium = rd::LightmapSettings::fromQuality(rd::LightmapQuality::kMedium);
-        const auto timed = [&](core::TaskSystem *tasks) {
+        const auto timed = [&](core::TaskSystem *tasks)
+        {
             const auto start = std::chrono::steady_clock::now();
             const Baked baked = bakePoints(scene, points, medium, tasks);
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();

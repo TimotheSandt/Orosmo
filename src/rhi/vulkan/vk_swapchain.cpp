@@ -50,12 +50,14 @@ Result<> VulkanDevice::createSurface(const DeviceDesc &desc)
         return {};
     swapchain_ = std::make_unique<Swapchain>();
     swapchain_->window = desc.surface.nativeWindow;
-    const VkResult result = glfwCreateWindowSurface(instance_, static_cast<GLFWwindow *>(swapchain_->window), nullptr, &swapchain_->surface);
+    const VkResult result =
+        glfwCreateWindowSurface(instance_, static_cast<GLFWwindow *>(swapchain_->window), nullptr, &swapchain_->surface);
     if (result != VK_SUCCESS)
     {
         swapchain_.reset();
-        return makeError(ErrorCode::kUnsupported, "Vulkan: cannot create the window surface (was the window created after prepareWindowHints with GLFW_NO_API?): " +
-                                                      std::to_string(static_cast<int>(result)));
+        return makeError(ErrorCode::kUnsupported,
+                         "Vulkan: cannot create the window surface (was the window created after prepareWindowHints with GLFW_NO_API?): " +
+                             std::to_string(static_cast<int>(result)));
     }
     return {};
 }
@@ -74,8 +76,7 @@ Extent2D framebufferSizeOf(void *window)
 
 // Énumération WSI à deux appels (comptage puis remplissage) : relancée sur VK_INCOMPLETE, erreur propagée sinon (jamais de liste
 // à moitié remplie).
-template <typename T, typename Call>
-Result<std::vector<T>> enumerateWsi(VulkanDevice &device, Call call, const char *what)
+template <typename T, typename Call> Result<std::vector<T>> enumerateWsi(VulkanDevice &device, Call call, const char *what)
 {
     std::vector<T> items;
     VkResult result = VK_SUCCESS;
@@ -110,7 +111,8 @@ Result<> checkSurfaceCapabilities(const VkSurfaceCapabilitiesKHR &caps)
 Result<VkSurfaceFormatKHR> chooseSurfaceFormat(VulkanDevice &device, VkSurfaceKHR surface, bool preferRgba = false)
 {
     auto formats = enumerateWsi<VkSurfaceFormatKHR>(
-        device, [&](std::uint32_t *count, VkSurfaceFormatKHR *out) { return vkGetPhysicalDeviceSurfaceFormatsKHR(device.physicalDevice(), surface, count, out); },
+        device, [&](std::uint32_t *count, VkSurfaceFormatKHR *out)
+        { return vkGetPhysicalDeviceSurfaceFormatsKHR(device.physicalDevice(), surface, count, out); },
         "vkGetPhysicalDeviceSurfaceFormatsKHR");
     if (!formats)
         return std::unexpected(formats.error());
@@ -155,7 +157,9 @@ Result<> VulkanDevice::initSwapchain(const DeviceDesc &desc)
         // Une surface qui ne sait pas recevoir la copie est refusée ici (le démarrage échoue, la démo peut basculer), pas au
         // premier `present()`. Les capacités ne dépendent pas de la taille : une fenêtre réduite ne gêne pas ce contrôle.
         VkSurfaceCapabilitiesKHR caps{};
-        if (auto r = fromVk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice(), swapchain_->surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"); !r)
+        if (auto r = fromVk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physicalDevice(), swapchain_->surface, &caps),
+                            "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+            !r)
             return r;
         if (auto r = checkSurfaceCapabilities(caps); !r)
             return r;
@@ -188,7 +192,8 @@ Result<> recreateBackbuffer(VulkanDevice &device, TextureHandle handle, Extent2D
 {
     TextureDesc desc = device.get(handle)->desc;
     desc.size = {size.width, size.height, 1};
-    auto fresh = device.createTexture(desc); // handle provisoire ; ajouter une texture peut déplacer la table : les pointeurs sont pris après
+    auto fresh =
+        device.createTexture(desc); // handle provisoire ; ajouter une texture peut déplacer la table : les pointeurs sont pris après
     if (!fresh)
         return std::unexpected(fresh.error());
     TextureRes *old = device.get(handle);
@@ -417,7 +422,9 @@ void destroySwapchainObjects(VulkanDevice &device, Swapchain &sc, bool keepHandl
 static Result<> buildSwapchain(VulkanDevice &device, Swapchain &sc, bool vsync, bool directAllowed)
 {
     VkSurfaceCapabilitiesKHR caps{};
-    if (auto r = device.fromVk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physicalDevice(), sc.surface, &caps), "vkGetPhysicalDeviceSurfaceCapabilitiesKHR"); !r)
+    if (auto r = device.fromVk(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(device.physicalDevice(), sc.surface, &caps),
+                               "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
+        !r)
         return r;
     VkExtent2D extent = caps.currentExtent;
     if (extent.width == UINT32_MAX)
@@ -434,10 +441,12 @@ static Result<> buildSwapchain(VulkanDevice &device, Swapchain &sc, bool vsync, 
     auto chosen = chooseSurfaceFormat(device, sc.surface, directAllowed);
     if (!chosen)
         return std::unexpected(chosen.error());
-    const bool direct = directAllowed && chosen->format == VK_FORMAT_R8G8B8A8_UNORM && (caps.supportedUsageFlags & kDirectUsage) == kDirectUsage;
+    const bool direct =
+        directAllowed && chosen->format == VK_FORMAT_R8G8B8A8_UNORM && (caps.supportedUsageFlags & kDirectUsage) == kDirectUsage;
 
     auto modes = enumerateWsi<VkPresentModeKHR>(
-        device, [&](std::uint32_t *count, VkPresentModeKHR *out) { return vkGetPhysicalDeviceSurfacePresentModesKHR(device.physicalDevice(), sc.surface, count, out); },
+        device, [&](std::uint32_t *count, VkPresentModeKHR *out)
+        { return vkGetPhysicalDeviceSurfacePresentModesKHR(device.physicalDevice(), sc.surface, count, out); },
         "vkGetPhysicalDeviceSurfacePresentModesKHR");
     if (!modes)
         return std::unexpected(modes.error());
@@ -508,7 +517,8 @@ static Result<> buildSwapchain(VulkanDevice &device, Swapchain &sc, bool vsync, 
         return std::unexpected(error);
     };
     auto list = enumerateWsi<VkImage>(
-        device, [&](std::uint32_t *count, VkImage *out) { return vkGetSwapchainImagesKHR(device.device(), created, count, out); }, "vkGetSwapchainImagesKHR");
+        device, [&](std::uint32_t *count, VkImage *out) { return vkGetSwapchainImagesKHR(device.device(), created, count, out); },
+        "vkGetSwapchainImagesKHR");
     if (!list)
         return fail(list.error());
     images = std::move(*list);
@@ -613,10 +623,12 @@ Result<> VulkanDevice::present()
             transitionImage(cb, target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
             VkImageBlit blit{};
             blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            blit.srcOffsets[1] = {static_cast<std::int32_t>(source->desc.size.width), static_cast<std::int32_t>(source->desc.size.height), 1};
+            blit.srcOffsets[1] = {static_cast<std::int32_t>(source->desc.size.width), static_cast<std::int32_t>(source->desc.size.height),
+                                  1};
             blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             blit.dstOffsets[1] = {static_cast<std::int32_t>(sc.extent.width), static_cast<std::int32_t>(sc.extent.height), 1};
-            vkCmdBlitImage(cb, source->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
+            vkCmdBlitImage(cb, source->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, target, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                           VK_FILTER_LINEAR);
             transitionImage(cb, target, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
             transitionImage(cb, source->image, source->aspect, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, source->restLayout);
             if (auto r = fromVk(vkEndCommandBuffer(cb), "vkEndCommandBuffer"); !r)
@@ -628,7 +640,7 @@ Result<> VulkanDevice::present()
             auto serial = submitCommandBuffers(cbs, sync);
             if (!serial)
                 return abandonChain(std::unexpected(serial.error())); // non soumis : le tampon retourne à la réserve
-            cb = VK_NULL_HANDLE;                                    // soumis : `submitRaw` l'a mis en retrait avec sa série
+            cb = VK_NULL_HANDLE;                                      // soumis : `submitRaw` l'a mis en retrait avec sa série
             ++counters_.copiedPresents;
             frameSerials_[frame_ % framesInFlight_] = *serial;
             ++frame_;
@@ -646,7 +658,8 @@ Result<> VulkanDevice::present()
             else if (shown != VK_SUCCESS)
                 return abandonChain(fromVk(shown, "vkQueuePresentKHR"));
             else if (!sc.retired.empty() && ++sc.retiredPresents >= sc.images.size() + framesInFlight_)
-                destroySemaphores(*this, sc.retired); // assez de présentations depuis la reconstruction : le moteur n'attend plus ces sémaphores
+                destroySemaphores(*this,
+                                  sc.retired); // assez de présentations depuis la reconstruction : le moteur n'attend plus ces sémaphores
             return {};
         }
         giveBack();

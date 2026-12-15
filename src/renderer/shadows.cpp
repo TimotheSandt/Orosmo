@@ -38,25 +38,25 @@ ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode, Ba
     }
     switch (mode)
     {
-    case ShadowMode::kNone:
-        b.status = ShadowStatus::kNone;
-        break;
-    case ShadowMode::kBaked:
-        // Sans données cuites chargées (REN-16, ou pendant la cuisson, où elle éclaire les captures) : une lumière fixe retombe sur le
-        // cache temps réel (la géométrie fixe y est dessinée une fois) ; une lumière mobile ne se cuit pas : temps réel sans cache.
-        b.realtime = true;
-        b.cacheStatic = mobility != LightMobility::kDynamic;
-        b.status = mobility == LightMobility::kDynamic ? ShadowStatus::kInvalidCombination : ShadowStatus::kBakedFallback;
-        break;
-    case ShadowMode::kDynamic:
-        b.realtime = true;
-        b.status = ShadowStatus::kRealtime;
-        break;
-    case ShadowMode::kCached:
-        b.realtime = true;
-        b.cacheStatic = true;
-        b.status = ShadowStatus::kRealtime;
-        break;
+        case ShadowMode::kNone:
+            b.status = ShadowStatus::kNone;
+            break;
+        case ShadowMode::kBaked:
+            // Sans données cuites chargées (REN-16, ou pendant la cuisson, où elle éclaire les captures) : une lumière fixe retombe sur le
+            // cache temps réel (la géométrie fixe y est dessinée une fois) ; une lumière mobile ne se cuit pas : temps réel sans cache.
+            b.realtime = true;
+            b.cacheStatic = mobility != LightMobility::kDynamic;
+            b.status = mobility == LightMobility::kDynamic ? ShadowStatus::kInvalidCombination : ShadowStatus::kBakedFallback;
+            break;
+        case ShadowMode::kDynamic:
+            b.realtime = true;
+            b.status = ShadowStatus::kRealtime;
+            break;
+        case ShadowMode::kCached:
+            b.realtime = true;
+            b.cacheStatic = true;
+            b.status = ShadowStatus::kRealtime;
+            break;
     }
     return b;
 }
@@ -138,8 +138,8 @@ glm::vec3 stableUp(const glm::vec3 &direction) noexcept
 }
 } // namespace
 
-ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float farDistance, const glm::vec3 &toLight, std::uint32_t resolution,
-                         float depthExtension) noexcept
+ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float farDistance, const glm::vec3 &toLight,
+                         std::uint32_t resolution, float depthExtension) noexcept
 {
     ShadowViewFit fit;
     resolution = std::max(resolution, 1u);
@@ -206,8 +206,8 @@ ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float fa
 std::optional<glm::ivec3> cascadeCacheOffset(const ShadowViewFit &cached, const ShadowViewFit &fine) noexcept
 {
     // La profondeur couverte (far - near) dépend de la position par l'arrondi des plans : égale à quelques ulp près seulement.
-    if (cached.view != fine.view || cached.texelWorld != fine.texelWorld || cached.lightHalf != fine.lightHalf || !(cached.texelWorld > 0.0f) ||
-        !(std::abs(cached.depthRange - fine.depthRange) <= 1e-5f * cached.depthRange))
+    if (cached.view != fine.view || cached.texelWorld != fine.texelWorld || cached.lightHalf != fine.lightHalf ||
+        !(cached.texelWorld > 0.0f) || !(std::abs(cached.depthRange - fine.depthRange) <= 1e-5f * cached.depthRange))
     {
         return std::nullopt;
     }
@@ -218,7 +218,8 @@ std::optional<glm::ivec3> cascadeCacheOffset(const ShadowViewFit &cached, const 
         return std::nullopt;
     }
     // Colonne : x vers la droite dans les deux vues ; rangée : y du repère de la lumière vers le haut, rangées vers le bas.
-    return glm::ivec3(static_cast<int>(std::llround(delta.x)), -static_cast<int>(std::llround(delta.y)), static_cast<int>(std::llround(delta.z)));
+    return glm::ivec3(static_cast<int>(std::llround(delta.x)), -static_cast<int>(std::llround(delta.y)),
+                      static_cast<int>(std::llround(delta.z)));
 }
 
 ShadowViewFit lightRegionView(const ShadowViewFit &fit, float x0, float x1, float y0, float y1, float nearPlane, float farPlane) noexcept
@@ -281,10 +282,7 @@ float cascadeCacheDepthBias(const ShadowViewFit &cached, int offsetZ) noexcept
     return cached.depthRange > 0.0f ? static_cast<float>(offsetZ) * cached.texelWorld / cached.depthRange : 0.0f;
 }
 
-float cascadeCacheCopyDepth(float stored, float bias) noexcept
-{
-    return stored >= 1.0f ? 1.0f : std::clamp(stored + bias, 0.0f, 1.0f);
-}
+float cascadeCacheCopyDepth(float stored, float bias) noexcept { return stored >= 1.0f ? 1.0f : std::clamp(stored + bias, 0.0f, 1.0f); }
 
 ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &toLight, std::uint32_t resolution) noexcept
 {
@@ -724,7 +722,8 @@ void ShadowAtlasAllocator::release(const AtlasTile &tile)
             insertSorted(list, current);
             return;
         }
-        std::erase_if(list, [&](const AtlasTile &t) { return t != current && std::find(siblings.begin(), siblings.end(), t) != siblings.end(); });
+        std::erase_if(list,
+                      [&](const AtlasTile &t) { return t != current && std::find(siblings.begin(), siblings.end(), t) != siblings.end(); });
         current = p;
         --level;
     }

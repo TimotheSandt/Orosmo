@@ -121,8 +121,9 @@ class Simulation
     core::Random &random() noexcept { return random_; }
     const SimulationSettings &settings() const noexcept { return settings_; }
     double stepSeconds() const noexcept { return dt_; }
-    // Change la durée du pas entre deux pas (le temps déjà cumulé est abandonné). Refusé pendant un pas ou l'`init` d'un module de jeu (kBusy), ou si la durée
-    // ou le plafond n'est pas positif. Un rejeu ne porte qu'UNE durée : une partie qui en change n'est pas rejouable (G600).
+    // Change la durée du pas entre deux pas (le temps déjà cumulé est abandonné). Refusé pendant un pas ou l'`init` d'un module de jeu
+    // (kBusy), ou si la durée ou le plafond n'est pas positif. Un rejeu ne porte qu'UNE durée : une partie qui en change n'est pas
+    // rejouable (G600).
     core::Result<> setStep(core::Nanoseconds step, int maxStepsPerFrame);
 
     // ── Systèmes ──────────────────────────────────────────────────────────────
@@ -175,13 +176,15 @@ class Simulation
     Snapshot capture() const;
     // Remet l'état capturé (monde, générateur, pas, entrées en attente, filtre du rejeu) ; le journal des entrées garde celles
     // d'avant ce pas s'il couvre ce pas (sinon il repart de ce pas) ; un instantané `partial` est refusé (avertissement, état inchangé) ;
-    // le temps accumulé par `advance` repart de zéro ; les événements non repris sont abandonnés. Les systèmes ne font pas partie de l'état (enregistrés par le jeu).
+    // le temps accumulé par `advance` repart de zéro ; les événements non repris sont abandonnés. Les systèmes ne font pas partie de l'état
+    // (enregistrés par le jeu).
     void restore(const Snapshot &snapshot);
     // État en JSON : {"version", "data": {"step", "random": {"state", "increment"}, "pending": [...], "scene": <scène>}}, plus
     // "replayEnd" seulement après un rejeu interrompu qui filtre encore.
     core::Json saveState() const;
     // Les types de composants doivent être enregistrés dans le monde. Tout ou rien ; kParse si une entrée en attente précède le
-    // pas sauvegardé ; kInvalidArgument pour un état sauvegardé pendant un pas (`"partial": true`). Le journal des entrées est vidé (il décrivait une autre partie) : `firstLoggedStep()` = pas chargé.
+    // pas sauvegardé ; kInvalidArgument pour un état sauvegardé pendant un pas (`"partial": true`). Le journal des entrées est vidé (il
+    // décrivait une autre partie) : `firstLoggedStep()` = pas chargé.
     core::Result<scene::SceneLoadReport> loadState(const core::Json &state, const scene::SceneMigrations &migrations = {});
 
     // ── Rejeu et empreinte ────────────────────────────────────────────────────
@@ -231,7 +234,7 @@ class Simulation
     std::vector<Event> events_;
     core::ArenaAllocator scratch_;
     bool stepping_ = false;
-    std::vector<Input> queued_;   // mises en file par les systèmes pendant le pas : publiées à sa fin, abandonnées s'il lève
+    std::vector<Input> queued_; // mises en file par les systèmes pendant le pas : publiées à sa fin, abandonnées s'il lève
     // Fin du dernier rejeu (`play`) : pendant un pas, une entrée mise en file pour un pas avant elle est ignorée (le rejeu la
     // contient). Reste posée après un rejeu interrompu par une exception ; capturée avec l'instantané (`Snapshot::replayEnd`)
     // et remise par `restore`, sauvegardée par `saveState` tant qu'elle filtre encore.

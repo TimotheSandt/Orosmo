@@ -52,7 +52,8 @@ core::Result<ObjectId> ObjectSet::add(const ObjectDesc &desc)
         slots_.push_back({});
     }
     slots_[slot].dense = static_cast<std::uint32_t>(objects_.size());
-    objects_.push_back({desc.lodMeshes, desc.material, desc.lodSettings, desc.localBounds, desc.transform, desc.color, slot, desc.objectId, {}});
+    objects_.push_back(
+        {desc.lodMeshes, desc.material, desc.lodSettings, desc.localBounds, desc.transform, desc.color, slot, desc.objectId, {}});
     worldBounds_.push_back(desc.localBounds.transformed(desc.transform));
     slots_[slot].changed = ++changeCounter_;
     structureDirty_ = true;
@@ -155,7 +156,8 @@ std::optional<ObjectView> ObjectSet::objectAtSlot(std::uint32_t slot) const noex
     }
     const std::uint32_t dense = slots_[slot].dense;
     const Object &object = objects_[dense];
-    return ObjectView{object.lodMeshes, object.material, object.lodSettings, worldBounds_[dense], object.transform, object.color, object.objectId, slots_[slot].generation};
+    return ObjectView{object.lodMeshes, object.material, object.lodSettings, worldBounds_[dense],
+                      object.transform, object.color,    object.objectId,    slots_[slot].generation};
 }
 
 VisibilityStats ObjectSet::prepare(const CullView &view, InstanceBatchBuilder &out, const VisibilityOptions &options)
@@ -239,7 +241,9 @@ VisibilityStats ObjectSet::prepare(const CullView &view, InstanceBatchBuilder &o
             if (tracked || object.objectId != 0)
             {
                 out.add(key, makeGpuInstance(object.transform, color, draw.dither),
-                        InstanceAovData{.previousModel = tracked ? object.track.previousWorld : object.transform, .objectId = object.objectId, .hasPrevious = tracked});
+                        InstanceAovData{.previousModel = tracked ? object.track.previousWorld : object.transform,
+                                        .objectId = object.objectId,
+                                        .hasPrevious = tracked});
             }
             else
             {

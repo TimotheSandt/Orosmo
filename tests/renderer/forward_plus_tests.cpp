@@ -65,9 +65,11 @@ std::vector<rd::Light> gridLights(std::uint32_t count, float half)
     {
         const float u = (static_cast<float>(i % side) + 0.5f) / static_cast<float>(side);
         const float v = (static_cast<float>(i / side) + 0.5f) / static_cast<float>(side);
-        const glm::vec3 color(0.3f + 0.7f * static_cast<float>((i * 7u) % 5u) / 4.0f, 0.3f + 0.7f * static_cast<float>((i * 3u) % 7u) / 6.0f,
+        const glm::vec3 color(0.3f + 0.7f * static_cast<float>((i * 7u) % 5u) / 4.0f,
+                              0.3f + 0.7f * static_cast<float>((i * 3u) % 7u) / 6.0f,
                               0.3f + 0.7f * static_cast<float>((i * 5u) % 3u) / 2.0f);
-        out.push_back(rd::pointLight({(u * 2.0f - 1.0f) * half, 0.4f, (v * 2.0f - 1.0f) * half}, color, 0.6f, 200.0f, 4.0f)); // portée ≈ 1 m
+        out.push_back(
+            rd::pointLight({(u * 2.0f - 1.0f) * half, 0.4f, (v * 2.0f - 1.0f) * half}, color, 0.6f, 200.0f, 4.0f)); // portée ≈ 1 m
     }
     return out;
 }
@@ -179,7 +181,10 @@ std::uint32_t clusterOf(const rd::FrameData &frame, const rd::ForwardPlusSetting
     const glm::vec4 clip = frame.viewProj * glm::vec4(world, 1.0f);
     const glm::vec2 ndc = glm::vec2(clip) / clip.w;
     const auto cell = [](float n, std::uint32_t size)
-    { return static_cast<std::uint32_t>(std::clamp(std::floor((n * 0.5f + 0.5f) * static_cast<float>(size)), 0.0f, static_cast<float>(size - 1))); };
+    {
+        return static_cast<std::uint32_t>(
+            std::clamp(std::floor((n * 0.5f + 0.5f) * static_cast<float>(size)), 0.0f, static_cast<float>(size - 1)));
+    };
     const float depth = -(frame.view * glm::vec4(world, 1.0f)).z;
     return cell(ndc.x, s.gridX) + s.gridX * (cell(ndc.y, s.gridY) + s.gridY * rd::clusterSlice(s, depth));
 }
@@ -260,14 +265,16 @@ TEST_SUITE("renderer/forward-plus")
     TEST_CASE("spotLightTouchesBox (REN-05, G166): conservative cone-box test, compared to brute force on seeded cases")
     {
         // Cas lisibles : boîte dans le faisceau, à côté d'un faisceau étroit, derrière le sommet, contenant le sommet.
-        const rd::Light narrow = rd::spotLight({.position = {0, 5, 0}, .direction = {0, -1, 0}, .range = 10.0f, .outerAngleDegrees = 10.0f, .innerAngleDegrees = 8.0f});
+        const rd::Light narrow = rd::spotLight(
+            {.position = {0, 5, 0}, .direction = {0, -1, 0}, .range = 10.0f, .outerAngleDegrees = 10.0f, .innerAngleDegrees = 8.0f});
         CHECK(rd::spotLightTouchesBox(narrow, {-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}));
         CHECK_FALSE(rd::spotLightTouchesBox(narrow, {3, 0, -0.5f}, {4, 1, 0.5f}));
         CHECK_FALSE(rd::spotLightTouchesBox(narrow, {-0.5f, 6, -0.5f}, {0.5f, 7, 0.5f}));
         CHECK(rd::spotLightTouchesBox(narrow, {-0.5f, 4.5f, -0.5f}, {0.5f, 5.5f, 0.5f}));
         CHECK_FALSE(rd::spotLightTouchesBox(narrow, {-0.5f, -6, -0.5f}, {0.5f, -5.5f, 0.5f})); // hors de portée
         // Cône de plus de 90° : derrière le sommet, mais dans le cône.
-        const rd::Light wide = rd::spotLight({.position = {0, 0, 0}, .direction = {0, -1, 0}, .range = 10.0f, .outerAngleDegrees = 120.0f, .innerAngleDegrees = 100.0f});
+        const rd::Light wide = rd::spotLight(
+            {.position = {0, 0, 0}, .direction = {0, -1, 0}, .range = 10.0f, .outerAngleDegrees = 120.0f, .innerAngleDegrees = 100.0f});
         CHECK(rd::spotLightTouchesBox(wide, {-0.5f, 1, 3}, {0.5f, 2, 4}));
         CHECK_FALSE(rd::spotLightTouchesBox(wide, {-0.5f, 4, -0.5f}, {0.5f, 5, 0.5f})); // dans l'axe opposé, hors du cône de 120°
 
@@ -491,7 +498,7 @@ void main()
             f.lights->addLight(rd::spotLight({3, 3, 0}, {0, -1, 0}, {0, 1, 0}, 1.0f, 0.9f, 0.95f, 0.1f, 0.1f));
             const rd::Image lit = f.render(f.forward);
             CHECK(maxChannel(dark, 0) < 20);
-            CHECK(maxChannel(lit, 0) > 60); // la ponctuelle rouge éclaire le sol
+            CHECK(maxChannel(lit, 0) > 60);  // la ponctuelle rouge éclaire le sol
             CHECK(maxChannel(lit, 1) > 100); // le projecteur vert aussi
             CHECK(maxChannel(lit, 2) < 20);  // aucune lumière bleue
 
@@ -522,13 +529,14 @@ void main()
             // Anciennes fabriques : direction vers la lumière pour le soleil, coefficients, cônes en cosinus.
             f.lights->addLight(rd::directionalLight({0.3f, 1.0f, 0.2f}, {0.4f, 0.4f, 0.5f}, 0.4f));
             f.lights->addLight(rd::pointLight({-3, 0.5f, 0}, {1, 0, 0}, 0.8f, point.a, 0.0f));
-            f.lights->addLight(rd::spotLight({3, 3, 0}, {0, -1, 0.2f}, {0, 1, 0}, 1.0f, std::cos(glm::radians(35.0f)), std::cos(glm::radians(20.0f)),
-                                             spot.a, 0.0f));
+            f.lights->addLight(rd::spotLight({3, 3, 0}, {0, -1, 0.2f}, {0, 1, 0}, 1.0f, std::cos(glm::radians(35.0f)),
+                                             std::cos(glm::radians(20.0f)), spot.a, 0.0f));
             const rd::Image before = f.render(f.forward);
             CHECK(maxChannel(before, 0) > 60); // la ponctuelle rouge éclaire le sol
             CHECK(maxChannel(before, 1) > 60); // le projecteur vert aussi
 
-            const rd::Light sun = rd::directionalLight({.direction = {-0.3f, -1.0f, -0.2f}, .color = {0.4f, 0.4f, 0.5f}, .intensity = 0.4f});
+            const rd::Light sun =
+                rd::directionalLight({.direction = {-0.3f, -1.0f, -0.2f}, .color = {0.4f, 0.4f, 0.5f}, .intensity = 0.4f});
             REQUIRE(f.lights->setLight(0, sun).has_value());
             REQUIRE(f.lights->setLight(1, point).has_value());
             REQUIRE(f.lights->setLight(2, spot).has_value());
@@ -556,7 +564,8 @@ void main()
                 bool ortho;
                 bool relative;
             };
-            for (const Variant variant : {Variant{"perspective", false, false}, Variant{"orthographic", true, false}, Variant{"camera-relative", false, true}})
+            for (const Variant variant :
+                 {Variant{"perspective", false, false}, Variant{"orthographic", true, false}, Variant{"camera-relative", false, true}})
             {
                 INFO(variant.name);
                 if (variant.ortho)
@@ -687,13 +696,14 @@ void main()
             Fixture f(backend);
             REQUIRE(f.gpu.device);
             f.lights->setAmbientLight({1, 1, 1}, 0.05f);
-            const rd::SpotLightDesc beam{.position = {0.5f, 4.0f, 0.5f},
-                                         .direction = {0.1f, -1.0f, 0.05f},
-                                         .color = {1.0f, 0.9f, 0.6f},
-                                         .intensity = 2.0f,
-                                         .range = 50.0f, // l'intensité au sol dépend surtout de la portée (carré inverse ramené à 1/256 à la portée)
-                                         .outerAngleDegrees = 12.0f,
-                                         .innerAngleDegrees = 9.0f};
+            const rd::SpotLightDesc beam{
+                .position = {0.5f, 4.0f, 0.5f},
+                .direction = {0.1f, -1.0f, 0.05f},
+                .color = {1.0f, 0.9f, 0.6f},
+                .intensity = 2.0f,
+                .range = 50.0f, // l'intensité au sol dépend surtout de la portée (carré inverse ramené à 1/256 à la portée)
+                .outerAngleDegrees = 12.0f,
+                .innerAngleDegrees = 9.0f};
             f.lights->addLight(rd::spotLight(beam));
             const rd::Image forward = f.render(f.forward);
             rd::ForwardPlusLighting *fp = f.enable();
@@ -703,13 +713,16 @@ void main()
             auto spotStats = fp->readClusterStats();
             REQUIRE(spotStats.has_value());
             // Même sphère de portée (le test d'avant M10 bis L6) : une ponctuelle de même position, couleur, intensité et portée.
-            REQUIRE(f.lights->setLight(0, rd::pointLight({.position = beam.position, .color = beam.color, .intensity = beam.intensity, .range = beam.range}))
-                        .has_value());
+            REQUIRE(
+                f.lights
+                    ->setLight(0, rd::pointLight(
+                                      {.position = beam.position, .color = beam.color, .intensity = beam.intensity, .range = beam.range}))
+                    .has_value());
             (void)f.render(f.forwardPlus);
             auto pointStats = fp->readClusterStats();
             REQUIRE(pointStats.has_value());
-            MESSAGE(std::string(tests::backendName(backend)), ": narrow spot listed in ", spotStats->lightReferences, " clusters, its range sphere in ",
-                    pointStats->lightReferences, " (of ", spotStats->clusters, ")");
+            MESSAGE(std::string(tests::backendName(backend)), ": narrow spot listed in ", spotStats->lightReferences,
+                    " clusters, its range sphere in ", pointStats->lightReferences, " (of ", spotStats->clusters, ")");
             CHECK(spotStats->lightReferences > 0u);
             CHECK(spotStats->lightReferences * 4u < pointStats->lightReferences);
 
@@ -719,8 +732,12 @@ void main()
             for (int i = 0; i < 64; ++i)
             {
                 const glm::vec3 at((static_cast<float>(i % 8) - 3.5f) * 2.0f, 3.0f, (static_cast<float>(i / 8) - 3.5f) * 2.0f);
-                spots.push_back(rd::spotLight({.position = at, .direction = {0, -1, 0}, .color = {0.3f, 0.3f, 0.3f}, .range = 6.0f,
-                                               .outerAngleDegrees = 15.0f, .innerAngleDegrees = 10.0f}));
+                spots.push_back(rd::spotLight({.position = at,
+                                               .direction = {0, -1, 0},
+                                               .color = {0.3f, 0.3f, 0.3f},
+                                               .range = 6.0f,
+                                               .outerAngleDegrees = 15.0f,
+                                               .innerAngleDegrees = 10.0f}));
                 points.push_back(rd::pointLight({.position = at, .color = {0.3f, 0.3f, 0.3f}, .range = 6.0f}));
             }
             f.lights->removeLight(0);
@@ -737,9 +754,9 @@ void main()
             auto manyPoints = fp->readClusterStats();
             REQUIRE(manyPoints.has_value());
             const auto pointMs = timedFrameMs(f);
-            MESSAGE(std::string(tests::backendName(backend)), ": 64 lights, mean per cluster: spots ", manySpots->averageLightsPerCluster, ", points ",
-                    manyPoints->averageLightsPerCluster, "; frame ", (spotMs ? *spotMs : -1.0), " ms vs ", (pointMs ? *pointMs : -1.0),
-                    " ms (", kWidth, "x", kHeight, ", indicative)");
+            MESSAGE(std::string(tests::backendName(backend)), ": 64 lights, mean per cluster: spots ", manySpots->averageLightsPerCluster,
+                    ", points ", manyPoints->averageLightsPerCluster, "; frame ", (spotMs ? *spotMs : -1.0), " ms vs ",
+                    (pointMs ? *pointMs : -1.0), " ms (", kWidth, "x", kHeight, ", indicative)");
             CHECK(manySpots->averageLightsPerCluster < manyPoints->averageLightsPerCluster);
             f.gpu.expectNoValidationErrors();
         }
@@ -770,7 +787,7 @@ void main()
             Fixture f(backend);
             REQUIRE(f.gpu.device);
             rd::ForwardPlusSettings settings;
-            settings.maxLightsPerCluster = 4; // chaleur lisible avec peu de lumières : 4 sur 4 = rouge
+            settings.maxLightsPerCluster = 4;                                     // chaleur lisible avec peu de lumières : 4 sur 4 = rouge
             f.lights->addLight(rd::directionalLight({0, 1, 0}, {1, 1, 1}, 0.2f)); // 0 : tous les clusters
             const glm::vec3 warmAt(0.4f, 0.0f, 0.3f);
             for (const glm::vec3 offset : {glm::vec3(-0.1f, 0.45f, -0.1f), glm::vec3(0.1f, 0.45f, 0.1f), glm::vec3(0.0f, 0.45f, 0.0f)})

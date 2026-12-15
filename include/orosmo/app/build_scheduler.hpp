@@ -34,9 +34,9 @@ namespace orosmo::app
 
 struct BuildSchedulerSettings
 {
-    std::string command;               // lancée dans `directory` (vide : dossier courant)
+    std::string command; // lancée dans `directory` (vide : dossier courant)
     std::filesystem::path directory{};
-    std::filesystem::path sources{};   // observé (dossier récursif ou fichier) avec `setWatching(true)` ; vide : rien
+    std::filesystem::path sources{}; // observé (dossier récursif ou fichier) avec `setWatching(true)` ; vide : rien
     std::vector<std::string> extensions{".cpp", ".cc", ".cxx", ".c", ".hpp", ".hh", ".hxx", ".h", ".inl", ".cui"};
     std::chrono::milliseconds quietTime{1000};
     std::chrono::milliseconds pollInterval{250}; // cadence de l'observation du disque
@@ -72,7 +72,7 @@ class BuildScheduler
     // À chaque image : observe, termine, lance. Une construction finie est rendue une fois.
     std::optional<BuildOutcome> poll();
     bool building() const noexcept;
-    bool pending() const noexcept; // une construction attend (délai, ou fin de celle en cours)
+    bool pending() const noexcept;         // une construction attend (délai, ou fin de celle en cours)
     std::uint32_t builds() const noexcept; // lancées
 
     const BuildSchedulerSettings &settings() const noexcept { return settings_; }

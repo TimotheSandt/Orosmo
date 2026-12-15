@@ -68,7 +68,8 @@ void shuffleTriangles(as::MeshPrimitive &p)
 
 using Tri = std::array<std::array<float, 3>, 3>;
 
-// Triangles sous forme de triplets de positions, arrondis à la grille de tolérance, triés (indépendant de l'ordre des triangles et de la rotation des sommets, pas du sens d'enroulement).
+// Triangles sous forme de triplets de positions, arrondis à la grille de tolérance, triés (indépendant de l'ordre des triangles et de la
+// rotation des sommets, pas du sens d'enroulement).
 std::vector<Tri> triangleSet(const as::MeshPrimitive &p)
 {
     std::vector<Tri> out;

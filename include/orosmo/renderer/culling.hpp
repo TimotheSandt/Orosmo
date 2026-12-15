@@ -21,7 +21,7 @@ struct Aabb
 
     glm::vec3 center() const noexcept { return (min + max) * 0.5f; }
     glm::vec3 extents() const noexcept { return (max - min) * 0.5f; } // demi-tailles
-    float radius() const noexcept { return glm::length(extents()); } // rayon de la sphère englobante centrée
+    float radius() const noexcept { return glm::length(extents()); }  // rayon de la sphère englobante centrée
     bool valid() const noexcept { return min.x <= max.x && min.y <= max.y && min.z <= max.z; }
     // Boîte vide (min > max) : neutre pour `merge`.
     static Aabb empty() noexcept;
@@ -83,7 +83,7 @@ float projectedRadiusPixels(const Aabb &box, const CullView &view) noexcept;
 struct CullStats
 {
     std::uint32_t nodesVisited = 0;
-    std::uint32_t objectsTested = 0;  // objets testés un par un (ceux d'un nœud entièrement dedans ne le sont pas contre les plans)
+    std::uint32_t objectsTested = 0; // objets testés un par un (ceux d'un nœud entièrement dedans ne le sont pas contre les plans)
     std::uint32_t visible = 0;
     std::uint32_t frustumCulled = 0;  // objets rejetés par la pyramide (un nœud rejeté compte tout son contenu)
     std::uint32_t smallCulled = 0;    // objets rejetés parce que trop petits à l'écran
@@ -121,7 +121,8 @@ class Bvh
         std::uint32_t total = 0; // objets du sous-arbre
     };
     std::uint32_t buildNode(std::span<const Aabb> boxes, std::uint32_t first, std::uint32_t count);
-    void acceptAll(const Node &node, const CullView &view, std::span<const Aabb> boxes, std::vector<std::uint32_t> &visible, CullStats &stats) const;
+    void acceptAll(const Node &node, const CullView &view, std::span<const Aabb> boxes, std::vector<std::uint32_t> &visible,
+                   CullStats &stats) const;
 
     std::vector<Node> nodes_;
     std::vector<std::uint32_t> indices_;

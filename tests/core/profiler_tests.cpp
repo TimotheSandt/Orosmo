@@ -40,8 +40,7 @@ TEST_SUITE("Profiler")
             values.Push(i);
         }
         values.Resize(10);
-        AssertEqual(values.GetCapacity(), static_cast<size_t>(10),
-                    "Resize should update the capacity when staying above the minimum");
+        AssertEqual(values.GetCapacity(), static_cast<size_t>(10), "Resize should update the capacity when staying above the minimum");
         AssertEqual(values.GetSize(), static_cast<size_t>(10), "Resize should keep only the most recent values when shrinking");
         AssertEqual(values.Get(0), 11, "Newest value should be preserved after resize");
         AssertEqual(values.Get(9), 2, "Oldest preserved value should remain accessible after resize");

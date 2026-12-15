@@ -1,7 +1,7 @@
 // REN-43 (M10 L5) : un objet lumineux éclaire les autres si on le demande (`Entity::setEmissiveLighting`,
-// `Glow::emissiveLighting`), un seul choix oui ou non (défaut : non, image inchangée). Plan lumineux au-dessus d'un sol, cube, panneau glTF qui émet ; suivi (déplacé,
-// lueur retirée, caché, inactif) ; pas d'auto-éclairage ; budget ; l'ombre que le soleil donne d'un cube lumineux reçoit sa
-// lumière (M10 bis). GPU (headless) : OpenGL et Vulkan.
+// `Glow::emissiveLighting`), un seul choix oui ou non (défaut : non, image inchangée). Plan lumineux au-dessus d'un sol, cube, panneau glTF
+// qui émet ; suivi (déplacé, lueur retirée, caché, inactif) ; pas d'auto-éclairage ; budget ; l'ombre que le soleil donne d'un cube
+// lumineux reçoit sa lumière (M10 bis). GPU (headless) : OpenGL et Vulkan.
 #include <doctest/doctest.h>
 
 #include "renderer/repo_paths.hpp"
@@ -180,7 +180,8 @@ TEST_SUITE("app/simple/gpu")
             Driven43 d(backend);
             d.game.setBloom(Bloom::Off); // a halo would light the floor around the panel too
             Entity panel{}, plain{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe43 &s = static_cast<Probe43 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 panel = s.plane(
@@ -201,7 +202,7 @@ TEST_SUITE("app/simple/gpu")
             const auto lit = d.picture();
             dump(lit, "glow-lights-on");
             CHECK(around(lit) > 40);
-            CHECK(d.stats().emissiveLights == 2); // two faces : one light each, back to back
+            CHECK(d.stats().emissiveLights == 2);                                     // two faces : one light each, back to back
             CHECK(std::abs(channel(lit, 64, 64, 1) - channel(dark, 64, 64, 1)) <= 2); // it does not light itself
 
             // It follows : moved away, the floor here darkens ; back, the same picture.
@@ -248,7 +249,8 @@ TEST_SUITE("app/simple/gpu")
             Driven43 d(backend);
             d.game.setBloom(Bloom::Off);
             Entity box{}, lamp{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe43 &s = static_cast<Probe43 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 box = s.cube({.position = {0.0f, 0.5f, 0.0f}, .color = Color::grey, .glow = {Color::red, 0.8f}});
@@ -263,10 +265,10 @@ TEST_SUITE("app/simple/gpu")
             const auto after = d.picture();
             dump(before, "glow-cube-before");
             dump(after, "glow-cube-after");
-            CHECK(d.stats().emissiveLights == 6); // one per face
-            CHECK(redder(after, before, 6) > 250); // the floor around it reddens
+            CHECK(d.stats().emissiveLights == 6);                                         // one per face
+            CHECK(redder(after, before, 6) > 250);                                        // the floor around it reddens
             CHECK(std::abs(channel(after, 64, 64, 0) - channel(before, 64, 64, 0)) <= 2); // the cube itself does not change
-            CHECK(channel(after, 64, 64, 0) < 250); // (not saturated : a change would show)
+            CHECK(channel(after, 64, 64, 0) < 250);                                       // (not saturated : a change would show)
 
             lamp.setEmissiveLighting(true);
             d.frames(2);
@@ -302,7 +304,8 @@ TEST_SUITE("app/simple/gpu")
             d.game.setBloom(Bloom::Off); // a halo of the cube would light the floor around it too
             d.game.enableShadows();
             Entity box{}, sun{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe43 &s = static_cast<Probe43 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 // A 1 m cube on the floor ; the sun (45 degrees, towards +x) casts its shadow on the floor from x = 0.5 to 1.5.
@@ -314,7 +317,8 @@ TEST_SUITE("app/simple/gpu")
             d.start();
             // Seen from above (x to the right, about 16 pixels a metre ; the cube from 56 to 71) : red of the floor in the shadow,
             // 0.3 m from the +x face (its middle), and in the sun on the other side, as far from the cube (3 × 3 pixels).
-            const auto red = [](const orosmo::renderer::Image &image, std::uint32_t x) {
+            const auto red = [](const orosmo::renderer::Image &image, std::uint32_t x)
+            {
                 int sum = 0;
                 for (std::uint32_t y = 63; y <= 65; ++y)
                     for (std::uint32_t i = x - 1; i <= x + 1; ++i)

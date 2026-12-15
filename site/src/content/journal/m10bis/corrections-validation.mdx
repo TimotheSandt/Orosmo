@@ -137,6 +137,16 @@ vsync est allumée par défaut, et sur ce bureau (COSMIC sous Wayland) elle bloq
 passe `scene` prend 10 à 12 ms de GPU sur cette puce intégrée : environ 60 FPS au mieux. Pour mesurer, prendre le binaire
 release et `--vsync off`.
 
+## Tout le code formaté d'un coup
+
+Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603
+n'étaient pas formatés, un contrôle bloquant aurait été rouge sur presque chaque PR. L'auteur a choisi un seul commit de
+reformatage (A164 point 3) : `sh tools/format_sources.sh` avec clang-format 19.1.1, la version de la CI, sur `include/`,
+`src/` et `tests/` (427 fichiers). Hors espaces, il ne change que des commentaires rewrappés, l'ordre de déclarations `using`,
+des chaînes coupées en deux littéraux collés et des continuations de macros : rien qui change le programme. Le job
+« Format (clang-format 19) » vérifie maintenant tous les fichiers et fait échouer le run au premier fichier mal formaté
+(G1260 corrigé).
+
 ## Mesures
 
 <Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1280 × 720" methode="--perf-report de 300 images, 64 pas, pyramide Hi-Z (post.ssr.hiz) et marche (post.ssr.trace), médiane de trois rapports" source="PR #174, rapports --perf-report avant et après">
@@ -163,8 +173,6 @@ release et `--vsync off`.
 
 ## Limites
 
-- Le contrôle du formatage reste consultatif : 420 fichiers sur 603 ne sont pas formatés ; reformater tout l'arbre est à
-  décider (G1260).
 - LOD animé : passage net d'un niveau à l'autre, sans fondu (G1265 à G1267).
 - Effets de caméra : réglages fins hors de l'API simple, pas de `--dof off` (G1283 à G1287).
 - Vues `cascades` et `clusters` : pas sur les foules (G1288).

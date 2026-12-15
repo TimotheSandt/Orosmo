@@ -46,11 +46,11 @@ enum class GiUpdateMode : std::uint8_t
 
 struct ProbeScheduleSettings
 {
-    std::uint32_t budget = 8;           // sondes par image (au plus le nombre de sondes)
+    std::uint32_t budget = 8; // sondes par image (au plus le nombre de sondes)
     GiUpdateMode mode = GiUpdateMode::kOnChange;
     std::uint32_t convergencePasses = 1; // kOnChange : captures de chaque sonde après un changement avant de se rendormir (>= 1)
     bool prioritizeCamera = true;
-    std::uint32_t maxProbeAge = 120;     // images ; ramené à kMaxProbeAgeLimit, relevé à ceil(sondes / budget) si plus petit
+    std::uint32_t maxProbeAge = 120; // images ; ramené à kMaxProbeAgeLimit, relevé à ceil(sondes / budget) si plus petit
 };
 
 // Caméra de l'image : position, direction de visée (unitaire), unité de distance (la plus petite cellule de la grille).

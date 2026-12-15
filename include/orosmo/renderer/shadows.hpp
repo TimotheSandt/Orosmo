@@ -55,9 +55,9 @@ enum class ShadowStatus : std::uint8_t
 // M10 L7 (REN-16) : état de l'éclairage précalculé de la scène, lu par `LightManager` (ce qu'il envoie au GPU) et `ShadowFeature`.
 enum class BakedLightingState : std::uint8_t
 {
-    kNone,    // pas de données cuites : une lumière Baked éclaire en temps réel (repli kBakedFallback, avertissement)
-    kBaking,  // cuisson en cours (`GiBake`) : seules les lumières cuites (Static, Stationary) éclairent les captures
-    kLoaded,  // données cuites chargées : les lumières Baked n'éclairent plus en temps réel, leur apport est dans la grille
+    kNone,   // pas de données cuites : une lumière Baked éclaire en temps réel (repli kBakedFallback, avertissement)
+    kBaking, // cuisson en cours (`GiBake`) : seules les lumières cuites (Static, Stationary) éclairent les captures
+    kLoaded, // données cuites chargées : les lumières Baked n'éclairent plus en temps réel, leur apport est dans la grille
 };
 
 // Part d'une lumière dans la cuisson, d'après sa mobilité et son mode d'ombre. Noms des logiciels 3D : « Realtime », « Mixed »,
@@ -82,7 +82,8 @@ struct ShadowBehavior
 };
 // `baked` (M10 L7) : sans données cuites (kNone), comportement d'avant ; données chargées (kLoaded), une lumière Baked (kFull)
 // n'éclaire plus et n'a plus d'ombre (statut kBaked) ; pendant la cuisson (kBaking), une lumière Dynamic (kNone) n'éclaire pas.
-ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode, BakedLightingState baked = BakedLightingState::kNone) noexcept;
+ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode,
+                                     BakedLightingState baked = BakedLightingState::kNone) noexcept;
 
 // ── Cascades (REN-07) ──────────────────────────────────────────────────────────────────────────────────────────────
 // Distances de fin des `count` cascades entre `nearPlane` et `farPlane` : schéma « pratique » (mélange `lambda` du découpage
@@ -119,7 +120,7 @@ struct ShadowViewFit
     float depthRange = 1.0f; // distance couverte par la profondeur [0, 1] (m)
     float nearPlane = 0.0f;  // projecteur : plans proche et lointain réellement utilisés par la projection (après bornage) ;
     float farPlane = 0.0f;   // cascade (M10 bis L11) : plans de la projection orthographique dans le repère de la lumière (m)
-    bool valid = true;       // faux : la vue ne peut pas couvrir la zone demandée (projecteur plus large que ce que la perspective représente)
+    bool valid = true; // faux : la vue ne peut pas couvrir la zone demandée (projecteur plus large que ce que la perspective représente)
     // Cascade (M10 bis L11, G156) : centre de la projection dans le repère de la lumière (ancré : multiples de `texelWorld`) et
     // demi-côté de la projection (m). Le cache des cascades compare deux vues par eux (cascadeCacheOffset).
     glm::vec3 lightCenter{0.0f};
@@ -130,8 +131,8 @@ struct ShadowViewFit
 // profondeur sont ancrés sur la grille de texels dans le repère de la lumière : un déplacement de la caméra décale la projection
 // d'un nombre ENTIER de texels (les bords des ombres ne scintillent pas). `depthExtension` : distance ajoutée vers la lumière
 // (casters hors de la sphère qui projettent une ombre dedans).
-ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float farDistance, const glm::vec3 &toLight, std::uint32_t resolution,
-                         float depthExtension) noexcept;
+ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float farDistance, const glm::vec3 &toLight,
+                         std::uint32_t resolution, float depthExtension) noexcept;
 // ── Cache des cascades (G156, M10 bis L11) ────────────────────────────────────────────────────────────────────────
 // La géométrie fixe d'une cascade (lumière en mode Cached) est dessinée dans le cache pour une vue « ancre » ; tant que la vue de
 // l'image reste à moins de `margin` texels de l'ancre (dans les trois axes du repère de la lumière), le cache est recopié dans l'atlas
@@ -302,7 +303,8 @@ struct ShadowServiceKey
     std::uint64_t age = 0; // images depuis la dernière mise à jour
 };
 inline constexpr std::uint64_t kShadowServiceDeadlineFrames = 32;
-bool shadowServiceBefore(const ShadowServiceKey &a, const ShadowServiceKey &b, std::uint64_t deadlineFrames = kShadowServiceDeadlineFrames) noexcept;
+bool shadowServiceBefore(const ShadowServiceKey &a, const ShadowServiceKey &b,
+                         std::uint64_t deadlineFrames = kShadowServiceDeadlineFrames) noexcept;
 
 // Hachage FNV-1a 64 bits (listes de casters et matrices : le cache compare les hachages d'une image à l'autre).
 class ShadowHash

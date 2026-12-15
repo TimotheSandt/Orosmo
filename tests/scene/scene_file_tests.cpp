@@ -145,7 +145,8 @@ World makeWorld(ComponentType<Agent> &agentType)
     REQUIRE(world.setParent(e[3], e[0]));
     REQUIRE(world.setParent(e[4], e[1]));
     REQUIRE(world.setParent(e[2], e[0])); // ordre des enfants de e0 : 1, 3, (5)
-    REQUIRE(world.setTransform(e[0], {.position = {1.0e7 + 0.123456789, -2.5, 3.0}, .rotation = {0.5, 0.5, 0.5, 0.5}, .scale = {2.0, 1.0, 1.0}}));
+    REQUIRE(world.setTransform(e[0],
+                               {.position = {1.0e7 + 0.123456789, -2.5, 3.0}, .rotation = {0.5, 0.5, 0.5, 0.5}, .scale = {2.0, 1.0, 1.0}}));
     REQUIRE(world.setTransform(e[1], {.position = {0.1, 0.2, 0.3}}));
     REQUIRE(world.setTransform(e[4], {.position = {-0.0, 1e-300, 4.9e-324}}));
 
@@ -234,7 +235,7 @@ TEST_SUITE("scene/file")
         {
             const auto path = dir / name;
             REQUIRE(saveSceneFile(original, path));
-            for (const auto &entry : std::filesystem::directory_iterator(dir)) // aucun temporaire laissé
+            for (const auto &entry : std::filesystem::directory_iterator(dir))          // aucun temporaire laissé
                 CHECK(entry.path().filename().string().find('~') == std::string::npos); // temporaire `…~<hex>`
             World fromFile;
             REQUIRE(fromFile.registerComponent<Agent>("Agent"));
@@ -256,12 +257,14 @@ TEST_SUITE("scene/file")
         core::Json saved = saveScene(v1);
         // Champ ajouté à la main (inconnu de v2 après migration), et type absent du monde de destination.
         saved["data"]["components"][0]["values"][1]["mana"] = 3;
-        saved["data"]["components"].push_back(core::Json{{"name", "Ghost"}, {"version", 1}, {"entities", {0}}, {"values", {core::Json::object()}}});
+        saved["data"]["components"].push_back(
+            core::Json{{"name", "Ghost"}, {"version", 1}, {"entities", {0}}, {"values", {core::Json::object()}}});
 
         World v2;
         auto health2 = *v2.registerComponent<HealthV2>("Health");
         SceneMigrations migrations;
-        migrations.components["Health"][1] = [](core::Json &value) -> core::Result<> {
+        migrations.components["Health"][1] = [](core::Json &value) -> core::Result<>
+        {
             value["points"] = value["hp"].get<double>();
             value.erase("hp");
             return {};
@@ -310,7 +313,8 @@ TEST_SUITE("scene/file")
         old["data"]["entities"]["gens"] = old["data"]["entities"]["generations"];
         old["data"]["entities"].erase("generations");
         SceneMigrations migrations;
-        migrations.format[0] = [](core::Json &data) -> core::Result<> {
+        migrations.format[0] = [](core::Json &data) -> core::Result<>
+        {
             data["entities"]["generations"] = data["entities"]["gens"];
             data["entities"].erase("gens");
             return {};
@@ -320,7 +324,8 @@ TEST_SUITE("scene/file")
 
         const Entity marker = w.create();
         const std::string before = core::dumpJson(saveScene(w));
-        const auto expectError = [&](core::Json doc, core::ErrorCode code) {
+        const auto expectError = [&](core::Json doc, core::ErrorCode code)
+        {
             CHECK((errorOf(loadScene(w, doc)) == code));
             CHECK(w.alive(marker));
             CHECK(core::dumpJson(saveScene(w)) == before); // composants et hiérarchie compris
@@ -348,10 +353,12 @@ TEST_SUITE("scene/file")
         bad["data"]["components"][1]["entities"][1] = bad["data"]["components"][1]["entities"][0]; // deux valeurs, une entité
         expectError(bad, core::ErrorCode::kParse);
         bad = saved;
-        bad["data"]["components"].push_back(core::Json{{"name", "Ghost"}, {"version", "invalid"}, {"entities", core::Json::array()}, {"values", core::Json::array()}});
+        bad["data"]["components"].push_back(
+            core::Json{{"name", "Ghost"}, {"version", "invalid"}, {"entities", core::Json::array()}, {"values", core::Json::array()}});
         expectError(bad, core::ErrorCode::kParse); // type inconnu, mais version mal formée
         bad = saved;
-        bad["data"]["components"].push_back(core::Json{{"name", "Ghost"}, {"version", 4}, {"entities", core::Json::array()}, {"values", core::Json::array()}});
+        bad["data"]["components"].push_back(
+            core::Json{{"name", "Ghost"}, {"version", 4}, {"entities", core::Json::array()}, {"values", core::Json::array()}});
         CHECK(loadScene(w, bad)); // type inconnu, version bien formée : ignoré (avertissement)
         CHECK((errorOf(loadSceneBinary(w, std::vector<std::uint8_t>{0xc1})) == core::ErrorCode::kParse));
     }
@@ -423,7 +430,8 @@ TEST_SUITE("scene/file")
         ComponentType<Agent> type;
         const World world = makeWorld(type);
         const TempDir temp;
-        const auto readAll = [](const std::filesystem::path &p) {
+        const auto readAll = [](const std::filesystem::path &p)
+        {
             std::ifstream in(p, std::ios::binary);
             return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         };
@@ -498,7 +506,8 @@ TEST_SUITE("scene/file")
         const TempDir temp;
         const auto path = temp.path / "save.json";
         REQUIRE(saveSceneFile(world, path));
-        const auto readAll = [](const std::filesystem::path &p) {
+        const auto readAll = [](const std::filesystem::path &p)
+        {
             std::ifstream in(p, std::ios::binary);
             return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         };
@@ -515,7 +524,9 @@ TEST_SUITE("scene/file")
         // Le remplacement échoue (la destination est un répertoire non vide) : le temporaire écrit est supprimé.
         const auto dirTarget = temp.path / "dir.json";
         REQUIRE(std::filesystem::create_directory(dirTarget));
-        { std::ofstream(dirTarget / "keep") << "x"; }
+        {
+            std::ofstream(dirTarget / "keep") << "x";
+        }
         CHECK((errorOf(saveSceneFile(changed, dirTarget)) == core::ErrorCode::kIo));
         for (const auto &entry : std::filesystem::directory_iterator(temp.path))
             CHECK(entry.path().filename().string().find('~') == std::string::npos); // temporaire `…~<hex>`

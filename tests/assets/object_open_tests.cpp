@@ -345,7 +345,7 @@ TEST_SUITE("assets/object_open")
             const auto group = tests::valueOf(as::openGroup(where, "set", files));
             CHECK_FALSE(*group.defaults.receive);
             REQUIRE(group.entries.size() == 2);
-            CHECK(*group.entries[0].object->receive);  // its own value wins
+            CHECK(*group.entries[0].object->receive); // its own value wins
             CHECK(*group.entries[0].own.receive);
             CHECK_FALSE(*group.entries[1].object->receive); // the group's
             CHECK_FALSE(group.entries[1].own.receive.has_value());

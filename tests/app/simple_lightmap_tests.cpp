@@ -225,7 +225,8 @@ void room(Scene &scene, const std::string &file, float blockX = 0.6f, bool probe
     StepsLm &steps = s.data<StepsLm>();
     steps.made.push_back(s.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white}).setContributeGI(true));
     steps.made.push_back(s.cube({.position = {-1.5f, 1.5f, 0.0f}, .size = {0.6f, 3.0f, 6.0f}, .color = Color::red}).setContributeGI(true));
-    steps.made.push_back(s.cube({.position = {blockX, 0.5f, 0.0f}, .size = {1.0f, 1.0f, 1.0f}, .color = Color::blue}).setContributeGI(true));
+    steps.made.push_back(
+        s.cube({.position = {blockX, 0.5f, 0.0f}, .size = {1.0f, 1.0f, 1.0f}, .color = Color::blue}).setContributeGI(true));
     s.sunLight({0.6f, -1.0f, -0.2f}, Color::white, 1.0f).setLightMode(LightMode::Baked);
     s.ambientLight(0.1f);
     s.placeCamera({1.5f, 4.0f, 3.0f}, {0.0f, 0.0f, 0.0f});
@@ -236,7 +237,8 @@ void room(Scene &scene, const std::string &file, float blockX = 0.6f, bool probe
 
 int centrePixel(const rd::Image &image, int channel)
 {
-    const std::size_t i = (static_cast<std::size_t>(image.height / 2) * image.width + image.width / 2) * 4 + static_cast<std::size_t>(channel);
+    const std::size_t i =
+        (static_cast<std::size_t>(image.height / 2) * image.width + image.width / 2) * 4 + static_cast<std::size_t>(channel);
     return image.rgba[i];
 }
 
@@ -355,12 +357,12 @@ TEST_SUITE("app/simple/gpu")
         {
             ProbeLm &s = static_cast<ProbeLm &>(scene);
             StepsLm &steps = s.data<StepsLm>();
-            steps.made.push_back(s.cube({.position = {0.0f, 0.5f, 0.0f}}));                                        // 0 : plain, instanced
-            steps.made.push_back(s.cube({.position = {2.0f, 0.5f, 0.0f}}).setShadow(Shadow::Dynamic));            // 1 : chose Dynamic
+            steps.made.push_back(s.cube({.position = {0.0f, 0.5f, 0.0f}}));                            // 0 : plain, instanced
+            steps.made.push_back(s.cube({.position = {2.0f, 0.5f, 0.0f}}).setShadow(Shadow::Dynamic)); // 1 : chose Dynamic
             Group decor = s.group("decor");
             decor.setContributeGI(true);
-            steps.made.push_back(decor.cube({.position = {-2.0f, 0.5f, 0.0f}}));                                  // 2 : by its group
-            steps.made.push_back(s.sunLight({0.0f, -1.0f, 0.0f}));                                                 // 3 : a light
+            steps.made.push_back(decor.cube({.position = {-2.0f, 0.5f, 0.0f}})); // 2 : by its group
+            steps.made.push_back(s.sunLight({0.0f, -1.0f, 0.0f}));               // 3 : a light
             s.placeCamera({0.0f, 3.0f, 5.0f}, {0.0f, 0.0f, 0.0f});
         };
         d.start();
@@ -389,7 +391,7 @@ TEST_SUITE("app/simple/gpu")
         CHECK(mesh->hasLightmapUvs());
         CHECK_FALSE(d.renderer(made[1])->staticShadow); // its own Dynamic wins
         CHECK(d.renderer(made[1])->contributeGI);
-        CHECK(d.renderer(made[2])->contributeGI);      // its group's
+        CHECK(d.renderer(made[2])->contributeGI); // its group's
         CHECK(d.renderer(made[2])->staticShadow);
         made[0].setInstanced(true); // refused while it contributes (logged)
         CHECK((d.renderer(made[0])->mode == app::DrawMode::kSingle));
@@ -606,7 +608,8 @@ TEST_SUITE("app/simple/gpu")
             const auto bakedWith = [&](const fs::path &file, rd::Lightmapper lightmapper, std::optional<rd::Lightmapper> commandLine)
             {
                 const Said before{timesSaidL14("lightmapper cpu"), timesSaidL14("lightmapper gpu")};
-                supported = bakeWith(backend, [file](Scene &s) { room(s, file.string(), 0.6f, false); }, file, false, lightmapper, commandLine);
+                supported =
+                    bakeWith(backend, [file](Scene &s) { room(s, file.string(), 0.6f, false); }, file, false, lightmapper, commandLine);
                 return Said{timesSaidL14("lightmapper cpu") - before.first, timesSaidL14("lightmapper gpu") - before.second};
             };
             // Règle 11 (revue de la PR #152) : le GPU n'est attendu que si `Capabilities` le permet ; sinon le CPU.
@@ -625,8 +628,8 @@ TEST_SUITE("app/simple/gpu")
             CHECK(gpuBytes == bytesOf(cli)); // mêmes octets à deux cuissons GPU (même machine, G1181)
             // Sur cette pièce, les demi-flottants du fichier effacent souvent les derniers bits : le fichier du GPU peut être celui
             // du CPU à l'octet (mesuré sur Intel Arc : identique), sans que ce soit garanti (G1180).
-            MESSAGE(std::string(rhi::toString(backend)), " room : GPU file ", std::string(gpuBytes == bytesOf(cpu) ? "identical to" : "different from"),
-                    " the CPU file");
+            MESSAGE(std::string(rhi::toString(backend)), " room : GPU file ",
+                    std::string(gpuBytes == bytesOf(cpu) ? "identical to" : "different from"), " the CPU file");
             auto a = rd::loadBakedLighting(cpu);
             auto b = rd::loadBakedLighting(gpu);
             REQUIRE(a.has_value());

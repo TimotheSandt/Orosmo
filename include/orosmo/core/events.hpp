@@ -63,11 +63,13 @@ class EventBus
         Channel<E> &ch = channel<E>();
         const std::uint64_t id = ++mNextId;
         ch.slots.push_back({id, std::move(handler), true});
-        return Subscription([this, alive = std::weak_ptr<bool>(mAlive), id] {
-            auto a = alive.lock();
-            if (a && *a)
-                channel<E>().remove(id);
-        });
+        return Subscription(
+            [this, alive = std::weak_ptr<bool>(mAlive), id]
+            {
+                auto a = alive.lock();
+                if (a && *a)
+                    channel<E>().remove(id);
+            });
     }
 
     // Appelle les abonnés dans l'ordre d'abonnement. Un abonné peut s'abonner ou se désabonner pendant l'appel :

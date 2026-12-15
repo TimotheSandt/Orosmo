@@ -57,7 +57,8 @@ void main() { gl_Position = vec4(position, 0.0, 1.0); })";
         Gpu gpu;
         SKIP_TEST_IF_NULL(gpu.device.get(), "OpenGL 4.3 context");
         auto &device = static_cast<gl::GlDevice &>(*gpu);
-        const PipelineHandle plain = gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, kRedFs));
+        const PipelineHandle plain =
+            gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, kRedFs));
         const char *ssboFs = R"(#version 430 core
 layout(std430, binding = 1) buffer Data { vec4 values[]; } data;
 layout(location = 0) out vec4 color;
@@ -66,8 +67,10 @@ void main() { color = data.values[0]; })";
 layout(rgba8, binding = 0) uniform readonly image2D img;
 layout(location = 0) out vec4 color;
 void main() { color = imageLoad(img, ivec2(0)); })";
-        const PipelineHandle ssbo = gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, ssboFs));
-        const PipelineHandle image = gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, imageFs));
+        const PipelineHandle ssbo =
+            gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, ssboFs));
+        const PipelineHandle image =
+            gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, imageFs));
         REQUIRE(device.get(plain) != nullptr);
         CHECK_FALSE(device.get(plain)->usesStorage);
         CHECK(device.get(ssbo)->usesStorage);
@@ -75,7 +78,8 @@ void main() { color = imageLoad(img, ivec2(0)); })";
         gpu.expectNoValidationErrors();
     }
 
-    TEST_CASE("kUpload buffers are persistently mapped: a write the GPU no longer reads is a memcpy, one it may still read stays ordered (perf M5)")
+    TEST_CASE("kUpload buffers are persistently mapped: a write the GPU no longer reads is a memcpy, one it may still read stays ordered "
+              "(perf M5)")
     {
         Gpu gpu;
         SKIP_TEST_IF_NULL(gpu.device.get(), "OpenGL 4.3 context");
@@ -86,7 +90,8 @@ void main() { color = imageLoad(img, ivec2(0)); })";
             return;
         }
         const std::vector<float> zeros(4, 0.0f);
-        const BufferHandle upload = gpu.buffer(BufferUsage::kUniform | BufferUsage::kCopyDst, bytesOf(zeros), 0, "upload", MemoryKind::kUpload);
+        const BufferHandle upload =
+            gpu.buffer(BufferUsage::kUniform | BufferUsage::kCopyDst, bytesOf(zeros), 0, "upload", MemoryKind::kUpload);
         const auto before = device.uploadStats();
         // Jamais lié : copie directe par le pointeur mappé.
         const std::vector<float> a{1, 2, 3, 4};

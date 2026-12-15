@@ -14,10 +14,7 @@ namespace orosmo::assets
 using core::ErrorCode;
 using core::makeError;
 
-ColorSpace colorSpaceOf(TextureRole role) noexcept
-{
-    return role == TextureRole::kColor ? ColorSpace::kSrgb : ColorSpace::kLinear;
-}
+ColorSpace colorSpaceOf(TextureRole role) noexcept { return role == TextureRole::kColor ? ColorSpace::kSrgb : ColorSpace::kLinear; }
 
 rhi::Format textureFormatFor(TextureRole role) noexcept
 {

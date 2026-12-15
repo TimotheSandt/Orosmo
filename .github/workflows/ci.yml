@@ -175,34 +175,28 @@ jobs:
     steps:
       - run: 'echo "nothing to build on ${{ matrix.name }} - skip=${{ needs.plan.outputs.skip }}, docs_only=${{ needs.plan.outputs.docs_only }}"'
 
-  # ── Format (A162 point 22, TEST-02; fix/M10bis-ci, 2026-12-13) ──────────────────────────────────────────────────────────
-  # clang-format 19 (Ubuntu 24.04 package; style: .clang-format at the root) on the C++ LINES changed by the pull request
-  # (diff from the first parent of the tested merge commit, i.e. the base branch) or, on a push, by the last pushed commit:
-  # `sh tools/format_sources.sh --check --base HEAD^1`, the same command locally with any base. Only the changed lines, not
-  # whole files: 420 of the 603 files of include/, src/ and tests/ differ from clang-format 19 (2026-12-13) and the tree is
-  # not reformatted at once, so a one-line change must not demand reformatting its whole file. Advisory for now: a badly
-  # formatted changed line fails the step (annotation), the run stays green (continue-on-error, below); not a required check.
+  # ── Format (A162 point 22, TEST-02; fix/M10bis-ci, 2026-12-13; blocking since G1260, A164 point 3) ─────────────────────────
+  # clang-format 19 (Ubuntu 24.04 package, 19.1.1; style: .clang-format at the root) on EVERY C++ file of include/, src/ and
+  # tests/: `sh tools/format_sources.sh --check --clang-format clang-format-19`, the same command locally. The tree was
+  # reformatted once with clang-format 19.1.1 (chore/M10bis-format, G1260), so whole files are checked, not only the changed
+  # lines. Blocking: a badly formatted file fails the run (fix it with `sh tools/format_sources.sh <clang-format-19>` or
+  # `git clang-format --binary <clang-format-19> origin/dev`). Not a required check of the rulesets (the author decides).
   format:
-    name: Format (clang-format 19, changed C++ lines)
+    name: Format (clang-format 19)
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    # Advisory until the tree is formatted once (G1260: 420 of 603 files differ from clang-format 19, recent PRs too) :
-    # a red job on almost every PR would hide real failures. Remove this line after the one-off reformatting commit.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2   # the tested commit and its parents: HEAD^1 is the base of the diff
       - name: Install clang-format 19 (Ubuntu package)
         run: |
           sudo find /etc/apt/sources.list.d \( -name 'microsoft*' -o -name 'azure-cli*' \) -print -delete   # G1150
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends clang-format-19
           clang-format-19 --version
-      - name: Check the format of the changed C++ lines
-        run: sh tools/format_sources.sh --check --clang-format clang-format-19 --base HEAD^1
+      - name: Check the format of every C++ file
+        run: sh tools/format_sources.sh --check --clang-format clang-format-19
 
   # ── Linux x64 : reference platform. apt for everything it has, vcpkg for the rest (.github/actions/linux-deps). ──
   # Four jobs (chore/ci-vitesse, 2026-12-11; the tests took 35 of the 51 minutes of the single job) :

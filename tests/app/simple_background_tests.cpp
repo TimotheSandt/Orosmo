@@ -45,8 +45,8 @@ std::filesystem::path exampleAssets37() { return tests::repoRoot(__FILE__) / "to
 
 struct Files37
 {
-    static inline std::string model;   // rocher_loin.glb : la « voiture » de départ
-    static inline std::string model2;  // rocher.glb : la voiture rouge
+    static inline std::string model;  // rocher_loin.glb : la « voiture » de départ
+    static inline std::string model2; // rocher.glb : la voiture rouge
     static inline std::string texture;
     static inline std::string sound;
 };
@@ -62,16 +62,16 @@ struct Seen37
 {
     // Demandé par le test.
     std::string change;
-    int askAt = 2;               // l'`update` où la scène demande (inBackground, background)
-    bool inStart = false;        // `inBackground` dans `start`
-    bool needBox = false;        // `need(box)` juste après
-    bool loadNowRock = false;    // `loadNow(rock)` juste après
-    bool longWork = false;       // un travail long (jusqu'à l'annulation, au plus 5 s)
-    bool cancel = false;         // `Job::cancel` à l'`update` suivant
-    bool onError = false;        // `onError` posé
-    bool throwInWork = false;    // le travail lance une exception
-    std::string missing;         // `Loader::model` d'un fichier absent
-    bool monitorWork = false;    // le moniteur lance un travail
+    int askAt = 2;            // l'`update` où la scène demande (inBackground, background)
+    bool inStart = false;     // `inBackground` dans `start`
+    bool needBox = false;     // `need(box)` juste après
+    bool loadNowRock = false; // `loadNow(rock)` juste après
+    bool longWork = false;    // un travail long (jusqu'à l'annulation, au plus 5 s)
+    bool cancel = false;      // `Job::cancel` à l'`update` suivant
+    bool onError = false;     // `onError` posé
+    bool throwInWork = false; // le travail lance une exception
+    std::string missing;      // `Loader::model` d'un fichier absent
+    bool monitorWork = false; // le moniteur lance un travail
     bool monitorInBackground = false;
     // inBackground
     int updates = 0;
@@ -89,7 +89,7 @@ struct Seen37
     bool startTreeReadyAtStart = true;
     int startTreeReadyAt = -1;
     // background
-    std::vector<int> values;              // les valeurs de `then`, dans l'ordre d'appel de `then`
+    std::vector<int> values; // les valeurs de `then`, dans l'ordre d'appel de `then`
     std::vector<std::uint64_t> thenPictures;
     std::uint64_t callPicture = 0;
     bool voidThen = false;
@@ -161,7 +161,8 @@ struct Later37 : Scene
         cube({.position = {0.0f, 0.5f, -3.0f}});
         if (seen.inStart)
         {
-            inBackground([&] { seen.startTree = model(Files37::model2, {.position = {4.0f, 0.0f, 0.0f}}); }); // un autre fichier que l'arbre
+            inBackground([&]
+                         { seen.startTree = model(Files37::model2, {.position = {4.0f, 0.0f, 0.0f}}); }); // un autre fichier que l'arbre
             seen.startTreeReadyAtStart = ready(seen.startTree);
         }
     }
@@ -172,16 +173,18 @@ struct Later37 : Scene
         if (seen.updates == seen.askAt)
         {
             seen.askedAtPicture = static_cast<int>(app().frameIndex());
-            inBackground([&] {
-                seen.tree = model(Files37::model, {.position = {-2.0f, 0.0f, 0.0f}}).setName("tree");
-                seen.tree.setVisible(false); // gardé, fait à l'arrivée
-                seen.rock = object("props/rocher", {.position = {2.0f, 0.0f, 0.0f}});
-                seen.box = cube({.position = {0.0f, 0.5f, 2.0f}, .texture = Files37::texture});
-                seen.decor = loadGroup("rochers");
-                seen.musicAtAsk = static_cast<bool>(playMusic(Files37::sound));
-                if (seen.needBox) // dans le bloc, comme dans `desyncStart` : avant que le fil prenne le premier
-                    (void)need(seen.box);
-            });
+            inBackground(
+                [&]
+                {
+                    seen.tree = model(Files37::model, {.position = {-2.0f, 0.0f, 0.0f}}).setName("tree");
+                    seen.tree.setVisible(false); // gardé, fait à l'arrivée
+                    seen.rock = object("props/rocher", {.position = {2.0f, 0.0f, 0.0f}});
+                    seen.box = cube({.position = {0.0f, 0.5f, 2.0f}, .texture = Files37::texture});
+                    seen.decor = loadGroup("rochers");
+                    seen.musicAtAsk = static_cast<bool>(playMusic(Files37::sound));
+                    if (seen.needBox) // dans le bloc, comme dans `desyncStart` : avant que le fil prenne le premier
+                        (void)need(seen.box);
+                });
             seen.treeExists = seen.tree.exists();
             seen.treeReady = ready(seen.tree);
             seen.desyncReadyAtAsk = desyncReady();
@@ -229,7 +232,8 @@ struct Calc37 : Scene
             seen.mainThread = std::this_thread::get_id();
             if (!seen.missing.empty())
             {
-                auto asked = background([file = seen.missing](Loader &load) { return load.model(file); }).then([&seen](Loaded) { ++seen.thens; });
+                auto asked =
+                    background([file = seen.missing](Loader &load) { return load.model(file); }).then([&seen](Loaded) { ++seen.thens; });
                 if (seen.onError)
                     asked.onError([&seen](const std::string &message) { seen.error = message; });
                 seen.job = asked;
@@ -243,27 +247,35 @@ struct Calc37 : Scene
             else if (seen.longWork)
             {
                 // Long : il tourne jusqu'à l'annulation (au plus 5 s).
-                seen.job = background([](Loader &load) {
-                               for (int i = 0; i < 500 && !load.stopRequested(); ++i)
-                                   std::this_thread::sleep_for(10ms);
-                               work37().sawStop = load.stopRequested();
-                               work37().ended = true;
-                               return 1;
-                           }).then([&seen](int) { ++seen.thens; });
+                seen.job = background(
+                               [](Loader &load)
+                               {
+                                   for (int i = 0; i < 500 && !load.stopRequested(); ++i)
+                                       std::this_thread::sleep_for(10ms);
+                                   work37().sawStop = load.stopRequested();
+                                   work37().ended = true;
+                                   return 1;
+                               })
+                               .then([&seen](int) { ++seen.thens; });
             }
             else
             {
                 // Quatre valeurs : la dernière finit la première.
                 for (int i = 0; i < 4; ++i)
-                    background([i, &seen] {
-                        std::this_thread::sleep_for(std::chrono::milliseconds((4 - i) * 15));
-                        if (std::this_thread::get_id() == seen.mainThread)
-                            seen.workOffMain = false;
-                        return i * 10;
-                    }).then([this, &seen](int value) {
-                        seen.values.push_back(value);
-                        seen.thenPictures.push_back(app().frameIndex());
-                    });
+                    background(
+                        [i, &seen]
+                        {
+                            std::this_thread::sleep_for(std::chrono::milliseconds((4 - i) * 15));
+                            if (std::this_thread::get_id() == seen.mainThread)
+                                seen.workOffMain = false;
+                            return i * 10;
+                        })
+                        .then(
+                            [this, &seen](int value)
+                            {
+                                seen.values.push_back(value);
+                                seen.thenPictures.push_back(app().frameIndex());
+                            });
                 background([] {}).then([&seen] { seen.voidThen = true; });
             }
         }
@@ -287,29 +299,38 @@ struct Garage37 : Scene
         Seen37 &seen = data<Seen37>();
         ++seen.updates;
         if (seen.updates == seen.askAt)
-            background([](Loader &load) { return load.model(Files37::model2); }).then([this, &seen](Loaded voiture) {
-                Entity nouvelle = object(voiture); // fait ici, sans relire le fichier
-                nouvelle.setPosition(seen.car.position());
-                seen.oldCar = seen.car;
-                destroy(seen.car);
-                seen.car = nouvelle;
-                seen.replaced = true;
-                seen.carPlace = nouvelle.position();
-            });
+            background([](Loader &load) { return load.model(Files37::model2); })
+                .then(
+                    [this, &seen](Loaded voiture)
+                    {
+                        Entity nouvelle = object(voiture); // fait ici, sans relire le fichier
+                        nouvelle.setPosition(seen.car.position());
+                        seen.oldCar = seen.car;
+                        destroy(seen.car);
+                        seen.car = nouvelle;
+                        seen.replaced = true;
+                        seen.carPlace = nouvelle.position();
+                    });
         if (seen.updates == seen.askAt + 1)
-            background([](Loader &load) {
-                return All37{load.object("props/rocher"), load.group("rochers"), load.texture(Files37::texture), load.sound(Files37::sound)};
-            }).then([this, &seen](All37 all) {
-                seen.rock = object(all.rock, {.position = {-2.0f, 0.0f, 0.0f}});
-                seen.decor = loadGroup(all.group);
-                seen.rockMembers = seen.decor.members().size();
-                use(all.texture);
-                seen.box = cube({.position = {0.0f, 0.5f, 2.0f}, .texture = all.texture.name()});
-                seen.boxMade = seen.box.exists();
-                use(all.sound);
-                seen.soundPlayed = static_cast<bool>(playSound(all.sound.name()));
-                ++seen.thens;
-            });
+            background(
+                [](Loader &load)
+                {
+                    return All37{load.object("props/rocher"), load.group("rochers"), load.texture(Files37::texture),
+                                 load.sound(Files37::sound)};
+                })
+                .then(
+                    [this, &seen](All37 all)
+                    {
+                        seen.rock = object(all.rock, {.position = {-2.0f, 0.0f, 0.0f}});
+                        seen.decor = loadGroup(all.group);
+                        seen.rockMembers = seen.decor.members().size();
+                        use(all.texture);
+                        seen.box = cube({.position = {0.0f, 0.5f, 2.0f}, .texture = all.texture.name()});
+                        seen.boxMade = seen.box.exists();
+                        use(all.sound);
+                        seen.soundPlayed = static_cast<bool>(playSound(all.sound.name()));
+                        ++seen.thens;
+                    });
         if (!seen.change.empty())
             changeScene(std::exchange(seen.change, {}));
     }
@@ -322,10 +343,13 @@ struct Watch37 : Monitor
     {
         Seen37 &seen = data<Seen37>();
         if (std::exchange(seen.monitorWork, false))
-            background([] {
-                std::this_thread::sleep_for(50ms);
-                return 7;
-            }).then([&seen](int value) { seen.monitorThens += value; });
+            background(
+                []
+                {
+                    std::this_thread::sleep_for(50ms);
+                    return 7;
+                })
+                .then([&seen](int value) { seen.monitorThens += value; });
         if (std::exchange(seen.monitorInBackground, false))
             inBackground([this, &seen] { seen.tree = model(Files37::model); });
     }
@@ -487,7 +511,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(seen.arrivals == std::vector<int>{0, 1, 2, 3});
             const LoadStats after = d.game->loadStats();
             CHECK(after.fromFiles == before.fromFiles); // rien lu sur le fil principal
-            CHECK_FALSE(seen.treeVisible); // caché avant l'arrivée : il le reste
+            CHECK_FALSE(seen.treeVisible);              // caché avant l'arrivée : il le reste
             CHECK(seen.rockVisible);
             CHECK(seen.groupMembers == 4);
             CHECK(after.arrivedLate - before.arrivedLate == 5); // la musique aussi : `desyncReady` l'attend
@@ -588,7 +612,7 @@ TEST_SUITE("app/simple/gpu")
             d.start("calc");
             d.frames(2); // l'`update` 2 demande
             Seen37 &seen = d.seen();
-            CHECK(seen.values.empty()); // pas dans l'image de l'appel
+            CHECK(seen.values.empty());         // pas dans l'image de l'appel
             std::this_thread::sleep_for(200ms); // tous finis, le dernier d'abord
             d.frame();
             CHECK(seen.values == std::vector<int>{0, 10, 20, 30}); // dans l'ordre des appels
@@ -689,10 +713,13 @@ TEST_SUITE("app/simple/gpu")
                 d.frame();
                 Menu37 &s = static_cast<Menu37 &>(*d.game->scene());
                 int thens = 0;
-                Job first = s.run([] {
-                               while (!work37().release.load())
-                                   std::this_thread::sleep_for(1ms);
-                           }).then([&thens] { ++thens; });
+                Job first = s.run(
+                                 []
+                                 {
+                                     while (!work37().release.load())
+                                         std::this_thread::sleep_for(1ms);
+                                 })
+                                .then([&thens] { ++thens; });
                 Job second = s.run([] { work37().secondRan = true; }).then([&thens] { thens += 10; });
                 second.cancel();
                 work37().release = true;
@@ -712,20 +739,23 @@ TEST_SUITE("app/simple/gpu")
                 Menu37 &s = static_cast<Menu37 &>(*d.game->scene());
                 int thens = 0;
                 for (int i = 0; i < 6; ++i)
-                    s.run([] {
-                         Work37 &w = work37();
-                         const int now = ++w.running;
-                         int seen = w.maxRunning.load();
-                         while (now > seen && !w.maxRunning.compare_exchange_weak(seen, now))
+                    s.run(
+                         []
                          {
-                         }
-                         {
-                             const std::lock_guard lock(w.mutex);
-                             w.threads.insert(std::this_thread::get_id());
-                         }
-                         std::this_thread::sleep_for(30ms);
-                         --w.running;
-                     }).then([&thens] { ++thens; });
+                             Work37 &w = work37();
+                             const int now = ++w.running;
+                             int seen = w.maxRunning.load();
+                             while (now > seen && !w.maxRunning.compare_exchange_weak(seen, now))
+                             {
+                             }
+                             {
+                                 const std::lock_guard lock(w.mutex);
+                                 w.threads.insert(std::this_thread::get_id());
+                             }
+                             std::this_thread::sleep_for(30ms);
+                             --w.running;
+                         })
+                        .then([&thens] { ++thens; });
                 REQUIRE(d.until([&] { return thens == 6; }));
                 CHECK(work37().maxRunning.load() >= 1); // six demandés, deux fils au plus
                 CHECK(work37().maxRunning.load() <= 2);
@@ -773,7 +803,7 @@ TEST_SUITE("app/simple/gpu")
                 d.start("calc");
                 d.frames(2);
                 std::this_thread::sleep_for(200ms); // finis
-                d.frames(110);                       // 1,83 s après l'appel
+                d.frames(110);                      // 1,83 s après l'appel
                 CHECK(d.seen().values.empty());
                 d.frames(15); // 2,08 s
                 CHECK(d.seen().values == std::vector<int>{0, 10, 20, 30});

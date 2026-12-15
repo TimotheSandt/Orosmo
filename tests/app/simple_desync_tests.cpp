@@ -366,7 +366,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.game->loadingTarget().empty()); // rien n'attend
 
             d.untilReady();
-            REQUIRE(seen.allReadyAt > 1); // la scène a joué pendant ce temps
+            REQUIRE(seen.allReadyAt > 1);                         // la scène a joué pendant ce temps
             CHECK(seen.arrivals == std::vector<int>{0, 1, 2, 3}); // dans l'ordre des appels
             CHECK(seen.musicArrivedAt > 0);
             CHECK(seen.musicPlaying == 1); // jouée à son arrivée
@@ -408,7 +408,7 @@ TEST_SUITE("app/simple/gpu")
                 d.seen().loadNowRock = true;
                 d.start("level");
                 const Said32 forced{"loaded by force at picture"};
-                d.frame(); // le premier `update`
+                d.frame();                             // le premier `update`
                 CHECK(d.seen().rockReadyAfterLoadNow); // dans le même appel
                 CHECK(d.game->loadStats().loadedNow == 1);
                 CHECK(forced.now() == 1);
@@ -437,7 +437,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK_FALSE(seen.soundInUpdate); // pas encore arrivé : sauté
             CHECK(d.game->loadStats().soundsSkipped == 2);
             CHECK(skipped.now() == 1); // une fois par son
-            d.frames(20); // 3,17 s
+            d.frames(20);              // 3,17 s
             CHECK(seen.arrivals.size() == 4);
             CHECK(seen.musicArrivedAt > 0);
             CHECK(seen.musicPlaying == 1);

@@ -68,8 +68,8 @@ rd::MeshData triangleData(const std::array<float, 3> &color)
 {
     rd::MeshData d;
     // position, normale, couleur
-    d.vertices = {-3, -3, -1, 0, 0, 1, color[0], color[1], color[2],  //
-                  3,  -3, -1, 0, 0, 1, color[0], color[1], color[2],  //
+    d.vertices = {-3, -3, -1, 0, 0, 1, color[0], color[1], color[2], //
+                  3,  -3, -1, 0, 0, 1, color[0], color[1], color[2], //
                   0,  3,  -1, 0, 0, 1, color[0], color[1], color[2]};
     d.indices = {0, 1, 2};
     d.attributeSizes = {3, 3, 3};
@@ -123,7 +123,7 @@ TEST_SUITE("renderer/camera")
         CHECK(depthAt(depthCam, 0.5f) == doctest::Approx(1.0f));
         CHECK(depthAt(depthCam, 100.0f) == doctest::Approx(0.0f).epsilon(1e-6));
         CHECK(depthAt(depthCam, 10.0f) > depthAt(depthCam, 20.0f)); // le plus proche a la plus grande profondeur
-        rd::Camera infinite; // défaut : plan lointain infini
+        rd::Camera infinite;                                        // défaut : plan lointain infini
         infinite.setNearPlane(0.5f);
         CHECK_FALSE(std::isfinite(infinite.farPlane()));
         CHECK(depthAt(infinite, 0.5f) == doctest::Approx(1.0f));
@@ -149,7 +149,6 @@ TEST_SUITE("renderer/camera")
             CHECK(relative[c] == doctest::Approx(world[c]).epsilon(1e-5));
         }
         CHECK(camera.data(true).position[0] == 0.0f);
-
     }
 
     TEST_CASE("Camera: movement and rotation; the pitch cannot go within 10 degrees of the vertical")
@@ -429,7 +428,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("A63: setRenderIntoOutput draws the scene straight into the output (no upscale pass, same pixels) only when nothing else needs the scene target")
+    TEST_CASE("A63: setRenderIntoOutput draws the scene straight into the output (no upscale pass, same pixels) only when nothing else "
+              "needs the scene target")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -462,7 +462,8 @@ TEST_SUITE("renderer/scene")
                     });
             };
             auto order = [&]() { return scene.renderer->renderGraph().executionOrder(); };
-            auto has = [](const std::vector<std::string> &passes, const char *name) { return std::find(passes.begin(), passes.end(), name) != passes.end(); };
+            auto has = [](const std::vector<std::string> &passes, const char *name)
+            { return std::find(passes.begin(), passes.end(), name) != passes.end(); };
 
             CHECK_FALSE(scene.renderer->renderIntoOutput()); // désactivé par défaut
             const TextureHandle copied = scene.output(8, 8);
@@ -493,7 +494,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: render scale shrinks the scene target and upscales into the full-size output; modes and passes are extension points")
+    TEST_CASE("SceneRenderer: render scale shrinks the scene target and upscales into the full-size output; modes and passes are extension "
+              "points")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -536,7 +538,8 @@ TEST_SUITE("renderer/scene")
             {
                 int calls = 0;
                 std::string name() const noexcept override { return "recording"; }
-                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &source, const rd::UpscaleTarget &destination) override
+                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &source,
+                                               const rd::UpscaleTarget &destination) override
                 {
                     ++calls;
                     CHECK(source.width() == 8);
@@ -612,11 +615,15 @@ TEST_SUITE("renderer/scene")
             {
                 std::string name() const noexcept override { return "temporal"; }
                 rd::UpscaleRequirements requirements() const noexcept override { return {.needsJitter = true, .needsHistory = true}; }
-                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override { return {}; }
+                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override
+                {
+                    return {};
+                }
             };
             scene.renderer->registerUpscaleMode(std::make_unique<TemporalMode>());
             REQUIRE(scene.renderer->setActiveUpscaleMode("temporal"));
-            scene.renderer->setUpscalingEnabled(true); // un mode n'est exécuté (et ne reçoit le jitter) que si la mise à l'échelle est active
+            scene.renderer->setUpscalingEnabled(
+                true); // un mode n'est exécuté (et ne reçoit le jitter) que si la mise à l'échelle est active
             scene.renderer->setOutputResolution(8, 4);
             scene.renderer->setMotionVectorsEnabled(true);
             scene.renderer->setDepthAsTextureEnabled(true);
@@ -642,7 +649,7 @@ TEST_SUITE("renderer/scene")
             CHECK(scene.renderer->sceneTarget().info().depthSampled);
             frame();
             CHECK(scene.renderer->cameraJitter().x != 0.0f); // image suivante : Halton(2, 2) = 0,25
-            scene.renderer->setCameraJitter({0.0f, 0.0f}); // manuel
+            scene.renderer->setCameraJitter({0.0f, 0.0f});   // manuel
             CHECK((scene.renderer->jitterMode() == rd::SceneRenderer::JitterMode::kManual));
             frame();
             CHECK(scene.renderer->cameraJitter() == glm::vec2(0.0f));
@@ -667,7 +674,7 @@ TEST_SUITE("renderer/scene")
             CHECK((tests::errorOf(scene.renderer->drawMesh(*mesh, camera)) == ErrorCode::kInvalidArgument)); // hors image
             CHECK((tests::errorOf(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}})) == ErrorCode::kInvalidArgument));
             REQUIRE(scene.renderer->beginFrame(*encoder, {.clearColor = {0, 1, 0, 1}}).has_value());
-            CHECK((tests::errorOf(scene.renderer->beginFrame(*encoder)) == ErrorCode::kInvalidArgument)); // déjà ouverte
+            CHECK((tests::errorOf(scene.renderer->beginFrame(*encoder)) == ErrorCode::kInvalidArgument));    // déjà ouverte
             CHECK((tests::errorOf(scene.renderer->drawMesh(*mesh, camera)) == ErrorCode::kInvalidArgument)); // pas de programme
             REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
             REQUIRE(scene.gpu->submit(std::move(encoder)).has_value());
@@ -691,7 +698,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: upscale modes are initialized before activation and shut down when replaced; a refusal keeps the active mode; a mode does not run while upscaling is disabled (G99)")
+    TEST_CASE("SceneRenderer: upscale modes are initialized before activation and shut down when replaced; a refusal keeps the active "
+              "mode; a mode does not run while upscaling is disabled (G99)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -759,7 +767,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: frame generation reads the PREVIOUS image as history, resets it on the first frame, exposes its output; an unsupported mode is refused (G99)")
+    TEST_CASE("SceneRenderer: frame generation reads the PREVIOUS image as history, resets it on the first frame, exposes its output; an "
+              "unsupported mode is refused (G99)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -778,7 +787,8 @@ TEST_SUITE("renderer/scene")
                 bool isSupported(const rhi::Capabilities &) const noexcept override { return supported; }
                 bool initialize(rhi::Device &) override { return true; }
                 void shutdown() override { ++shutdowns; }
-                orosmo::core::Result<> generateFrame(rd::FrameContext &context, const rd::FrameGenerationInput &input, rd::FrameGenerationOutput &output) override
+                orosmo::core::Result<> generateFrame(rd::FrameContext &context, const rd::FrameGenerationInput &input,
+                                                     rd::FrameGenerationOutput &output) override
                 {
                     hadPrevious = !input.previousColor.isNull();
                     reset = input.resetHistory;
@@ -878,7 +888,8 @@ TEST_SUITE("renderer/scene")
             std::stringstream vs;
             vs << meshVs.rdbuf();
             dir.write("m.vert", vs.str());
-            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec3 normal;\nlayout(location = 1) in vec3 crntPos;\nlayout(location = 2) in vec3 color;\n"
+            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec3 normal;\nlayout(location = 1) in vec3 "
+                                "crntPos;\nlayout(location = 2) in vec3 color;\n"
                                 "layout(push_constant) uniform Push { int wire; int pad0; int pad1; int pad2; vec4 tint; } pc;\n"
                                 "layout(location = 0) out vec4 FragColor;\nvoid main() { FragColor = pc.tint; }\n");
             auto program = scene.library->loadGraphics(dir.path / "m.vert", dir.path / "m.frag");
@@ -909,7 +920,8 @@ TEST_SUITE("renderer/scene")
             CHECK(drawWithTint({1, 0, 0, 1}) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
 
             // Nouvelle révision : plus de push constants et une interface qui ne se lie plus (vec4 au lieu de vec3).
-            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec4 normal;\nlayout(location = 0) out vec4 FragColor;\nvoid main() { FragColor = normal; }\n");
+            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec4 normal;\nlayout(location = 0) out vec4 FragColor;\nvoid main() "
+                                "{ FragColor = normal; }\n");
             REQUIRE(scene.library->pollHotReload() == 1);
             CHECK((*program)->reflection().pushConstantSize == 0u);
             // L'ancien pipeline continue ; ses constantes doivent être celles de CE dessin (vert), pas celles du précédent (rouge).
@@ -918,7 +930,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: the first SUPPORTED mode of a name is chosen; a failing end of frame leaves no stale generated image nor history")
+    TEST_CASE(
+        "SceneRenderer: the first SUPPORTED mode of a name is chosen; a failing end of frame leaves no stale generated image nor history")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -935,7 +948,10 @@ TEST_SUITE("renderer/scene")
                     ++inits;
                     return true;
                 }
-                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override { return {}; }
+                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override
+                {
+                    return {};
+                }
             };
             auto unsupported = std::make_unique<Named>();
             unsupported->supported = false;
@@ -957,7 +973,8 @@ TEST_SUITE("renderer/scene")
                 bool isSupported(const rhi::Capabilities &) const noexcept override { return true; }
                 bool initialize(rhi::Device &) override { return true; }
                 void shutdown() override {}
-                orosmo::core::Result<> generateFrame(rd::FrameContext &, const rd::FrameGenerationInput &input, rd::FrameGenerationOutput &output) override
+                orosmo::core::Result<> generateFrame(rd::FrameContext &, const rd::FrameGenerationInput &input,
+                                                     rd::FrameGenerationOutput &output) override
                 {
                     reset = input.resetHistory;
                     hadPrevious = !input.previousColor.isNull();
@@ -988,12 +1005,12 @@ TEST_SUITE("renderer/scene")
             REQUIRE(frame());
             CHECK(flaky->hadPrevious); // historique écrit à l'image 1
             flaky->fail = true;
-            CHECK_FALSE(frame()); // l'image 3 échoue avant d'écrire l'historique
+            CHECK_FALSE(frame());                             // l'image 3 échoue avant d'écrire l'historique
             CHECK(scene.renderer->generatedFrame().isNull()); // pas le handle d'une image précédente
             flaky->fail = false;
             REQUIRE(frame());
             CHECK_FALSE(flaky->hadPrevious); // l'historique n'a pas été écrit à l'image 3 : pas d'image précédente valide...
-            CHECK(flaky->reset);              // ...et une réinitialisation est signalée
+            CHECK(flaky->reset);             // ...et une réinitialisation est signalée
 
             // Échec APRÈS la passe « history » (plugin dont la passe s'exécute ensuite) : la copie a réussi, mais l'image a échoué :
             // l'historique n'est pas publié comme « image précédente ».
@@ -1004,8 +1021,7 @@ TEST_SUITE("renderer/scene")
                 orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
                 {
                     builder.graph()
-                        .addPass("late.failure", rd::PassType::kGeneric,
-                                 [this](rd::RenderPassContext &) -> orosmo::core::Result<>
+                        .addPass("late.failure", rd::PassType::kGeneric, [this](rd::RenderPassContext &) -> orosmo::core::Result<>
                                  { return fail ? orosmo::core::makeError(ErrorCode::kUnknown, "late") : orosmo::core::Result<>{}; })
                         .sideEffect();
                     return {};
@@ -1029,7 +1045,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: a mesh drawn twice in one frame keeps both poses; transparents stay out of the depth prepass; the frame format is the one of beginFrame")
+    TEST_CASE("SceneRenderer: a mesh drawn twice in one frame keeps both poses; transparents stay out of the depth prepass; the frame "
+              "format is the one of beginFrame")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1040,8 +1057,8 @@ TEST_SUITE("renderer/scene")
             auto quad = [&](const std::array<float, 3> &c)
             {
                 rd::MeshData d;
-                d.vertices = {-1, -1, 0, 0, 0, 1, c[0], c[1], c[2], 1, -1, 0, 0, 0, 1, c[0], c[1], c[2],
-                              1,  1,  0, 0, 0, 1, c[0], c[1], c[2], -1, 1, 0, 0, 0, 1, c[0], c[1], c[2]};
+                d.vertices = {-1, -1, 0, 0, 0, 1, c[0], c[1], c[2], 1,  -1, 0, 0, 0, 1, c[0], c[1], c[2],
+                              1,  1,  0, 0, 0, 1, c[0], c[1], c[2], -1, 1,  0, 0, 0, 1, c[0], c[1], c[2]};
                 d.indices = {0, 1, 2, 0, 2, 3};
                 d.attributeSizes = {3, 3, 3};
                 auto mesh = rd::Mesh::create(*scene.gpu.device, d);
@@ -1150,7 +1167,8 @@ TEST_SUITE("renderer/scene")
                                         {
                                             // Ré-entrée : vider les dessins maintenant invaliderait ce rappel.
                                             refused = !scene.renderer->beginFrame(encoder).has_value();
-                                            return fail ? orosmo::core::makeError(ErrorCode::kUnknown, "draw failed") : orosmo::core::Result<>{};
+                                            return fail ? orosmo::core::makeError(ErrorCode::kUnknown, "draw failed")
+                                                        : orosmo::core::Result<>{};
                                         })
                                     .has_value());
                         const auto ended = scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}});

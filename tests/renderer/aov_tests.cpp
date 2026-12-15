@@ -170,7 +170,8 @@ TEST_SUITE("renderer/aov")
         {
             AovScene scene(backend);
             REQUIRE(scene.gpu.device);
-            auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
             REQUIRE(program.has_value());
             auto mesh = rd::Mesh::create(*scene.gpu.device, triangle());
             REQUIRE(mesh.has_value());
@@ -200,7 +201,8 @@ TEST_SUITE("renderer/aov")
             REQUIRE(scene.renderer->declareAov(rd::Aov::kLinearDepth).has_value());
             REQUIRE(scene.renderer->declareAov(rd::Aov::kMotion).has_value());
             const rd::AovLayout layout(scene.renderer->activeAovs());
-            auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
             REQUIRE(program.has_value());
             auto mesh = rd::Mesh::create(*scene.gpu.device, triangle());
             REQUIRE(mesh.has_value());
@@ -235,8 +237,8 @@ TEST_SUITE("renderer/aov")
             };
             CHECK(std::abs(motion()) < 1e-4f); // première image : aucun mouvement
             scene.frame(*mesh, camera, out);
-            CHECK(std::abs(motion()) < 1e-4f); // caméra et objet immobiles
-            camera.setPosition({0.5f, 0.0f, 0.0f});               // la caméra se décale vers +X : la géométrie glisse vers -X à l'écran
+            CHECK(std::abs(motion()) < 1e-4f);      // caméra et objet immobiles
+            camera.setPosition({0.5f, 0.0f, 0.0f}); // la caméra se décale vers +X : la géométrie glisse vers -X à l'écran
             scene.frame(*mesh, camera, out);
             CHECK(motion() < -0.01f);
             // Hors géométrie : valeurs d'effacement (identifiant 0).
@@ -322,7 +324,8 @@ TEST_SUITE("renderer/aov")
         }
     }
 
-    TEST_CASE("REN-21 (G1215): the material and emission AOVs hold the roughness, metal and emission of a PBR material, or of the draw for the default program")
+    TEST_CASE("REN-21 (G1215): the material and emission AOVs hold the roughness, metal and emission of a PBR material, or of the draw for "
+              "the default program")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -331,7 +334,10 @@ TEST_SUITE("renderer/aov")
             REQUIRE(scene.renderer->declareAov(rd::Aov::kMaterial).has_value());
             REQUIRE(scene.renderer->declareAov(rd::Aov::kEmission).has_value());
             const rd::AovLayout layout(scene.renderer->activeAovs());
-            struct Surface { float roughness, metallic, emission[3]; };
+            struct Surface
+            {
+                float roughness, metallic, emission[3];
+            };
             const auto readSurface = [&]
             {
                 const rd::RenderTarget &target = scene.renderer->sceneTarget();
@@ -376,7 +382,8 @@ TEST_SUITE("renderer/aov")
             expectSurface(readSurface(), 0.3f, 0.75f, {0.25f, 0.5f, 1.0f});
 
             // Programme par défaut (mesh.frag) : `Mesh::setSurface` et `Mesh::setGlow` ; sans eux (0,5 ; 0) et pas d'émission.
-            auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
             REQUIRE(program.has_value());
             auto triangleMesh = rd::Mesh::create(*scene.gpu.device, triangle());
             REQUIRE(triangleMesh.has_value());
@@ -402,7 +409,8 @@ TEST_SUITE("renderer/aov")
             info.filter = rd::FilterMode::kNearest;
             auto texture = rd::Texture::create(*scene.gpu.device, info, std::as_bytes(std::span(texel)));
             REQUIRE(texture.has_value());
-            auto texturedProgram = scene.library->loadGraphics(shaderDir() / "mesh_textured.vert", shaderDir() / "mesh.frag", {{"OROSMO_TEXTURED", "1"}});
+            auto texturedProgram =
+                scene.library->loadGraphics(shaderDir() / "mesh_textured.vert", shaderDir() / "mesh.frag", {{"OROSMO_TEXTURED", "1"}});
             REQUIRE(texturedProgram.has_value());
             rd::MeshData d;
             // uv (0.9, 0.9) partout : sans la variante texturée, l'albédo serait (0.9, 0.9, 0) (les uv lus comme une couleur).
@@ -446,7 +454,8 @@ TEST_SUITE("renderer/aov")
         }
     }
 
-    TEST_CASE("M10-L7c1 the uv2 debug view shows the UV2 of the second vertex stream, the same picture on Vulkan and OpenGL ; nothing changes otherwise")
+    TEST_CASE("M10-L7c1 the uv2 debug view shows the UV2 of the second vertex stream, the same picture on Vulkan and OpenGL ; nothing "
+              "changes otherwise")
     {
         // Pas de FOR_EACH_BACKEND (un SUBCASE relance le cas) : les images des deux backends sont gardées pour les comparer.
         std::vector<std::vector<std::array<std::uint8_t, 4>>> pictures;
@@ -463,7 +472,8 @@ TEST_SUITE("renderer/aov")
             for (std::size_t v = 0; v < 3; ++v)
             {
                 const float x = withUv2.vertices[v * 9], y = withUv2.vertices[v * 9 + 1];
-                withUv2.lightmapUvs.insert(withUv2.lightmapUvs.end(), {0.51f + (x + 3.0f) / 6.0f * 0.11f, 0.26f + (y + 3.0f) / 6.0f * 0.11f});
+                withUv2.lightmapUvs.insert(withUv2.lightmapUvs.end(),
+                                           {0.51f + (x + 3.0f) / 6.0f * 0.11f, 0.26f + (y + 3.0f) / 6.0f * 0.11f});
             }
             auto mesh = rd::Mesh::create(*scene.gpu.device, withUv2);
             REQUIRE(mesh.has_value());
@@ -532,7 +542,8 @@ TEST_SUITE("renderer/aov")
             REQUIRE(scene.gpu.device);
             REQUIRE(scene.renderer->declareAov(rd::Aov::kMotion).has_value());
             const rd::AovLayout layout(scene.renderer->activeAovs());
-            auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
             REQUIRE(program.has_value());
             auto mesh = rd::Mesh::create(*scene.gpu.device, triangle());
             REQUIRE(mesh.has_value());
@@ -547,8 +558,8 @@ TEST_SUITE("renderer/aov")
                 std::memcpy(&mx, m.data(), 2);
                 return halfToFloat(mx);
             };
-            scene.frame(*mesh, camera, out); // suivi à l'image 1, en x = 0
-            for (int gap = 0; gap < 2; ++gap)  // deux images sans le maillage
+            scene.frame(*mesh, camera, out);  // suivi à l'image 1, en x = 0
+            for (int gap = 0; gap < 2; ++gap) // deux images sans le maillage
             {
                 scene.gpu.run(
                     [&](CommandEncoder &e)
@@ -587,7 +598,8 @@ TEST_SUITE("renderer/aov")
             };
             auto added = scene.renderer->addFeature(std::make_unique<Wants>());
             REQUIRE(added.has_value());
-            auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
             REQUIRE(program.has_value());
             auto mesh = rd::Mesh::create(*scene.gpu.device, triangle());
             REQUIRE(mesh.has_value());
@@ -613,11 +625,13 @@ TEST_SUITE("renderer/aov")
             rd::Camera camera;
             camera.setAspect(8, 8);
             const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {8, 8}, "out");
-            for (const rd::DebugView view : {rd::DebugView::kAlbedo, rd::DebugView::kOverdraw, rd::DebugView::kWireframe, rd::DebugView::kNormals})
+            for (const rd::DebugView view :
+                 {rd::DebugView::kAlbedo, rd::DebugView::kOverdraw, rd::DebugView::kWireframe, rd::DebugView::kNormals})
             {
                 INFO(rd::debugViewName(view));
                 REQUIRE(scene.renderer->setDebugView(view).has_value());
-                auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+                auto program =
+                    scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
                 REQUIRE(program.has_value());
                 rd::MeshData data = triangle();
                 for (std::size_t v = 0; v < 3; ++v)
@@ -660,7 +674,8 @@ TEST_SUITE("renderer/aov")
             REQUIRE(scene.renderer->setSceneColorFormat(Format::kRGBA16Float).has_value());
             REQUIRE(scene.renderer->declareAov(rd::Aov::kObjectId).has_value());
             const rd::AovLayout layout(scene.renderer->activeAovs());
-            auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
             REQUIRE(program.has_value());
             auto mesh = rd::Mesh::create(*scene.gpu.device, triangle());
             REQUIRE(mesh.has_value());
@@ -814,7 +829,8 @@ TEST_SUITE("renderer/aov")
         }
     }
 
-    TEST_CASE("REN-35: the debug view keeps its resources alive until the encoder is submitted (synchronous read between recording and submit)")
+    TEST_CASE(
+        "REN-35: the debug view keeps its resources alive until the encoder is submitted (synchronous read between recording and submit)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -823,7 +839,8 @@ TEST_SUITE("renderer/aov")
             for (const rd::DebugView view : {rd::DebugView::kNormals, rd::DebugView::kMotion})
             {
                 REQUIRE(scene.renderer->setDebugView(view).has_value());
-                auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+                auto program =
+                    scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
                 REQUIRE(program.has_value());
                 auto mesh = rd::Mesh::create(*scene.gpu.device, triangle());
                 REQUIRE(mesh.has_value());

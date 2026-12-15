@@ -49,7 +49,7 @@ struct TextureRes
     GLenum target = 0;
     TextureDesc desc;
     std::uint32_t levels = 1;
-    std::uint32_t layers = 1; // couches réelles (6 pour un cube)
+    std::uint32_t layers = 1;        // couches réelles (6 pour un cube)
     bool defaultFramebuffer = false; // backbuffer d'une fenêtre : framebuffer 0, non échantillonnable
 };
 
@@ -74,7 +74,7 @@ bool glslMayWriteStorage(std::string_view source);
 struct PipelineRes
 {
     bool compute = false;
-    bool usesStorage = false; // le programme déclare un bloc de stockage ou une image (lu à l'édition de liens)
+    bool usesStorage = false;  // le programme déclare un bloc de stockage ou une image (lu à l'édition de liens)
     bool writesStorage = true; // M10 bis L15 : un de ses shaders peut écrire dans le stockage (glslMayWriteStorage)
     GLuint program = 0;
     GLuint vao = 0;
@@ -209,7 +209,8 @@ class GlDevice final : public Device
     void uploadRegion(const TextureRes &texture, const SliceRegion &region, std::uint32_t rowLength, std::uintptr_t source);
     Result<> readRegion(const TextureRes &texture, const SliceRegion &region, std::uint32_t rowLength, std::uintptr_t destination);
 
-    GLuint framebufferFor(const FboKey &key, std::uint32_t colorCount, const std::array<const TextureRes *, kMaxAttachments + 1> &attachments);
+    GLuint framebufferFor(const FboKey &key, std::uint32_t colorCount,
+                          const std::array<const TextureRes *, kMaxAttachments + 1> &attachments);
     GLuint scratchFramebuffer() const noexcept { return scratchFbo_; }
     GLuint pushConstantBuffer() const noexcept { return pushBuffer_; }
     GLuint emptyVertexArray() const noexcept { return emptyVao_; }
@@ -257,7 +258,7 @@ class GlDevice final : public Device
     Result<> refreshWindowBackbuffer();
 
     GLFWwindow *window_ = nullptr;
-    bool ownsWindow_ = true;  // false : fenêtre adoptée, détruite par son créateur
+    bool ownsWindow_ = true; // false : fenêtre adoptée, détruite par son créateur
     bool windowed_ = false;
     bool glReady_ = false;
     bool debugCallbackInstalled_ = false;
@@ -294,7 +295,7 @@ class GlDevice final : public Device
     std::vector<FrameFence> fences_;
     // Lots de soumission (un par `submit`) pour les tampons kUpload mappés : une clôture par lot qui en a utilisé un.
     bool bufferStorage_ = false;
-    std::uint64_t useSerial_ = 1;   // lot en cours d'enregistrement
+    std::uint64_t useSerial_ = 1;    // lot en cours d'enregistrement
     std::uint64_t completedUse_ = 0; // dernier lot dont la clôture est franchie
     bool batchUsesMapped_ = false;
     struct UseFence

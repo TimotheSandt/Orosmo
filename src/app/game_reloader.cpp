@@ -53,14 +53,16 @@ class DynamicReloader final : public GameModule::Reloader
         if (settings.watch)
         {
             watcher_.setPollInterval(settings.pollInterval);
-            watcher_.watch(path_, [this](const core::FileEvent &event) {
-                // Fichier effacé (l'éditeur de liens le recrée) : on attend sa nouvelle version.
-                if (event.change != core::FileChange::kRemoved)
-                {
-                    pending_ = true;
-                    changedAt_ = std::chrono::steady_clock::now();
-                }
-            });
+            watcher_.watch(path_,
+                           [this](const core::FileEvent &event)
+                           {
+                               // Fichier effacé (l'éditeur de liens le recrée) : on attend sa nouvelle version.
+                               if (event.change != core::FileChange::kRemoved)
+                               {
+                                   pending_ = true;
+                                   changedAt_ = std::chrono::steady_clock::now();
+                               }
+                           });
         }
     }
 

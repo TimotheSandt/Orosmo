@@ -138,7 +138,8 @@ struct UiHarness
 
 inline bool sameRect(const orosmo::ui::Rect &r, glm::vec2 position, glm::vec2 size, float eps = 1e-3f)
 {
-    return glm::all(glm::lessThan(glm::abs(r.position - position), glm::vec2(eps))) && glm::all(glm::lessThan(glm::abs(r.size - size), glm::vec2(eps)));
+    return glm::all(glm::lessThan(glm::abs(r.position - position), glm::vec2(eps))) &&
+           glm::all(glm::lessThan(glm::abs(r.size - size), glm::vec2(eps)));
 }
 
 } // namespace tests

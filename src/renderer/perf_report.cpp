@@ -241,7 +241,8 @@ std::string toJson(const PerfReport &report)
         passes.push_back(std::move(entry));
     }
     root["passes"] = std::move(passes);
-    root["passesTotal"] = Json{{"cpuMedianMs", rounded(cpuTotal)}, {"gpuMedianMs", report.gpuTimers ? Json(rounded(gpuTotal)) : Json(nullptr)}};
+    root["passesTotal"] =
+        Json{{"cpuMedianMs", rounded(cpuTotal)}, {"gpuMedianMs", report.gpuTimers ? Json(rounded(gpuTotal)) : Json(nullptr)}};
     Json memory = Json::object();
     memory["totalBytes"] = report.memory.totalBytes();
     memory["allocations"] = report.memory.totalAllocations();

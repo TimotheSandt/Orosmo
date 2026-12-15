@@ -33,7 +33,8 @@ glm::vec3 transmissionRay(const glm::vec3 &n, const glm::vec3 &v, float thicknes
 // Coordonnées dans la copie d'un point en espace de découpage (repère du RHI : ligne 0 en haut).
 glm::vec2 transmissionUv(const glm::vec4 &clip) noexcept;
 // Beer-Lambert ; `attenuationDistance` <= 0 : pas d'atténuation.
-glm::vec3 volumeAttenuation(const glm::vec3 &radiance, float distance, const glm::vec3 &attenuationColor, float attenuationDistance) noexcept;
+glm::vec3 volumeAttenuation(const glm::vec3 &radiance, float distance, const glm::vec3 &attenuationColor,
+                            float attenuationDistance) noexcept;
 // Réflectance moyenne de l'environnement (approximation de Karis) : part non transmise.
 glm::vec3 transmissionEnvBrdf(const glm::vec3 &f0, float roughness, float nDotV) noexcept;
 

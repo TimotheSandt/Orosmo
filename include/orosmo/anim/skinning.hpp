@@ -35,8 +35,8 @@ std::vector<core::Mat4> jointPalette(const assets::SkinData &skin, std::span<con
 
 // Référence CPU du compute (tests, outils) : sommets PBR entrelacés (`renderer::kPbrVertexFloats` flottants) déformés.
 // kInvalidArgument si les tailles ne concordent pas ou si un indice d'os dépasse la palette.
-core::Result<std::vector<float>> skinVertices(std::span<const float> rest, std::span<const glm::u16vec4> joints, std::span<const core::Vec4> weights,
-                                              std::span<const core::Mat4> palette);
+core::Result<std::vector<float>> skinVertices(std::span<const float> rest, std::span<const glm::u16vec4> joints,
+                                              std::span<const core::Vec4> weights, std::span<const core::Mat4> palette);
 
 class SkinnedModel
 {
@@ -47,9 +47,11 @@ class SkinnedModel
     // doivent survivre à l'objet. Charge `skin.comp` depuis `shaderDirectory`. Un maillage GPU dessiné par plusieurs nœuds est
     // déformé pour le premier d'entre eux (docs/GAPS.md).
     static core::Result<SkinnedModel> create(rhi::Device &device, renderer::ShaderLibrary &library, renderer::PipelineCache &pipelines,
-                                             const std::filesystem::path &shaderDirectory, const assets::Model &model, assets::RenderModel &render);
+                                             const std::filesystem::path &shaderDirectory, const assets::Model &model,
+                                             assets::RenderModel &render);
     // A75.4 : même fabrique depuis un `renderer::RenderContext`.
-    static core::Result<SkinnedModel> create(const renderer::RenderContext &context, const assets::Model &model, assets::RenderModel &render)
+    static core::Result<SkinnedModel> create(const renderer::RenderContext &context, const assets::Model &model,
+                                             assets::RenderModel &render)
     {
         return create(context.device(), context.library(), context.pipelines(), context.shaderDirectory(), model, render);
     }

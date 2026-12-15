@@ -53,9 +53,10 @@ Outputs bakeAll(rd::LightmapTracer &tracer, const rd::LightmapScene &scene, cons
 {
     Outputs out{std::vector<glm::vec3>(points.size(), glm::vec3(-1.0f)), std::vector<std::uint8_t>(points.size(), 7),
                 std::vector<glm::vec3>(points.size(), glm::vec3(-1.0f)), std::vector<float>(points.size(), -1.0f)};
-    auto baked = tracer.bake(scene, points, settings,
-                             rd::LightmapBakeTargets{.radiance = out.radiance, .validity = out.validity, .indirect = out.indirect,
-                                                     .indirectVariance = out.variance});
+    auto baked =
+        tracer.bake(scene, points, settings,
+                    rd::LightmapBakeTargets{
+                        .radiance = out.radiance, .validity = out.validity, .indirect = out.indirect, .indirectVariance = out.variance});
     INFO("bake: ", baked ? "" : baked.error().message);
     REQUIRE(baked.has_value());
     return out;
@@ -259,8 +260,8 @@ void compareReferenceScenes(Gpu &gpu, const std::string &label)
         const glm::vec3 gpuMean = mean(many.radiance);
         const Gap gap = gapOf(cpu.radiance, many.radiance, kSamePath);
         report(label + " white furnace, 4 bounces", gap, kSamePath);
-        MESSAGE(label, " white furnace 4 bounces: CPU mean ", cpuMean.x, " ", cpuMean.y, " ", cpuMean.z, ", GPU mean ", gpuMean.x, " ", gpuMean.y,
-                " ", gpuMean.z, ", series ", series.x, " ", series.y, " ", series.z);
+        MESSAGE(label, " white furnace 4 bounces: CPU mean ", cpuMean.x, " ", cpuMean.y, " ", cpuMean.z, ", GPU mean ", gpuMean.x, " ",
+                gpuMean.y, " ", gpuMean.z, ", series ", series.x, " ", series.y, " ", series.z);
         for (int c = 0; c < 3; ++c)
         {
             CHECK(gpuMean[c] == doctest::Approx(cpuMean[c]).epsilon(kSamePathBias));
@@ -275,8 +276,10 @@ void compareReferenceScenes(Gpu &gpu, const std::string &label)
         rd::LightmapScene glowing;
         glowing.materials = {{.baseColor = glm::vec3(0.0f)}, {.baseColor = glm::vec3(0.0f), .emission = emission}};
         addFacingQuad(glowing, {-0.5f, 1.0f, -0.5f}, {1, 0, 0}, {0, 0, 1}, 1);
-        const std::vector<rd::LightmapSurfacePoint> points = {
-            {{0.0f, 0.0f, 0.0f}, {0, 1, 0}}, {{0.7f, 0.0f, 0.2f}, {0, 1, 0}}, {{-1.5f, 0.0f, 0.0f}, {0, 1, 0}}, {{0.0f, 0.5f, 0.0f}, {1, 0, 0}}};
+        const std::vector<rd::LightmapSurfacePoint> points = {{{0.0f, 0.0f, 0.0f}, {0, 1, 0}},
+                                                              {{0.7f, 0.0f, 0.2f}, {0, 1, 0}},
+                                                              {{-1.5f, 0.0f, 0.0f}, {0, 1, 0}},
+                                                              {{0.0f, 0.5f, 0.0f}, {1, 0, 0}}};
         const Outputs cpu = bakeCpu(glowing, points, paths(4096, 1));
         const Outputs gpuOut = bakeAll(*tracer, glowing, points, paths(4096, 1));
         const Gap gap = gapOf(cpu.radiance, gpuOut.radiance, kSamePath);
@@ -390,7 +393,8 @@ void compareReferenceScenes(Gpu &gpu, const std::string &label)
         scene.materials = {{.baseColor = glm::vec3(0.8f, 0.7f, 0.6f)}, {.baseColor = glm::vec3(0.4f, 0.5f, 0.6f)}};
         addFacingQuad(scene, {-2.0f, 0.0f, -2.0f}, {0, 0, 4}, {4, 0, 0}, 0); // sol, face vers +y
         addOrientedBox(scene, {-2.2f, 0.0f, -2.0f}, {-2.0f, 2.0f, 2.0f}, false, {1, 1, 1, 1, 1, 1});
-        scene.lights.push_back({.light = rd::pointLight({.position = {-0.5f, 1.5f, 0.0f}, .intensity = 2.0f, .range = 25.0f}), .sourceRadius = 0.0f});
+        scene.lights.push_back(
+            {.light = rd::pointLight({.position = {-0.5f, 1.5f, 0.0f}, .intensity = 2.0f, .range = 25.0f}), .sourceRadius = 0.0f});
         scene.sky.ambient = glm::vec3(0.05f);
         std::vector<rd::LightmapSurfacePoint> points;
         for (int i = 0; i < 16; ++i)
@@ -743,9 +747,10 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
             const double gpuMs = std::chrono::duration<double, std::milli>(t2 - t1).count();
             const Gap gap = gapOf(cpu.radiance, gpuOut.radiance, 0.01);
             MESSAGE(std::string(tests::backendName(backend)), " on ", gpu->capabilities().deviceName, ": Cornell box, ", points.size(),
-                    " points, Medium (64 samples, 2 bounces): CPU ", cpuMs, " ms (", tasks.threadCount(), " threads), GPU ",
-                    gpuMs, " ms (build ", tracer->stats().buildMs, " ms, trace ", tracer->stats().traceMs, " ms, ", tracer->stats().dispatches,
-                    " batch(es)); first bake of 4 points (program compiled) ", firstMs, " ms; ", gap.within, " / ", gap.points, " points within 1 %, bias ", gap.bias * 100.0, " %");
+                    " points, Medium (64 samples, 2 bounces): CPU ", cpuMs, " ms (", tasks.threadCount(), " threads), GPU ", gpuMs,
+                    " ms (build ", tracer->stats().buildMs, " ms, trace ", tracer->stats().traceMs, " ms, ", tracer->stats().dispatches,
+                    " batch(es)); first bake of 4 points (program compiled) ", firstMs, " ms; ", gap.within, " / ", gap.points,
+                    " points within 1 %, bias ", gap.bias * 100.0, " %");
             CHECK(gap.bias <= 0.01);
             gpu->waitIdle();
             gpu.expectNoValidationErrors();

@@ -80,16 +80,21 @@ core::Result<rhi::BindGroupHandle> FullscreenBlit::groupFor(rhi::TextureHandle s
     return *group;
 }
 
-core::Result<> FullscreenBlit::draw(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler, rhi::Format destinationFormat,
-                                    bool premultiplied)
+core::Result<> FullscreenBlit::draw(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler,
+                                    rhi::Format destinationFormat, bool premultiplied)
 {
     GraphicsState state;
     state.raster.cull = rhi::CullMode::kNone;
     rhi::ColorTargetState target{.format = destinationFormat};
     if (premultiplied)
     {
-        target.blend = {true, rhi::BlendFactor::kOne, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd,
-                        rhi::BlendFactor::kOne, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd};
+        target.blend = {true,
+                        rhi::BlendFactor::kOne,
+                        rhi::BlendFactor::kOneMinusSrcAlpha,
+                        rhi::BlendOp::kAdd,
+                        rhi::BlendFactor::kOne,
+                        rhi::BlendFactor::kOneMinusSrcAlpha,
+                        rhi::BlendOp::kAdd};
     }
     state.colorTargets.assign(1, target);
     state.debugName = premultiplied ? "blit.compose" : "blit";
@@ -109,8 +114,8 @@ core::Result<> FullscreenBlit::draw(rhi::CommandEncoder &encoder, rhi::TextureHa
     return {};
 }
 
-core::Result<> FullscreenBlit::copy(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler, rhi::TextureHandle destination,
-                                    rhi::Format destinationFormat, const std::string &passName)
+core::Result<> FullscreenBlit::copy(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler,
+                                    rhi::TextureHandle destination, rhi::Format destinationFormat, const std::string &passName)
 {
     rhi::RenderPassDesc pass;
     pass.colors.push_back({.texture = destination, .load = rhi::LoadOp::kDontCare});
@@ -127,8 +132,8 @@ core::Result<> FullscreenBlit::copy(rhi::CommandEncoder &encoder, rhi::TextureHa
     return r;
 }
 
-core::Result<> FullscreenBlit::compose(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler, rhi::TextureHandle destination,
-                                       rhi::Format destinationFormat, const std::string &passName)
+core::Result<> FullscreenBlit::compose(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler,
+                                       rhi::TextureHandle destination, rhi::Format destinationFormat, const std::string &passName)
 {
     rhi::RenderPassDesc pass;
     pass.colors.push_back({.texture = destination, .load = rhi::LoadOp::kLoad});

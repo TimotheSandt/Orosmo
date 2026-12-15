@@ -62,7 +62,8 @@ struct Room
         rd::appendLightmapTriangles(in.scene, instances[0], 0, 0);
         rd::appendLightmapTriangles(in.scene, instances[1], 1, 1);
         in.scene.materials = {{.baseColor = glm::vec3(0.8f)}, {.baseColor = glm::vec3(0.8f, 0.1f, 0.1f)}};
-        in.scene.lights.push_back({.light = rd::pointLight({.position = {-0.5f, 1.5f, 0.0f}, .intensity = 4.0f, .range = 12.0f}), .sourceRadius = 0.0f});
+        in.scene.lights.push_back(
+            {.light = rd::pointLight({.position = {-0.5f, 1.5f, 0.0f}, .intensity = 4.0f, .range = 12.0f}), .sourceRadius = 0.0f});
         in.lightRoles.assign(1, role); // pas `= {role}` : faux positif -Warray-bounds de GCC 13 sous ASan -O3
         in.settings.texelsPerUnit = 6.0f;
         in.settings.directSamples = in.settings.environmentSamples = 4;
@@ -178,13 +179,13 @@ TEST_SUITE("lightmap/bake")
         REQUIRE(data.consistent());
         CHECK(rd::sampleLightmap(data, 0, {0.25f, 0.25f}) == glm::vec3(1.0f, 2.0f, 4.0f)); // centre du texel (0, 0)
         CHECK(rd::sampleLightmap(data, 0, {0.75f, 0.75f}) == glm::vec3(4.0f, 8.0f, 16.0f));
-        CHECK(rd::sampleLightmap(data, 0, {0.5f, 0.5f}).x == doctest::Approx(2.5f));     // milieu des quatre
+        CHECK(rd::sampleLightmap(data, 0, {0.5f, 0.5f}).x == doctest::Approx(2.5f)); // milieu des quatre
         CHECK(rd::sampleLightmap(data, 0, {0.5f, 0.25f}).x == doctest::Approx(1.5f));
-        CHECK(rd::sampleLightmap(data, 0, {0.0f, 0.0f}).x == doctest::Approx(1.0f));     // bord : pas de repli de l'autre côté
+        CHECK(rd::sampleLightmap(data, 0, {0.0f, 0.0f}).x == doctest::Approx(1.0f)); // bord : pas de repli de l'autre côté
         CHECK(rd::sampleLightmap(data, 0, {1.0f, 1.0f}).x == doctest::Approx(4.0f));
         CHECK(rd::sampleLightmap(data, 1, {0.3f, 0.9f}).x == doctest::Approx(8.0f));
-        CHECK(rd::sampleLightmap(data, 2, {0.5f, 0.5f}).x == doctest::Approx(4.0f));     // UV2 × 0,5 + 0,5 = (0,75 ; 0,75)
-        CHECK(rd::sampleLightmap(data, 3, {0.5f, 0.5f}) == glm::vec3(0.0f));             // objet inconnu
+        CHECK(rd::sampleLightmap(data, 2, {0.5f, 0.5f}).x == doctest::Approx(4.0f)); // UV2 × 0,5 + 0,5 = (0,75 ; 0,75)
+        CHECK(rd::sampleLightmap(data, 3, {0.5f, 0.5f}) == glm::vec3(0.0f));         // objet inconnu
         data.objects[1].page = 2;
         CHECK_FALSE(data.consistent());
         CHECK(rd::sampleLightmap(data, 0, {0.5f, 0.5f}) == glm::vec3(0.0f));
@@ -223,14 +224,14 @@ TEST_SUITE("lightmap/bake")
         const glm::vec3 mixedUnder = floorAt(mixed, under);
         const glm::vec3 directUnder = floorAt(direct, under);
         const glm::vec3 unlitUnder = floorAt(realtime, under);
-        MESSAGE("floor under the light: Baked ", bakedUnder.x, " ", bakedUnder.y, " ", bakedUnder.z, ", Mixed ", mixedUnder.x, " ", mixedUnder.y,
-                " ", mixedUnder.z, ", direct only ", directUnder.x, ", Realtime ", unlitUnder.x);
+        MESSAGE("floor under the light: Baked ", bakedUnder.x, " ", bakedUnder.y, " ", bakedUnder.z, ", Mixed ", mixedUnder.x, " ",
+                mixedUnder.y, " ", mixedUnder.z, ", direct only ", directUnder.x, ", Realtime ", unlitUnder.x);
         CHECK(unlitUnder == glm::vec3(0.0f));
         // Sous la lumière : le direct domine (intensité × atténuation du moteur à 1,5 m, portée 12 m : 0,16).
         CHECK(directUnder.x > 0.12f);
         CHECK(directUnder.x < 0.2f);
-        CHECK(bakedUnder.x > directUnder.x);            // + rebonds du mur
-        CHECK(mixedUnder.x < 0.25f * directUnder.x);    // Mixed : pas de direct
+        CHECK(bakedUnder.x > directUnder.x);         // + rebonds du mur
+        CHECK(mixedUnder.x < 0.25f * directUnder.x); // Mixed : pas de direct
         CHECK(mixedUnder.x > 0.0f);
         // Près du mur rouge, le rebond est rouge.
         const glm::vec3 mixedWall = floorAt(mixed, nearWall);

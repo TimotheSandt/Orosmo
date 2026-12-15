@@ -97,10 +97,10 @@ struct RayTracingStats
     std::uint32_t meshes = 0;
     std::uint32_t instances = 0;
     std::uint32_t triangles = 0;
-    std::uint32_t nodes = 0;            // logiciel : nœuds des deux niveaux
-    std::uint64_t gpuBytes = 0;         // tampons de la scène (hors mémoire interne des structures matérielles)
-    double lastMeshBuildMs = 0.0;       // CPU : construction des BVH (logiciel) ou préparation des BLAS (matériel) au dernier commit
-    double lastInstanceBuildMs = 0.0;   // CPU : TLAS logicielle ou instances matérielles au dernier commit
+    std::uint32_t nodes = 0;          // logiciel : nœuds des deux niveaux
+    std::uint64_t gpuBytes = 0;       // tampons de la scène (hors mémoire interne des structures matérielles)
+    double lastMeshBuildMs = 0.0;     // CPU : construction des BVH (logiciel) ou préparation des BLAS (matériel) au dernier commit
+    double lastInstanceBuildMs = 0.0; // CPU : TLAS logicielle ou instances matérielles au dernier commit
     std::uint64_t commits = 0;
 };
 

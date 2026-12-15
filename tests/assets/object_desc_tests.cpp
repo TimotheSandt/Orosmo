@@ -17,7 +17,8 @@ namespace
 
 as::ReadText mapReader(std::map<std::string, std::string> files)
 {
-    return [files = std::move(files)](const std::string &path) -> orosmo::core::Result<std::string> {
+    return [files = std::move(files)](const std::string &path) -> orosmo::core::Result<std::string>
+    {
         const auto it = files.find(path);
         if (it == files.end())
             return orosmo::core::makeError(ErrorCode::kNotFound, "no file " + path);
@@ -25,10 +26,7 @@ as::ReadText mapReader(std::map<std::string, std::string> files)
     };
 }
 
-std::string errorMessage(const orosmo::core::Result<as::ObjectDesc> &r)
-{
-    return r ? std::string() : r.error().message;
-}
+std::string errorMessage(const orosmo::core::Result<as::ObjectDesc> &r) { return r ? std::string() : r.error().message; }
 
 bool has(const std::string &text, const char *needle) { return text.find(needle) != std::string::npos; }
 
@@ -103,7 +101,8 @@ TEST_SUITE("assets/object_desc")
         auto bad = [](const char *text) { return errorMessage(as::parseObject(text, "o.object.json")); };
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","shadow":{"lod":[{"mesh":"x.glb","distance":5},{"mesh":"y.glb","distance":"far"}]}})"),
                   "o.object.json: shadow.lod[1].distance: expected a number"));
-        CHECK(has(bad(R"({"version":1,"mesh":"a.glb","shadow":{"lod":[{"mesh":"x.glb"}]}})"), "shadow.lod[0].distance: required field is missing"));
+        CHECK(has(bad(R"({"version":1,"mesh":"a.glb","shadow":{"lod":[{"mesh":"x.glb"}]}})"),
+                  "shadow.lod[0].distance: required field is missing"));
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","lod":[{"mesh":"x.glb","distance":9},{"mesh":"y.glb","distance":9}]})"),
                   "lod[1].distance: distances must be strictly increasing"));
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","scale":[1,2]})"), "scale: expected an array of 3 numbers"));
@@ -111,8 +110,10 @@ TEST_SUITE("assets/object_desc")
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","shadow":{"mode":"fancy"}})"), "shadow.mode: unknown value \"fancy\""));
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","material":{"textureMode":"x"}})"), "material.textureMode"));
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","shadow":{"maxDistance":-1}})"), "shadow.maxDistance: must be at least"));
-        CHECK(has(bad(R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[0.5,0.6],"distances":[1,2]}})"), "autoLod.ratios[1]: values must be strictly decreasing"));
-        CHECK(has(bad(R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[1.5],"distances":[1]}})"), "autoLod.ratios[0]: value out of range"));
+        CHECK(has(bad(R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[0.5,0.6],"distances":[1,2]}})"),
+                  "autoLod.ratios[1]: values must be strictly decreasing"));
+        CHECK(has(bad(R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[1.5],"distances":[1]}})"),
+                  "autoLod.ratios[0]: value out of range"));
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","shadow":{"cast":1}})"), "shadow.cast: expected true or false"));
         CHECK(has(bad(R"({"version":1,"mesh":"a.glb","shadow":5})"), "shadow: expected an object"));
         CHECK(has(bad(R"({"version":1,"mesh":""})"), "mesh: expected a non-empty string"));
@@ -126,8 +127,8 @@ TEST_SUITE("assets/object_desc")
         CHECK((code(R"({"version":1,"mesh":"a.glb")") == ErrorCode::kParse));
         CHECK((code("[]") == ErrorCode::kParse));
         CHECK((code("") == ErrorCode::kParse));
-        CHECK((code(R"({"version":1})") == ErrorCode::kParse));                                   // ni mesh ni shape
-        CHECK((code(R"({"version":1,"mesh":"a.glb","shape":"cube"})") == ErrorCode::kParse));     // les deux
+        CHECK((code(R"({"version":1})") == ErrorCode::kParse));                               // ni mesh ni shape
+        CHECK((code(R"({"version":1,"mesh":"a.glb","shape":"cube"})") == ErrorCode::kParse)); // les deux
         CHECK((code(R"({"version":1,"shape":"torus"})") == ErrorCode::kParse));
     }
 
@@ -157,9 +158,8 @@ TEST_SUITE("assets/object_desc")
 
     TEST_CASE("API-19 forbidden paths are kInvalidArgument")
     {
-        auto code = [](const char *mesh) {
-            return tests::errorOf(as::parseObject(std::string(R"({"version":1,"mesh":")") + mesh + "\"}", "p/o.object.json"));
-        };
+        auto code = [](const char *mesh)
+        { return tests::errorOf(as::parseObject(std::string(R"({"version":1,"mesh":")") + mesh + "\"}", "p/o.object.json")); };
         CHECK((code("../../out.glb") == ErrorCode::kInvalidArgument));
         CHECK((code("/etc/x.glb") == ErrorCode::kInvalidArgument));
         CHECK((code("C:/x.glb") == ErrorCode::kInvalidArgument));
@@ -179,19 +179,20 @@ TEST_SUITE("assets/object_desc")
             "decor.group.json"));
         const as::ObjectDesc *chain[] = {&group.defaults};
         const auto r = tests::valueOf(as::resolveObject(tree, chain));
-        CHECK(*r.maxDistance == 30.0f);                      // l'objet l'emporte
-        CHECK(*r.mode == as::ShadowMode::kOrdinary);         // pris du groupe, feuille voisine
+        CHECK(*r.maxDistance == 30.0f);              // l'objet l'emporte
+        CHECK(*r.mode == as::ShadowMode::kOrdinary); // pris du groupe, feuille voisine
         CHECK(*r.importance == as::ShadowImportance::kMinor);
-        CHECK(r.scale == orosmo::core::Vec3{2.0f});          // groupe
-        REQUIRE(r.shadowLod.size() == 1);                    // le tableau de l'objet REMPLACE celui du groupe
+        CHECK(r.scale == orosmo::core::Vec3{2.0f}); // groupe
+        REQUIRE(r.shadowLod.size() == 1);           // le tableau de l'objet REMPLACE celui du groupe
         CHECK(r.shadowLod[0].mesh == "t1.glb");
-        CHECK_FALSE(r.cast.has_value());                     // ni l'un ni l'autre : défaut du moteur
+        CHECK_FALSE(r.cast.has_value()); // ni l'un ni l'autre : défaut du moteur
     }
 
     TEST_CASE("API-19 an array in the object, even empty, replaces the one of the group")
     {
         const auto o = tests::valueOf(as::parseObject(R"({"version":1,"mesh":"a.glb","lod":[]})", "o.object.json"));
-        const auto g = tests::valueOf(as::parseGroup(R"({"version":1,"defaults":{"lod":[{"mesh":"x.glb","distance":3}]}})", "g.group.json"));
+        const auto g =
+            tests::valueOf(as::parseGroup(R"({"version":1,"defaults":{"lod":[{"mesh":"x.glb","distance":3}]}})", "g.group.json"));
         const as::ObjectDesc *chain[] = {&g.defaults};
         CHECK(tests::valueOf(as::resolveObject(o, chain)).lod.empty());
         const auto o2 = tests::valueOf(as::parseObject(kMinimal, "o.object.json"));
@@ -214,16 +215,17 @@ TEST_SUITE("assets/object_desc")
 
     TEST_CASE("API-19 autoLod must be complete and cannot collide with an explicit level")
     {
-        auto resolve = [](const char *text) {
-            return tests::errorOf(as::resolveObject(tests::valueOf(as::parseObject(text, "o.object.json"))));
-        };
+        auto resolve = [](const char *text)
+        { return tests::errorOf(as::resolveObject(tests::valueOf(as::parseObject(text, "o.object.json")))); };
         CHECK((resolve(R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[0.5]}})") == ErrorCode::kInvalidArgument));
         CHECK((resolve(R"({"version":1,"mesh":"a.glb","autoLod":{"ratios":[0.5],"distances":[1,2]}})") == ErrorCode::kInvalidArgument));
-        CHECK((resolve(R"({"version":1,"mesh":"a.glb","lod":[{"mesh":"b.glb","distance":10}],"autoLod":{"ratios":[0.5],"distances":[10]}})") ==
-               ErrorCode::kInvalidArgument));
+        CHECK((
+            resolve(R"({"version":1,"mesh":"a.glb","lod":[{"mesh":"b.glb","distance":10}],"autoLod":{"ratios":[0.5],"distances":[10]}})") ==
+            ErrorCode::kInvalidArgument));
         CHECK((resolve(R"({"version":1,"shape":"cube","autoLod":{"ratios":[0.5],"distances":[10]}})") == ErrorCode::kInvalidArgument));
-        CHECK((resolve(R"({"version":1,"mesh":"a.glb","lod":[{"mesh":"b.glb","distance":5}],"autoLod":{"ratios":[0.5],"distances":[10]}})") ==
-               std::nullopt));
+        CHECK(
+            (resolve(R"({"version":1,"mesh":"a.glb","lod":[{"mesh":"b.glb","distance":5}],"autoLod":{"ratios":[0.5],"distances":[10]}})") ==
+             std::nullopt));
     }
 
     TEST_CASE("API-19 a group lists objects with placements, and defaults cannot name an object")
@@ -246,8 +248,9 @@ TEST_SUITE("assets/object_desc")
 
     TEST_CASE("API-19 a group is at the origin by default and its objects are placed relative to each other")
     {
-        const auto read = mapReader({{"g.group.json", R"({"version":1,"objects":["a.object.json",{"ref":"a.object.json","position":[10,0,0],"scale":[2,2,2]}]})"},
-                                     {"a.object.json", kMinimal}});
+        const auto read = mapReader(
+            {{"g.group.json", R"({"version":1,"objects":["a.object.json",{"ref":"a.object.json","position":[10,0,0],"scale":[2,2,2]}]})"},
+             {"a.object.json", kMinimal}});
         const auto g = tests::valueOf(as::resolveGroup("g.group.json", read));
         REQUIRE(g.entries.size() == 2);
         CHECK(as::entryWorldTransform(g, g.entries[0]).position == orosmo::core::Vec3{0.0f});
@@ -267,7 +270,7 @@ TEST_SUITE("assets/object_desc")
         as::Placement code;
         code.position = orosmo::core::Vec3{0.0f, 5.0f, 0.0f};
         w = as::entryWorldTransform(g, g.entries[0], code);
-        CHECK(w.position.x == doctest::Approx(2.0f));   // position du code, échelle du JSON (non remplacée)
+        CHECK(w.position.x == doctest::Approx(2.0f)); // position du code, échelle du JSON (non remplacée)
         CHECK(w.position.y == doctest::Approx(5.0f));
         CHECK(w.scale == orosmo::core::Vec3{2.0f});
         code.scale = orosmo::core::Vec3{1.0f};
@@ -276,8 +279,9 @@ TEST_SUITE("assets/object_desc")
 
     TEST_CASE("API-19 a rotated group turns the positions of its objects")
     {
-        const auto read = mapReader({{"g.group.json", R"({"version":1,"rotation":[0,90,0],"objects":[{"ref":"a.object.json","position":[1,0,0]}]})"},
-                                     {"a.object.json", kMinimal}});
+        const auto read =
+            mapReader({{"g.group.json", R"({"version":1,"rotation":[0,90,0],"objects":[{"ref":"a.object.json","position":[1,0,0]}]})"},
+                       {"a.object.json", kMinimal}});
         const auto g = tests::valueOf(as::resolveGroup("g.group.json", read));
         const auto w = as::entryWorldTransform(g, g.entries[0]);
         CHECK(w.position.x == doctest::Approx(0.0f).epsilon(1e-5));
@@ -289,7 +293,8 @@ TEST_SUITE("assets/object_desc")
         const auto read = mapReader({
             {"outer.group.json", R"({"version":1,"defaults":{"shadow":{"maxDistance":40,"mode":"dedicated"}},
                 "objects":["a.object.json"],"groups":[{"ref":"inner.group.json","position":[10,0,0]}]})"},
-            {"inner.group.json", R"({"version":1,"position":[0,5,0],"defaults":{"shadow":{"maxDistance":25}},"objects":[{"ref":"b.object.json","position":[1,0,0]}]})"},
+            {"inner.group.json",
+             R"({"version":1,"position":[0,5,0],"defaults":{"shadow":{"maxDistance":25}},"objects":[{"ref":"b.object.json","position":[1,0,0]}]})"},
             {"a.object.json", kMinimal},
             {"b.object.json", R"({"version":1,"shape":"cube"})"},
         });
@@ -298,8 +303,8 @@ TEST_SUITE("assets/object_desc")
         CHECK(g.entries[0].path == "a.object.json");
         CHECK(*g.entries[0].object.maxDistance == 40.0f);
         CHECK(g.entries[1].path == "b.object.json");
-        CHECK(*g.entries[1].object.maxDistance == 25.0f);                  // le groupe le plus proche l'emporte
-        CHECK(*g.entries[1].object.mode == as::ShadowMode::kDedicated);    // le groupe extérieur complète
+        CHECK(*g.entries[1].object.maxDistance == 25.0f);               // le groupe le plus proche l'emporte
+        CHECK(*g.entries[1].object.mode == as::ShadowMode::kDedicated); // le groupe extérieur complète
         CHECK(g.entries[1].local.position == orosmo::core::Vec3{11.0f, 5.0f, 0.0f});
     }
 
@@ -317,9 +322,10 @@ TEST_SUITE("assets/object_desc")
 
     TEST_CASE("API-19 the same group included twice is not a cycle, and the depth is limited")
     {
-        const auto twice = mapReader({{"t.group.json", R"({"version":1,"groups":["l.group.json",{"ref":"l.group.json","position":[3,0,0]}]})"},
-                                      {"l.group.json", R"({"version":1,"objects":["a.object.json"]})"},
-                                      {"a.object.json", kMinimal}});
+        const auto twice =
+            mapReader({{"t.group.json", R"({"version":1,"groups":["l.group.json",{"ref":"l.group.json","position":[3,0,0]}]})"},
+                       {"l.group.json", R"({"version":1,"objects":["a.object.json"]})"},
+                       {"a.object.json", kMinimal}});
         const auto g = tests::valueOf(as::resolveGroup("t.group.json", twice));
         REQUIRE(g.entries.size() == 2);
         CHECK(g.entries[1].local.position.x == 3.0f);
@@ -340,7 +346,8 @@ TEST_SUITE("assets/object_desc")
         auto r = as::resolveGroup("g.group.json", read);
         REQUIRE_FALSE(r.has_value());
         CHECK((r.error().code == ErrorCode::kNotFound));
-        const auto read2 = mapReader({{"g.group.json", R"({"version":1,"objects":["bad.object.json"]})"}, {"bad.object.json", R"({"version":1,"mesh":5})"}});
+        const auto read2 = mapReader(
+            {{"g.group.json", R"({"version":1,"objects":["bad.object.json"]})"}, {"bad.object.json", R"({"version":1,"mesh":5})"}});
         auto r2 = as::resolveGroup("g.group.json", read2);
         REQUIRE_FALSE(r2.has_value());
         CHECK(has(r2.error().message, "bad.object.json: mesh: expected a non-empty string"));
@@ -351,7 +358,8 @@ TEST_SUITE("assets/object_desc")
         const auto old = tests::valueOf(as::parseObject(kMinimal, "old.object.json")); // a file written before API-24
         CHECK_FALSE(old.shadow.receive.has_value());
         CHECK_FALSE(tests::valueOf(as::resolveObject(old)).receive.has_value());
-        const auto off = tests::valueOf(as::parseObject(R"({"version":1,"shape":"plane","shadow":{"receive":false}})", "floor.object.json"));
+        const auto off =
+            tests::valueOf(as::parseObject(R"({"version":1,"shape":"plane","shadow":{"receive":false}})", "floor.object.json"));
         CHECK(*off.shadow.receive == false);
         CHECK(*tests::valueOf(as::resolveObject(off)).receive == false);
         auto wrong = as::parseObject(R"({"version":1,"shape":"plane","shadow":{"receive":"no"}})", "floor.object.json");
@@ -378,14 +386,17 @@ TEST_SUITE("assets/object_desc")
         CHECK(none.defaultAnimationFade == 0.0f);
         CHECK_FALSE(none.endPose.has_value());
         const auto hero = tests::valueOf(as::parseObject(
-            R"({"version":1,"mesh":"hero.glb","defaultAnimation":"respire","defaultAnimationFade":0.3,"animationEndPose":"rest"})", "hero.object.json"));
+            R"({"version":1,"mesh":"hero.glb","defaultAnimation":"respire","defaultAnimationFade":0.3,"animationEndPose":"rest"})",
+            "hero.object.json"));
         const auto r = tests::valueOf(as::resolveObject(hero));
         CHECK(r.defaultAnimation == "respire");
         CHECK(r.defaultAnimationFade == doctest::Approx(0.3f));
         CHECK(*r.endPose == as::EndPose::kRest);
-        CHECK(*tests::valueOf(as::parseObject(R"({"version":1,"mesh":"a.glb","animationEndPose":"hold"})", "a.object.json")).endPose == as::EndPose::kHold);
-        for (const char *wrong : {R"({"version":1,"mesh":"a.glb","animationEndPose":"keep"})", R"({"version":1,"mesh":"a.glb","defaultAnimationFade":-1})",
-                                  R"({"version":1,"mesh":"a.glb","defaultAnimation":""})", R"({"version":1,"mesh":"a.glb","defaultAnimation":3})"})
+        CHECK(*tests::valueOf(as::parseObject(R"({"version":1,"mesh":"a.glb","animationEndPose":"hold"})", "a.object.json")).endPose ==
+              as::EndPose::kHold);
+        for (const char *wrong :
+             {R"({"version":1,"mesh":"a.glb","animationEndPose":"keep"})", R"({"version":1,"mesh":"a.glb","defaultAnimationFade":-1})",
+              R"({"version":1,"mesh":"a.glb","defaultAnimation":""})", R"({"version":1,"mesh":"a.glb","defaultAnimation":3})"})
         {
             CAPTURE(wrong);
             auto bad = as::parseObject(wrong, "a.object.json");
@@ -398,14 +409,17 @@ TEST_SUITE("assets/object_desc")
     {
         const auto plain = tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(kMinimal, "o.object.json"))));
         CHECK_FALSE(plain.glow.has_value());
-        const auto d = tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"color":[1,0.5,0],"strength":4}}})", "o.object.json"));
+        const auto d = tests::valueOf(
+            as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"color":[1,0.5,0],"strength":4}}})", "o.object.json"));
         CHECK(*d.material.glow.color == orosmo::core::Vec3{1.0f, 0.5f, 0.0f});
         CHECK(*d.material.glow.strength == doctest::Approx(4.0));
         CHECK(*tests::valueOf(as::resolveObject(d)).glow == orosmo::core::Vec4{1.0f, 0.5f, 0.0f, 4.0f});
         // Only a strength : white ; only a colour : strength 1.
-        const auto strength = tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"strength":2}}})", "o.object.json"));
+        const auto strength =
+            tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"strength":2}}})", "o.object.json"));
         CHECK(*tests::valueOf(as::resolveObject(strength)).glow == orosmo::core::Vec4{1.0f, 1.0f, 1.0f, 2.0f});
-        const auto color = tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"color":[0,1,0]}}})", "o.object.json"));
+        const auto color =
+            tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"color":[0,1,0]}}})", "o.object.json"));
         CHECK(*tests::valueOf(as::resolveObject(color)).glow == orosmo::core::Vec4{0.0f, 1.0f, 0.0f, 1.0f});
         // The object's colour, the group's strength.
         const auto m = as::mergeObjectDesc(color, strength);
@@ -413,10 +427,12 @@ TEST_SUITE("assets/object_desc")
         // Errors name the field ; an unknown key is a warning.
         auto bad = [](const char *text) { return errorMessage(as::parseObject(text, "o.object.json")); };
         CHECK(has(bad(R"({"version":1,"shape":"cube","material":{"glow":{"strength":-1}}})"), "material.glow.strength: must be at least"));
-        CHECK(has(bad(R"({"version":1,"shape":"cube","material":{"glow":{"color":[1,-1,0]}}})"), "material.glow.color[1]: value out of range"));
+        CHECK(has(bad(R"({"version":1,"shape":"cube","material":{"glow":{"color":[1,-1,0]}}})"),
+                  "material.glow.color[1]: value out of range"));
         CHECK(has(bad(R"({"version":1,"shape":"cube","material":{"glow":3}})"), "material.glow: expected an object"));
         std::vector<std::string> warnings;
-        (void)tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"colour":[1,1,1]}}})", "o.object.json", &warnings));
+        (void)tests::valueOf(
+            as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"colour":[1,1,1]}}})", "o.object.json", &warnings));
         CHECK(warnings.size() == 1);
     }
 }

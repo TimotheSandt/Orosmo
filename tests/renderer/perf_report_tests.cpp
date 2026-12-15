@@ -127,9 +127,9 @@ TEST_SUITE("renderer/perf-report")
         std::vector<std::string> keys;
         for (const auto &[key, value] : json.items())
             keys.push_back(key);
-        CHECK(keys == std::vector<std::string>{"format", "version", "program", "scene", "api", "device", "driver", "resolution", "headless",
-                                               "vsync", "options", "frames", "gpuTimers", "frameMs", "cpuWorkMs", "drawCalls", "dispatches",
-                                               "passes", "passesTotal", "memory"});
+        CHECK(keys == std::vector<std::string>{"format",     "version",   "program",    "scene",   "api",         "device",    "driver",
+                                               "resolution", "headless",  "vsync",      "options", "frames",      "gpuTimers", "frameMs",
+                                               "cpuWorkMs",  "drawCalls", "dispatches", "passes",  "passesTotal", "memory"});
         CHECK(json["format"] == "orosmo-perf-report");
         CHECK(json["version"] == 1);
         CHECK(json["api"] == "vulkan");
@@ -229,7 +229,8 @@ TEST_SUITE("renderer/perf-report/gpu")
                 REQUIRE(gpu->beginFrame().has_value());
                 graph.reset();
                 const rd::RgTexture output = graph.importTexture("output", out, {.size = {32, 32}});
-                graph.addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                graph
+                    .addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
                     .writeColor(output, LoadOp::kClear, {0, 0, 1, 1});
                 graph
                     .addPass("draw", rd::PassType::kRaster,
@@ -285,12 +286,14 @@ TEST_SUITE("renderer/perf-report/gpu")
             CHECK(json["passes"][1]["name"] == "draw");
             // Images en vol : celles du périphérique, en tête des options.
             REQUIRE_FALSE(report.info.options.empty());
-            CHECK(report.info.options.front() == std::pair<std::string, std::string>{"framesInFlight", std::to_string(gpu->framesInFlight())});
+            CHECK(report.info.options.front() ==
+                  std::pair<std::string, std::string>{"framesInFlight", std::to_string(gpu->framesInFlight())});
             gpu.expectNoValidationErrors();
         }
     }
 
-    TEST_CASE("M10bis-L15 PerfRecorder GPU samples: each one is tied to the frame that produced it, warm-up ones are left out, late ones are read by report")
+    TEST_CASE("M10bis-L15 PerfRecorder GPU samples: each one is tied to the frame that produced it, warm-up ones are left out, late ones "
+              "are read by report")
     {
         // Revue de la PR #153. Modèle déterministe, sans horloge : un fournisseur de minuteries factice donne à la mesure de l'image f
         // la durée (f + 1) ms et ne la rend prête que `delay` images plus tard ; la durée dit l'image qui l'a produite.

@@ -42,8 +42,8 @@ class FullscreenBlit
                         rhi::Format destinationFormat, const std::string &passName = "blit");
     // Passe complète qui GARDE le contenu de `destination` et y compose `source` (couleur prémultipliée, ex. une interface
     // rendue sur fond transparent), étirée à toute la cible.
-    core::Result<> compose(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler, rhi::TextureHandle destination,
-                           rhi::Format destinationFormat, const std::string &passName = "compose");
+    core::Result<> compose(rhi::CommandEncoder &encoder, rhi::TextureHandle source, rhi::SamplerHandle sampler,
+                           rhi::TextureHandle destination, rhi::Format destinationFormat, const std::string &passName = "compose");
 
     rhi::SamplerHandle linearSampler() const noexcept { return linear_; }
     rhi::SamplerHandle nearestSampler() const noexcept { return nearest_; }

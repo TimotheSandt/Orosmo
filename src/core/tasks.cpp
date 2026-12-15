@@ -229,10 +229,12 @@ void TaskSystem::parallelFor(std::size_t count, std::size_t grain, const std::fu
     for (std::size_t begin = 0; begin < count; begin += grain)
     {
         const std::size_t end = std::min(count, begin + grain);
-        group.run([&fn, begin, end] {
-            for (std::size_t i = begin; i < end; ++i)
-                fn(i);
-        });
+        group.run(
+            [&fn, begin, end]
+            {
+                for (std::size_t i = begin; i < end; ++i)
+                    fn(i);
+            });
     }
     group.wait();
 }

@@ -151,10 +151,10 @@ struct DeviceStats
     std::uint32_t queryPools = 0;
     std::uint32_t accelerationStructures = 0; // EXT-03
     std::uint32_t pendingDestruction = 0;
-    // M10 bis L15 : commandes soumises depuis la création (`Device::submit`, même refusé : OpenGL a déjà exécuté), pour un nombre de dessins par image (différence
-    // de deux relevés). `drawCalls` : draw et drawIndexed comptent 1, drawIndirect et drawIndexedIndirect comptent `drawCount` (les
-    // commandes lues dans le tampon, même celles que le GPU écarte avec un nombre d'instances nul). `dispatches` : dispatch et
-    // dispatchIndirect. Une commande refusée à l'enregistrement (erreur d'usage) ne compte pas.
+    // M10 bis L15 : commandes soumises depuis la création (`Device::submit`, même refusé : OpenGL a déjà exécuté), pour un nombre de
+    // dessins par image (différence de deux relevés). `drawCalls` : draw et drawIndexed comptent 1, drawIndirect et drawIndexedIndirect
+    // comptent `drawCount` (les commandes lues dans le tampon, même celles que le GPU écarte avec un nombre d'instances nul). `dispatches`
+    // : dispatch et dispatchIndirect. Une commande refusée à l'enregistrement (erreur d'usage) ne compte pas.
     std::uint64_t drawCalls = 0;
     std::uint64_t dispatches = 0;
 };
@@ -176,7 +176,7 @@ const char *toString(MemoryCategory category) noexcept; // "buffer", "texture", 
 
 struct MemoryCategoryStats
 {
-    std::uint64_t bytes = 0;     // octets vivants
+    std::uint64_t bytes = 0; // octets vivants
     std::uint32_t allocations = 0;
     std::uint64_t peakBytes = 0; // plus haut niveau de `bytes` depuis la création du périphérique
 };
@@ -303,8 +303,9 @@ std::uint32_t triangleCount(const AccelerationStructureGeometry &geometry) noexc
 Result<std::unique_ptr<Device>> createDevice(const DeviceDesc &desc);
 
 // À appeler par la couche fenêtre AVANT de créer la fenêtre que `SurfaceDesc::nativeWindow` recevra : pose les attributs de
-// contexte que le backend exige (OpenGL : 4.3 core, contexte de debug si `desc.validation`, backbuffer RGBA8 linéaire (préférence ; le backend coupe la conversion sRGB à l'écriture dans la fenêtre), double tampon).
-// N'efface pas les attributs déjà posés (taille, bordure, visibilité restent ceux de l'appelant).
+// contexte que le backend exige (OpenGL : 4.3 core, contexte de debug si `desc.validation`, backbuffer RGBA8 linéaire (préférence ; le
+// backend coupe la conversion sRGB à l'écriture dans la fenêtre), double tampon). N'efface pas les attributs déjà posés (taille, bordure,
+// visibilité restent ceux de l'appelant).
 Result<> prepareWindowHints(const DeviceDesc &desc);
 
 // Backends compilés dans cette bibliothèque.

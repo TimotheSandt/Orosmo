@@ -16,10 +16,7 @@ using core::makeError;
 namespace
 {
 
-bool finite(const glm::vec3 &v) noexcept
-{
-    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
-}
+bool finite(const glm::vec3 &v) noexcept { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 // Ligne d'horizon (skyline) d'une page : segments [x, x + width) dont le haut est à `y`, triés par x, contigus de 0 à `extent`.
 struct Segment
@@ -230,7 +227,8 @@ core::Result<LightmapAtlas> buildLightmapAtlas(std::span<const LightmapAtlasInst
     {
         auto area = measureLightmapInstance(instances[i]);
         if (!area)
-            return makeError(ErrorCode::kInvalidArgument, "buildLightmapAtlas: instance " + std::to_string(i) + ": " + area.error().message);
+            return makeError(ErrorCode::kInvalidArgument,
+                             "buildLightmapAtlas: instance " + std::to_string(i) + ": " + area.error().message);
         areas[i] = *area;
         sizes[i] = lightmapRectSize(*area, instances[i].lightmapScale, instances[i].resolution, settings);
     }

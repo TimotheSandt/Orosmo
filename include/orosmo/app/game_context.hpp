@@ -45,7 +45,7 @@ namespace detail
 {
 struct GameContextAccess; // src/app/game_module_impl.hpp
 struct ReloadJournal;     // src/app/game_module_impl.hpp
-}
+} // namespace detail
 
 // Même type que `ui::Handler` (sans inclure toute l'interface).
 using ActionHandler = std::function<void(const ui::Event &)>;

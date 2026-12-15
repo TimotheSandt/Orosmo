@@ -39,10 +39,14 @@ std::int64_t loadSigned(const std::byte *p, std::size_t size) noexcept
 {
     switch (size)
     {
-    case 1: return load<std::int8_t>(p);
-    case 2: return load<std::int16_t>(p);
-    case 4: return load<std::int32_t>(p);
-    default: return load<std::int64_t>(p);
+        case 1:
+            return load<std::int8_t>(p);
+        case 2:
+            return load<std::int16_t>(p);
+        case 4:
+            return load<std::int32_t>(p);
+        default:
+            return load<std::int64_t>(p);
     }
 }
 
@@ -50,10 +54,14 @@ std::uint64_t loadUnsigned(const std::byte *p, std::size_t size) noexcept
 {
     switch (size)
     {
-    case 1: return load<std::uint8_t>(p);
-    case 2: return load<std::uint16_t>(p);
-    case 4: return load<std::uint32_t>(p);
-    default: return load<std::uint64_t>(p);
+        case 1:
+            return load<std::uint8_t>(p);
+        case 2:
+            return load<std::uint16_t>(p);
+        case 4:
+            return load<std::uint32_t>(p);
+        default:
+            return load<std::uint64_t>(p);
     }
 }
 
@@ -62,10 +70,18 @@ void storeBits(std::byte *p, std::size_t size, std::uint64_t bits) noexcept
 {
     switch (size)
     {
-    case 1: store(p, static_cast<std::uint8_t>(bits)); break;
-    case 2: store(p, static_cast<std::uint16_t>(bits)); break;
-    case 4: store(p, static_cast<std::uint32_t>(bits)); break;
-    default: store(p, bits); break;
+        case 1:
+            store(p, static_cast<std::uint8_t>(bits));
+            break;
+        case 2:
+            store(p, static_cast<std::uint16_t>(bits));
+            break;
+        case 4:
+            store(p, static_cast<std::uint32_t>(bits));
+            break;
+        default:
+            store(p, bits);
+            break;
     }
 }
 
@@ -74,13 +90,20 @@ std::pair<std::size_t, std::size_t> vectorShape(FieldType type) noexcept
 {
     switch (type)
     {
-    case FieldType::kVec2: return {2, sizeof(float)};
-    case FieldType::kVec3: return {3, sizeof(float)};
-    case FieldType::kVec4: return {4, sizeof(float)};
-    case FieldType::kQuat: return {4, sizeof(float)};
-    case FieldType::kDVec3: return {3, sizeof(double)};
-    case FieldType::kDQuat: return {4, sizeof(double)};
-    default: return {0, 0};
+        case FieldType::kVec2:
+            return {2, sizeof(float)};
+        case FieldType::kVec3:
+            return {3, sizeof(float)};
+        case FieldType::kVec4:
+            return {4, sizeof(float)};
+        case FieldType::kQuat:
+            return {4, sizeof(float)};
+        case FieldType::kDVec3:
+            return {3, sizeof(double)};
+        case FieldType::kDQuat:
+            return {4, sizeof(double)};
+        default:
+            return {0, 0};
     }
 }
 
@@ -89,7 +112,12 @@ std::pair<std::size_t, std::size_t> vectorShape(FieldType type) noexcept
 template <typename V, typename S> std::array<S, 4> vectorComponents(const std::byte *p, FieldType type) noexcept
 {
     const V v = load<V>(p);
-    if constexpr (requires { v.w; v.x; v.y; v.z; } && sizeof(V) == 4 * sizeof(S))
+    if constexpr (requires {
+                      v.w;
+                      v.x;
+                      v.y;
+                      v.z;
+                  } && sizeof(V) == 4 * sizeof(S))
     {
         if (type == FieldType::kQuat || type == FieldType::kDQuat)
             return {static_cast<S>(v.w), static_cast<S>(v.x), static_cast<S>(v.y), static_cast<S>(v.z)};
@@ -103,7 +131,12 @@ template <typename V, typename S> std::array<S, 4> vectorComponents(const std::b
 template <typename V, typename S> void storeVectorComponents(std::byte *p, FieldType type, const std::array<S, 4> &c) noexcept
 {
     V v{};
-    if constexpr (requires { v.w; v.x; v.y; v.z; } && sizeof(V) == 4 * sizeof(S))
+    if constexpr (requires {
+                      v.w;
+                      v.x;
+                      v.y;
+                      v.z;
+                  } && sizeof(V) == 4 * sizeof(S))
     {
         if (type == FieldType::kQuat || type == FieldType::kDQuat)
         {
@@ -200,23 +233,28 @@ bool scalarShapeOk(const FieldDesc &f) noexcept
 {
     switch (f.type)
     {
-    case FieldType::kBool: return f.size == 1;
-    case FieldType::kInt:
-    case FieldType::kUInt:
-    case FieldType::kEnum: return validIntSize(f.size);
-    case FieldType::kFloat: return f.size == sizeof(float);
-    case FieldType::kDouble: return f.size == sizeof(double);
-    case FieldType::kVec2:
-    case FieldType::kVec3:
-    case FieldType::kVec4:
-    case FieldType::kQuat:
-    case FieldType::kDVec3:
-    case FieldType::kDQuat:
-    {
-        const auto [n, s] = vectorShape(f.type);
-        return f.size == n * s;
-    }
-    default: return false;
+        case FieldType::kBool:
+            return f.size == 1;
+        case FieldType::kInt:
+        case FieldType::kUInt:
+        case FieldType::kEnum:
+            return validIntSize(f.size);
+        case FieldType::kFloat:
+            return f.size == sizeof(float);
+        case FieldType::kDouble:
+            return f.size == sizeof(double);
+        case FieldType::kVec2:
+        case FieldType::kVec3:
+        case FieldType::kVec4:
+        case FieldType::kQuat:
+        case FieldType::kDVec3:
+        case FieldType::kDQuat:
+        {
+            const auto [n, s] = vectorShape(f.type);
+            return f.size == n * s;
+        }
+        default:
+            return false;
     }
 }
 
@@ -226,54 +264,55 @@ Json vectorToJson(const FieldDesc &f, const std::byte *p)
     const auto [n, s] = vectorShape(f.type);
     switch (f.type)
     {
-    case FieldType::kVec2:
-    {
-        const auto c = vectorComponents<core::Vec2, float>(p, f.type);
-        for (std::size_t i = 0; i < n; ++i)
-            a.push_back(realToJson(c[i]));
-        break;
-    }
-    case FieldType::kVec3:
-    {
-        const auto c = vectorComponents<core::Vec3, float>(p, f.type);
-        for (std::size_t i = 0; i < n; ++i)
-            a.push_back(realToJson(c[i]));
-        break;
-    }
-    case FieldType::kVec4:
-    {
-        const auto c = vectorComponents<core::Vec4, float>(p, f.type);
-        for (std::size_t i = 0; i < n; ++i)
-            a.push_back(realToJson(c[i]));
-        break;
-    }
-    case FieldType::kQuat:
-    {
-        const auto c = vectorComponents<core::Quat, float>(p, f.type);
-        for (std::size_t i = 0; i < n; ++i)
-            a.push_back(realToJson(c[i]));
-        break;
-    }
-    case FieldType::kDVec3:
-    {
-        const auto c = vectorComponents<core::DVec3, double>(p, f.type);
-        for (std::size_t i = 0; i < n; ++i)
-            a.push_back(realToJson(c[i]));
-        break;
-    }
-    default:
-    {
-        const auto c = vectorComponents<core::DQuat, double>(p, f.type);
-        for (std::size_t i = 0; i < n; ++i)
-            a.push_back(realToJson(c[i]));
-        break;
-    }
+        case FieldType::kVec2:
+        {
+            const auto c = vectorComponents<core::Vec2, float>(p, f.type);
+            for (std::size_t i = 0; i < n; ++i)
+                a.push_back(realToJson(c[i]));
+            break;
+        }
+        case FieldType::kVec3:
+        {
+            const auto c = vectorComponents<core::Vec3, float>(p, f.type);
+            for (std::size_t i = 0; i < n; ++i)
+                a.push_back(realToJson(c[i]));
+            break;
+        }
+        case FieldType::kVec4:
+        {
+            const auto c = vectorComponents<core::Vec4, float>(p, f.type);
+            for (std::size_t i = 0; i < n; ++i)
+                a.push_back(realToJson(c[i]));
+            break;
+        }
+        case FieldType::kQuat:
+        {
+            const auto c = vectorComponents<core::Quat, float>(p, f.type);
+            for (std::size_t i = 0; i < n; ++i)
+                a.push_back(realToJson(c[i]));
+            break;
+        }
+        case FieldType::kDVec3:
+        {
+            const auto c = vectorComponents<core::DVec3, double>(p, f.type);
+            for (std::size_t i = 0; i < n; ++i)
+                a.push_back(realToJson(c[i]));
+            break;
+        }
+        default:
+        {
+            const auto c = vectorComponents<core::DQuat, double>(p, f.type);
+            for (std::size_t i = 0; i < n; ++i)
+                a.push_back(realToJson(c[i]));
+            break;
+        }
     }
     (void)s;
     return a;
 }
 
-template <typename V, typename S> Result<> vectorFromJsonAs(const FieldDesc &f, std::byte *p, const Json &j, const std::string &path, std::size_t n)
+template <typename V, typename S>
+Result<> vectorFromJsonAs(const FieldDesc &f, std::byte *p, const Json &j, const std::string &path, std::size_t n)
 {
     std::array<S, 4> c{};
     for (std::size_t i = 0; i < n; ++i)
@@ -294,12 +333,18 @@ Result<> vectorFromJson(const FieldDesc &f, std::byte *p, const Json &j, const s
         return core::makeError(ErrorCode::kParse, path + ": expected an array of " + std::to_string(n) + " numbers");
     switch (f.type)
     {
-    case FieldType::kVec2: return vectorFromJsonAs<core::Vec2, float>(f, p, j, path, n);
-    case FieldType::kVec3: return vectorFromJsonAs<core::Vec3, float>(f, p, j, path, n);
-    case FieldType::kVec4: return vectorFromJsonAs<core::Vec4, float>(f, p, j, path, n);
-    case FieldType::kQuat: return vectorFromJsonAs<core::Quat, float>(f, p, j, path, n);
-    case FieldType::kDVec3: return vectorFromJsonAs<core::DVec3, double>(f, p, j, path, n);
-    default: return vectorFromJsonAs<core::DQuat, double>(f, p, j, path, n);
+        case FieldType::kVec2:
+            return vectorFromJsonAs<core::Vec2, float>(f, p, j, path, n);
+        case FieldType::kVec3:
+            return vectorFromJsonAs<core::Vec3, float>(f, p, j, path, n);
+        case FieldType::kVec4:
+            return vectorFromJsonAs<core::Vec4, float>(f, p, j, path, n);
+        case FieldType::kQuat:
+            return vectorFromJsonAs<core::Quat, float>(f, p, j, path, n);
+        case FieldType::kDVec3:
+            return vectorFromJsonAs<core::DVec3, double>(f, p, j, path, n);
+        default:
+            return vectorFromJsonAs<core::DQuat, double>(f, p, j, path, n);
     }
 }
 
@@ -311,13 +356,19 @@ Json fieldToJson(const FieldDesc &f, const std::byte *p)
         return opaqueToJson(p, f.size);
     switch (f.type)
     {
-    case FieldType::kBool: return load<std::uint8_t>(p) != 0;
-    case FieldType::kInt:
-    case FieldType::kEnum: return loadSigned(p, f.size); // énumération : entier signé de sa taille (bits gardés)
-    case FieldType::kUInt: return loadUnsigned(p, f.size);
-    case FieldType::kFloat: return realToJson(load<float>(p));
-    case FieldType::kDouble: return realToJson(load<double>(p));
-    default: return vectorToJson(f, p);
+        case FieldType::kBool:
+            return load<std::uint8_t>(p) != 0;
+        case FieldType::kInt:
+        case FieldType::kEnum:
+            return loadSigned(p, f.size); // énumération : entier signé de sa taille (bits gardés)
+        case FieldType::kUInt:
+            return loadUnsigned(p, f.size);
+        case FieldType::kFloat:
+            return realToJson(load<float>(p));
+        case FieldType::kDouble:
+            return realToJson(load<double>(p));
+        default:
+            return vectorToJson(f, p);
     }
 }
 
@@ -376,35 +427,37 @@ Result<> fieldFromJson(const FieldDesc &f, std::byte *p, const Json &j, const st
         return opaqueFromJson(p, f.size, j, path);
     switch (f.type)
     {
-    case FieldType::kBool:
-        if (!j.is_boolean())
-            return core::makeError(ErrorCode::kParse, path + ": expected boolean");
-        store(p, static_cast<std::uint8_t>(j.get<bool>() ? 1 : 0));
-        return {};
-    case FieldType::kInt:
-    case FieldType::kUInt:
-    case FieldType::kEnum: return integerFromJson(f, p, j, path);
-    case FieldType::kFloat:
-    {
-        auto v = realFromJson<float>(j, path);
-        if (!v)
-            return std::unexpected(v.error());
-        if (auto r = checkRange(f, static_cast<double>(*v), path); !r)
-            return r;
-        store(p, *v);
-        return {};
-    }
-    case FieldType::kDouble:
-    {
-        auto v = realFromJson<double>(j, path);
-        if (!v)
-            return std::unexpected(v.error());
-        if (auto r = checkRange(f, *v, path); !r)
-            return r;
-        store(p, *v);
-        return {};
-    }
-    default: return vectorFromJson(f, p, j, path);
+        case FieldType::kBool:
+            if (!j.is_boolean())
+                return core::makeError(ErrorCode::kParse, path + ": expected boolean");
+            store(p, static_cast<std::uint8_t>(j.get<bool>() ? 1 : 0));
+            return {};
+        case FieldType::kInt:
+        case FieldType::kUInt:
+        case FieldType::kEnum:
+            return integerFromJson(f, p, j, path);
+        case FieldType::kFloat:
+        {
+            auto v = realFromJson<float>(j, path);
+            if (!v)
+                return std::unexpected(v.error());
+            if (auto r = checkRange(f, static_cast<double>(*v), path); !r)
+                return r;
+            store(p, *v);
+            return {};
+        }
+        case FieldType::kDouble:
+        {
+            auto v = realFromJson<double>(j, path);
+            if (!v)
+                return std::unexpected(v.error());
+            if (auto r = checkRange(f, *v, path); !r)
+                return r;
+            store(p, *v);
+            return {};
+        }
+        default:
+            return vectorFromJson(f, p, j, path);
     }
 }
 
@@ -423,39 +476,49 @@ void hashField(core::Fnv1a &hash, const FieldDesc &f, const std::byte *p)
     }
     switch (f.type)
     {
-    case FieldType::kBool: hash.u64(load<std::uint8_t>(p) != 0 ? 1u : 0u); return;
-    case FieldType::kInt:
-    case FieldType::kEnum: hash.i64(loadSigned(p, f.size)); return;
-    case FieldType::kUInt: hash.u64(loadUnsigned(p, f.size)); return;
-    case FieldType::kFloat: hash.f32(load<float>(p)); return;
-    case FieldType::kDouble: hash.f64(load<double>(p)); return;
-    default:
-    {
-        // Composantes une à une, dans l'ordre de la sauvegarde (indépendant de la disposition mémoire de glm).
-        const auto [n, s] = vectorShape(f.type);
-        if (s == sizeof(float))
+        case FieldType::kBool:
+            hash.u64(load<std::uint8_t>(p) != 0 ? 1u : 0u);
+            return;
+        case FieldType::kInt:
+        case FieldType::kEnum:
+            hash.i64(loadSigned(p, f.size));
+            return;
+        case FieldType::kUInt:
+            hash.u64(loadUnsigned(p, f.size));
+            return;
+        case FieldType::kFloat:
+            hash.f32(load<float>(p));
+            return;
+        case FieldType::kDouble:
+            hash.f64(load<double>(p));
+            return;
+        default:
         {
-            std::array<float, 4> c{};
-            if (f.type == FieldType::kVec2)
-                c = vectorComponents<core::Vec2, float>(p, f.type);
-            else if (f.type == FieldType::kVec3)
-                c = vectorComponents<core::Vec3, float>(p, f.type);
-            else if (f.type == FieldType::kVec4)
-                c = vectorComponents<core::Vec4, float>(p, f.type);
+            // Composantes une à une, dans l'ordre de la sauvegarde (indépendant de la disposition mémoire de glm).
+            const auto [n, s] = vectorShape(f.type);
+            if (s == sizeof(float))
+            {
+                std::array<float, 4> c{};
+                if (f.type == FieldType::kVec2)
+                    c = vectorComponents<core::Vec2, float>(p, f.type);
+                else if (f.type == FieldType::kVec3)
+                    c = vectorComponents<core::Vec3, float>(p, f.type);
+                else if (f.type == FieldType::kVec4)
+                    c = vectorComponents<core::Vec4, float>(p, f.type);
+                else
+                    c = vectorComponents<core::Quat, float>(p, f.type);
+                for (std::size_t i = 0; i < n; ++i)
+                    hash.f32(c[i]);
+            }
             else
-                c = vectorComponents<core::Quat, float>(p, f.type);
-            for (std::size_t i = 0; i < n; ++i)
-                hash.f32(c[i]);
+            {
+                const auto c = f.type == FieldType::kDVec3 ? vectorComponents<core::DVec3, double>(p, f.type)
+                                                           : vectorComponents<core::DQuat, double>(p, f.type);
+                for (std::size_t i = 0; i < n; ++i)
+                    hash.f64(c[i]);
+            }
+            return;
         }
-        else
-        {
-            const auto c = f.type == FieldType::kDVec3 ? vectorComponents<core::DVec3, double>(p, f.type)
-                                                       : vectorComponents<core::DQuat, double>(p, f.type);
-            for (std::size_t i = 0; i < n; ++i)
-                hash.f64(c[i]);
-        }
-        return;
-    }
     }
 }
 

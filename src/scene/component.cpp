@@ -74,7 +74,8 @@ Result<> validateComponentDesc(const ComponentDesc &desc)
     if (desc.size > ComponentDesc::kMaxSize)
         return core::makeError(ErrorCode::kInvalidArgument, "component " + desc.name + ": size above ComponentDesc::kMaxSize");
     if (desc.size == 0 || desc.size % desc.alignment != 0)
-        return core::makeError(ErrorCode::kInvalidArgument, "component " + desc.name + ": size must be a non-zero multiple of the alignment");
+        return core::makeError(ErrorCode::kInvalidArgument,
+                               "component " + desc.name + ": size must be a non-zero multiple of the alignment");
     if (!desc.defaultValue.empty() && desc.defaultValue.size() != desc.size)
         return core::makeError(ErrorCode::kInvalidArgument, "component " + desc.name + ": default value of the wrong size");
     return validateFields(desc.fields, desc.size, desc.name);
@@ -86,8 +87,7 @@ ComponentPool::ComponentPool(ComponentDesc desc) : desc_(std::move(desc)) {}
 
 ComponentPool::~ComponentPool() { release(); }
 
-ComponentPool::ComponentPool(const ComponentPool &other)
-    : desc_(other.desc_), sparse_(other.sparse_)
+ComponentPool::ComponentPool(const ComponentPool &other) : desc_(other.desc_), sparse_(other.sparse_)
 {
     // Copie des entités avant l'allocation du bloc : si elle échoue, aucun bloc n'est perdu (le destructeur ne s'exécute
     // pas pour un objet dont la construction échoue). Ensuite, plus rien ne peut échouer.

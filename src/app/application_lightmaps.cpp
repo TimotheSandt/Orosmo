@@ -43,7 +43,8 @@ glm::mat4 drawMatrixOf(const scene::Transform &t, const core::Vec3 &size)
 // autres en temps réel (`emissiveLighting`, M10 L5) : la compter aussi dans la lightmap l'ajouterait deux fois (G1025).
 // M10 L7c-8 : `pbr` est le matériau du maillage d'une forme, ou celui du dessin d'un modèle ; `glow` et `emissiveLighting` ceux
 // du composant.
-renderer::LightmapMaterial materialOf(const renderer::PbrMaterial *pbr, const core::Vec4 &glow, bool emissiveLighting, const glm::vec3 &vertexColor)
+renderer::LightmapMaterial materialOf(const renderer::PbrMaterial *pbr, const core::Vec4 &glow, bool emissiveLighting,
+                                      const glm::vec3 &vertexColor)
 {
     renderer::LightmapMaterial material;
     if (pbr != nullptr)
@@ -92,8 +93,8 @@ bool before(const renderer::LightmapObjectFingerprint &a, const renderer::Lightm
 
 bool unitSquare(const std::vector<core::Vec2> &uvs, std::size_t vertices)
 {
-    return uvs.size() == vertices && std::ranges::all_of(uvs, [](const core::Vec2 &uv)
-                                                         { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
+    return uvs.size() == vertices &&
+           std::ranges::all_of(uvs, [](const core::Vec2 &uv) { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
 }
 
 // Géométrie d'un maillage GPU d'un modèle : la primitive que `RenderModel` a envoyée (`flatShaded` sans normales). `receives` :
@@ -181,8 +182,9 @@ std::shared_ptr<const LightmapGeometry> LightmapGeometries::find(core::Handle<re
 
 void LightmapGeometries::prune(const SceneResources &resources)
 {
-    std::erase_if(byMesh_, [&resources](const auto &entry)
-                  { return !resources.meshes.contains({static_cast<std::uint32_t>(entry.first >> 32), static_cast<std::uint32_t>(entry.first)}); });
+    std::erase_if(
+        byMesh_, [&resources](const auto &entry)
+        { return !resources.meshes.contains({static_cast<std::uint32_t>(entry.first >> 32), static_cast<std::uint32_t>(entry.first)}); });
 }
 
 renderer::LightmapAtlasInstance LightmapContributor::instance() const
@@ -327,9 +329,10 @@ LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, Scene
         LOG_WARNING("lightmaps: ", out.skipped,
                     " object(s) that contribute are not baked (drawn instanced, without a mesh kept with its lightmap UVs, or invalid)");
     if (out.skippedModels > 0)
-        LOG_WARNING("lightmaps: ", out.skippedModels,
-                    " model(s) that contribute are not baked (animated : a skin or an animation, drawn as a crowd, or not loaded) : lightmaps "
-                    "are for static objects");
+        LOG_WARNING(
+            "lightmaps: ", out.skippedModels,
+            " model(s) that contribute are not baked (animated : a skin or an animation, drawn as a crowd, or not loaded) : lightmaps "
+            "are for static objects");
     return out;
 }
 
@@ -401,8 +404,8 @@ core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job,
                  " batch(es))";
     }
     LOG_INFO("Lightmaps baked: ", instances.size(), " object(s), ", report.pageCount, " page(s) of ", report.pageSize, " texels, ",
-             report.texels, " texels traced, lightmapper ", renderer::lightmapperName(tracer.used), ", ", static_cast<long long>(ms),
-             " ms", detail);
+             report.texels, " texels traced, lightmapper ", renderer::lightmapperName(tracer.used), ", ", static_cast<long long>(ms), " ms",
+             detail);
     return data;
 }
 
@@ -413,9 +416,10 @@ void clearLightmapIndices(SceneRenderSystem &system)
     system.clearModelLightmaps(); // M10 L7c-8
 }
 
-core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights, const renderer::LightmapData &data,
-                                       SceneRenderSystem &system, SceneResources &resources, const LightmapGeometries &geometries,
-                                       const renderer::SceneRenderer &scene, renderer::ShadowFeature *shadows)
+core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights,
+                                       const renderer::LightmapData &data, SceneRenderSystem &system, SceneResources &resources,
+                                       const LightmapGeometries &geometries, const renderer::SceneRenderer &scene,
+                                       renderer::ShadowFeature *shadows)
 {
     clearLightmapIndices(system);
     const LightmapContributors contributors = gatherLightmapContributors(system, resources, geometries);
@@ -462,7 +466,8 @@ core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, rende
                 models.push_back({object.entity, object.model, std::vector<std::uint32_t>(model->renderModel().drawCount(), kNoLightmap)});
                 found = models.end() - 1;
                 if (model->renderModel().lightmapDefines() != feature.lightmapShaderDefines())
-                    if (auto set = model->renderModel().setLightmapDefines(model->loader().shaders(), feature.lightmapShaderDefines()); !set)
+                    if (auto set = model->renderModel().setLightmapDefines(model->loader().shaders(), feature.lightmapShaderDefines());
+                        !set)
                         LOG_WARNING("lightmaps: ", set.error().message, " (a model does not read its lightmaps)");
             }
             if (object.item < found->objects.size())

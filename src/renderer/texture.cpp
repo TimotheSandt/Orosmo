@@ -71,7 +71,8 @@ core::Result<> Texture::allocate(std::uint32_t mipLevels)
     desc.format = info_.format;
     desc.size = {info_.width, info_.height, 1};
     const bool depth = rhi::formatInfo(info_.format).isDepth();
-    desc.mipLevels = mipLevels != 0 ? mipLevels : (info_.filter == FilterMode::kLinear && !info_.renderTarget && !info_.storage && !depth ? 0 : 1);
+    desc.mipLevels =
+        mipLevels != 0 ? mipLevels : (info_.filter == FilterMode::kLinear && !info_.renderTarget && !info_.storage && !depth ? 0 : 1);
     desc.usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kCopyDst;
     if (!rhi::formatInfo(info_.format).compressed())
     {
@@ -102,7 +103,8 @@ core::Result<> Texture::allocate(std::uint32_t mipLevels)
     const bool nearest = info_.filter == FilterMode::kNearest;
     sd.minFilter = nearest ? rhi::Filter::kNearest : rhi::Filter::kLinear;
     sd.magFilter = sd.minFilter;
-    sd.mipFilter = (info_.filter == FilterMode::kLinear && real->mipLevels > 1) ? std::optional<rhi::Filter>(rhi::Filter::kLinear) : std::nullopt;
+    sd.mipFilter =
+        (info_.filter == FilterMode::kLinear && real->mipLevels > 1) ? std::optional<rhi::Filter>(rhi::Filter::kLinear) : std::nullopt;
     sd.addressU = info_.address;
     sd.addressV = info_.address;
     sd.debugName = info_.debugName;
@@ -153,7 +155,8 @@ core::Result<Texture> Texture::create(rhi::Device &device, const TextureInfo &in
     return out;
 }
 
-core::Result<Texture> Texture::createWithLevels(rhi::Device &device, const TextureInfo &info, std::span<const std::span<const std::byte>> levels)
+core::Result<Texture> Texture::createWithLevels(rhi::Device &device, const TextureInfo &info,
+                                                std::span<const std::span<const std::byte>> levels)
 {
     if (info.width == 0 || info.height == 0 || levels.empty())
     {
@@ -209,7 +212,8 @@ core::Result<Texture> Texture::fromFile(rhi::Device &device, const std::filesyst
     // Réglage global de stb jamais modifié (deux chargements simultanés se le disputeraient). Repère du RHI (A26) : la première
     // ligne envoyée est le HAUT de la texture, comme la première ligne d'un fichier image : aucun retournement.
     int w = 0, h = 0, channels = 0;
-    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data(stbi_load(file.string().c_str(), &w, &h, &channels, 4), &stbi_image_free);
+    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data(stbi_load(file.string().c_str(), &w, &h, &channels, 4),
+                                                                    &stbi_image_free);
     if (!data)
     {
         return makeError(ErrorCode::kIo, "Texture::fromFile: cannot read " + file.generic_string() + ": " + stbi_failure_reason());

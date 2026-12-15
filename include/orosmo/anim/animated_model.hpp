@@ -62,10 +62,10 @@ struct AnimatedModelOptions
 // API-39 : l'état entier du lecteur, par noms de clips (un autre modèle aux mêmes noms le reprend : niveaux de détail).
 struct Playback
 {
-    std::string clip;      // clip joué ; vide : aucun (pose de repos, ou fondu vers elle si `from` est donné)
-    float time = 0.0f;     // temps local du clip
+    std::string clip;  // clip joué ; vide : aucun (pose de repos, ou fondu vers elle si `from` est donné)
+    float time = 0.0f; // temps local du clip
     PlayOptions options{};
-    std::string from;      // pendant un fondu : le clip quitté (vide : pas de fondu)
+    std::string from; // pendant un fondu : le clip quitté (vide : pas de fondu)
     float fromTime = 0.0f;
     PlayOptions fromOptions{};
     float fadeElapsed = 0.0f;
@@ -98,8 +98,8 @@ class AnimatedModel
     static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader,
                                                                const std::filesystem::path &path, const AnimatedModelOptions &options = {});
     // Depuis un modèle déjà en mémoire (chargeur partagé).
-    static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader, assets::Model model,
-                                                               const AnimatedModelOptions &options = {});
+    static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader,
+                                                               assets::Model model, const AnimatedModelOptions &options = {});
 
     AnimatedModel(const AnimatedModel &) = delete;
     AnimatedModel &operator=(const AnimatedModel &) = delete;
@@ -154,7 +154,7 @@ class AnimatedModel
     bool layerInTransition(int layer) const;
     core::Result<> setLayerSpeed(int layer, float speed);
     void setLayerLoop(int layer, LoopMode loop) noexcept;
-    std::vector<int> layers() const { return layers_.playing(); } // couches >= 1 qui jouent un clip
+    std::vector<int> layers() const { return layers_.playing(); }         // couches >= 1 qui jouent un clip
     int freeLayer(int from = 1) const { return layers_.freeLayer(from); } // la plus petite >= from (>= 1) sans rien
     const LayerStack &layerStack() const noexcept { return layers_; }
     // API-39 : vitesse et mode du clip joué, changés sans le relancer (temps et fondu gardés). Sans clip : rien. Une vitesse non
@@ -301,7 +301,7 @@ class AnimatedModel
     std::unique_ptr<assets::RenderModel> render_;
     std::optional<SkinnedModel> skinned_;
     std::vector<CpuEntry> cpu_;
-    std::vector<rhi::TextureHandle> installedTextures_; // textures liées par le modèle dessinable installé
+    std::vector<rhi::TextureHandle> installedTextures_;      // textures liées par le modèle dessinable installé
     std::optional<std::vector<PoseBoundsPart>> boundsParts_; // poseBounds, calculées à la première demande
 };
 

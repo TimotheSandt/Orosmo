@@ -46,13 +46,13 @@ namespace orosmo::ui::debug
 // UI-10 : une ligne de l'arbre des widgets (copie : aucun pointeur utilisable vers l'interface inspectée).
 struct WidgetInfo
 {
-    int depth = 0;          // 0 : racine
-    std::string type;       // nom de la classe C++ sans espace de noms (« Button »)
-    std::string id;         // vide si aucun
-    std::string style;      // nom du style du thème
-    Rect rect;              // rectangle calculé par la dernière mise en page
-    glm::vec2 measured{0.0f}; // taille souhaitée (passe de mesure)
-    bool visible = true;    // le widget et ses parents sont visibles
+    int depth = 0;                // 0 : racine
+    std::string type;             // nom de la classe C++ sans espace de noms (« Button »)
+    std::string id;               // vide si aucun
+    std::string style;            // nom du style du thème
+    Rect rect;                    // rectangle calculé par la dernière mise en page
+    glm::vec2 measured{0.0f};     // taille souhaitée (passe de mesure)
+    bool visible = true;          // le widget et ses parents sont visibles
     std::weak_ptr<char> identity; // `Widget::lifetimeToken` : reconnaît le même widget après une reconstruction de l'arbre
 };
 
@@ -83,8 +83,8 @@ bool debugTabFromName(std::string_view name, DebugTab &out);
 class DebugTools
 {
   public:
-    static constexpr std::size_t kConsoleRows = 18;     // lignes de la console affichées (les plus récentes)
-    static constexpr std::size_t kMaxEntityRows = 200;  // entités listées au plus
+    static constexpr std::size_t kConsoleRows = 18;    // lignes de la console affichées (les plus récentes)
+    static constexpr std::size_t kMaxEntityRows = 200; // entités listées au plus
     static constexpr float kProfilerRefreshSeconds = 0.25f;
     static constexpr const char *kToggleShortcut = "F12";
 

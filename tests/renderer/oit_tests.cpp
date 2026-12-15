@@ -195,10 +195,7 @@ void dump(const rd::Image &image, const std::string &name)
 
 bool contains(const std::vector<std::string> &names, const char *name) { return std::ranges::find(names, name) != names.end(); }
 
-std::ptrdiff_t indexOf(const std::vector<std::string> &names, const char *name)
-{
-    return std::ranges::find(names, name) - names.begin();
-}
+std::ptrdiff_t indexOf(const std::vector<std::string> &names, const char *name) { return std::ranges::find(names, name) - names.begin(); }
 
 } // namespace
 
@@ -217,8 +214,8 @@ TEST_SUITE("renderer/oit")
                 CHECK(rd::oitWeight(z, a) == doctest::Approx(reference(z, a)).epsilon(1e-5));
             }
         }
-        CHECK(rd::oitWeight(0.01f, 1.0f) == doctest::Approx(3e3f)); // plafond
-        CHECK(rd::oitWeight(5000.0f, 1.0f) == doctest::Approx(1e-2f)); // plancher
+        CHECK(rd::oitWeight(0.01f, 1.0f) == doctest::Approx(3e3f));     // plafond
+        CHECK(rd::oitWeight(5000.0f, 1.0f) == doctest::Approx(1e-2f));  // plancher
         CHECK(rd::oitWeight(-8.0f, 0.5f) == rd::oitWeight(8.0f, 0.5f)); // |z|
         CHECK(rd::oitWeight(3.0f, 1.0f) > rd::oitWeight(8.0f, 1.0f));   // le plus proche compte davantage
 
@@ -349,7 +346,8 @@ TEST_SUITE("renderer/oit")
             CHECK(s.feature->stats().weightedBlended == 3);
             const rd::Image oitBackward = s.render(background, backward);
             const int oitGap = largestDifference(oitForward, oitBackward);
-            MESSAGE(std::string(tests::backendName(backend)), " weighted blended: largest difference between the two orders = ", oitGap, " / 255");
+            MESSAGE(std::string(tests::backendName(backend)), " weighted blended: largest difference between the two orders = ", oitGap,
+                    " / 255");
             CHECK(oitGap <= 1); // indépendant de l'ordre, à l'arrondi des demi-flottants près
             CHECK(largestDifference(oitForward, sortedForward) > 0);
             if (backend == Backend::kVulkan)
@@ -395,7 +393,8 @@ TEST_SUITE("renderer/oit")
             {
                 const rd::TransparentMaterial a{.mode = rd::BlendMode::kBlend, .alpha = 0.5f};
                 const rd::TransparentMaterial b{.mode = rd::BlendMode::kBlend, .alpha = 0.7f};
-                const rd::Image two = reversed ? s.render(background, {{&far, b}, {&near, a}}) : s.render(background, {{&near, a}, {&far, b}});
+                const rd::Image two =
+                    reversed ? s.render(background, {{&far, b}, {&near, a}}) : s.render(background, {{&near, a}, {&far, b}});
                 const Rgb got = at(two, 8, 8);
                 INFO("reversed ", reversed, ": got ", got[0], " ", got[1], " ", got[2], ", expected ", expected[0], " ", expected[1], " ",
                      expected[2]);
@@ -549,8 +548,8 @@ TEST_SUITE("renderer/oit")
             const auto two = measure();
             if (sorted && single && two)
             {
-                MESSAGE(std::string(tests::backendName(backend)), " (", s.gpu->capabilities().deviceName, "), 640x360, 16 layers: sorted ", *sorted,
-                        " ms, weighted blended one pass ", *single, " ms, two passes ", *two, " ms (whole frame)");
+                MESSAGE(std::string(tests::backendName(backend)), " (", s.gpu->capabilities().deviceName, "), 640x360, 16 layers: sorted ",
+                        *sorted, " ms, weighted blended one pass ", *single, " ms, two passes ", *two, " ms (whole frame)");
             }
             s.gpu.expectNoValidationErrors();
         }

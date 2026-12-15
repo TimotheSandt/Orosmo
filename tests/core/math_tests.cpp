@@ -14,7 +14,7 @@ TEST_SUITE("core/math")
         const WorldPosition p(far + 0.125, 0.0, 0.0);
         const float asFloat = static_cast<float>(p.value.x);
         CHECK(static_cast<double>(asFloat) != doctest::Approx(far + 0.125).epsilon(1e-12)); // float: erreur ~1 m
-        CHECK(p.value.x == far + 0.125);                                                     // double: exact
+        CHECK(p.value.x == far + 0.125);                                                    // double: exact
     }
 
     TEST_CASE("toLocal subtracts in double before rounding: millimetre precision 10 000 km from the origin")

@@ -178,16 +178,19 @@ TEST_SUITE("scene/hierarchy")
         CHECK(near(tf(world, chain[4]).worldPosition, {5.0, 0.0, 0.0}));
 
         edit(world, chain[2]).position.x = 2.0;
-        world.markTransformDirty(chain[3]); // déjà couvert par chain[2]
+        world.markTransformDirty(chain[3]);    // déjà couvert par chain[2]
         CHECK(world.updateTransforms() == 3u); // chain[2], [3], [4]
         CHECK(near(tf(world, chain[4]).worldPosition, {6.0, 0.0, 0.0}));
         CHECK(near(tf(world, chain[1]).worldPosition, {2.0, 0.0, 0.0}));
 
         // Écriture directe par la vue : l'appelant marque l'entité.
-        world.view(world.transformType()).each([&](Entity e, Transform &t) {
-            if (e == other)
-                t.position.y = 4.0;
-        });
+        world.view(world.transformType())
+            .each(
+                [&](Entity e, Transform &t)
+                {
+                    if (e == other)
+                        t.position.y = 4.0;
+                });
         world.markTransformDirty(other);
         CHECK(world.updateTransforms() == 1u);
         CHECK(near(tf(world, other).worldPosition, {0.0, 4.0, 0.0}));

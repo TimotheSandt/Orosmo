@@ -81,9 +81,10 @@ Lance `check-repo` (binaires suivis, collisions de casse, CRLF, marqueurs de con
 
 Formatage : `sh tools/format_sources.sh` formate tout `include/`, `src/` et `tests/` (clang-format requis) ;
 `sh tools/format_sources.sh --check [--base <rev>] [fichiers]` vérifie sans rien écrire (code 1 si un fichier est à formater,
-2 si clang-format manque). Avec `--base <rev>`, seules les lignes changées depuis `<rev>` comptent : l'arbre n'est pas encore
-formaté en entier (420 fichiers sur 603 diffèrent de `clang-format` 19 le 2026-12-13), et une modification d'une ligne ne doit
-pas imposer de reformater tout le fichier. Pour corriger seulement ces lignes : `git clang-format <rev>`.
+2 si clang-format manque). Tout l'arbre est formaté par clang-format 19.1.1 depuis le reformatage de M10 bis (G1260) : la CI
+vérifie tous les fichiers et bloque la PR si l'un d'eux ne l'est pas. Prenez la même version majeure (19 ; Ubuntu 24.04 :
+`apt install clang-format-19`), une autre version peut formater autrement. Avec `--base <rev>`, seules les lignes changées
+depuis `<rev>` comptent ; pour formater seulement ces lignes : `git clang-format --binary clang-format-19 <rev>`.
 
 ## Images de référence
 
@@ -127,7 +128,7 @@ Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance
 
 | Tâche | Contenu |
 | --- | --- |
-| Format | clang-format 19 (paquet d'Ubuntu) sur les lignes C++ changées par la PR (sur `dev`, par le commit de fusion de la PR comparé à son premier parent, donc toute la PR ; un push de plusieurs commits hors PR ne ferait vérifier que le dernier) : `sh tools/format_sources.sh --check --base HEAD^1`. Indicatif pour l'instant (`continue-on-error`, G1260) : une ligne changée mal formatée fait échouer l'étape, avec une annotation, mais le run reste vert ; pas un contrôle requis. |
+| Format (clang-format 19) | clang-format 19 (paquet d'Ubuntu 24.04, 19.1.1) sur tous les fichiers C++ de `include/`, `src/` et `tests/` : `sh tools/format_sources.sh --check --clang-format clang-format-19`. Bloquant depuis le reformatage de l'arbre (G1260, A164 point 3) : un fichier mal formaté fait échouer le run ; pas encore un contrôle requis des règles de branche. Sauté pour un changement de documentation seule. |
 | Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make demo-vulkan-check` (parité Vulkan / OpenGL, validation Vulkan à zéro message), `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
 | Linux x64 (tests build), puis (tests, …) | L'exécutable des tests (release) est compilé **une fois**, publié en artefact, puis lancé en cinq parties parallèles (Mesa llvmpipe et lavapipe sous Xvfb) ; la tâche « Linux x64 (build, tests, checks, capture) » n'est verte que si tout l'est. |
 | Linux x64 ASan + UBSan | Même schéma : une compilation sous sanitizers, les mêmes cinq parties ; « Linux x64 (ASan + UBSan tests) » agrège. |

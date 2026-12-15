@@ -16,8 +16,10 @@ const char *migrationKindName(MigrationKind kind) noexcept
 {
     switch (kind)
     {
-    case MigrationKind::kCopied: return "copied";
-    case MigrationKind::kRestored: return "restored";
+        case MigrationKind::kCopied:
+            return "copied";
+        case MigrationKind::kRestored:
+            return "restored";
     }
     return "?";
 }
@@ -57,8 +59,8 @@ namespace
 bool isReflectedStruct(const core::FieldDesc &f) noexcept { return f.type == core::FieldType::kStruct && !f.fields.empty(); }
 
 // Migre les champs de `from` (lus à `src`) vers ceux de `to` (écrits à `dst`), par nom, chaque champ indépendamment.
-void migrateFields(const std::vector<core::FieldDesc> &from, const std::byte *src, const std::vector<core::FieldDesc> &to,
-                   std::byte *dst, const std::string &prefix, std::vector<std::string> &warnings)
+void migrateFields(const std::vector<core::FieldDesc> &from, const std::byte *src, const std::vector<core::FieldDesc> &to, std::byte *dst,
+                   const std::string &prefix, std::vector<std::string> &warnings)
 {
     for (const core::FieldDesc &old : from)
     {

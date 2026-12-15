@@ -87,7 +87,8 @@ void main() { data[0] = params.rate + float(params.steps) + float(params.seed) +
         REQUIRE(cs.has_value());
         const auto &members = cs->reflection.pushConstantMembers;
         REQUIRE(members.size() == 7);
-        const auto find = [&](const char *name) {
+        const auto find = [&](const char *name)
+        {
             const auto it = std::find_if(members.begin(), members.end(), [&](const ReflectedMember &m) { return m.name == name; });
             REQUIRE(it != members.end());
             return *it;
@@ -155,7 +156,8 @@ void main() { data[0] = params.rate + float(params.steps) + float(params.seed) +
 
     TEST_CASE("errors name the file and line; unsupported binding layouts are refused")
     {
-        auto bad = compileGlsl(ShaderStage::kVertex, "#version 450\nvoid main() {\n  gl_Position = nonsense;\n}\n", {.name = "broken.vert"});
+        auto bad =
+            compileGlsl(ShaderStage::kVertex, "#version 450\nvoid main() {\n  gl_Position = nonsense;\n}\n", {.name = "broken.vert"});
         REQUIRE_FALSE(bad.has_value());
         CHECK((tests::errorOf(bad) == orosmo::core::ErrorCode::kParse));
         CHECK(bad.error().message.find("broken.vert:3") != std::string::npos);
@@ -222,8 +224,8 @@ void main() { data[0] = imageLoad(img, ivec2(0)).r + texelFetch(tex, ivec2(0), 0
             }
             return false;
         };
-        CHECK(declares(2, "image2D"));     // groupe 0, liaison 2
-        CHECK(declares(34, "sampler2D"));  // 25 + 1 * 8 + (9 - 8)
+        CHECK(declares(2, "image2D"));        // groupe 0, liaison 2
+        CHECK(declares(34, "sampler2D"));     // 25 + 1 * 8 + (9 - 8)
         CHECK_FALSE(declares(20, "image2D")); // the number itself, not a prefix of it
 
         const char *separate = R"(#version 450
@@ -241,7 +243,8 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         // Le fichier principal est HORS de la racine d'inclusion : `lib/color.glsl` ne peut venir que de la racine (le premier
         // candidat, relatif au fichier principal, n'existe pas) ; `common.glsl` vient ensuite du dossier de color.glsl.
         TempDir dir;
-        dir.write("root/lib/color.glsl", "#extension GL_GOOGLE_include_directive : enable\n#include \"common.glsl\"\nvec4 shade() { return vec4(TINT, 1.0); }\n");
+        dir.write("root/lib/color.glsl",
+                  "#extension GL_GOOGLE_include_directive : enable\n#include \"common.glsl\"\nvec4 shade() { return vec4(TINT, 1.0); }\n");
         dir.write("root/lib/common.glsl", "const vec3 TINT = vec3(0.25, 0.5, 0.75);\n");
         const std::string main = "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"lib/color.glsl\"\n"
                                  "layout(location = 0) out vec4 c;\nvoid main() { c = shade(); }\n";
@@ -259,7 +262,8 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         CHECK(none.error().message.find("no include resolver") != std::string::npos);
 
         options.includeResolver = fileIncludeResolver({dir.path / "root"});
-        const std::string absent = "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"absent.glsl\"\nvoid main() {}\n";
+        const std::string absent =
+            "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"absent.glsl\"\nvoid main() {}\n";
         auto missing = compileGlsl(ShaderStage::kFragment, absent, options);
         REQUIRE_FALSE(missing.has_value());
         CHECK(missing.error().message.find("include not found") != std::string::npos);
@@ -299,7 +303,7 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         dir.write("inc.glsl", "const float K = 0.5;\n"); // l'include change : autre clé
         REQUIRE(fresh.compile(ShaderStage::kFragment, src, options).has_value());
         CHECK(fresh.misses() == 1);
-        options.defines = {{"FANCY", "1"}};                // une macro change : autre clé
+        options.defines = {{"FANCY", "1"}}; // une macro change : autre clé
         REQUIRE(fresh.compile(ShaderStage::kFragment, src, options).has_value());
         CHECK(fresh.misses() == 2);
 
@@ -346,17 +350,19 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         CHECK((tests::errorOf(straddle) == ErrorCode::kInvalidArgument));
         CHECK(straddle.error().message.find("cannot cross") != std::string::npos);
         // Chevauchement : t[2] occupe 0 et 1, u est en 1.
-        auto overlap = compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
-                                                                  "layout(set = 0, binding = 1) uniform sampler2D u;\n"
-                                                                  "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
+        auto overlap = compileGlsl(ShaderStage::kFragment,
+                                   head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
+                                          "layout(set = 0, binding = 1) uniform sampler2D u;\n"
+                                          "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
         REQUIRE_FALSE(overlap.has_value());
         CHECK((tests::errorOf(overlap) == ErrorCode::kInvalidArgument));
         CHECK(overlap.error().message.find("'t'") != std::string::npos);
         CHECK(overlap.error().message.find("'u'") != std::string::npos);
         // Sans chevauchement : accepté, et la réflexion donne la taille du tableau.
-        auto fine = compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
-                                                               "layout(set = 0, binding = 2) uniform sampler2D u;\n"
-                                                               "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
+        auto fine = compileGlsl(ShaderStage::kFragment,
+                                head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
+                                       "layout(set = 0, binding = 2) uniform sampler2D u;\n"
+                                       "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
         REQUIRE(fine.has_value());
         REQUIRE(fine->reflection.bindings.size() == 2);
         CHECK(fine->reflection.bindings[0].count == 2u);
@@ -485,7 +491,8 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
     {
         TempDir dir;
         dir.write("inc.glsl", "const float K = 0.25;\n");
-        const std::string head = "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"inc.glsl\"\nlayout(location = 0) out vec4 c;\n";
+        const std::string head =
+            "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"inc.glsl\"\nlayout(location = 0) out vec4 c;\n";
         dir.write("s.frag", head + "void main() { c = vec4(K); }\n");
 
         int reloads = 0;
@@ -542,7 +549,8 @@ TEST_SUITE("rhi/backend/shader")
 
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {4, 4}, "color");
             const TextureHandle ids = gpu.target(Format::kR32Uint, {4, 4}, "ids");
-            const PipelineHandle pipe = gpu.pipeline(*vs, *fs, {ColorTargetState{.format = Format::kRGBA8Unorm}, ColorTargetState{.format = Format::kR32Uint}});
+            const PipelineHandle pipe =
+                gpu.pipeline(*vs, *fs, {ColorTargetState{.format = Format::kRGBA8Unorm}, ColorTargetState{.format = Format::kR32Uint}});
 
             const float tint[4] = {1.0f, 0.5f, 0.25f, 1.0f};
             const BufferHandle frame = gpu.buffer(BufferUsage::kUniform, std::as_bytes(std::span(tint)), 0, "frame");
@@ -580,9 +588,12 @@ TEST_SUITE("rhi/backend/shader")
                     e.endRenderPass();
                 });
             const auto px = gpu.pixel(color, 1, 1);
-            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[0])) - 128) <= 1); // 1.0 * 1.0 * 0.5 (arrondi UNORM : tolérance d'un niveau)
-            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[1])) - 128) <= 1); // 1.0 * 0.5 * 1.0 (arrondi UNORM : tolérance d'un niveau)
-            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[2])) - 64) <= 1); // 1.0 * 0.25 * 1.0 (arrondi UNORM : tolérance d'un niveau)
+            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[0])) - 128) <=
+                  1); // 1.0 * 1.0 * 0.5 (arrondi UNORM : tolérance d'un niveau)
+            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[1])) - 128) <=
+                  1); // 1.0 * 0.5 * 1.0 (arrondi UNORM : tolérance d'un niveau)
+            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[2])) - 64) <=
+                  1); // 1.0 * 0.25 * 1.0 (arrondi UNORM : tolérance d'un niveau)
             std::uint32_t id = 0;
             const auto idPx = gpu.pixel(ids, 1, 1);
             std::memcpy(&id, idPx.data(), 4);

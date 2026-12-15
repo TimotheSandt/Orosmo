@@ -9,7 +9,8 @@ using core::ErrorCode;
 using core::makeError;
 
 core::Result<std::unique_ptr<SceneView>> SceneView::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
-                                                           const std::filesystem::path &shaderDirectory, std::uint32_t width, std::uint32_t height)
+                                                           const std::filesystem::path &shaderDirectory, std::uint32_t width,
+                                                           std::uint32_t height)
 {
     if (width == 0 || height == 0)
     {
@@ -20,7 +21,8 @@ core::Result<std::unique_ptr<SceneView>> SceneView::create(rhi::Device &device, 
     {
         return std::unexpected(renderer.error());
     }
-    auto target = RenderTarget::create(device, {.size = {width, height}, .colorFormats = {rhi::Format::kRGBA8Unorm}, .depth = false, .debugName = "scene-view"});
+    auto target = RenderTarget::create(
+        device, {.size = {width, height}, .colorFormats = {rhi::Format::kRGBA8Unorm}, .depth = false, .debugName = "scene-view"});
     if (!target)
     {
         return std::unexpected(target.error());
@@ -92,8 +94,10 @@ core::Result<> ViewsFeature::declarePasses(RenderGraphBuilder &builder)
                          // Intersection avec la destination (le ciseau ne peut pas déborder).
                          const std::int64_t x0 = std::max<std::int64_t>(p.rect.x, 0);
                          const std::int64_t y0 = std::max<std::int64_t>(p.rect.y, 0);
-                         const std::int64_t x1 = std::min<std::int64_t>(static_cast<std::int64_t>(p.rect.x) + p.rect.width, desc.size.width);
-                         const std::int64_t y1 = std::min<std::int64_t>(static_cast<std::int64_t>(p.rect.y) + p.rect.height, desc.size.height);
+                         const std::int64_t x1 =
+                             std::min<std::int64_t>(static_cast<std::int64_t>(p.rect.x) + p.rect.width, desc.size.width);
+                         const std::int64_t y1 =
+                             std::min<std::int64_t>(static_cast<std::int64_t>(p.rect.y) + p.rect.height, desc.size.height);
                          if (p.rect.width == 0 || p.rect.height == 0 || x1 <= x0 || y1 <= y0 || p.texture.isNull())
                          {
                              continue;

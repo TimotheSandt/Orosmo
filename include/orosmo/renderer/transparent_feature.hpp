@@ -48,9 +48,9 @@ namespace orosmo::renderer
 struct TransparentMaterial
 {
     BlendMode mode = BlendMode::kBlend;
-    float alpha = 1.0f;     // opacité : mélange (kBlend...), part de pixels gardés (kDithered), comparée au seuil (kMask)
-    float cutoff = 0.5f;    // seuil de kMask / kMaskA2C : le pixel est rejeté si alpha < cutoff
-    std::int32_t priority = 0; // priorité de tri : l'emporte sur la distance (petite valeur : dessiné d'abord, donc dessous)
+    float alpha = 1.0f;           // opacité : mélange (kBlend...), part de pixels gardés (kDithered), comparée au seuil (kMask)
+    float cutoff = 0.5f;          // seuil de kMask / kMaskA2C : le pixel est rejeté si alpha < cutoff
+    std::int32_t priority = 0;    // priorité de tri : l'emporte sur la distance (petite valeur : dessiné d'abord, donc dessous)
     glm::vec3 centerOffset{0.0f}; // centre de l'objet pour le tri, relatif à `Mesh::position` (grands objets : décaler ou prioriser)
 };
 
@@ -61,7 +61,7 @@ struct TransparentStats
     std::uint32_t blended = 0;   // groupe 2
     std::uint32_t additive = 0;  // groupe 3
     std::uint32_t drawCalls = 0;
-    std::uint32_t weightedBlended = 0; // REN-40 : objets du groupe 2 accumulés par l'OIT (0 en mode trié)
+    std::uint32_t weightedBlended = 0;      // REN-40 : objets du groupe 2 accumulés par l'OIT (0 en mode trié)
     OitPasses oitPasses = OitPasses::kAuto; // REN-40 : organisation de l'accumulation de cette image (kAuto : pas d'OIT)
 };
 
@@ -127,10 +127,10 @@ class TransparentFeature final : public RenderFeature
         TransparentMaterial material;
         glm::vec3 center{0.0f}; // monde
         std::uint32_t sequence = 0;
-        bool weightedBlended = false;            // REN-40 : accumulé par l'OIT (`pipeline` : accumulation)
-        rhi::PipelineHandle revealagePipeline;   // REN-40, repli en deux passes : révélation seule
-        std::uint32_t pushSize = 16;             // M10 bis L9 : octets de constantes du programme (4 pour mesh_pbr.frag)
-        std::shared_ptr<const PbrMaterial> pbr;  // M10 bis L9 : matériau PBR gardé (son groupe 1) jusqu'à la fin de l'image
+        bool weightedBlended = false;           // REN-40 : accumulé par l'OIT (`pipeline` : accumulation)
+        rhi::PipelineHandle revealagePipeline;  // REN-40, repli en deux passes : révélation seule
+        std::uint32_t pushSize = 16;            // M10 bis L9 : octets de constantes du programme (4 pour mesh_pbr.frag)
+        std::shared_ptr<const PbrMaterial> pbr; // M10 bis L9 : matériau PBR gardé (son groupe 1) jusqu'à la fin de l'image
     };
 
   private:
@@ -161,11 +161,11 @@ class TransparentFeature final : public RenderFeature
     rhi::SamplerHandle sampler_;
     std::vector<rhi::BindGroupHandle> resolveGroups_; // groupes de la composition précédente (destruction différée par le RHI)
     OitPasses oitPassesRequested_ = OitPasses::kAuto;
-    bool frameStarted_ = false;      // premier dépôt de l'image fait : mode et organisation lus
-    bool frameWeighted_ = false;     // mode de l'image : OIT pondéré
+    bool frameStarted_ = false;  // premier dépôt de l'image fait : mode et organisation lus
+    bool frameWeighted_ = false; // mode de l'image : OIT pondéré
     OitPasses frameOitPasses_ = OitPasses::kSinglePass;
-    bool frameTaken_ = false;        // dépôts triés et pris par la première passe exécutée
-    std::vector<Entry> frame_;       // dépôts de l'image en cours d'exécution
+    bool frameTaken_ = false;  // dépôts triés et pris par la première passe exécutée
+    std::vector<Entry> frame_; // dépôts de l'image en cours d'exécution
     std::vector<Entry> entries_;
     std::vector<std::uint32_t> lastOrder_;
     glm::vec3 cameraPosition_{0.0f};

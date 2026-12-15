@@ -306,7 +306,8 @@ TEST_SUITE("renderer/render-api")
         }
     }
 
-    TEST_CASE("drawMesh(mesh) (A75.3, A75.6): the default program is resolved at draw time, recompiled for new AOVs, and draws like the old path")
+    TEST_CASE(
+        "drawMesh(mesh) (A75.3, A75.6): the default program is resolved at draw time, recompiled for new AOVs, and draws like the old path")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -329,11 +330,13 @@ TEST_SUITE("renderer/render-api")
             const TextureHandle oldOut = scene.output();
             const TextureHandle newOut = scene.output();
             scene.frame(oldOut, [&] { REQUIRE(scene.renderer->drawMesh(*legacy, scene.camera).has_value()); }); // ancien chemin
-            scene.frame(newOut, [&] {
-                auto drawn = scene.renderer->drawMesh(*resolved);
-                INFO((drawn ? std::string() : drawn.error().message));
-                REQUIRE(drawn.has_value());
-            });
+            scene.frame(newOut,
+                        [&]
+                        {
+                            auto drawn = scene.renderer->drawMesh(*resolved);
+                            INFO((drawn ? std::string() : drawn.error().message));
+                            REQUIRE(drawn.has_value());
+                        });
             CHECK(readAll(scene.gpu, newOut, ApiScene::kSize) == readAll(scene.gpu, oldOut, ApiScene::kSize));
             const auto px = rgba(scene.gpu.pixel(newOut, 8, 8));
             CHECK(near(px[0], 128));
@@ -341,7 +344,8 @@ TEST_SUITE("renderer/render-api")
             CHECK(near(px[2], 255));
             CHECK(resolved->program() == nullptr); // le maillage n'a reçu aucun programme
             // L'ancienne signature garde son contrat d'avant M8 : sans programme imposé, le dessin est refusé.
-            scene.frame(oldOut, [&] { CHECK((tests::errorOf(scene.renderer->drawMesh(*resolved, scene.camera)) == ErrorCode::kInvalidArgument)); });
+            scene.frame(oldOut,
+                        [&] { CHECK((tests::errorOf(scene.renderer->drawMesh(*resolved, scene.camera)) == ErrorCode::kInvalidArgument)); });
 
             const std::size_t programsBefore = scene.context->library().programCount();
             // Nouvel AOV entre deux images : la révision change, le programme est recompilé avec OROSMO_AOV_NORMALS et écrit l'AOV.
@@ -389,7 +393,8 @@ TEST_SUITE("renderer/render-api")
         }
     }
 
-    TEST_CASE("Mesh::setMaterial (A75.5, A75.15): the mesh keeps its material, follows its group, culls back faces, and draws like the old path")
+    TEST_CASE(
+        "Mesh::setMaterial (A75.5, A75.15): the mesh keeps its material, follows its group, culls back faces, and draws like the old path")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -432,11 +437,13 @@ TEST_SUITE("renderer/render-api")
             const TextureHandle oldOut = scene.output();
             const TextureHandle newOut = scene.output();
             scene.frame(oldOut, [&] { REQUIRE(scene.renderer->drawMesh(*legacy, scene.camera).has_value()); });
-            scene.frame(newOut, [&] {
-                auto drawn = scene.renderer->drawMesh(*resolved);
-                INFO((drawn ? std::string() : drawn.error().message));
-                REQUIRE(drawn.has_value());
-            });
+            scene.frame(newOut,
+                        [&]
+                        {
+                            auto drawn = scene.renderer->drawMesh(*resolved);
+                            INFO((drawn ? std::string() : drawn.error().message));
+                            REQUIRE(drawn.has_value());
+                        });
             CHECK(readAll(scene.gpu, newOut, ApiScene::kSize) == readAll(scene.gpu, oldOut, ApiScene::kSize));
             const auto px = rgba(scene.gpu.pixel(newOut, 8, 8));
             CHECK(px[2] > px[1]);
@@ -462,24 +469,28 @@ TEST_SUITE("renderer/render-api")
             const std::weak_ptr<rd::PbrMaterial> watchFirst = *first;
             resolved->setMaterial(std::move(*first));
             const TextureHandle swapOut = scene.output();
-            scene.frame(swapOut, [&] {
-                REQUIRE(scene.renderer->drawMesh(*resolved).has_value());
-                resolved->setMaterial(*second);
-                CHECK_FALSE(watchFirst.expired()); // retenu par le dessin enregistré
-                REQUIRE(scene.renderer->drawMesh(*resolved).has_value());
-            });
+            scene.frame(swapOut,
+                        [&]
+                        {
+                            REQUIRE(scene.renderer->drawMesh(*resolved).has_value());
+                            resolved->setMaterial(*second);
+                            CHECK_FALSE(watchFirst.expired()); // retenu par le dessin enregistré
+                            REQUIRE(scene.renderer->drawMesh(*resolved).has_value());
+                        });
             CHECK(watchFirst.expired()); // relâché avec les dessins de l'image
             scene.gpu.expectNoValidationErrors();
         }
     }
 
-    TEST_CASE("endFrame(texture) (A75.7): format and size are read from the device; same pixels as endFrame(UpscaleTarget); unknown texture refused")
+    TEST_CASE("endFrame(texture) (A75.7): format and size are read from the device; same pixels as endFrame(UpscaleTarget); unknown "
+              "texture refused")
     {
         FOR_EACH_BACKEND(backend)
         {
             ApiScene scene(backend);
             REQUIRE(scene.gpu.device);
-            auto mesh = rd::MeshBuilder(rd::MeshLayout::kColored).addBox({1.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 0.0f, 1.0f}).create(*scene.gpu.device);
+            auto mesh =
+                rd::MeshBuilder(rd::MeshLayout::kColored).addBox({1.0f, 1.0f, 1.0f}, {0.0f, 1.0f, 0.0f, 1.0f}).create(*scene.gpu.device);
             REQUIRE(mesh.has_value());
             mesh->setPosition({0, 0, -4});
             const TextureHandle oldOut = scene.output();
@@ -507,7 +518,8 @@ TEST_SUITE("renderer/render-api")
         }
     }
 
-    TEST_CASE("Review PR #19: a feature removed during a frame leaves at its end; a null output is refused even when scaled; advanced modes get the output texture size")
+    TEST_CASE("Review PR #19: a feature removed during a frame leaves at its end; a null output is refused even when scaled; advanced "
+              "modes get the output texture size")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -516,11 +528,14 @@ TEST_SUITE("renderer/render-api")
             rd::SceneRenderer &r = *scene.renderer;
             REQUIRE(r.addFeature(std::make_unique<DefineFeature>("OROSMO_TEST_B")).has_value());
             const TextureHandle out = scene.output();
-            scene.frame(out, [&] {
-                r.removeFeature("test.define.OROSMO_TEST_B");
-                CHECK(hasDefine(r.shaderDefines(), "OROSMO_TEST_B")); // différé : les dessins de l'image gardent ses définitions
-                CHECK(r.featureNames().size() == 1);
-            });
+            scene.frame(out,
+                        [&]
+                        {
+                            r.removeFeature("test.define.OROSMO_TEST_B");
+                            CHECK(
+                                hasDefine(r.shaderDefines(), "OROSMO_TEST_B")); // différé : les dessins de l'image gardent ses définitions
+                            CHECK(r.featureNames().size() == 1);
+                        });
             CHECK(r.featureNames().empty());
             CHECK_FALSE(hasDefine(r.shaderDefines(), "OROSMO_TEST_B"));
 

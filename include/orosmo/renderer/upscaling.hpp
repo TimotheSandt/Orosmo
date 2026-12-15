@@ -218,7 +218,8 @@ class BilinearBlitUpscaleMode final : public IUpscaleMode
     std::string name() const noexcept override { return "bilinear-blit"; }
     core::Result<> upscale(FrameContext &context, const RenderTarget &source, const UpscaleTarget &destination) override
     {
-        return context.blit.copy(context.encoder, source.color(0), context.blit.linearSampler(), destination.texture, destination.format, "upscale");
+        return context.blit.copy(context.encoder, source.color(0), context.blit.linearSampler(), destination.texture, destination.format,
+                                 "upscale");
     }
 };
 

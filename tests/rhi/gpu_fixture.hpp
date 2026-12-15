@@ -26,7 +26,10 @@ inline std::vector<std::byte> toVec(std::span<const std::byte> s) { return {s.be
 
 inline std::span<const std::byte> bytes(std::string_view s) { return std::as_bytes(std::span(s.data(), s.size())); }
 
-template <typename T> inline std::span<const std::byte> bytesOf(const std::vector<T> &v) { return std::as_bytes(std::span(v.data(), v.size())); }
+template <typename T> inline std::span<const std::byte> bytesOf(const std::vector<T> &v)
+{
+    return std::as_bytes(std::span(v.data(), v.size()));
+}
 template <typename T> inline std::span<const std::byte> bytesOf(const T &v) { return std::as_bytes(std::span(&v, 1)); }
 
 // Triangle plein écran sans tampon de sommets, en GLSL 450 « style Vulkan » (à compiler par Gpu::shader : OpenGL en reçoit le
@@ -176,7 +179,8 @@ struct Gpu
 inline std::array<std::uint8_t, 4> rgba(const std::vector<std::byte> &px)
 {
     REQUIRE(px.size() >= 4);
-    return {static_cast<std::uint8_t>(px[0]), static_cast<std::uint8_t>(px[1]), static_cast<std::uint8_t>(px[2]), static_cast<std::uint8_t>(px[3])};
+    return {static_cast<std::uint8_t>(px[0]), static_cast<std::uint8_t>(px[1]), static_cast<std::uint8_t>(px[2]),
+            static_cast<std::uint8_t>(px[3])};
 }
 
 inline bool near(std::uint8_t a, int b, int tolerance = 1) { return std::abs(static_cast<int>(a) - b) <= tolerance; }

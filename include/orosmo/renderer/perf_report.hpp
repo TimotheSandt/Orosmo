@@ -40,7 +40,7 @@ PerfStatistic perfStatistic(std::vector<double> samples);
 
 struct PerfPassReport
 {
-    std::string name;  // nom de la passe dans le graphe (sans le préfixe du Profiler)
+    std::string name;    // nom de la passe dans le graphe (sans le préfixe du Profiler)
     PerfStatistic cpuMs; // enregistrement des commandes de la passe sur le processeur
     PerfStatistic gpuMs; // minuterie GPU de la passe (samples 0 sans minuteries GPU)
 };
@@ -48,11 +48,11 @@ struct PerfPassReport
 // Ce qui décrit l'exécution, posé par le programme (pas mesuré).
 struct PerfReportInfo
 {
-    std::string program;   // "demo", "game"...
-    std::string scene;     // nom de la scène ("default", "lighting"...)
+    std::string program; // "demo", "game"...
+    std::string scene;   // nom de la scène ("default", "lighting"...)
     rhi::Backend backend = rhi::Backend::kVulkan;
-    std::string device;    // Capabilities::deviceName
-    std::string driver;    // Capabilities::driverVersion
+    std::string device; // Capabilities::deviceName
+    std::string driver; // Capabilities::driverVersion
     std::uint32_t width = 0;
     std::uint32_t height = 0;
     bool headless = false;
@@ -80,8 +80,8 @@ struct PerfReport
 // Une image terminée, donnée au recorder après sa soumission.
 struct PerfFrame
 {
-    double frameMs = 0.0; // durée de l'image
-    double waitMs = 0.0;  // part bloquée (attente du GPU, vsync) ; 0 si inconnue
+    double frameMs = 0.0;   // durée de l'image
+    double waitMs = 0.0;    // part bloquée (attente du GPU, vsync) ; 0 si inconnue
     bool gpuTimers = false; // minuteries GPU actives pendant cette image (Profiler)
 };
 
@@ -107,7 +107,8 @@ class PerfRecorder
     // `graph` : graphe exécuté pour cette image (nul : pas de passes) ; `device` : compteurs de commandes.
     void recordFrame(const PerfFrame &frame, const RenderGraph *graph, const rhi::Device &device);
     // Même chose avec les passes données une à une ; `profilePrefix` est retiré de leurs noms.
-    void recordFrame(const PerfFrame &frame, std::span<const PerfPassTiming> passes, std::string_view profilePrefix, const rhi::Device &device);
+    void recordFrame(const PerfFrame &frame, std::span<const PerfPassTiming> passes, std::string_view profilePrefix,
+                     const rhi::Device &device);
     std::uint64_t frames() const noexcept { return frames_; }
     std::uint64_t measuredFrames() const noexcept { return frames_ > warmupFrames_ ? frames_ - warmupFrames_ : 0; }
     std::uint64_t warmupFrames() const noexcept { return warmupFrames_; }

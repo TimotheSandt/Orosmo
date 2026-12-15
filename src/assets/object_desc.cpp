@@ -122,7 +122,8 @@ core::Result<float> numberAt(const Ctx &c, const Json &j, const std::string &pat
     return static_cast<float>(d);
 }
 
-core::Result<std::optional<float>> getNumber(const Ctx &c, const Json &obj, const char *key, const std::string &path, float min, bool minExclusive)
+core::Result<std::optional<float>> getNumber(const Ctx &c, const Json &obj, const char *key, const std::string &path, float min,
+                                             bool minExclusive)
 {
     auto f = field(c, obj, key, path);
     if (!f)
@@ -133,7 +134,8 @@ core::Result<std::optional<float>> getNumber(const Ctx &c, const Json &obj, cons
     if (!v)
         return std::unexpected(v.error());
     if (minExclusive ? !(*v > min) : !(*v >= min))
-        FAIL_AT(c, ErrorCode::kParse, sub(path, key), std::string("must be ") + (minExclusive ? "greater than " : "at least ") + std::to_string(min));
+        FAIL_AT(c, ErrorCode::kParse, sub(path, key),
+                std::string("must be ") + (minExclusive ? "greater than " : "at least ") + std::to_string(min));
     return std::optional<float>(*v);
 }
 
@@ -163,8 +165,8 @@ core::Result<std::optional<int>> getInt(const Ctx &c, const Json &obj, const cha
 }
 
 template <int N>
-core::Result<std::optional<glm::vec<N, float>>> getVec(const Ctx &c, const Json &obj, const char *key, const std::string &path, float min, bool minExclusive,
-                                                         bool checkMin)
+core::Result<std::optional<glm::vec<N, float>>> getVec(const Ctx &c, const Json &obj, const char *key, const std::string &path, float min,
+                                                       bool minExclusive, bool checkMin)
 {
     auto f = field(c, obj, key, path);
     if (!f)
@@ -263,8 +265,8 @@ core::Result<std::optional<std::vector<LodEntry>>> getLod(const Ctx &c, const Js
     return std::optional<std::vector<LodEntry>>(std::move(out));
 }
 
-core::Result<std::optional<std::vector<float>>> getFloats(const Ctx &c, const Json &obj, const char *key, const std::string &path, float min,
-                                                          bool exclusiveMin, float max, bool strictOrderUp, bool strictOrderDown)
+core::Result<std::optional<std::vector<float>>> getFloats(const Ctx &c, const Json &obj, const char *key, const std::string &path,
+                                                          float min, bool exclusiveMin, float max, bool strictOrderUp, bool strictOrderDown)
 {
     auto f = field(c, obj, key, path);
     if (!f)
@@ -283,7 +285,8 @@ core::Result<std::optional<std::vector<float>>> getFloats(const Ctx &c, const Js
         if ((exclusiveMin ? !(*v > min) : !(*v >= min)) || *v > max)
             FAIL_AT(c, ErrorCode::kParse, idx(p, i), "value out of range");
         if (!out.empty() && ((strictOrderUp && !(*v > out.back())) || (strictOrderDown && !(*v < out.back()))))
-            FAIL_AT(c, ErrorCode::kParse, idx(p, i), strictOrderUp ? "values must be strictly increasing" : "values must be strictly decreasing");
+            FAIL_AT(c, ErrorCode::kParse, idx(p, i),
+                    strictOrderUp ? "values must be strictly increasing" : "values must be strictly decreasing");
         out.push_back(*v);
     }
     return std::optional<std::vector<float>>(std::move(out));
@@ -318,7 +321,8 @@ core::Result<AutoLodDesc> getAutoLod(const Ctx &c, const Json &obj, const std::s
 core::Result<> getMaterialExtensions(const Ctx &c, const Json &m, const std::string &p, MaterialDesc &out)
 {
     // Vecteur de trois composantes dans [0, 1].
-    const auto color01 = [&](const Json &obj, const char *key, const std::string &path) -> core::Result<std::optional<core::Vec3>> {
+    const auto color01 = [&](const Json &obj, const char *key, const std::string &path) -> core::Result<std::optional<core::Vec3>>
+    {
         auto v = getVec<3>(c, obj, key, path, 0.0f, false, true);
         if (v && *v)
             for (int i = 0; i < 3; ++i)
@@ -424,7 +428,8 @@ core::Result<MaterialDesc> getMaterial(const Ctx &c, const Json &obj, const std:
     auto tex = getPath(c, **f, "texture", p);
     if (!tex)
         return std::unexpected(tex.error());
-    auto mode = getEnum<TextureMode>(c, **f, "textureMode", p, {{"override", TextureMode::kOverride}, {"fallback", TextureMode::kFallback}});
+    auto mode =
+        getEnum<TextureMode>(c, **f, "textureMode", p, {{"override", TextureMode::kOverride}, {"fallback", TextureMode::kFallback}});
     if (!mode)
         return std::unexpected(mode.error());
     auto tint = getVec<4>(c, **f, "tint", p, 0.0f, false, true);
@@ -475,8 +480,9 @@ core::Result<ShadowDesc> getShadow(const Ctx &c, const Json &obj, const std::str
     auto mode = getEnum<ShadowMode>(c, **f, "mode", p, {{"ordinary", ShadowMode::kOrdinary}, {"dedicated", ShadowMode::kDedicated}});
     if (!mode)
         return std::unexpected(mode.error());
-    auto imp = getEnum<ShadowImportance>(c, **f, "importance", p,
-                                         {{"hero", ShadowImportance::kHero}, {"normal", ShadowImportance::kNormal}, {"minor", ShadowImportance::kMinor}});
+    auto imp = getEnum<ShadowImportance>(
+        c, **f, "importance", p,
+        {{"hero", ShadowImportance::kHero}, {"normal", ShadowImportance::kNormal}, {"minor", ShadowImportance::kMinor}});
     if (!imp)
         return std::unexpected(imp.error());
     auto maxd = getNumber(c, **f, "maxDistance", p, 0.0f, false);
@@ -552,8 +558,8 @@ core::Result<Json> parseDocument(const Ctx &c, std::string_view text)
     if (n < 1)
         FAIL_AT(c, ErrorCode::kParse, "version", "must be at least 1");
     if (n > kObjectSchemaVersion)
-        FAIL_AT(c, ErrorCode::kVersionMismatch,
-                "version", "schema version " + std::to_string(n) + " is newer than this engine reads (" + std::to_string(kObjectSchemaVersion) + ")");
+        FAIL_AT(c, ErrorCode::kVersionMismatch, "version",
+                "schema version " + std::to_string(n) + " is newer than this engine reads (" + std::to_string(kObjectSchemaVersion) + ")");
     return j;
 }
 
@@ -633,8 +639,8 @@ AutoLodDesc mergeAuto(const AutoLodDesc &a, const AutoLodDesc &b)
     return AutoLodDesc{pick(a.ratios, b.ratios), pick(a.distances, b.distances), pick(a.error, b.error)};
 }
 
-core::Result<std::optional<ResolvedAutoLod>> resolveAuto(const AutoLodDesc &a, const std::vector<LodEntry> &explicitLod, std::string_view what,
-                                                         const char *field)
+core::Result<std::optional<ResolvedAutoLod>> resolveAuto(const AutoLodDesc &a, const std::vector<LodEntry> &explicitLod,
+                                                         std::string_view what, const char *field)
 {
     if (!a.ratios && !a.distances && !a.error)
         return std::optional<ResolvedAutoLod>();
@@ -663,9 +669,11 @@ core::Result<std::string> joinAssetPath(std::string_view file, std::string_view 
     if (rel.find('\\') != std::string_view::npos)
         return makeError(ErrorCode::kInvalidArgument, "path \"" + std::string(rel) + "\": use / as the separator");
     if (rel.front() == '/' || hasDrive(rel))
-        return makeError(ErrorCode::kInvalidArgument, "path \"" + std::string(rel) + "\": absolute paths and drive letters are not allowed");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "path \"" + std::string(rel) + "\": absolute paths and drive letters are not allowed");
     std::vector<std::string> parts;
-    const auto addParts = [&](std::string_view s) -> bool {
+    const auto addParts = [&](std::string_view s) -> bool
+    {
         std::size_t i = 0;
         while (i <= s.size())
         {
@@ -702,8 +710,9 @@ core::Result<ObjectDesc> parseObject(std::string_view text, std::string_view fil
     auto j = parseDocument(c, text);
     if (!j)
         return std::unexpected(j.error());
-    checkKeys(c, *j, "", {"version", "name", "mesh", "shape", "material", "scale", "lod", "autoLod", "shadow", "defaultAnimation", "defaultAnimationFade",
-                          "animationEndPose", "generateLightmapUvs"});
+    checkKeys(c, *j, "",
+              {"version", "name", "mesh", "shape", "material", "scale", "lod", "autoLod", "shadow", "defaultAnimation",
+               "defaultAnimationFade", "animationEndPose", "generateLightmapUvs"});
     auto common = getCommon(c, *j, "");
     if (!common)
         return std::unexpected(common.error());
@@ -714,7 +723,8 @@ core::Result<ObjectDesc> parseObject(std::string_view text, std::string_view fil
     auto mesh = getPath(c, *j, "mesh", "");
     if (!mesh)
         return std::unexpected(mesh.error());
-    auto shape = getEnum<ShapeKind>(c, *j, "shape", "", {{"cube", ShapeKind::kCube}, {"sphere", ShapeKind::kSphere}, {"plane", ShapeKind::kPlane}});
+    auto shape =
+        getEnum<ShapeKind>(c, *j, "shape", "", {{"cube", ShapeKind::kCube}, {"sphere", ShapeKind::kSphere}, {"plane", ShapeKind::kPlane}});
     if (!shape)
         return std::unexpected(shape.error());
     if (!*mesh && !*shape)
@@ -895,9 +905,10 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
 
 bool sameGeometry(const ResolvedObject &a, const ResolvedObject &b)
 {
-    return a.mesh == b.mesh && a.shape == b.shape && a.texture == b.texture && a.textureMode == b.textureMode && a.tint == b.tint && a.glow == b.glow &&
-           a.emissiveLighting == b.emissiveLighting && a.materialExtras == b.materialExtras && a.heightMap == b.heightMap && a.lod == b.lod &&
-           a.autoLod == b.autoLod && a.shadowLod == b.shadowLod && a.shadowAutoLod == b.shadowAutoLod && a.generateLightmapUvs == b.generateLightmapUvs;
+    return a.mesh == b.mesh && a.shape == b.shape && a.texture == b.texture && a.textureMode == b.textureMode && a.tint == b.tint &&
+           a.glow == b.glow && a.emissiveLighting == b.emissiveLighting && a.materialExtras == b.materialExtras &&
+           a.heightMap == b.heightMap && a.lod == b.lod && a.autoLod == b.autoLod && a.shadowLod == b.shadowLod &&
+           a.shadowAutoLod == b.shadowAutoLod && a.generateLightmapUvs == b.generateLightmapUvs;
 }
 
 Transform toTransform(const Placement &p)
@@ -932,7 +943,8 @@ Transform entryWorldTransform(const ResolvedGroup &group, const ResolvedEntry &e
 
 ReadText fileReader(std::string root)
 {
-    return [root = std::move(root)](const std::string &path) -> core::Result<std::string> {
+    return [root = std::move(root)](const std::string &path) -> core::Result<std::string>
+    {
         const std::string full = root.empty() ? path : root + "/" + path;
         std::ifstream in(full, std::ios::binary);
         if (!in)
@@ -952,8 +964,8 @@ struct Walk
     std::vector<std::string> *warnings;
     std::vector<std::string> stack;
 
-    core::Result<> add(const std::string &groupPath, const std::vector<const ObjectDesc *> &defaultsInner, const Transform &base, ResolvedGroup &out,
-                       bool top)
+    core::Result<> add(const std::string &groupPath, const std::vector<const ObjectDesc *> &defaultsInner, const Transform &base,
+                       ResolvedGroup &out, bool top)
     {
         if (std::find(stack.begin(), stack.end(), groupPath) != stack.end())
         {
@@ -963,7 +975,8 @@ struct Walk
             return makeError(ErrorCode::kInvalidArgument, "group cycle: " + cycle + groupPath);
         }
         if (stack.size() >= static_cast<std::size_t>(kMaxGroupDepth))
-            return makeError(ErrorCode::kInvalidArgument, groupPath + ": groups nested more than " + std::to_string(kMaxGroupDepth) + " deep");
+            return makeError(ErrorCode::kInvalidArgument,
+                             groupPath + ": groups nested more than " + std::to_string(kMaxGroupDepth) + " deep");
         auto text = read(groupPath);
         if (!text)
             return std::unexpected(text.error());
@@ -997,7 +1010,8 @@ struct Walk
                 return std::unexpected(resolved.error());
             auto alone = resolveObject(*desc, {}, o.ref);
             const bool shared = alone && sameGeometry(*alone, *resolved);
-            out.entries.push_back(ResolvedEntry{o.ref, std::move(*resolved), compose(own, toTransform(o.placement)), shared, alone ? *alone : ResolvedObject{}});
+            out.entries.push_back(ResolvedEntry{o.ref, std::move(*resolved), compose(own, toTransform(o.placement)), shared,
+                                                alone ? *alone : ResolvedObject{}});
         }
         for (const GroupRef &g : group->groups)
         {

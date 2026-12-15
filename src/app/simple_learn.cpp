@@ -127,7 +127,8 @@ orosmo::core::Result<LearnedScenes> parseLegacyLearned(std::string_view text)
         std::set<Key> seen;
         for (const Json &entry : list)
         {
-            const auto field = [&entry](const char *key) -> const Json * {
+            const auto field = [&entry](const char *key) -> const Json *
+            {
                 if (!entry.is_object())
                     return nullptr;
                 const auto found = entry.find(key);
@@ -140,7 +141,8 @@ orosmo::core::Result<LearnedScenes> parseLegacyLearned(std::string_view text)
                 return orosmo::core::makeError(ErrorCode::kParse, "scene \"" + name + "\": an item without \"kind\" or \"name\"");
             const auto kind = as::preloadKindFrom(kindField->get<std::string>());
             if (!kind)
-                return orosmo::core::makeError(ErrorCode::kParse, "scene \"" + name + "\": unknown kind \"" + kindField->get<std::string>() + "\"");
+                return orosmo::core::makeError(ErrorCode::kParse,
+                                               "scene \"" + name + "\": unknown kind \"" + kindField->get<std::string>() + "\"");
             LearnedItem item{.kind = *kind, .name = nameField->get<std::string>(), .copies = 1};
             if (const Json *copies = field("copies"); copies != nullptr && copies->is_number_integer() && copies->get<long long>() >= 1 &&
                                                       copies->get<long long>() <= std::numeric_limits<int>::max())
@@ -217,10 +219,10 @@ std::optional<std::string> makeVariable(const std::vector<std::string> &files, s
 
 struct Learning
 {
-    std::optional<bool> wanted; // `setLearnPreload`
-    bool on = false;            // decided at attach
-    bool loaded = false;        // `scenes` read at attach
-    LearnedScenes scenes;       // the files, as read or last written
+    std::optional<bool> wanted;               // `setLearnPreload`
+    bool on = false;                          // decided at attach
+    bool loaded = false;                      // `scenes` read at attach
+    LearnedScenes scenes;                     // the files, as read or last written
     std::set<std::string, std::less<>> there; // scenes whose file was there (read or written) : gone later, deleted by hand
 
     // `relearn`, `relearnAll`, `--relearn` : the next pass of a scene replaces its file.
@@ -448,8 +450,8 @@ fs::path Game::learnedPreloadFile(std::string_view scene) const
     if (compiled) // API-38 : compiled before the files took the name of their scene : the old one, until orosmo-assets runs again
     {
         std::error_code ignored;
-        if (fs::path old = folder / as::utf8Path(as::legacyPreloadFileStem(scene) + std::string(suffix)); old != file &&
-            !fs::exists(file, ignored) && fs::exists(old, ignored))
+        if (fs::path old = folder / as::utf8Path(as::legacyPreloadFileStem(scene) + std::string(suffix));
+            old != file && !fs::exists(file, ignored) && fs::exists(old, ignored))
             return old;
     }
     return file;
@@ -482,21 +484,21 @@ Preload Game::learnedPreload(std::string_view scene) const
             for (const detail::LearnedItem &item : *part)
                 switch (detail::toPreloadKind(item.kind))
                 {
-                case Preload::Kind::Model:
-                    out.model(item.name, item.copies);
-                    break;
-                case Preload::Kind::Object:
-                    out.object(item.name, item.copies);
-                    break;
-                case Preload::Kind::Group:
-                    out.group(item.name, item.copies);
-                    break;
-                case Preload::Kind::Texture:
-                    out.texture(item.name);
-                    break;
-                case Preload::Kind::Sound:
-                    out.sound(item.name);
-                    break;
+                    case Preload::Kind::Model:
+                        out.model(item.name, item.copies);
+                        break;
+                    case Preload::Kind::Object:
+                        out.object(item.name, item.copies);
+                        break;
+                    case Preload::Kind::Group:
+                        out.group(item.name, item.copies);
+                        break;
+                    case Preload::Kind::Texture:
+                        out.texture(item.name);
+                        break;
+                    case Preload::Kind::Sound:
+                        out.sound(item.name);
+                        break;
                 }
     return out;
 }
@@ -526,7 +528,8 @@ bool Game::hasLearnedStart(std::string_view scene) const
     return found != learning_->scenes.end() && !found->second.start.empty();
 }
 
-void Game::addLearnedJobs(const std::string &scene, bool desync, const std::function<void(Preload::Kind, const std::string &, int)> &job) const
+void Game::addLearnedJobs(const std::string &scene, bool desync,
+                          const std::function<void(Preload::Kind, const std::string &, int)> &job) const
 {
     if (!learning_)
         return;
@@ -543,20 +546,21 @@ void Game::addLearnedJobs(const std::string &scene, bool desync, const std::func
         const Preload::Kind kind = detail::toPreloadKind(item.kind);
         switch (kind)
         {
-        case Preload::Kind::Model:
-        case Preload::Kind::Texture:
-            there = fs::exists(filePath(app_, item.name), ignored);
-            break;
-        case Preload::Kind::Sound:
-            there = hasClip(soundPath(item.name)) || fs::exists(soundPath(item.name), ignored);
-            break;
-        case Preload::Kind::Object:
-        case Preload::Kind::Group: {
-            const auto stem = as::assetStem(item.name);
-            const char *suffix = compiled ? ".asset" : kind == Preload::Kind::Object ? ".object.json" : ".group.json";
-            there = stem && fs::exists(root / (*stem + suffix), ignored);
-            break;
-        }
+            case Preload::Kind::Model:
+            case Preload::Kind::Texture:
+                there = fs::exists(filePath(app_, item.name), ignored);
+                break;
+            case Preload::Kind::Sound:
+                there = hasClip(soundPath(item.name)) || fs::exists(soundPath(item.name), ignored);
+                break;
+            case Preload::Kind::Object:
+            case Preload::Kind::Group:
+            {
+                const auto stem = as::assetStem(item.name);
+                const char *suffix = compiled ? ".asset" : kind == Preload::Kind::Object ? ".object.json" : ".group.json";
+                there = stem && fs::exists(root / (*stem + suffix), ignored);
+                break;
+            }
         }
         if (there)
             job(kind, item.name, item.copies);
@@ -576,7 +580,8 @@ void Game::readLearned()
     {
         auto old = detail::parseLegacyLearned(readText(legacy));
         if (!old)
-            LOG_WARNING("preload: ", legacy.string(), " (the old file, API-33): ", old.error().message, " : not converted, ignored (delete it)");
+            LOG_WARNING("preload: ", legacy.string(), " (the old file, API-33): ", old.error().message,
+                        " : not converted, ignored (delete it)");
         else
         {
             std::size_t written = 0;
@@ -614,7 +619,8 @@ void Game::readLearned()
         bool there = false;
         const fs::path file = learnedPreloadFile(name);
         if (compiled && as::utf8Name(file) != as::preloadFileStem(name) + std::string(as::kPreloadAssetSuffix))
-            LOG_WARNING("preload: ", file.string(), ": the old name (%XX, before API-38) of scene '", name, "' : read ; run orosmo-assets "
+            LOG_WARNING("preload: ", file.string(), ": the old name (%XX, before API-38) of scene '", name,
+                        "' : read ; run orosmo-assets "
                         "again (make assets) to compile it under its new name");
         auto read = readSceneFile(file, compiled, name, there);
         if (there)
@@ -625,8 +631,9 @@ void Game::readLearned()
     // API-36 : a file of no scene (renamed or removed) : said once at the start (the builds that read the sources).
     if (!compiled)
         if (const std::vector<std::string> orphans = orphansIn(folder, as::kPreloadSourceSuffix, factories_); !orphans.empty())
-            LOG_WARNING("preload: ", folder.string(), ": ", joined(orphans), " : the file of no scene (renamed or removed ? rename the file : ",
-                        "the scene name followed by ", as::kPreloadSourceSuffix, " ; or delete it)");
+            LOG_WARNING("preload: ", folder.string(), ": ", joined(orphans),
+                        " : the file of no scene (renamed or removed ? rename the file : ", "the scene name followed by ",
+                        as::kPreloadSourceSuffix, " ; or delete it)");
 }
 
 int Game::learnOptions()
@@ -671,9 +678,11 @@ int Game::learnOptions()
         else
             std::cerr << "warning: preload: never analysed, no file in " << folder.string() << ": " << joined(missing)
                       << " (they will read their files when they start : play them in a debug build, or run make test-scenes)\n";
-        if (const std::vector<std::string> orphans = orphansIn(folder, compiled ? as::kPreloadAssetSuffix : as::kPreloadSourceSuffix, factories_);
+        if (const std::vector<std::string> orphans =
+                orphansIn(folder, compiled ? as::kPreloadAssetSuffix : as::kPreloadSourceSuffix, factories_);
             !orphans.empty())
-            std::cerr << "warning: preload: " << folder.string() << ": " << joined(orphans) << " : the file of no scene (renamed or removed ?)\n";
+            std::cerr << "warning: preload: " << folder.string() << ": " << joined(orphans)
+                      << " : the file of no scene (renamed or removed ?)\n";
         return EXIT_SUCCESS;
     }
     if (learning_ && learning_->testPictures > 0 && settings_.frames == 0)
@@ -763,7 +772,8 @@ void Game::learnAttach(const std::string &firstScene)
     if (!l.on)
         return;
     if (const std::vector<std::string> missing = scenesNotAnalysed(); !missing.empty())
-        LOG_WARNING("preload: never analysed, nothing learned yet for ", joined(missing), " (", (assetDirectory() / as::kPreloadFolder).string(),
+        LOG_WARNING("preload: never analysed, nothing learned yet for ", joined(missing), " (",
+                    (assetDirectory() / as::kPreloadFolder).string(),
                     ") : they read their files when they start ; play them, or run make test-scenes");
 }
 
@@ -798,7 +808,8 @@ void Game::learnUse(const Scene &owner, Preload::Kind kind, const std::string &n
     const as::PreloadKind assetKind = detail::toAssetKind(kind);
     for (std::vector<detail::LearnedItem> *part : {&pass.items.start, &pass.items.desync})
     {
-        const auto found = std::ranges::find_if(*part, [&](const detail::LearnedItem &item) { return item.kind == assetKind && item.name == name; });
+        const auto found =
+            std::ranges::find_if(*part, [&](const detail::LearnedItem &item) { return item.kind == assetKind && item.name == name; });
         if (found == part->end())
             continue;
         if (kind == Preload::Kind::Model || kind == Preload::Kind::Object || kind == Preload::Kind::Group)
@@ -827,21 +838,23 @@ void Game::learnEnd()
     l.relearn.erase(scene);
     if (l.relearnAll)
         l.relearnedAll.insert(scene);
-    const fs::path file = assetDirectory() / as::kPreloadFolder / as::utf8Path(as::preloadFileStem(scene) + std::string(as::kPreloadSourceSuffix));
+    const fs::path file =
+        assetDirectory() / as::kPreloadFolder / as::utf8Path(as::preloadFileStem(scene) + std::string(as::kPreloadSourceSuffix));
     bool there = false;
     std::optional<detail::LearnedScene> known = readSceneFile(file, false, scene, there); // as it is now (another run, or by hand)
     if (!there && l.there.contains(scene))
         LOG_WARNING("preload: ", file.string(), " was deleted : learned again from this run");
     detail::LearnedScene merged = pass.items;
     if (!known)
-        LOG_INFO("preload: scene '", scene, "' analysed : ", merged.start.size(), " files for start, ", merged.desync.size(), " for desyncStart");
+        LOG_INFO("preload: scene '", scene, "' analysed : ", merged.start.size(), " files for start, ", merged.desync.size(),
+                 " for desyncStart");
     else
     {
         merged = std::move(*known);
         const detail::LearnedMerge result = detail::mergeLearned(merged, pass.items, relearn);
         if (relearn)
-            LOG_INFO("preload: scene '", scene, "' learned again (relearn) : ", merged.start.size(), " files for start, ", merged.desync.size(),
-                     " for desyncStart");
+            LOG_INFO("preload: scene '", scene, "' learned again (relearn) : ", merged.start.size(), " files for start, ",
+                     merged.desync.size(), " for desyncStart");
         else if (result.reset)
             LOG_WARNING("preload: scene '", scene, "' changed too much (", result.differ, " of ", result.compared,
                         " files of start / desyncStart differ, more than a third) : learned again from this run");

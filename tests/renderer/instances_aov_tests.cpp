@@ -76,9 +76,12 @@ std::string pathName(Path path)
 {
     switch (path)
     {
-    case Path::kMesh: return "mesh";
-    case Path::kInstanceCpu: return "instances (CPU culling)";
-    case Path::kInstanceGpu: return "instances (GPU-driven)";
+        case Path::kMesh:
+            return "mesh";
+        case Path::kInstanceCpu:
+            return "instances (CPU culling)";
+        case Path::kInstanceGpu:
+            return "instances (GPU-driven)";
     }
     return "?";
 }
@@ -317,37 +320,38 @@ std::vector<float> decode(rhi::Format format, const std::vector<std::byte> &pixe
     };
     switch (format)
     {
-    case Format::kRGBA8Unorm:
-        for (int c = 0; c < 4; ++c)
-            out.push_back(u8(pixel * 4 + c));
-        break;
-    case Format::kRG8Unorm:
-        for (int c = 0; c < 2; ++c)
-            out.push_back(u8(pixel * 2 + c));
-        break;
-    case Format::kRG16Float:
-        for (int c = 0; c < 2; ++c)
-            out.push_back(f16(pixel * 4 + c * 2));
-        break;
-    case Format::kRGBA16Float:
-        for (int c = 0; c < 4; ++c)
-            out.push_back(f16(pixel * 8 + c * 2));
-        break;
-    case Format::kR32Float:
-    {
-        float f = 0.0f;
-        std::memcpy(&f, pixels.data() + pixel * 4, 4);
-        out.push_back(f);
-        break;
-    }
-    case Format::kR32Uint:
-    {
-        std::uint32_t u = 0;
-        std::memcpy(&u, pixels.data() + pixel * 4, 4);
-        out.push_back(static_cast<float>(u));
-        break;
-    }
-    default: FAIL("format not decoded by the test");
+        case Format::kRGBA8Unorm:
+            for (int c = 0; c < 4; ++c)
+                out.push_back(u8(pixel * 4 + c));
+            break;
+        case Format::kRG8Unorm:
+            for (int c = 0; c < 2; ++c)
+                out.push_back(u8(pixel * 2 + c));
+            break;
+        case Format::kRG16Float:
+            for (int c = 0; c < 2; ++c)
+                out.push_back(f16(pixel * 4 + c * 2));
+            break;
+        case Format::kRGBA16Float:
+            for (int c = 0; c < 4; ++c)
+                out.push_back(f16(pixel * 8 + c * 2));
+            break;
+        case Format::kR32Float:
+        {
+            float f = 0.0f;
+            std::memcpy(&f, pixels.data() + pixel * 4, 4);
+            out.push_back(f);
+            break;
+        }
+        case Format::kR32Uint:
+        {
+            std::uint32_t u = 0;
+            std::memcpy(&u, pixels.data() + pixel * 4, 4);
+            out.push_back(static_cast<float>(u));
+            break;
+        }
+        default:
+            FAIL("format not decoded by the test");
     }
     return out;
 }
@@ -392,7 +396,8 @@ const rd::AovSet kAllAovs{rd::Aov::kMotion,      rd::Aov::kNormals,  rd::Aov::kM
                           rd::Aov::kLinearDepth, rd::Aov::kEmission, rd::Aov::kAlbedo};
 
 // Deux images (l'objet bouge de `move`, la caméra de `cameraMove`) par le chemin donné ; rend la seconde.
-std::optional<Captured> renderMoving(Backend backend, Path path, bool relative, const glm::vec3 &move, const glm::vec3 &cameraMove, float *motion)
+std::optional<Captured> renderMoving(Backend backend, Path path, bool relative, const glm::vec3 &move, const glm::vec3 &cameraMove,
+                                     float *motion)
 {
     Fixture f(backend, path);
     REQUIRE(f.gpu.device);
@@ -498,7 +503,8 @@ TEST_SUITE("renderer/instances-aov/gpu")
                 auto added = f.renderer->addFeature(std::move(*gi));
                 REQUIRE(added.has_value());
                 auto *feature = static_cast<rd::GiFeature *>(*added);
-                auto layout = rd::IrradianceVolumeLayout::create({.boxMin = {-4.0f, -4.0f, -9.0f}, .boxMax = {4.0f, 4.0f, -1.0f}, .spacing = 2.0f});
+                auto layout =
+                    rd::IrradianceVolumeLayout::create({.boxMin = {-4.0f, -4.0f, -9.0f}, .boxMax = {4.0f, 4.0f, -1.0f}, .spacing = 2.0f});
                 REQUIRE(layout.has_value());
                 rd::IrradianceVolumeData data = rd::IrradianceVolumeData::empty(*layout);
                 std::ranges::fill(data.irradiance, rd::ShIrradiance::uniform({1.0f, 0.1f, 0.1f}));
@@ -580,8 +586,8 @@ TEST_SUITE("renderer/instances-aov/gpu")
     {
         FOR_EACH_BACKEND(backend)
         {
-            for (const rd::DebugView view : {rd::DebugView::kAlbedo, rd::DebugView::kOverdraw, rd::DebugView::kWireframe, rd::DebugView::kNormals,
-                                             rd::DebugView::kMotion, rd::DebugView::kLightmapUv})
+            for (const rd::DebugView view : {rd::DebugView::kAlbedo, rd::DebugView::kOverdraw, rd::DebugView::kWireframe,
+                                             rd::DebugView::kNormals, rd::DebugView::kMotion, rd::DebugView::kLightmapUv})
             {
                 INFO("view " << std::string(rd::debugViewName(view)));
                 std::optional<Captured> reference;
@@ -664,8 +670,8 @@ TEST_SUITE("renderer/instances-aov/gpu")
                                 timers.setEncoder(&e);
                                 REQUIRE(f.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
                                 REQUIRE(f.renderer->setCamera(f.camera).has_value());
-                                const rd::CullView view =
-                                    rd::CullView::fromMatrices(f.camera.viewMatrix(), f.camera.projectionMatrix(), static_cast<float>(kSide), true);
+                                const rd::CullView view = rd::CullView::fromMatrices(f.camera.viewMatrix(), f.camera.projectionMatrix(),
+                                                                                     static_cast<float>(kSide), true);
                                 if (path == Path::kInstanceCpu)
                                 {
                                     rd::VisibilityOptions options;
@@ -684,7 +690,8 @@ TEST_SUITE("renderer/instances-aov/gpu")
                                 timers.setEncoder(nullptr);
                             });
                         core::Profiler::Process();
-                        const double scene = std::chrono::duration<double, std::milli>(core::Profiler::GetLastTime(prefix + "scene")).count();
+                        const double scene =
+                            std::chrono::duration<double, std::milli>(core::Profiler::GetLastTime(prefix + "scene")).count();
                         if (i >= 4 && scene > 0.0)
                         {
                             total += scene;
@@ -696,8 +703,9 @@ TEST_SUITE("renderer/instances-aov/gpu")
                     {
                         cull = std::chrono::duration<double, std::milli>(core::Profiler::GetLastTime(prefix + "gpudriven.cull")).count();
                     }
-                    MESSAGE(std::string(tests::backendName(backend)) << " " << pathName(path) << ", " << kGrid * kGrid << " instances, " << kSide
-                            << "x" << kSide << std::string(withAovs ? ", AOV motion+normals+linear-depth+object-id" : ", no AOV") << ": scene pass "
+                    MESSAGE(std::string(tests::backendName(backend))
+                            << " " << pathName(path) << ", " << kGrid * kGrid << " instances, " << kSide << "x" << kSide
+                            << std::string(withAovs ? ", AOV motion+normals+linear-depth+object-id" : ", no AOV") << ": scene pass "
                             << (samples > 0 ? std::to_string(total / samples) + " ms" : std::string("not measured"))
                             << (path == Path::kInstanceGpu ? ", cull " + std::to_string(cull) + " ms" : std::string()));
                     CHECK(f.gpu.device->validationErrorCount() == 0);

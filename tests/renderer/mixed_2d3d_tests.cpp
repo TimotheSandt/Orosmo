@@ -40,7 +40,10 @@ bool close(const Rgb &a, const Rgb &b, int tolerance = 2)
 {
     return std::abs(a[0] - b[0]) <= tolerance && std::abs(a[1] - b[1]) <= tolerance && std::abs(a[2] - b[2]) <= tolerance;
 }
-Rgb byte(float r, float g, float b) { return {static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f)}; }
+Rgb byte(float r, float g, float b)
+{
+    return {static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f)};
+}
 
 void prepareCamera(rd::Camera &camera)
 {
@@ -92,7 +95,6 @@ struct MixScene
         white = std::move(*t);
     }
     ~MixScene() { renderer.reset(); }
-
 
     rd::Mesh quad(float side, const Color &c, float x, float z, const char *name)
     {
@@ -167,7 +169,8 @@ TEST_SUITE("renderer/mixed-2d-3d")
                 std::string name() const noexcept override { return "tint"; }
                 orosmo::core::Result<> process(rd::FrameContext &context, rd::RenderTarget &target) override
                 {
-                    return context.blit.compose(context.encoder, texture, sampler, target.color(0), target.info().colorFormats[0], "post.tint");
+                    return context.blit.compose(context.encoder, texture, sampler, target.color(0), target.info().colorFormats[0],
+                                                "post.tint");
                 }
             };
             auto tint = std::make_unique<Tint>();
@@ -180,7 +183,7 @@ TEST_SUITE("renderer/mixed-2d-3d")
             rd::Layer2DFeature *world = addLayer(scene, "mix.world", rd::Layer2DMode::kWorld);
             rd::Layer2DFeature *overlay = addLayer(scene, "mix.overlay", rd::Layer2DMode::kOverlay);
             REQUIRE(world != nullptr);
-            auto wall = scene.quad(4.0f, {0, 1, 0}, -2.0f, -4.0f, "wall");   // opaque vert, colonnes 0 à 3, à z = -4
+            auto wall = scene.quad(4.0f, {0, 1, 0}, -2.0f, -4.0f, "wall"); // opaque vert, colonnes 0 à 3, à z = -4
             wall.setScale({1.0f, 2.0f, 1.0f});
             auto glass = scene.quad(8.0f, {0, 0, 1}, 0.0f, -3.0f, "glass"); // bleu 50 %, devant le mur
             for (const float planeZ : {-6.0f, -2.0f})
@@ -193,7 +196,8 @@ TEST_SUITE("renderer/mixed-2d-3d")
                         REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
                         REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
                         REQUIRE(scene.renderer->drawMesh(wall, scene.camera).has_value());
-                        REQUIRE(transparentFeature->submit(*scene.renderer, glass, {.mode = rd::BlendMode::kBlend, .alpha = 0.5f}).has_value());
+                        REQUIRE(
+                            transparentFeature->submit(*scene.renderer, glass, {.mode = rd::BlendMode::kBlend, .alpha = 0.5f}).has_value());
                         world->begin({});
                         world->setPlaneTransform(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, planeZ)));
                         fullSprite(*world, scene.white, {1, 0, 0, 1});
@@ -300,12 +304,14 @@ TEST_SUITE("renderer/mixed-2d-3d")
                 [&](CommandEncoder &e)
                 {
                     // Le dépôt échoue : l'erreur est celle du dépôt, et l'image de la vue est refermée malgré tout.
-                    auto failed = (*view)->render(e, {.clearColor = {1, 0, 0, 1}}, [](rd::SceneRenderer &, rd::Camera &) -> orosmo::core::Result<>
-                                                  { return orosmo::core::makeError(ErrorCode::kInvalidArgument, "draw failed"); });
+                    auto failed =
+                        (*view)->render(e, {.clearColor = {1, 0, 0, 1}}, [](rd::SceneRenderer &, rd::Camera &) -> orosmo::core::Result<>
+                                        { return orosmo::core::makeError(ErrorCode::kInvalidArgument, "draw failed"); });
                     REQUIRE_FALSE(failed.has_value());
                     CHECK(failed.error().message.find("draw failed") != std::string::npos);
                     // La vue est réutilisable tout de suite (sans le correctif : « the previous frame was not ended »).
-                    auto rendered = (*view)->render(e, {.clearColor = {0, 1, 0, 1}}, [&](rd::SceneRenderer &r, rd::Camera &c) { return r.drawMesh(blue, c); });
+                    auto rendered = (*view)->render(e, {.clearColor = {0, 1, 0, 1}},
+                                                    [&](rd::SceneRenderer &r, rd::Camera &c) { return r.drawMesh(blue, c); });
                     INFO((rendered ? std::string() : rendered.error().message));
                     REQUIRE(rendered.has_value());
                     placer->place(**view, {0, 0, 4, 4});
@@ -337,7 +343,8 @@ TEST_SUITE("renderer/mixed-2d-3d")
             rd::Layer2DFeature *texture = addLayer(scene, "mix.texture", rd::Layer2DMode::kTexture);
             REQUIRE(texture->setTextureSize(4, 4).has_value());
             texture->setClearColor({0, 1, 0, 1}); // vert, avec un bandeau bleu en bas
-            auto program = scene.library->loadGraphics(shaderDir() / "mesh_textured.vert", shaderDir() / "mesh.frag", {{"OROSMO_TEXTURED", "1"}});
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh_textured.vert", shaderDir() / "mesh.frag", {{"OROSMO_TEXTURED", "1"}});
             INFO((program ? std::string() : program.error().message));
             REQUIRE(program.has_value());
             // Carré 8 x 8 ; uv (0, 0) en haut à gauche de la texture.
@@ -372,7 +379,8 @@ TEST_SUITE("renderer/mixed-2d-3d")
                 });
             INFO("backend ", tests::backendName(backend));
             CHECK(close(scene.at(out, 4, 1), byte(0, 1, 0))); // haut de l'objet : le vert de la texture
-            CHECK(close(scene.at(out, 4, 7), byte(0, 0, 1))); // bas de l'objet : le bandeau bleu (la rangée 6 est filtrée entre vert et bleu)
+            CHECK(
+                close(scene.at(out, 4, 7), byte(0, 0, 1))); // bas de l'objet : le bandeau bleu (la rangée 6 est filtrée entre vert et bleu)
             const auto order = scene.renderer->renderGraph().executionOrder();
             CHECK(std::ranges::find(order, "mix.texture") < std::ranges::find(order, "scene"));
             scene.gpu.expectNoValidationErrors();
@@ -407,10 +415,14 @@ TEST_SUITE("renderer/mixed-2d-3d")
             scene.gpu.run(
                 [&](CommandEncoder &e)
                 {
-                    REQUIRE((*a)->render(e, {.clearColor = {1, 0, 0, 1}}, [&](rd::SceneRenderer &r, rd::Camera &c) { return r.drawMesh(blue, c); }).has_value());
-                    REQUIRE((*b)->render(e, {.clearColor = {0, 1, 0, 1}}, [&](rd::SceneRenderer &r, rd::Camera &c) { return r.drawMesh(yellow, c); }).has_value());
-                    placer->place(**a, {0, 0, 4, 8});  // moitié gauche
-                    placer->place(**b, {4, 2, 4, 4});  // carré à droite, décalé vers le bas
+                    REQUIRE((*a)->render(e, {.clearColor = {1, 0, 0, 1}},
+                                         [&](rd::SceneRenderer &r, rd::Camera &c) { return r.drawMesh(blue, c); })
+                                .has_value());
+                    REQUIRE((*b)->render(e, {.clearColor = {0, 1, 0, 1}},
+                                         [&](rd::SceneRenderer &r, rd::Camera &c) { return r.drawMesh(yellow, c); })
+                                .has_value());
+                    placer->place(**a, {0, 0, 4, 8}); // moitié gauche
+                    placer->place(**b, {4, 2, 4, 4}); // carré à droite, décalé vers le bas
                     REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
                     REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
                     const auto ended = scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSize, kSize}});
@@ -418,14 +430,14 @@ TEST_SUITE("renderer/mixed-2d-3d")
                     REQUIRE(ended.has_value());
                 });
             INFO("backend ", tests::backendName(backend));
-            CHECK(close(scene.at(out, 0, 0), byte(1, 0, 0)));   // vue A : fond rouge
-            CHECK(close(scene.at(out, 2, 4), byte(0, 0, 1)));   // vue A : le carré bleu (2 unités de 8 -> 1 pixel de large au centre)
+            CHECK(close(scene.at(out, 0, 0), byte(1, 0, 0))); // vue A : fond rouge
+            CHECK(close(scene.at(out, 2, 4), byte(0, 0, 1))); // vue A : le carré bleu (2 unités de 8 -> 1 pixel de large au centre)
             CHECK(close(scene.at(out, 1, 4), byte(0, 0, 1)));
-            CHECK(close(scene.at(out, 6, 0), byte(0, 0, 0)));   // hors des vues : le fond de l'image principale
-            CHECK(close(scene.at(out, 4, 2), byte(0, 1, 0)));   // vue B : fond vert
-            CHECK(close(scene.at(out, 5, 4), byte(1, 1, 0)));   // vue B : le carré jaune (2 unités de 4 : 2 pixels de large)
-            CHECK(close(scene.at(out, 6, 7), byte(0, 0, 0)));   // sous la vue B
-            CHECK(placer->placementCount() == 0);               // les placements valent pour une image
+            CHECK(close(scene.at(out, 6, 0), byte(0, 0, 0))); // hors des vues : le fond de l'image principale
+            CHECK(close(scene.at(out, 4, 2), byte(0, 1, 0))); // vue B : fond vert
+            CHECK(close(scene.at(out, 5, 4), byte(1, 1, 0))); // vue B : le carré jaune (2 unités de 4 : 2 pixels de large)
+            CHECK(close(scene.at(out, 6, 7), byte(0, 0, 0))); // sous la vue B
+            CHECK(placer->placementCount() == 0);             // les placements valent pour une image
 
             // La vue A dans l'interface : image externe de CanvasRenderer, dessinée sur 8 x 8 (A est 4 x 8 : étirée).
             auto canvas = rd::CanvasRenderer::create(*scene.gpu.device, *scene.library, *scene.pipelines, shaderDir());
@@ -445,9 +457,10 @@ TEST_SUITE("renderer/mixed-2d-3d")
             list.rect({0, 0}, {8, 8}, {0.2f, 0.2f, 0.2f, 1}); // fond de l'interface
             list.image(cmd);
             const TextureHandle ui = scene.out();
-            scene.gpu.run([&](CommandEncoder &e) { REQUIRE((*canvas)->render(e, list, {ui, Format::kRGBA8Unorm, {kSize, kSize}}, false).has_value()); });
-            CHECK(close(scene.at(ui, 0, 0), byte(1, 0, 0)));  // fond rouge de la vue
-            CHECK(close(scene.at(ui, 4, 4), byte(0, 0, 1)));  // le carré bleu, étiré sur 8 pixels de large : colonnes 2 à 5
+            scene.gpu.run([&](CommandEncoder &e)
+                          { REQUIRE((*canvas)->render(e, list, {ui, Format::kRGBA8Unorm, {kSize, kSize}}, false).has_value()); });
+            CHECK(close(scene.at(ui, 0, 0), byte(1, 0, 0))); // fond rouge de la vue
+            CHECK(close(scene.at(ui, 4, 4), byte(0, 0, 1))); // le carré bleu, étiré sur 8 pixels de large : colonnes 2 à 5
             CHECK(close(scene.at(ui, 7, 7), byte(1, 0, 0)));
             // Une image externe inconnue ou sans texture est refusée.
             CHECK_FALSE((*canvas)->registerExternalImage(0, (*a)->texture(), (*a)->sampler()).has_value());

@@ -113,7 +113,10 @@ struct GlassScene
     }
     ~GlassScene() { renderer.reset(); }
 
-    std::shared_ptr<rd::PbrMaterial> material(rd::PbrMaterialDesc desc) { return tests::valueOf(rd::PbrMaterial::create(*gpu.device, std::move(desc), defaults)); }
+    std::shared_ptr<rd::PbrMaterial> material(rd::PbrMaterialDesc desc)
+    {
+        return tests::valueOf(rd::PbrMaterial::create(*gpu.device, std::move(desc), defaults));
+    }
 
     std::vector<std::uint8_t> render(std::initializer_list<rd::Mesh *> meshes, rd::GpuTimer *timer = nullptr)
     {
@@ -187,7 +190,8 @@ rd::Mesh background(GlassScene &s)
     d.unlit = true;
     d.maps[std::size_t(rd::PbrMap::kBaseColor)] = texture(*s.gpu.device, 2, 1, {230, 140, 40, 255, 40, 90, 220, 255});
     mesh.setMaterial(s.material(d));
-    mesh.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -10)) * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
+    mesh.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -10)) *
+                        glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
     return mesh;
 }
 
@@ -195,7 +199,8 @@ rd::Mesh background(GlassScene &s)
 constexpr float kGlassTurn = 35.0f;
 glm::mat4 glassMatrix()
 {
-    return glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -4)) * glm::rotate(glm::mat4(1.0f), glm::radians(kGlassTurn), glm::vec3(0, 1, 0)) *
+    return glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -4)) *
+           glm::rotate(glm::mat4(1.0f), glm::radians(kGlassTurn), glm::vec3(0, 1, 0)) *
            glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0));
 }
 
@@ -257,7 +262,8 @@ struct Comparison
 
 // Compare la plaque rendue à la référence CPU : lumière derrière = image opaque lue au point de sortie du rayon réfracté (ou sa
 // moyenne pour une rugosité 1 : dernier niveau de mip), × atténuation × (1 − réflectance de l'environnement).
-Comparison compareGlass(const GlassScene &s, const std::vector<std::uint8_t> &opaque, const std::vector<std::uint8_t> &glass, const rd::PbrMaterialDesc &d)
+Comparison compareGlass(const GlassScene &s, const std::vector<std::uint8_t> &opaque, const std::vector<std::uint8_t> &glass,
+                        const rd::PbrMaterialDesc &d)
 {
     const glm::dmat4 model = glassMatrix();
     const glm::dmat4 local = glm::inverse(model);
@@ -298,9 +304,10 @@ Comparison compareGlass(const GlassScene &s, const std::vector<std::uint8_t> &op
                 if (glm::length(here - behind) > 0.3)
                     ++out.shifted;
             }
-            const glm::dvec3 tint = glm::dvec3(rd::volumeAttenuation(glm::vec3(1.0f), glm::length(ray), d.params.attenuationColor, d.params.attenuationDistance));
-            const glm::dvec3 reflected =
-                glm::dvec3(rd::transmissionEnvBrdf(glm::vec3(0.04f), float(roughness), std::max(float(glm::dot(normal, glm::dvec3(v))), 1e-4f)));
+            const glm::dvec3 tint = glm::dvec3(
+                rd::volumeAttenuation(glm::vec3(1.0f), glm::length(ray), d.params.attenuationColor, d.params.attenuationDistance));
+            const glm::dvec3 reflected = glm::dvec3(
+                rd::transmissionEnvBrdf(glm::vec3(0.04f), float(roughness), std::max(float(glm::dot(normal, glm::dvec3(v))), 1e-4f)));
             const glm::dvec3 expected = glm::clamp((1.0 - reflected) * tint * behind, 0.0, 1.0);
             const glm::dvec3 got = pixel(glass, s.size, int(x), int(y));
             for (int k = 0; k < 3; ++k)
@@ -410,8 +417,9 @@ TEST_SUITE("renderer/transmission")
         CHECK(pbrSampledTextureCount(kPbrTransmission | kPbrThicknessMap) == 7u);
         CHECK(pbrSampledTextureCount(kPbrTransmissionMap) == 5u); // une carte ne compte qu'avec l'extension
         // Le plus complet : 18 (L8) + 2 = 20, sous la limite des deux GPU de test (32).
-        const std::uint32_t all = kPbrClearcoat | kPbrClearcoatMap | kPbrClearcoatRoughnessMap | kPbrClearcoatNormalMap | kPbrSheen | kPbrSheenColorMap |
-                                  kPbrSheenRoughnessMap | kPbrParallax | kPbrShadows | kPbrTransmission | kPbrTransmissionMap;
+        const std::uint32_t all = kPbrClearcoat | kPbrClearcoatMap | kPbrClearcoatRoughnessMap | kPbrClearcoatNormalMap | kPbrSheen |
+                                  kPbrSheenColorMap | kPbrSheenRoughnessMap | kPbrParallax | kPbrShadows | kPbrTransmission |
+                                  kPbrTransmissionMap;
         CHECK(pbrSampledTextureCount(all, {{"OROSMO_IBL", "1"}, {"OROSMO_GI", "1"}, {"OROSMO_LIGHTMAP", "1"}}) == 20u);
     }
 }
@@ -496,7 +504,8 @@ void main()
         }
     }
 
-    TEST_CASE("M10bis-L9 a glass plate shows the opaque scene behind it shifted, tinted and blurred as the CPU reference (OpenGL and Vulkan)")
+    TEST_CASE(
+        "M10bis-L9 a glass plate shows the opaque scene behind it shifted, tinted and blurred as the CPU reference (OpenGL and Vulkan)")
     {
         constexpr std::uint32_t kSize = 128;
         struct Case
@@ -543,8 +552,8 @@ void main()
                 CHECK(s.renderer->transmissionDrawCount() == 1);
                 CHECK_FALSE(s.renderer->transmissionColor().isNull());
                 const Comparison cmp = compareGlass(s, opaque, px, c.desc);
-                MESSAGE(api, " ", std::string(c.name), ": ", cmp.compared, " pixels, mean |GPU - CPU| ", cmp.mean * 255.0, "/255, max ", cmp.worst * 255.0,
-                        "/255, ", cmp.shifted, " pixels show the other half of the background (shift)");
+                MESSAGE(api, " ", std::string(c.name), ": ", cmp.compared, " pixels, mean |GPU - CPU| ", cmp.mean * 255.0, "/255, max ",
+                        cmp.worst * 255.0, "/255, ", cmp.shifted, " pixels show the other half of the background (shift)");
                 REQUIRE(cmp.compared > 1500);
                 CHECK(cmp.mean <= 1.0 / 255.0);
                 CHECK(cmp.worst <= 4.0 / 255.0);
@@ -608,11 +617,11 @@ void main()
             CHECK(halfDesc.params.attenuationDistance == doctest::Approx(0.5f));
             CHECK(halfDesc.params.attenuationColor.z == doctest::Approx(0.9f));
             // Réglages hors des bornes de Khronos : refusés.
-            for (const auto &bad : std::vector<std::function<void(rd::PbrParams &)>>{[](rd::PbrParams &p) { p.transmission = 1.5f; },
-                                                                                    [](rd::PbrParams &p) { p.ior = 0.5f; },
-                                                                                    [](rd::PbrParams &p) { p.thickness = -1.0f; },
-                                                                                    [](rd::PbrParams &p) { p.attenuationDistance = -2.0f; },
-                                                                                    [](rd::PbrParams &p) { p.attenuationColor = {2.0f, 0.0f, 0.0f}; }})
+            for (const auto &bad :
+                 std::vector<std::function<void(rd::PbrParams &)>>{[](rd::PbrParams &p) { p.transmission = 1.5f; }, [](rd::PbrParams &p)
+                                                                   { p.ior = 0.5f; }, [](rd::PbrParams &p) { p.thickness = -1.0f; },
+                                                                   [](rd::PbrParams &p) { p.attenuationDistance = -2.0f; },
+                                                                   [](rd::PbrParams &p) { p.attenuationColor = {2.0f, 0.0f, 0.0f}; }})
             {
                 rd::PbrMaterialDesc d = glassDesc(0.5f, 0.1f, glm::vec3(1.0f), 0.0f);
                 bad(d.params);
@@ -630,7 +639,8 @@ void main()
                 CHECK(warningsContaining("thickness map differs") == before + 1);
                 CHECK((m->features() & (rd::kPbrTransmissionMap | rd::kPbrThicknessMap)) == rd::kPbrTransmissionMap);
                 d.maps[std::size_t(rd::PbrMap::kThickness)] = d.maps[std::size_t(rd::PbrMap::kTransmission)];
-                CHECK((s.material(d)->features() & (rd::kPbrTransmissionMap | rd::kPbrThicknessMap)) == (rd::kPbrTransmissionMap | rd::kPbrThicknessMap));
+                CHECK((s.material(d)->features() & (rd::kPbrTransmissionMap | rd::kPbrThicknessMap)) ==
+                      (rd::kPbrTransmissionMap | rd::kPbrThicknessMap));
                 d.maps[std::size_t(rd::PbrMap::kTransmission)] = nullptr;
                 CHECK((s.material(d)->features() & (rd::kPbrTransmissionMap | rd::kPbrThicknessMap)) == rd::kPbrThicknessMap);
             }
@@ -660,7 +670,8 @@ void main()
         std::string b64;
         for (std::size_t i = 0; i < bin.size(); i += 3)
         {
-            const std::uint32_t n = (std::to_integer<std::uint32_t>(bin[i]) << 16) | (i + 1 < bin.size() ? std::to_integer<std::uint32_t>(bin[i + 1]) << 8 : 0u) |
+            const std::uint32_t n = (std::to_integer<std::uint32_t>(bin[i]) << 16) |
+                                    (i + 1 < bin.size() ? std::to_integer<std::uint32_t>(bin[i + 1]) << 8 : 0u) |
                                     (i + 2 < bin.size() ? std::to_integer<std::uint32_t>(bin[i + 2]) : 0u);
             b64 += kB64[(n >> 18) & 63];
             b64 += kB64[(n >> 12) & 63];
@@ -676,7 +687,8 @@ void main()
         REQUIRE(rd::savePng(maps, dir.path / "glass.png").has_value());
         const std::string json = R"({"asset":{"version":"2.0"},
  "extensionsUsed":["KHR_materials_transmission","KHR_materials_volume","KHR_materials_ior"],
- "buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
+ "buffers":[{"byteLength":)" + std::to_string(bin.size()) +
+                                 R"(,"uri":"data:application/octet-stream;base64,)" + b64 + R"("}],
  "bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":48},
                 {"buffer":0,"byteOffset":96,"byteLength":32},{"buffer":0,"byteOffset":128,"byteLength":12}],
  "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-1,-1,-3],"max":[1,1,-3]},
@@ -715,7 +727,8 @@ void main()
             };
             as::RenderModel glass = modelOf(*loaded, "glass");
             const std::uint32_t f = glass.materials()[0]->features();
-            CHECK((f & (rd::kPbrTransmission | rd::kPbrTransmissionMap | rd::kPbrThicknessMap)) == (rd::kPbrTransmission | rd::kPbrTransmissionMap | rd::kPbrThicknessMap));
+            CHECK((f & (rd::kPbrTransmission | rd::kPbrTransmissionMap | rd::kPbrThicknessMap)) ==
+                  (rd::kPbrTransmission | rd::kPbrTransmissionMap | rd::kPbrThicknessMap));
             CHECK(rd::pbrSampledTextureCount(f) == 7); // 5 de base + la copie de la scène + une carte (canaux partagés)
             CHECK(glass.materials()[0]->blend() == rd::BlendMode::kTransmission);
             const rd::PbrParams &p = glass.materials()[0]->params();
@@ -743,8 +756,9 @@ void main()
             // Centre : le carré opaque est blanc mat sans lumière (noir) ; le verre laisse voir le fond, teinté de vert (épaisseur 0,5 ×
             // texture 1, atténuation à 0,25 : (0,3 ; 0,9 ; 0,4)²).
             const std::size_t centre = (16 * 32 + 16) * 4;
-            MESSAGE(std::string(tests::backendName(backend)), ": centre opaque ", int(without[centre]), ",", int(without[centre + 1]), ",", int(without[centre + 2]),
-                    "; glass ", int(withGlass[centre]), ",", int(withGlass[centre + 1]), ",", int(withGlass[centre + 2]));
+            MESSAGE(std::string(tests::backendName(backend)), ": centre opaque ", int(without[centre]), ",", int(without[centre + 1]), ",",
+                    int(without[centre + 2]), "; glass ", int(withGlass[centre]), ",", int(withGlass[centre + 1]), ",",
+                    int(withGlass[centre + 2]));
             CHECK(int(without[centre]) + int(without[centre + 1]) + int(without[centre + 2]) <= 3);
             CHECK(withGlass[centre + 1] > withGlass[centre]);
             CHECK(withGlass[centre + 1] > withGlass[centre + 2]);
@@ -771,7 +785,8 @@ void main()
             d.blend = rd::BlendMode::kBlend;
             rd::Mesh half = tests::valueOf(plate.create(*s.gpu.device));
             half.setMaterial(s.material(d));
-            half.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -4)) * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
+            half.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -4)) *
+                                glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
             // Trié (défaut) : dessiné dans la passe de scène, la TransparentFeature ne reçoit rien (comme avant le lot).
             const auto sorted = s.render({&back, &half});
             CHECK(s.transparents->stats().submitted == 0);
@@ -787,8 +802,9 @@ void main()
             for (std::size_t i = 0; i < sorted.size(); ++i)
                 worst = std::max(worst, std::abs(int(sorted[i]) - int(weighted[i])));
             const std::size_t centre = (std::size_t(kSize / 2) * kSize + kSize / 2) * 4;
-            MESSAGE(api, ": centre sorted ", int(sorted[centre]), ",", int(sorted[centre + 1]), ",", int(sorted[centre + 2]), "; weighted ", int(weighted[centre]), ",",
-                    int(weighted[centre + 1]), ",", int(weighted[centre + 2]), "; max difference ", worst, "/255");
+            MESSAGE(api, ": centre sorted ", int(sorted[centre]), ",", int(sorted[centre + 1]), ",", int(sorted[centre + 2]), "; weighted ",
+                    int(weighted[centre]), ",", int(weighted[centre + 1]), ",", int(weighted[centre + 2]), "; max difference ", worst,
+                    "/255");
             CHECK(worst <= 2);
             // Un modèle glTF BLEND (RenderModel) : aussi accumulé.
             as::Model model;
@@ -898,11 +914,13 @@ void main()
             recorder->receives = false;
             const auto viaReceiver = s.render({&back, &half});
             CHECK(transparents->stats().weightedBlended == 1);
-            const auto direct = s.renderWith([&] {
-                REQUIRE(s.renderer->drawMesh(back).has_value());
-                REQUIRE(transparents->submit(*s.renderer, half, rd::TransparentMaterial{.mode = rd::BlendMode::kBlend, .alpha = 1.0f})
-                            .has_value());
-            });
+            const auto direct = s.renderWith(
+                [&]
+                {
+                    REQUIRE(s.renderer->drawMesh(back).has_value());
+                    REQUIRE(transparents->submit(*s.renderer, half, rd::TransparentMaterial{.mode = rd::BlendMode::kBlend, .alpha = 1.0f})
+                                .has_value());
+                });
             CHECK(transparents->stats().weightedBlended == 1);
             CHECK(viaReceiver == direct);
             CHECK(viaReceiver != backOnly);
@@ -920,8 +938,9 @@ void main()
             for (int x = 0; x < 8; ++x)
             {
                 const bool odd = (x + y) % 2 != 0;
-                const std::array<std::uint8_t, 4> c = odd ? std::array<std::uint8_t, 4>{235, 225, 205, 255}
-                                                          : std::array<std::uint8_t, 4>{std::uint8_t(40 + x * 25), 70, std::uint8_t(200 - y * 20), 255};
+                const std::array<std::uint8_t, 4> c =
+                    odd ? std::array<std::uint8_t, 4>{235, 225, 205, 255}
+                        : std::array<std::uint8_t, 4>{std::uint8_t(40 + x * 25), 70, std::uint8_t(200 - y * 20), 255};
                 checker.insert(checker.end(), c.begin(), c.end());
             }
         FOR_EACH_BACKEND(backend)
@@ -937,7 +956,8 @@ void main()
                 d.unlit = true;
                 d.maps[std::size_t(rd::PbrMap::kBaseColor)] = texture(*s.gpu.device, 8, 8, checker);
                 mesh.setMaterial(s.material(d));
-                mesh.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -8)) * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
+                mesh.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -8)) *
+                                    glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
                 return mesh;
             };
             struct Variant
@@ -1023,7 +1043,8 @@ void main()
                 }
                 if (!opaqueCost)
                     opaqueCost = best;
-                MESSAGE(api, " ", std::string(v.name), ": ", best, " ms per 1024x1024 frame (", best - *opaqueCost, " ms more than the opaque sphere)");
+                MESSAGE(api, " ", std::string(v.name), ": ", best, " ms per 1024x1024 frame (", best - *opaqueCost,
+                        " ms more than the opaque sphere)");
             }
             s.gpu.expectNoValidationErrors();
         }

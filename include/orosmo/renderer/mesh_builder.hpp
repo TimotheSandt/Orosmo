@@ -68,7 +68,8 @@ class MeshBuilder
     // Boîte de demi-côtés `halfExtents` centrée en `center` : 24 sommets (normales et uv par face), faces tournées vers l'extérieur.
     MeshBuilder &addBox(const glm::vec3 &halfExtents, const glm::vec4 &color = glm::vec4(1.0f), const glm::vec3 &center = glm::vec3(0.0f));
     // Même boîte, une couleur par face, dans l'ordre +X, -X, +Y, -Y, +Z, -Z (A79 L14 : cube du programme de départ).
-    MeshBuilder &addBox(const glm::vec3 &halfExtents, const std::array<glm::vec4, 6> &faceColors, const glm::vec3 &center = glm::vec3(0.0f));
+    MeshBuilder &addBox(const glm::vec3 &halfExtents, const std::array<glm::vec4, 6> &faceColors,
+                        const glm::vec3 &center = glm::vec3(0.0f));
     // Plan horizontal (normale +Y) de taille `size` (X, Z) centré en `center`, uv de 0 à `uvScale`.
     MeshBuilder &addPlane(const glm::vec2 &size, const glm::vec4 &color = glm::vec4(1.0f), const glm::vec3 &center = glm::vec3(0.0f),
                           const glm::vec2 &uvScale = glm::vec2(1.0f));
@@ -108,7 +109,8 @@ class MeshBuilder
     std::uint32_t beginChart();
     // Ajoute un sommet du chart `chart` (indice de beginChart) aux coordonnées locales `local` (mètres).
     std::uint32_t addChartVertex(const MeshVertex &vertex, std::uint32_t chart, const glm::vec2 &local);
-    void addSphereBands(const glm::vec3 &radii, const glm::vec4 &color, const glm::vec3 &center, std::uint32_t rings, std::uint32_t segments);
+    void addSphereBands(const glm::vec3 &radii, const glm::vec4 &color, const glm::vec3 &center, std::uint32_t rings,
+                        std::uint32_t segments);
 
     MeshLayout layout_;
     std::string name_ = "mesh";

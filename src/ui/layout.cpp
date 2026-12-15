@@ -22,9 +22,12 @@ std::pair<float, float> place(Align align, const SizeSpec &spec, float start, fl
     size = std::max(0.0f, size);
     switch (align)
     {
-    case Align::kCenter: return {start + (avail - size) * 0.5f, size};
-    case Align::kEnd: return {start + avail - size, size};
-    default: return {start, size};
+        case Align::kCenter:
+            return {start + (avail - size) * 0.5f, size};
+        case Align::kEnd:
+            return {start + avail - size, size};
+        default:
+            return {start, size};
     }
 }
 
@@ -214,9 +217,9 @@ glm::vec2 Grid::measureContent(Ui &ui, glm::vec2 available, const Style &style)
     computeTracks(ui, available, style);
     const float gap = style.spacing;
     const float w = std::accumulate(columnWidths_.begin(), columnWidths_.end(), 0.0f) + gap * static_cast<float>(columns_ - 1);
-    const float h = rowHeights_.empty() ? 0.0f
-                                        : std::accumulate(rowHeights_.begin(), rowHeights_.end(), 0.0f) +
-                                              gap * static_cast<float>(rowHeights_.size() - 1);
+    const float h = rowHeights_.empty()
+                        ? 0.0f
+                        : std::accumulate(rowHeights_.begin(), rowHeights_.end(), 0.0f) + gap * static_cast<float>(rowHeights_.size() - 1);
     return {w, h};
 }
 
@@ -257,8 +260,8 @@ void Grid::arrange(Ui &ui, const Rect &content, const Style &style)
             cellWidth += widths[static_cast<std::size_t>(cell.column + k)];
         }
         const float cellHeight = rowHeights_[static_cast<std::size_t>(cell.row)];
-        auto [x, wd] = place(w.alignX, w.width, xs[static_cast<std::size_t>(cell.column)] + w.margin.left, cellWidth - w.margin.horizontal(),
-                             w.measured().x);
+        auto [x, wd] = place(w.alignX, w.width, xs[static_cast<std::size_t>(cell.column)] + w.margin.left,
+                             cellWidth - w.margin.horizontal(), w.measured().x);
         auto [y, ht] = place(w.alignY, w.height, ys[static_cast<std::size_t>(cell.row)] + w.margin.top, cellHeight - w.margin.vertical(),
                              w.measured().y);
         w.layout(ui, {{x, y}, {wd, ht}});

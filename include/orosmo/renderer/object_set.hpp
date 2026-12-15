@@ -33,7 +33,7 @@ struct ObjectDesc
     std::vector<std::uint32_t> lodMeshes; // au moins un ; au plus 255
     std::uint32_t material = 0;
     std::uint32_t lodSettings = 0; // identifiant rendu par ObjectSet::addLodSettings ; 0 : un seul niveau, jamais rejeté au loin
-    Aabb localBounds;               // dans le repère du maillage
+    Aabb localBounds;              // dans le repère du maillage
     glm::mat4 transform{1.0f};
     glm::vec4 color{1.0f};
     std::uint32_t objectId = 0; // M10 bis L10 : écrit dans l'AOV kObjectId (comme Mesh::setObjectId) ; 0 = aucun objet
@@ -54,7 +54,7 @@ struct ObjectView
 
 struct VisibilityOptions
 {
-    bool useBvh = true;     // faux : test linéaire objet par objet (référence, mesures)
+    bool useBvh = true; // faux : test linéaire objet par objet (référence, mesures)
     bool frustumCulling = true;
     bool lod = true;        // faux : toujours le niveau 0
     bool lodColors = false; // REN-35 : une couleur par niveau de détail (debug_view.hpp : lodDebugColor)
@@ -134,8 +134,8 @@ class ObjectSet
     };
     Object *find(ObjectId id) noexcept;
 
-    std::vector<Object> objects_;     // denses
-    std::vector<Aabb> worldBounds_;   // même index que objects_
+    std::vector<Object> objects_;   // denses
+    std::vector<Aabb> worldBounds_; // même index que objects_
     std::vector<Slot> slots_;
     std::vector<std::uint32_t> freeSlots_;
     std::vector<LodSettings> lodSettings_;

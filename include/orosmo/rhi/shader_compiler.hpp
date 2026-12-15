@@ -53,12 +53,12 @@ struct ReflectedMember
 
 struct ShaderReflection
 {
-    std::vector<ReflectedBinding> bindings; // triées par (set, binding)
-    std::uint32_t pushConstantSize = 0;     // 0 : pas de bloc push_constant
+    std::vector<ReflectedBinding> bindings;           // triées par (set, binding)
+    std::uint32_t pushConstantSize = 0;               // 0 : pas de bloc push_constant
     std::vector<ReflectedMember> pushConstantMembers; // API-42 : membres du bloc, par décalage croissant
-    std::array<std::uint32_t, 3> localSize{0, 0, 0}; // compute
-    std::uint32_t colorOutputs = 0;         // fragment : nombre de sorties couleur
-    bool rayQuery = false;                  // EXT-03 : le SPIR-V déclare la capacité RayQueryKHR (GL_EXT_ray_query)
+    std::array<std::uint32_t, 3> localSize{0, 0, 0};  // compute
+    std::uint32_t colorOutputs = 0;                   // fragment : nombre de sorties couleur
+    bool rayQuery = false;                            // EXT-03 : le SPIR-V déclare la capacité RayQueryKHR (GL_EXT_ray_query)
 };
 
 struct CompiledShader
@@ -71,7 +71,7 @@ struct CompiledShader
 
 struct IncludedSource
 {
-    std::string path;    // chemin résolu (sert de `requester` aux inclusions imbriquées et au rechargement à chaud)
+    std::string path; // chemin résolu (sert de `requester` aux inclusions imbriquées et au rechargement à chaud)
     std::string content;
 };
 
@@ -122,8 +122,8 @@ class ShaderCache
 
 // Crée le shader du périphérique à partir d'un source GLSL 450 : OpenGL reçoit le GLSL 430 traduit, Vulkan recevra le SPIR-V.
 // EXT-03 : un shader à ray queries (ShaderReflection::rayQuery) est refusé avec kUnsupported sans `Capabilities::rayQuery`.
-core::Result<ShaderHandle> createShaderFromGlsl(Device &device, ShaderStage stage, std::string_view source, const CompileOptions &options = {},
-                                                ShaderCache *cache = nullptr);
+core::Result<ShaderHandle> createShaderFromGlsl(Device &device, ShaderStage stage, std::string_view source,
+                                                const CompileOptions &options = {}, ShaderCache *cache = nullptr);
 
 // Même chose à partir d'un shader déjà compilé (rechargement à chaud, cache).
 core::Result<ShaderHandle> createShaderFromCompiled(Device &device, const CompiledShader &compiled, const std::string &name);
@@ -136,7 +136,9 @@ class ShaderHotReloader
     using Callback = std::function<void(const std::filesystem::path &file, const core::Result<CompiledShader> &result)>;
 
     // `cache` (facultatif, non possédé) sert les compilations, y compris les rechargements : une source déjà vue ne se recompile pas.
-    explicit ShaderHotReloader(IncludeResolver resolver = {}, ShaderCache *cache = nullptr) : mResolver(std::move(resolver)), mCache(cache) {}
+    explicit ShaderHotReloader(IncludeResolver resolver = {}, ShaderCache *cache = nullptr) : mResolver(std::move(resolver)), mCache(cache)
+    {
+    }
 
     // Les rappels des surveillances retiennent `this` : ni copie ni déplacement.
     ShaderHotReloader(const ShaderHotReloader &) = delete;

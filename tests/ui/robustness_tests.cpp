@@ -36,10 +36,13 @@ TEST_SUITE("ui/robustness")
         auto root = std::make_unique<ui::VBox>();
         ui::VBox &box = root->emplace<ui::VBox>();
         int clicks = 0;
-        box.emplace<ui::Button>("Delete me").onClick([&](const ui::Event &) {
-            ++clicks;
-            box.clearChildren(); // détruit le bouton
-        });
+        box.emplace<ui::Button>("Delete me")
+            .onClick(
+                [&](const ui::Event &)
+                {
+                    ++clicks;
+                    box.clearChildren(); // détruit le bouton
+                });
         h.ui.setRoot(std::move(root));
         h.frame();
         h.keys({ui::kKeyTab});
@@ -357,7 +360,8 @@ TEST_SUITE("ui/robustness")
         h.click(UiHarness::center(*h.ui.popup()->children()[0]->children()[1]));
         h.frame();
         std::vector<ui::Slider *> sliders;
-        std::function<void(ui::Widget &)> walk = [&](ui::Widget &w) {
+        std::function<void(ui::Widget &)> walk = [&](ui::Widget &w)
+        {
             if (auto *s = dynamic_cast<ui::Slider *>(&w))
                 sliders.push_back(s);
             for (const auto &c : w.children())

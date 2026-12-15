@@ -161,7 +161,8 @@ std::optional<std::size_t> RenderSnapshot::column(std::string_view name) const n
 
 // ── Thread ────────────────────────────────────────────────────────────────────
 
-Result<std::unique_ptr<SimulationThread>> SimulationThread::start(Simulation &simulation, const core::IClock &clock, ThreadSettings settings)
+Result<std::unique_ptr<SimulationThread>> SimulationThread::start(Simulation &simulation, const core::IClock &clock,
+                                                                  ThreadSettings settings)
 {
     if (settings.stepsPerFrame < 1 || settings.stepsPerFrame > ThreadSettings::kMaxStepsPerFrame)
         return core::makeError(ErrorCode::kInvalidArgument, "SimulationThread: stepsPerFrame must be 1 to 64");
@@ -191,8 +192,8 @@ Result<std::unique_ptr<SimulationThread>> SimulationThread::start(Simulation &si
 
 SimulationThread::SimulationThread(Simulation &simulation, const core::IClock &clock, ThreadSettings settings)
     : simulation_(simulation), clock_(clock), settings_(std::move(settings)),
-      stepper_(simulation.settings().step, simulation.settings().maxStepsPerFrame),
-      perFrame_(settings_.cadence == Cadence::kStepsPerFrame), inputs_(settings_.inputCapacity), events_(settings_.eventCapacity)
+      stepper_(simulation.settings().step, simulation.settings().maxStepsPerFrame), perFrame_(settings_.cadence == Cadence::kStepsPerFrame),
+      inputs_(settings_.inputCapacity), events_(settings_.eventCapacity)
 {
 }
 
@@ -291,8 +292,8 @@ void SimulationThread::drainInputs()
         {
             rejectedInputs_.fetch_add(1, std::memory_order_relaxed);
             if (step < simulation_.stepIndex())
-                LOG_WARNING("SimulationThread: input for step ", step, " arrived after that step was played (now ",
-                            simulation_.stepIndex(), "); date inputs at stepIndex() + latency");
+                LOG_WARNING("SimulationThread: input for step ", step, " arrived after that step was played (now ", simulation_.stepIndex(),
+                            "); date inputs at stepIndex() + latency");
             else
                 LOG_WARNING("SimulationThread: input refused: ", queued.error().describe());
         }
@@ -338,10 +339,13 @@ void SimulationThread::captureState(State &out)
     out.step = simulation_.stepIndex();
     out.entities.clear();
     out.transforms.clear();
-    world.view(world.transformType()).each([&](scene::Entity e, scene::Transform &t) {
-        out.entities.push_back(e);
-        out.transforms.push_back({t.worldPosition, t.worldLinear});
-    });
+    world.view(world.transformType())
+        .each(
+            [&](scene::Entity e, scene::Transform &t)
+            {
+                out.entities.push_back(e);
+                out.transforms.push_back({t.worldPosition, t.worldLinear});
+            });
 }
 
 void SimulationThread::publish(Nanoseconds time)

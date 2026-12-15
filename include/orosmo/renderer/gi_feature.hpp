@@ -2,13 +2,13 @@
 // 2026-12-09), en plugin du graphe de passes (RenderFeature « gi »).
 //
 // Grille d'irradiance (probe_volume.hpp) : à chaque image d'une phase de mise à jour, `GiSettings::probesPerFrame` sondes
-// (choisies par `ProbeScheduler`, M10 L6b : d'abord près de la caméra, avec un âge maximum ; ou tour à tour) capturent la scène en six vues basse résolution (« gi.capture ») : ciel (ambiante, plus l'environnement de l'IBL s'il est
-// enregistré avant ce plugin), puis la géométrie opaque de l'image (`FrameResources::geometry`, rejouée avec gi_capture.vert/frag)
-// éclairée en diffus par les lumières directes (ombres comprises pour les dessins récepteurs, si les ombres sont enregistrées avant
-// ce plugin), par la grille de l'image précédente (rebonds multiples, progressifs) et par son émission (lueur `setGlow`,
-// émission PBR : un objet lumineux éclaire ce qui l'entoure). « gi.project » (compute) projette ces vues en harmoniques
-// sphériques et en moments de distance et les mélange dans la grille avec une hystérésis. Coût réparti sur plusieurs images :
-// une grille de N sondes est entièrement renouvelée en N / probesPerFrame images.
+// (choisies par `ProbeScheduler`, M10 L6b : d'abord près de la caméra, avec un âge maximum ; ou tour à tour) capturent la scène en six vues
+// basse résolution (« gi.capture ») : ciel (ambiante, plus l'environnement de l'IBL s'il est enregistré avant ce plugin), puis la géométrie
+// opaque de l'image (`FrameResources::geometry`, rejouée avec gi_capture.vert/frag) éclairée en diffus par les lumières directes (ombres
+// comprises pour les dessins récepteurs, si les ombres sont enregistrées avant ce plugin), par la grille de l'image précédente (rebonds
+// multiples, progressifs) et par son émission (lueur `setGlow`, émission PBR : un objet lumineux éclaire ce qui l'entoure). « gi.project »
+// (compute) projette ces vues en harmoniques sphériques et en moments de distance et les mélange dans la grille avec une hystérésis. Coût
+// réparti sur plusieurs images : une grille de N sondes est entièrement renouvelée en N / probesPerFrame images.
 //
 // M10 L6b, mise à jour hybride (`GiSettings::updateMode`, A136 point 5) : en kOnChange (défaut), rien n'est capturé tant que la scène
 // captée ne change pas (résumé `SceneSignature` donné par le renderer : dessins, lumières, IBL, ombres ; plus `setVolume`,
@@ -135,7 +135,8 @@ struct GiSettings
     std::uint32_t reflectionSamples = 64;           // échantillons GGX par texel du préfiltrage
     std::uint32_t reflectionProbesPerFrame = 1;     // 0 : aucune capture de reflet ; 1 (au plus) : une sonde par image
 
-    bool operator==(const GiSettings &) const = default; // comparaison exacte (M10 L6b : setSettings ne réveille que sur un vrai changement)
+    bool operator==(const GiSettings &) const =
+        default; // comparaison exacte (M10 L6b : setSettings ne réveille que sur un vrai changement)
 };
 
 struct GiStats
@@ -147,12 +148,12 @@ struct GiStats
     std::uint64_t reflectionUpdates = 0;   // M10 L7 : sondes de reflet capturées depuis la création
     std::uint32_t framesPerSweep = 0;      // images pour capturer toute la grille une fois
     // M10 L6b.
-    bool updating = false;             // une phase de mise à jour continue à l'image suivante (grille ou sondes de reflet)
-    std::uint32_t pendingProbes = 0;   // sondes de la grille qui attendent encore des captures dans la phase
-    std::uint32_t largestProbeGap = 0; // dernière image : plus grand écart (images) entre deux captures d'une sonde prise
-    std::uint32_t maxProbeAge = 0;     // âge maximum garanti (maxProbeAge relevé au besoin)
+    bool updating = false;               // une phase de mise à jour continue à l'image suivante (grille ou sondes de reflet)
+    std::uint32_t pendingProbes = 0;     // sondes de la grille qui attendent encore des captures dans la phase
+    std::uint32_t largestProbeGap = 0;   // dernière image : plus grand écart (images) entre deux captures d'une sonde prise
+    std::uint32_t maxProbeAge = 0;       // âge maximum garanti (maxProbeAge relevé au besoin)
     std::uint32_t convergencePasses = 0; // passages par sonde après un changement (kOnChange)
-    std::uint64_t wakeups = 0;         // changements détectés depuis la création (une phase ouverte ou relancée chacun)
+    std::uint64_t wakeups = 0;           // changements détectés depuis la création (une phase ouverte ou relancée chacun)
     // M10 bis L12.
     std::uint32_t grids = 0;              // grilles lues (volumes manuels et cascades actives)
     std::uint32_t probesScrolled = 0;     // dernière image : sondes de cascade entrées par défilement (à recapturer)
@@ -275,9 +276,9 @@ class GiFeature final : public RenderFeature
     // M10 bis L12 : une grille (volume manuel ou cascade), rangée à partir de `first` dans le tampon et l'atlas.
     struct Grid
     {
-        std::uint64_t uid = 0;    // unique, pour suivre ses sondes d'un rangement à l'autre
-        VolumeId id = 0;          // volume manuel ; 0 pour une cascade
-        std::uint32_t level = 0;  // cascade : 0 la plus fine
+        std::uint64_t uid = 0;   // unique, pour suivre ses sondes d'un rangement à l'autre
+        VolumeId id = 0;         // volume manuel ; 0 pour une cascade
+        std::uint32_t level = 0; // cascade : 0 la plus fine
         bool cascade = false;
         std::optional<IrradianceVolumeLayout> layout; // volume manuel
         GiCascadeGrid grid;                           // cascade
@@ -374,15 +375,15 @@ class GiFeature final : public RenderFeature
     bool compute_ = true; // le périphérique a le compute (sinon : données cuites seulement)
     bool enabled_ = true;
 
-    std::vector<Grid> grids_;                // M10 bis L12 : volumes manuels (ordre d'ajout) puis cascades (la plus fine d'abord)
+    std::vector<Grid> grids_; // M10 bis L12 : volumes manuels (ordre d'ajout) puis cascades (la plus fine d'abord)
     std::uint64_t nextGridUid_ = 1;
     VolumeId nextVolumeId_ = 1;
     GiCascadeSettings cascadeSettings_{};
-    std::vector<ScheduledRange> scheduled_;  // grilles dans l'ordonnanceur, dans l'ordre de ses sondes
+    std::vector<ScheduledRange> scheduled_;      // grilles dans l'ordonnanceur, dans l'ordre de ses sondes
     std::vector<std::uint32_t> scheduledProbes_; // sonde de l'ordonnanceur → indice de rangement (grilles bout à bout)
-    std::vector<std::uint32_t> entered_;     // tampon : sondes entrées par défilement
-    GpuBuffer data_;                // en-tête + harmoniques des sondes
-    rhi::TextureHandle visibility_; // atlas RGBA16F
+    std::vector<std::uint32_t> entered_;         // tampon : sondes entrées par défilement
+    GpuBuffer data_;                             // en-tête + harmoniques des sondes
+    rhi::TextureHandle visibility_;              // atlas RGBA16F
     glm::uvec2 visibilitySize_{0};
     rhi::TextureHandle reflections_; // tableau 2D RGBA16F, une couche par sonde de reflet, niveaux de rugosité
     std::uint32_t reflectionLevels_ = 1;
@@ -404,13 +405,13 @@ class GiFeature final : public RenderFeature
     // Image en cours (lu par les passes à l'exécution).
     glm::dvec3 shaderOrigin_{0.0};
     bool headerDirty_ = true;
-    ProbeScheduler scheduler_;              // M10 L6b : sondes de la grille capturées à chaque image
-    std::optional<SceneSignature> scene_;   // résumé de la dernière image observée
-    bool sceneChanged_ = true;              // changement détecté, pas encore pris en compte par `prepare`
-    std::vector<bool> captured_;            // par sonde (rangement) : déjà capturée ou chargée (sinon première capture sans hystérésis)
+    ProbeScheduler scheduler_;                // M10 L6b : sondes de la grille capturées à chaque image
+    std::optional<SceneSignature> scene_;     // résumé de la dernière image observée
+    bool sceneChanged_ = true;                // changement détecté, pas encore pris en compte par `prepare`
+    std::vector<bool> captured_;              // par sonde (rangement) : déjà capturée ou chargée (sinon première capture sans hystérésis)
     std::vector<std::uint32_t> batchStorage_; // M10 bis L12 : indices de rangement des sondes du lot
-    std::vector<std::uint32_t> batch_;      // sondes capturées à cette image (indices de l'ordonnanceur)
-    std::vector<glm::vec3> batchPositions_; // leurs positions (repère des shaders)
+    std::vector<std::uint32_t> batch_;        // sondes capturées à cette image (indices de l'ordonnanceur)
+    std::vector<glm::vec3> batchPositions_;   // leurs positions (repère des shaders)
     std::uint32_t reflectionCursor_ = 0;
     std::optional<std::uint32_t> reflectionSlot_; // couche capturée à cette image
     std::vector<rhi::BindGroupHandle> frameGroups_;

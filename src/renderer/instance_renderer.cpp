@@ -19,7 +19,8 @@ GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, c
     state.vertexAttributes = layoutOf.vertexAttributes();
     for (std::uint32_t i = 0; i < kInstanceAttributeCount; ++i)
     {
-        state.vertexAttributes.push_back({.location = kInstanceFirstLocation + i, .binding = 1, .format = rhi::VertexFormat::kFloat4, .offset = i * 16});
+        state.vertexAttributes.push_back(
+            {.location = kInstanceFirstLocation + i, .binding = 1, .format = rhi::VertexFormat::kFloat4, .offset = i * 16});
     }
     state.raster.cull = cull;
     state.raster.fill = lines ? rhi::FillMode::kLine : rhi::FillMode::kFill;
@@ -37,7 +38,8 @@ GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, c
     return state;
 }
 
-GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, const SceneDrawInfo &info, bool lines, const ShaderProgram &program)
+GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, const SceneDrawInfo &info, bool lines,
+                                     const ShaderProgram &program)
 {
     GraphicsState state = instancedGraphicsState(layoutOf, cull, info, lines);
     if (!info.colorFormats.empty())
@@ -52,12 +54,9 @@ GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, c
 
 bool readsInstanceHistory(const ShaderProgram &program) noexcept
 {
-    return std::ranges::any_of(program.reflection().bindings,
-                               [](const rhi::ReflectedBinding &b)
-                               {
-                                   return b.set == kInstanceHistoryGroup && b.binding == kInstanceHistoryBinding &&
-                                          b.type == rhi::BindingType::kStorageBuffer;
-                               });
+    return std::ranges::any_of(
+        program.reflection().bindings, [](const rhi::ReflectedBinding &b)
+        { return b.set == kInstanceHistoryGroup && b.binding == kInstanceHistoryBinding && b.type == rhi::BindingType::kStorageBuffer; });
 }
 
 bool instanceHistorySupported(const rhi::Capabilities &capabilities) noexcept
@@ -65,7 +64,8 @@ bool instanceHistorySupported(const rhi::Capabilities &capabilities) noexcept
     return capabilities.maxStorageBufferBindings > rhi::flatBinding(kInstanceHistoryGroup, kInstanceHistoryBinding);
 }
 
-std::vector<std::byte> instancedPushConstants(PipelineCache &pipelines, rhi::PipelineHandle pipeline, const InstanceMaterial &material, bool lines)
+std::vector<std::byte> instancedPushConstants(PipelineCache &pipelines, rhi::PipelineHandle pipeline, const InstanceMaterial &material,
+                                              bool lines)
 {
     std::vector<std::byte> bytes;
     if (const std::uint32_t pushSize = pipelines.pushConstantSize(pipeline); pushSize > 0)
@@ -84,10 +84,12 @@ std::vector<std::byte> instancedPushConstants(PipelineCache &pipelines, rhi::Pip
     return bytes;
 }
 
-core::Result<std::unique_ptr<InstanceRenderer>> InstanceRenderer::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
+core::Result<std::unique_ptr<InstanceRenderer>> InstanceRenderer::create(rhi::Device &device, ShaderLibrary &library,
+                                                                         PipelineCache &pipelines,
                                                                          const std::filesystem::path &shaderDirectory)
 {
-    auto program = library.loadGraphics(shaderDirectory / "mesh_instanced.vert", shaderDirectory / "mesh.frag", {{"OROSMO_INSTANCED", "1"}});
+    auto program =
+        library.loadGraphics(shaderDirectory / "mesh_instanced.vert", shaderDirectory / "mesh.frag", {{"OROSMO_INSTANCED", "1"}});
     if (!program)
     {
         return std::unexpected(program.error());
@@ -105,7 +107,8 @@ InstanceRenderer::~InstanceRenderer()
     }
 }
 
-core::Result<std::shared_ptr<ShaderProgram>> InstanceRenderer::resolveProgram(const InstanceMaterial &material, const SceneDrawInfo &info) const
+core::Result<std::shared_ptr<ShaderProgram>> InstanceRenderer::resolveProgram(const InstanceMaterial &material,
+                                                                              const SceneDrawInfo &info) const
 {
     if (debugViewReplacesProgram(info.debugView))
     {
@@ -114,8 +117,8 @@ core::Result<std::shared_ptr<ShaderProgram>> InstanceRenderer::resolveProgram(co
         {
             return found->second;
         }
-        const char *mode = info.debugView == DebugView::kAlbedo     ? "1"
-                           : info.debugView == DebugView::kOverdraw ? "2"
+        const char *mode = info.debugView == DebugView::kAlbedo      ? "1"
+                           : info.debugView == DebugView::kOverdraw  ? "2"
                            : info.debugView == DebugView::kWireframe ? "3"
                                                                      : "4";
         auto program = library_.loadGraphics(shaderDirectory_ / "mesh_instanced.vert", shaderDirectory_ / "debug_view.frag",
@@ -163,7 +166,8 @@ core::Result<std::uint32_t> InstanceRenderer::addMesh(const Mesh &mesh)
     }
     if (mesh.instanced())
     {
-        return makeError(ErrorCode::kInvalidArgument, "InstanceRenderer::addMesh: the mesh has its own instance data (binding 1 is the instance buffer)");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "InstanceRenderer::addMesh: the mesh has its own instance data (binding 1 is the instance buffer)");
     }
     if (mesh.vertexAttributes().size() > kInstanceFirstLocation)
     {
@@ -188,13 +192,15 @@ bool InstanceRenderer::setMaterial(std::uint32_t id, InstanceMaterial material)
     return true;
 }
 
-core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, const SceneDrawInfo &info, bool history, InstanceDrawStats &stats)
+core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, const SceneDrawInfo &info, bool history,
+                                        InstanceDrawStats &stats)
 {
     std::span<const GpuInstance> instances = batches.instances();
     const glm::vec3 origin = info.cameraOrigin;
     if (history && instances.size() > kMaxInstanceHistoryIndex)
     {
-        return makeError(ErrorCode::kOutOfRange, "InstanceRenderer::draw: more than 2^24 instances in one frame with motion or object-id AOVs");
+        return makeError(ErrorCode::kOutOfRange,
+                         "InstanceRenderer::draw: more than 2^24 instances in one frame with motion or object-id AOVs");
     }
     if (origin != glm::vec3(0.0f) || history)
     {
@@ -225,8 +231,8 @@ core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, con
         {
             GpuInstanceHistory &h = historyScratch_[i];
             const bool moved = tracked && i < aov.size() && aov[i].hasPrevious;
-            h.previousModel = moved ? aov[i].previousModel
-                                    : glm::mat4(sorted[i].model[0], sorted[i].model[1], sorted[i].model[2], sorted[i].model[3]);
+            h.previousModel =
+                moved ? aov[i].previousModel : glm::mat4(sorted[i].model[0], sorted[i].model[1], sorted[i].model[2], sorted[i].model[3]);
             h.previousModel[3] -= glm::vec4(previousOrigin, 0.0f);
             h.info[0] = i < aov.size() ? aov[i].objectId : 0u;
         }
@@ -248,7 +254,8 @@ core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, con
         if (historyGroup_.isNull() || historyGroupBuffer_ != historyBuffer_.handle())
         {
             rhi::BindGroupDesc desc;
-            desc.entries.push_back({.binding = kInstanceHistoryBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = historyBuffer_.handle()});
+            desc.entries.push_back(
+                {.binding = kInstanceHistoryBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = historyBuffer_.handle()});
             desc.debugName = "instances.history";
             auto group = device_.createBindGroup(desc);
             if (!group)
@@ -369,8 +376,9 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
     }
     if (history && !instanceHistorySupported(device_.capabilities()))
     {
-        return makeError(ErrorCode::kUnsupported, "InstanceRenderer::draw: a program reads the instance history (group 2, binding 0) and the device "
-                                                  "has too few storage buffer bindings (Capabilities::maxStorageBufferBindings)");
+        return makeError(ErrorCode::kUnsupported,
+                         "InstanceRenderer::draw: a program reads the instance history (group 2, binding 0) and the device "
+                         "has too few storage buffer bindings (Capabilities::maxStorageBufferBindings)");
     }
     if (auto r = upload(batches, *info, history, stats); !r)
     {

@@ -48,7 +48,8 @@ class FramePacer
 
     // Relie les deux fonctions (peut être appelé avant ou après setMode) et applique le mode courant.
     void bind(VSyncSetter setVSync, LimitSetter setLimit);
-    // Change le mode à chaud : la limite est bornée ; une fonction appelée seulement si sa valeur change (pas de travail inutile à chaque image).
+    // Change le mode à chaud : la limite est bornée ; une fonction appelée seulement si sa valeur change (pas de travail inutile à chaque
+    // image).
     void setMode(FramePacing pacing);
     void setMode(FramePacingMode mode) { setMode(FramePacing{mode, current_.fpsLimit}); }
     void setFpsLimit(int fps) { setMode(FramePacing{FramePacingMode::kLimited, fps}); }
