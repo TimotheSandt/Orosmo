@@ -23,7 +23,7 @@ view PerformanceView {
             Label(stats.text.resolution).variant("hudDetail").id("resolution").visible(stats.showDetails())
             Label(stats.text.modes).variant("hudDetail").id("modes").visible(stats.showDetails())
             Label(stats.text.memory).variant("hudDetail").id("memory").visible(stats.showDetails())
-            Label("Esc: Open UI   Ctrl+F: HUD level").variant("hudMetric").id("hint").visible(stats.showDetails())
+            Label(stats.hint).variant("hudMetric").id("hint").visible(stats.showDetails())
         }
         .variant("hud")
         .width(.fit)

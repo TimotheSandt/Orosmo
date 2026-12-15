@@ -49,6 +49,40 @@ Branche `docs/M10bis-reponses-2026-12-14`, documentation seulement. Réponses de
 - Compte des cas : sur `b782291c`, `apps/demo/bin/tests/tests -ltc --no-skip | tail -1` donne **1712** ; sans `--no-skip`,
   `-ltc` écarte les 8 cas marqués `skip` et donne 1704 (les deux chiffres cités plus bas sont ceux de `--no-skip`).
 
+## M10 bis, correction : bloom et tonemapping recréés sans être perdus (`fix/M10bis-bloom-recreate`, G1304, 2026-12-14)
+
+Décision de l'auteur du 2026-12-14 (corriger G1304 avant `v0.10.0`). `reappendBloomAndTonemap` (`src/app/application.cpp`)
+crée les deux nouveaux effets, réglages et état recopiés, avant de retirer les anciens : un échec de création laisse tout en
+place. Même schéma que `reappendCameraEffects` (#177). Test « G1304 bloom and tonemapping redone after the reflections added
+later : same picture, still last in the graph » (`tests/app/simple_light_tests.cpp`, OpenGL et Vulkan). Résultat (2026-12-14,
+Intel Arc, Mesa 26.1.6) : `-tc="*G1304*,API-40*,*REN-20*,M10-L3*"` : 52 cas, 22 179 assertions, verts. Limite : le chemin
+d'échec n'a pas de test (pas de point d'injection, G1304).
+
+## M10 bis, correction : panneau de performances de `--scene lighting` (`fix/M10bis-lighting-hud`, 2026-12-14)
+
+Demande de l'auteur (« pourquoi si peu de FPS ; ajoute la vue des FPS et toutes les données sur la scène lighting »).
+
+- **Fait** : la scène montre le panneau de performances de la démo (`cui::PerformanceView`, thème `themes/hud.json`) en
+  fenêtre : `--hud` (niveau de départ), `Ctrl+F` (niveau suivant), `--ui off` (aucun panneau). Lignes propres à la scène
+  (`demo::writeLightingHudText`, `demo::frameLimitText`, `apps/demo/src/scene/lighting_scene.cpp`) : mise à jour et dessin
+  (`FrameStats`, attente comprise), somme et détail des passes GPU (les plus chères d'abord), limite estimée (GPU, vsync ou
+  CPU), build (debug : validation graphique demandée), appels de dessin, lumières, état de l'éclairage global (`GiStats`), effets.
+  Minuteries GPU selon `--gpu-timings` (`auto` : niveaux full et graph). Pas de panneau en capture, cuisson ou
+  `--perf-report` : `settings.ui` reste faux, images et mesures inchangées. La dernière ligne de la vue vient de
+  `PerformanceStats::hint` (la cour garde « Esc: Open UI   Ctrl+F: HUD level »).
+- **Diagnostic des FPS** (Intel Arc, Mesa 26.1.6, 1280 × 720, `--perf-report` de 600 images, 450 mesurées) : debug Vulkan
+  54,9 ms (18 FPS, travail CPU 54 ms : couches de validation) ; même binaire, validation coupée
+  (`VK_LOADER_LAYERS_DISABLE=VK_LAYER_KHRONOS_validation`) 16,4 ms ; release Vulkan 16,5 ms (61 FPS, CPU 4,6 ms, passe
+  `scene` 10,5 ms) ; release OpenGL 19,5 ms (51 FPS). La vsync, allumée par défaut, plafonne vers 30 FPS sur ce bureau
+  (COSMIC, Wayland).
+- **Tests** (2026-12-14, Intel Arc, Mesa 26.1.6, OpenGL et Vulkan) : « M10bis lighting HUD: the frame limit names the GPU,
+  vsync or the CPU… », « M10bis lighting HUD: the scene's own lines replace the demo's… », « M10bis lighting HUD: the
+  performance panel is shown with the scene's measures, and Ctrl+F changes its level » ; suites `apps/demo-lighting*` :
+  12 cas verts ; `demo_performance_tests.cpp` : 7 cas verts ; `make demo-test-unit` : 839 cas verts ; `make check` vert ;
+  capture `lighting` comparée à `scene-opengl-lighting-1280x720.png` : 0,1998 % (inchangé).
+- **Limite** : attente (vsync, GPU) non séparée du travail CPU (G1305) ; `--fps-limit` reste refusé par la scène (G1125).
+- Démo : `apps/demo/bin/release/Orosmo --scene lighting --vsync off` (`make all-release`).
+
 ## M10 bis, corrections de validation (2026-12-13 et 2026-12-14) : les PR `fix/M10bis-*` et les états de `docs/02`
 
 Branche `docs/M10bis-etats-corrections` (depuis `dev` à `67302f64`), 2026-12-14. Lot de documentation seulement (« lot des
@@ -102,7 +136,6 @@ complète et ASan + UBSan sont laissés à la CI de chaque PR (résultats dans l
 
 **Nouvelle limite** : G1304 (`reappendBloomAndTonemap` retire le bloom et le tonemapping avant de les recréer ; même défaut
 que celui corrigé par #177 pour la profondeur de champ et le flou de mouvement).
-
 
 ## M10 bis, corrections de validation (2026-12-13) : décisions appliquées (A157.7, A159 à A162)
 
@@ -2490,7 +2523,6 @@ Non-régression : 24 captures (12 configurations × OpenGL et Vulkan : HUD, ombr
 
 Vérifications : `make all-debug` sans avertissement ; `make demo-test` : 718 cas, 718 verts (7 nouveaux), 1 ignoré ; ASan + UBSan sur les suites `renderer/*` et `assets/*` (`make demo-test SANITIZE=address,undefined TEST_ARGS='--test-suite=renderer/*,assets/*'`) : 260 cas verts, aucun rapport ; `make check` : OK ; `make demo-capture` : OK (références comparées) ; `make demo-vulkan-check` : OK, validation Vulkan silencieuse. Non vérifié : Windows et macOS (compilés par la CI au push).
 
-
 ## M8 lot L12a : API des contenus (A75.2, A75.11)
 
 Sur `feat/M8-L12a-api-contenus` (A79), fondé sur L11. Preuves sous Linux x64 (g++ 13.3, Mesa, OpenGL et Vulkan). Anciennes API gardées (`SkinnedModel`, `CrowdRenderer::create(…, render)`, `setAgents(worlds, poses)`). Tests : `tests/anim/animated_model_tests.cpp` (suite `anim/animated-model`, sur les deux backends) et `tests/apps/demo_anim_scene_tests.cpp`.
@@ -2506,7 +2538,6 @@ Sur `feat/M8-L12a-api-contenus` (A79), fondé sur L11. Preuves sous Linux x64 (g
 Non-régression : `--scene anim` capturée avant (anciens `anim_scene.*` de `dcbadf8` sur le même moteur) puis après, OpenGL et Vulkan, à 30 images et à 240 images (4 s : le fondu de 3 s vers « wave » est passé) : les 4 `scene.png` identiques au pixel près (`tools/compare_png.py --tolerance 0`) ; couches de validation Vulkan : 0 message.
 
 Vérifications : `make all-debug` sans avertissement ; `make demo-test` : 726 cas verts avant la fusion de `origin/dev`, 736 cas verts (1 ignoré) après ; ASan + UBSan sur les suites `anim/*`, `assets/*` et `apps/demo-anim` : 83 cas verts, aucun rapport ; `make check` : OK. Non vérifié : Windows et macOS (compilés par la CI au push) ; `clang-format` absent de la machine (formatage non appliqué).
-
 
 ## M8 lot L0 : `--shadow-quality` de la démo
 
