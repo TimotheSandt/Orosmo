@@ -178,6 +178,26 @@ nouvelle (simple précision comparée à la double, deux millions de paires).
 
 **Budget proposé** : passe de scène de `lighting` ≤ 13 ms en 1080p (au lieu de 24).
 
+### Coût de chaque effet seul (2026-12-21, G1308 à G1311)
+
+`python3 tools/lighting_costs.py --isolated --api vulkan --size 1430x1683` donne ce tableau : chaque effet seul, tout le reste
+éteint. Ici : release, Vulkan, sans fenêtre, 300 images, 10e centile, meilleur de deux tours entrelacés avant / après, un
+navigateur ouvert à côté. Les postes que le lot ne touche pas varient jusqu'à 0,9 ms d'une série à l'autre : c'est le bruit.
+
+| Effet seul | Ajouté avant (ms) | Ajouté après (ms) | Où |
+| --- | ---: | ---: | --- |
+| Objets lumineux qui éclairent | 4,0 | 3,3 | passe `scene` (six lumières de surface pour le cube) |
+| Éclairage global (pendant la convergence) | 3,5 | 3,1 | `scene` 1,8, passes `gi.*` 1,2 |
+| Lumières de surface | 2,3 | **0,5** | `scene` |
+| Réflexions écran (SSR) | 2,0 | 2,8 (bruit) | `post.ssr.*` 3,0, moins sur `scene` (pré-passe de profondeur) |
+| Ombres des lumières ponctuelles | 0,9 | 0,9 | `scene` |
+| Ombres dédiées, ombres douces, boule de verre | 0,2 à 0,8 | dans le bruit | `scene`, `transmission.copy` pour le verre |
+| Aucun effet (base) | 5,1 | 5,2 | `scene` 3,2 |
+| **Tout allumé (total)** | **19,8** | **18,1** | `scene` 12,4 → 10,9 |
+
+En fenêtre (1430 × 1683, gamescope sans affichage, `--vsync off`, deux lancements) : 36 à 37 images par seconde avant, 39 à 43 après,
+**71 à 74** avec la résolution dynamique (`--dynamic-resolution 15`), que la scène allume maintenant d'office en fenêtre.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

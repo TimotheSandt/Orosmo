@@ -6,7 +6,7 @@ lot: Corrections
 libelle: "Corrections · Après la validation"
 ordre: 22
 etat: en relecture
-maj: 2026-12-15
+maj: 2026-12-21
 ---
 
 import Comparaison from '../../../components/journal/Comparaison.astro';
@@ -165,11 +165,35 @@ les captures, les tests et la CI la gardent, et la validation de base reste part
 
 Dans la vraie fenêtre de l'auteur (1430 × 1683 pixels, debug, Vulkan, sans vsync), on passe de 16 à 19 FPS à 34 à 39. La touche
 **8** allume la résolution dynamique (*dynamic resolution*) : la scène est rendue plus petite puis agrandie par FSR 1, et le
-binaire release tient 60 FPS. L'image devient un peu plus douce, donc elle est éteinte au départ.
+binaire release tient 60 FPS. L'image devient un peu plus douce.
 
 L'image ne change presque pas : 59 pixels sur deux millions diffèrent de plus d'un niveau, tous sur le contour de la boule de verre.
 Comparée à un calcul en double précision, la nouvelle formule est la plus juste des deux : l'ancienne bornait un cosinus.
 Ce portable limite aussi son GPU : il tourne vers 900 à 1100 MHz sur 2250 pendant la scène, à cause de sa limite de puissance.
+
+### Ce que coûte chaque effet, tout seul
+
+L'auteur trouvait encore 25 FPS en release et a demandé un tableau effet par effet. `tools/lighting_costs.py --isolated` allume
+maintenant un seul effet à la fois (`--glass off` retire aussi la boule de verre).
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile de 300 images, meilleur de deux tours entrelacés ; bruit jusqu'à 0,9 ms" source="docs/PERF_BUDGETS.md, 2026-12-21">
+
+| Effet seul, temps GPU ajouté | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Objets lumineux qui éclairent | 4,0 | 3,3 |
+| Éclairage global | 3,5 | 3,1 |
+| Lumières de surface | 2,3 | 0,5 |
+| Ombres de la lampe | 0,9 | 0,9 |
+| Tout allumé (total) | 19,8 | 18,1 |
+
+</Mesures>
+
+Une lampe assez loin est maintenant intégrée avec sept points au lieu de ses quatre ou seize arêtes, à 0,1 % près. L'éclairage
+global ne relit plus huit fois la description de sa grille. L'image change d'un niveau sur 255 au plus.
+
+Le reste ne vient plus d'un calcul de trop : le pilote ne compile ce gros shader qu'en SIMD8 (G1311). La scène allume donc d'office
+la **résolution dynamique** quand on la joue en fenêtre : 36 images par seconde avant, 71 à 74 après, à la taille de fenêtre de
+l'auteur. La touche **8** l'éteint pour juger l'image en pleine résolution.
 
 ## Tout le code formaté d'un coup
 

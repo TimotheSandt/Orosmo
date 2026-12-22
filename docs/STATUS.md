@@ -33,6 +33,17 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, correction : coût par effet de `--scene lighting` (`fix/M10bis-perf-analyse`, G1308 à G1311)
+
+Branche `fix/M10bis-perf-analyse` (2026-12-21), PR #189 vers `dev`. Demande de l'auteur : un tableau effet par effet, puis le plus de gains
+possible (25 FPS en release dans sa fenêtre).
+- **Mesure** : `tools/lighting_costs.py --isolated` (chaque effet seul), option `--glass on|off` de la démo.
+- **Shaders** : lampes éloignées en sept points (`ltcFar`), grille de sondes lue une fois, pyramide de la SSR à partir du niveau 1.
+- **Démo** : résolution dynamique allumée d'office en fenêtre (touche 8) ; jamais pour les captures ni les mesures.
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : tout allumé, 19,8 → 18,1 ms de GPU ; en fenêtre 1430 × 1683, 36 → 39 à 43 images par
+  seconde en pleine résolution, 71 à 74 avec la résolution dynamique. Image : 1/255 d'écart au plus.
+- Limite : G1311 (shader de scène en SIMD8 seulement).
+
 ## M10 bis, correction : performances de `--scene lighting` (`fix/M10bis-perf-lighting`, G1306, G1307)
 
 Branche `fix/M10bis-perf-lighting` (2026-12-15), PR #186 vers `dev`. Demande de l'auteur : 16 FPS avec tous les effets, 50 sans.

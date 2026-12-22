@@ -19,7 +19,7 @@ lampe ponctuelle ombrée, un soleil large, un cube qui luit, un tabouret, un pot
 chacun s'éteint seul ; sans fenêtre (les captures ci-dessous), la caméra reste à la vue de départ et les images se comparent.
 
 ```bash
-apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, 8 pour la résolution dynamique, ZQSD et clic droit pour bouger la caméra, R pour la vue de départ, Ctrl+F pour le panneau de performances, Échap pour quitter
+apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, 8 pour éteindre la résolution dynamique (allumée au départ : image un peu plus douce, 60 images par seconde visées), ZQSD et clic droit pour bouger la caméra, R pour la vue de départ, Ctrl+F pour le panneau de performances, Échap pour quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans --capture-frames 120 --ssr off
 ```
