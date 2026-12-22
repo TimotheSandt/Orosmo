@@ -1,6 +1,7 @@
 #version 450
 // G1312 : irradiance des sondes à demi-résolution (GiFeature, passe « gi.half ») : giIrradiance au pixel (2x, 2y), multipliée par son
 // poids (rgb), et le poids (a) ; l'agrandissement (giIrradianceUpsampled) redivise. Groupe 0 : image (caméra 0, FrameData 2, GI 8 à 10).
+#define OROSMO_GI_CORNER_LOOP [[unroll]] // chaque sonde a ses décalages constants : moins d'instructions (G1331)
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/coords.glsl"
 #include "frame_data.glsl"

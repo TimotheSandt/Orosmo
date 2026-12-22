@@ -219,7 +219,7 @@ struct ReflectionProbeDesc
 };
 // kInvalidArgument : boîte vide, point hors de la boîte, fondu négatif ou valeur non finie.
 core::Result<> validateReflectionProbe(const ReflectionProbeDesc &desc);
-// Poids au point : 1 dans la boîte à plus de `blendDistance` des faces, 0 dehors (référence de giReflectionWeight).
+// Poids au point : 1 dans la boîte à plus de `blendDistance` des faces, 0 dehors (référence de giReflection).
 float reflectionProbeWeight(const ReflectionProbeDesc &desc, const glm::vec3 &position) noexcept;
 // Correction de parallaxe : direction, vue depuis le point de capture, du point où le rayon (position, direction) sort de la boîte.
 glm::vec3 boxProjectedDirection(const ReflectionProbeDesc &desc, const glm::vec3 &position, const glm::vec3 &direction) noexcept;
