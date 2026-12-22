@@ -74,7 +74,7 @@ struct alignas(16) ShadowTileData
                             // index de la lumière
 };
 
-// Bloc std140 lu par shaders/rhi/shadow_receiver.glsl (même ordre, mêmes tailles).
+// Vues d'ombre publiées de l'image, par lumière (ShadowFeature::gpuData). packShadowReceiver en fait le bloc envoyé au GPU.
 struct alignas(16) ShadowGpuData
 {
     glm::mat4 cascadeMatrix[kMaxShadowCascades];    // repère des shaders -> (u, v, profondeur) de l'atlas
@@ -111,24 +111,59 @@ struct alignas(16) ShadowGpuData
     // (points.y, perspectives depuis la lumière, M10 L8) ; seules les premières sont envoyées.
     ShadowTileData dedicated[kMaxDedicatedShadows];
 };
-static_assert(std::is_standard_layout_v<ShadowGpuData> && std::is_trivially_copyable_v<ShadowGpuData>);
-static_assert(offsetof(ShadowGpuData, cascadeRect) == 256 && offsetof(ShadowGpuData, cascadeParams) == 320);
-static_assert(offsetof(ShadowGpuData, directional) == 384 && offsetof(ShadowGpuData, filter) == 400 &&
-              offsetof(ShadowGpuData, atlas) == 416);
-static_assert(offsetof(ShadowGpuData, spotMatrix) == 432 && offsetof(ShadowGpuData, spotRect) == 944 &&
-              offsetof(ShadowGpuData, spotParams) == 1072);
-static_assert(offsetof(ShadowGpuData, spotPosition) == 1200 && offsetof(ShadowGpuData, spotDirection) == 1328);
-static_assert(offsetof(ShadowTileData, rect) == 64 && offsetof(ShadowTileData, params) == 80);
-static_assert(sizeof(ShadowTileData) == 96 && offsetof(ShadowGpuData, cascadeMoving) == 1456 &&
-              offsetof(ShadowGpuData, spotMoving) == 1840);
-static_assert(offsetof(ShadowGpuData, points) == 2608 && offsetof(ShadowGpuData, pointPosition) == 2624);
-static_assert(offsetof(ShadowGpuData, pointParams) == 2688);
-static_assert(offsetof(ShadowGpuData, pointFaceRect) == 2752 && offsetof(ShadowGpuData, pointFaceParams) == 3136);
-static_assert(offsetof(ShadowGpuData, soft) == 3520 && offsetof(ShadowGpuData, softSun) == 3536 &&
-              offsetof(ShadowGpuData, spotSource) == 3552);
-static_assert(offsetof(ShadowGpuData, contactMatrix) == 3584 && offsetof(ShadowGpuData, contact) == 3648 &&
-              offsetof(ShadowGpuData, contactDepth) == 3664);
-static_assert(offsetof(ShadowGpuData, dedicated) == 3680 && sizeof(ShadowGpuData) == 15968 && sizeof(ShadowGpuData) <= 16384);
+// G1316 : bloc std140 lu par shaders/rhi/shadow_receiver.glsl (même ordre, mêmes tailles). Toutes les vues ont la même forme : le
+// récepteur n'a qu'une boucle et qu'un filtre.
+struct alignas(16) ShadowReceiverView
+{
+    glm::vec4 u{0.0f};     // produit avec (position, 1) : u × w ; w : 1 en orthographique, distance le long de l'axe en perspective
+    glm::vec4 v{0.0f};     // v × w
+    glm::vec4 depth{0.0f}; // orthographique : profondeur de l'atlas ; perspective : distance le long de l'axe (m)
+    glm::vec4 tile{0.0f};  // centre (uv), demi-côté (uv), pénombre (texels par unité de profondeur de l'atlas ; 0 : PCF)
+    // Texel (m ; à 1 m en perspective ; 0 : vue pas dessinée), largeur du fondu (uv), puis a, b : profondeur de l'atlas = a − b / distance
+    // (perspective) ; orthographique : 0, 1 / profondeur couverte.
+    glm::vec4 params{0.0f};
+};
+struct alignas(16) ShadowReceiverLight
+{
+    glm::vec4 position{0.0f}; // repère des shaders ; w : première vue (omnidirectionnelle : première des six `faces`)
+    // Directionnelle : axe des ombres dédiées ; projecteur : direction ; omnidirectionnelle : rayon de la source (m), texel des faces à 1
+    // m, 0. w : vues ordinaires (cascades puis casters mobiles ; projecteur puis mobiles ; une face).
+    glm::vec4 axis{0.0f};
+    glm::vec4 range{0.0f};     // fondu selon la distance à la caméra (début, fin, m), plans proche et lointain (m)
+    glm::vec4 dedicated{0.0f}; // première ombre dédiée, leur nombre, vues du premier groupe (cascades), 1 si omnidirectionnelle (six faces)
+    // Volume qui contient toutes ses ombres dédiées (un point dehors n'en lit aucune). Directionnelle : cylindre d'axe `axis`, centre et
+    // rayon² ; lumière locale : cône depuis la lumière, axe et cos² du demi-angle (négatif : pas de borne).
+    glm::vec4 bound{0.0f};
+};
+// Rangs de `lights` : la directionnelle, les projecteurs, les omnidirectionnelles.
+inline constexpr std::uint32_t kShadowReceiverLights = 1 + kMaxSpotShadows + kMaxPointShadows;
+// Disque de Vogel (vogelDiskSample) de la recherche et du filtre du PCSS, deux échantillons par vec4.
+inline constexpr std::uint32_t kShadowDiskSearch = 16;
+inline constexpr std::uint32_t kShadowDiskFilter = 32;
+inline constexpr std::uint32_t kShadowReceiverOrdinaryViews = 2 * (kMaxShadowCascades + kMaxSpotShadows);
+struct alignas(16) ShadowReceiverData
+{
+    glm::vec4 filter{0.0f}; // ShadowGpuData::filter
+    glm::vec4 atlas{0.0f};  // 1 / taille, taille, rangs de `lights` utilisés
+    glm::vec4 soft{0.0f};   // ShadowGpuData::soft
+    glm::vec4 owners[4];    // index de la lumière de chaque rang (-1 : aucune)
+    glm::mat4 contactMatrix{1.0f};
+    glm::vec4 contact{0.0f};
+    glm::vec4 contactDepth{0.0f};
+    glm::vec4 faces[kMaxPointShadowFaces]{}; // faces de cube : centre (uv), demi-côté (uv ; 0 : pas dessinée), texel à 1 m (m)
+    glm::vec4 disk[kShadowDiskSearch + kShadowDiskFilter]{};
+    ShadowReceiverLight lights[kShadowReceiverLights];
+    ShadowReceiverView views[kShadowReceiverOrdinaryViews + kMaxDedicatedShadows]; // seules les premières sont envoyées
+};
+static_assert(std::is_standard_layout_v<ShadowReceiverData> && std::is_trivially_copyable_v<ShadowReceiverData>);
+static_assert(sizeof(ShadowReceiverView) == 80 && sizeof(ShadowReceiverLight) == 80);
+static_assert(offsetof(ShadowReceiverData, owners) == 48 && offsetof(ShadowReceiverData, contactMatrix) == 112 &&
+              offsetof(ShadowReceiverData, contact) == 176 && offsetof(ShadowReceiverData, faces) == 208);
+static_assert(offsetof(ShadowReceiverData, disk) == 592 && offsetof(ShadowReceiverData, lights) == 1360 &&
+              offsetof(ShadowReceiverData, views) == 2400 && sizeof(ShadowReceiverData) <= 16384);
+
+// Écrit `out` depuis les vues publiées ; rend le nombre de vues écrites (`ShadowReceiverData::views`, les autres sont inchangées).
+std::uint32_t packShadowReceiver(const ShadowGpuData &data, ShadowReceiverData &out) noexcept;
 
 struct ShadowSettings
 {
@@ -163,8 +198,8 @@ struct ShadowSettings
     // bloqueurs), puis filtre de `softSamples` échantillons d'un disque de Vogel de rayon la pénombre, au moins `pcfRadius`, au plus
     // `softMaxRadius` texels.
     bool softShadows = false;
-    std::uint32_t softSamples = 16;      // 4 à 64
-    std::uint32_t softSearchSamples = 8; // 4 à 32
+    std::uint32_t softSamples = 16;      // 4 à 64, arrondi au pair au-dessus
+    std::uint32_t softSearchSamples = 8; // 4 à 32, arrondi au pair au-dessus
     float softMaxRadius = 8.0f;          // texels de l'atlas, 1 à 32 ; élargit la bande de garde des faces de cube (pointShadowGuardTexels)
     bool softRotate = true;              // disque tourné par pixel (bruit fin, lissé par le TAA) ; faux : même motif partout
 
@@ -375,6 +410,7 @@ class ShadowFeature : public RenderFeature
     std::uint64_t frameCounter() const noexcept { return frame_; }
 
   private:
+    bool moreLightsThanHalfChannels() const noexcept;
     bool staticWorkPlanned() const noexcept;
     bool copiesPlanned() const noexcept;
     struct MeshCaster
@@ -565,6 +601,7 @@ class ShadowFeature : public RenderFeature
     // G1315 : plus de quatre lumières ombrées vues depuis le dernier setSettings : les programmes gardent le calcul entier (collant : une
     // recompilation au plus).
     bool halfOverflow_ = false;
+    glm::vec3 eye_{0.0f};                          // caméra (monde) de la dernière image préparée
     std::shared_ptr<ShaderProgram> halfProgram_;   // shadow_half.comp, chargé à la première image à demi-résolution (G1312)
     std::vector<rhi::BindGroupHandle> halfGroups_; // ses groupes de l'image
     // API-26 : variantes de receiverProgramWith, par (définitions dans l'ordre donné, instancié).
@@ -595,6 +632,7 @@ class ShadowFeature : public RenderFeature
     std::vector<std::uint32_t> frameSourceItems_; // M10 L8c : éléments des sources choisis par vue (gatherCasters)
     InstanceBatchBuilder scratchBatches_;
     ShadowGpuData gpu_{};
+    ShadowReceiverData receiver_{}; // `gpu_` compacté (packShadowReceiver), tel qu'envoyé
     ShadowStats stats_;
     std::uint32_t mobilityViolations_ = 0;
     bool bakedFallbackWarned_ = false; // M10 L7 : avertissement « Baked sans données cuites » déjà écrit

@@ -6,20 +6,10 @@
 
 #define OROSMO_SHADOW_HALF_LIGHTS 4
 
-// Lumière de la voie `channel` ; -1 : aucune.
+// Lumière de la voie `channel` (son rang dans le bloc des ombres) ; -1 : aucune.
 int orosmoHalfShadowLight(int channel)
 {
-    if (channel == 0)
-    {
-        return int(orosmoShadows.directional.x);
-    }
-    const int spots = int(orosmoShadows.atlas.z);
-    const int local = channel - 1;
-    if (local < spots)
-    {
-        return int(orosmoShadows.spotParams[local].x);
-    }
-    return local - spots < int(orosmoShadows.points.x) ? int(orosmoShadows.pointParams[local - spots].x) : -1;
+    return int(orosmoShadows.owners[0][channel]);
 }
 
 #endif

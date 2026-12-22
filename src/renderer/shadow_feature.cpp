@@ -16,6 +16,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <numbers>
 #include <span>
 #include <tuple>
 
@@ -122,10 +123,10 @@ core::Result<std::unique_ptr<ShadowFeature>> ShadowFeature::create(rhi::Device &
     }
     f->pointSampler_ = *point;
     rhi::BufferDesc data;
-    data.size = sizeof(ShadowGpuData);
+    data.size = sizeof(ShadowReceiverData);
     data.usage = rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst;
     data.debugName = "shadow.data";
-    auto buffer = GpuBuffer::create(device, data, std::as_bytes(std::span(&f->gpu_, 1)));
+    auto buffer = GpuBuffer::create(device, data, std::as_bytes(std::span(&f->receiver_, 1)));
     if (!buffer)
     {
         return std::unexpected(buffer.error());
@@ -176,8 +177,8 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
     s.maxPointShadows = std::min(s.maxPointShadows, kMaxPointShadows);
     s.dedicatedResolution = std::clamp(nextPowerOfTwo(s.dedicatedResolution), s.minTileSize, s.atlasSize);
     s.pcfRadius = std::clamp(s.pcfRadius, 0, 3);
-    s.softSamples = std::clamp(s.softSamples, 4u, 64u);
-    s.softSearchSamples = std::clamp(s.softSearchSamples, 4u, 32u);
+    s.softSamples = (std::clamp(s.softSamples, 4u, 64u) + 1u) / 2u * 2u; // lus deux par deux
+    s.softSearchSamples = (std::clamp(s.softSearchSamples, 4u, 32u) + 1u) / 2u * 2u;
     s.softMaxRadius = std::isfinite(s.softMaxRadius) ? std::clamp(s.softMaxRadius, 1.0f, 32.0f) : 8.0f;
     for (std::uint32_t &interval : s.cascadeUpdateInterval)
     {
@@ -287,7 +288,7 @@ void ShadowFeature::appendReceiverBindings(rhi::BindGroupDesc &desc, rhi::Textur
     desc.entries.push_back({.binding = kShadowDataBinding,
                             .type = rhi::BindingType::kUniformBuffer,
                             .buffer = dataBuffer_.handle(),
-                            .size = sizeof(ShadowGpuData)});
+                            .size = sizeof(ShadowReceiverData)});
     // M10 L4b : même atlas, lu sans comparaison (échantillonneur au plus proche, celui de la recopie du cache).
     desc.entries.push_back(
         {.binding = kShadowDepthBinding, .type = rhi::BindingType::kSampledTexture, .texture = atlas, .sampler = pointSampler_});
@@ -1009,8 +1010,9 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
     served_.clear();
     const std::uint64_t capacity = std::min<std::uint64_t>(
         kMaxDedicatedShadows,
-        device_.capabilities().maxUniformBufferSize > offsetof(ShadowGpuData, dedicated)
-            ? (device_.capabilities().maxUniformBufferSize - offsetof(ShadowGpuData, dedicated)) / sizeof(ShadowTileData)
+        device_.capabilities().maxUniformBufferSize > offsetof(ShadowReceiverData, views[kShadowReceiverOrdinaryViews])
+            ? (device_.capabilities().maxUniformBufferSize - offsetof(ShadowReceiverData, views[kShadowReceiverOrdinaryViews])) /
+                  sizeof(ShadowReceiverView)
             : 0);
     for (const Request &r : requests)
     {
@@ -1276,6 +1278,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     const glm::dvec3 world = glm::dvec3(frame.cameraWorldHigh) + glm::dvec3(frame.cameraWorldLow);
     const glm::vec3 origin = glm::vec3(world - glm::dvec3(frame.cameraRelativeOrigin));
     const glm::vec3 eye = glm::vec3(world);
+    eye_ = eye;
 
     std::vector<Request> requests;
     const std::size_t lightCount = lights_ != nullptr ? lights_->lights().size() : 0;
@@ -1644,12 +1647,34 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     if (halfLightingTiles() != 0)
     {
         defines.emplace_back("OROSMO_SHADOW_HALF", "1");
-        if (!halfOverflow_)
+        if (!halfOverflow_ && !moreLightsThanHalfChannels())
         {
             defines.emplace_back("OROSMO_SHADOW_HALF_ALL", "1");
         }
     }
     return defines;
+}
+
+bool ShadowFeature::moreLightsThanHalfChannels() const noexcept
+{
+    // Lue au début de l'image, avant `prepare` : les programmes de cette image ont déjà le calcul entier pour la cinquième lumière.
+    // Distance à la caméra de l'image précédente : une lumière qui entre dans sa portée commence à la fin de son fondu, sans ombre visible.
+    if (lights_ == nullptr)
+    {
+        return false;
+    }
+    const std::vector<Light> &lights = lights_->lights();
+    std::size_t shadowed = 1; // la voie de la directionnelle
+    for (std::size_t i = 0; i < lights.size() && shadowed <= kHalfShadowLights; ++i)
+    {
+        const Light &light = lights[i];
+        const bool local = light.type == LightType::kSpot || light.type == LightType::kPoint || isAreaLight(light.type);
+        shadowed += local && glm::length(light.position - eye_) < paramsFor(i).fadeEnd &&
+                            resolveShadowBehavior(light.mobility, light.shadowMode, lights_->bakedLighting()).realtime
+                        ? 1u
+                        : 0u;
+    }
+    return shadowed > kHalfShadowLights;
 }
 
 std::uint32_t ShadowFeature::halfLightingTiles() const noexcept
@@ -1916,16 +1941,234 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.contact = gpu_.contact;
     g.contactDepth = gpu_.contactDepth;
     g.points.x = static_cast<float>(pointOfLight.size());
-    halfOverflow_ = halfOverflow_ || 1 + spots + pointOfLight.size() > kHalfShadowLights;
+    halfOverflow_ = halfOverflow_ || moreLightsThanHalfChannels() || 1 + spots + pointOfLight.size() > kHalfShadowLights;
     g.points.y = static_cast<float>(local);
     gpu_ = g;
 }
 
+namespace
+{
+// Cylindre d'axe `axis` qui contient les tuiles orthographiques `views` (coins et décalage normal compris) : centre, rayon².
+glm::vec4 orthoBound(std::span<const ShadowReceiverView> views, float normalOffset, glm::vec3 &axis) noexcept
+{
+    constexpr glm::vec4 kNone{0.0f, 0.0f, 0.0f, 1e30f};
+    glm::vec3 low(0.0f);
+    glm::vec3 high(0.0f);
+    std::vector<glm::vec4> disks;
+    for (const ShadowReceiverView &view : views)
+    {
+        const glm::vec3 u(view.u);
+        const glm::vec3 v(view.v);
+        const glm::vec3 forward(view.depth);
+        if (view.params.x == 0.0f || !(glm::dot(forward, forward) > 0.0f))
+        {
+            continue; // pas dessinée : ne contient aucun point
+        }
+        const glm::vec3 direction = glm::normalize(forward);
+        if (disks.empty())
+        {
+            axis = direction;
+        }
+        else if (glm::dot(axis, direction) < 0.99999f)
+        {
+            return kNone; // soleil qui tourne : vues dessinées sous des directions différentes
+        }
+        const glm::vec3 center = u * ((view.tile.x - view.u.w) / glm::dot(u, u)) + v * ((view.tile.y - view.v.w) / glm::dot(v, v)) +
+                                 forward * ((0.5f - view.depth.w) / glm::dot(forward, forward));
+        const float radius = 1.001f * std::numbers::sqrt2_v<float> * view.tile.z / glm::length(u) + normalOffset * view.params.x;
+        low = disks.empty() ? center : glm::min(low, center);
+        high = disks.empty() ? center : glm::max(high, center);
+        disks.emplace_back(center, radius);
+    }
+    if (disks.empty())
+    {
+        return {0.0f, 0.0f, 0.0f, -1.0f};
+    }
+    const glm::vec3 middle = 0.5f * (low + high);
+    float radius = 0.0f;
+    for (const glm::vec4 &disk : disks)
+    {
+        radius = std::max(radius, glm::length(glm::vec3(disk) - middle) + disk.w);
+    }
+    return {middle, radius * radius};
+}
+
+// Cône depuis la lumière (`origin`) qui contient les tuiles perspectives `views` : axe, cos² du demi-angle ; négatif : pas de borne.
+glm::vec4 coneBound(std::span<const ShadowReceiverView> views, float normalOffset, const glm::vec3 &origin, float atlasSize) noexcept
+{
+    constexpr glm::vec4 kNone{0.0f, 0.0f, 1.0f, -1.0f};
+    glm::vec3 axis(0.0f);
+    for (const ShadowReceiverView &view : views)
+    {
+        axis += glm::vec3(view.depth);
+    }
+    const float length = glm::length(axis);
+    if (!(length > 1e-3f))
+    {
+        return kNone;
+    }
+    axis /= length;
+    float halfAngle = 0.0f;
+    for (const ShadowReceiverView &view : views)
+    {
+        // Vue dessinée avant que la lumière ne bouge (budget) : un autre sommet, la borne ne vaut plus.
+        const glm::vec3 forward(view.depth);
+        const auto at = [&origin](const glm::vec4 &row) { return glm::dot(glm::vec3(row), origin) + row.w; };
+        if (std::abs(at(view.depth)) > 1e-3f || std::abs(at(view.u)) > 1e-3f || std::abs(at(view.v)) > 1e-3f)
+        {
+            return kNone;
+        }
+        const float tangent = view.params.x * (view.tile.z * atlasSize + normalOffset);
+        halfAngle = std::max(halfAngle, std::acos(std::clamp(glm::dot(axis, forward), -1.0f, 1.0f)) +
+                                            std::atan(std::numbers::sqrt2_v<float> * tangent) + 0.01f);
+    }
+    const float cosine = std::cos(halfAngle);
+    return halfAngle < glm::radians(85.0f) ? glm::vec4(axis, cosine * cosine) : kNone;
+}
+} // namespace
+
+std::uint32_t packShadowReceiver(const ShadowGpuData &data, ShadowReceiverData &out) noexcept
+{
+    out.filter = data.filter;
+    out.atlas = {data.atlas.x, data.atlas.y, 0.0f, 0.0f};
+    out.soft = data.soft;
+    out.contactMatrix = data.contactMatrix;
+    out.contact = data.contact;
+    out.contactDepth = data.contactDepth;
+    const auto disk = [&out](std::uint32_t first, std::uint32_t capacity, float count)
+    {
+        const auto samples = static_cast<std::uint32_t>(count);
+        for (std::uint32_t i = 0; i < std::min(samples / 2, capacity); ++i)
+        {
+            out.disk[first + i] = glm::vec4(vogelDiskSample(2 * i, samples, 0.0f), vogelDiskSample(2 * i + 1, samples, 0.0f));
+        }
+    };
+    disk(0, kShadowDiskSearch, data.soft.y);
+    disk(kShadowDiskSearch, kShadowDiskFilter, data.soft.x);
+    std::uint32_t views = 0;
+    std::uint32_t slot = 0;
+    const auto row = [](const glm::mat4 &m, int r) { return glm::vec4(m[0][r], m[1][r], m[2][r], m[3][r]); };
+    const auto tile = [](const glm::vec4 &rect, float penumbra)
+    { return glm::vec4(0.5f * (rect.x + rect.z), 0.5f * (rect.y + rect.w), 0.5f * (rect.z - rect.x), penumbra); };
+    const auto rate = [](float source, float texel, float scale)
+    { return source > 0.0f && texel > 0.0f && scale > 0.0f ? source / (texel * scale) : 0.0f; };
+    const auto ortho = [&](const glm::mat4 &matrix, const glm::vec4 &rect, const glm::vec4 &params)
+    {
+        ShadowReceiverView &view = out.views[views++];
+        view = {};
+        if (params.z != 0.0f) // sinon pas dessinée : une vue à zéro ne contient aucun point
+        {
+            view = {row(matrix, 0),
+                    row(matrix, 1),
+                    row(matrix, 2),
+                    tile(rect, rate(data.softSun.x, params.x, params.y)),
+                    {params.x, params.w, 0.0f, params.y}};
+        }
+    };
+    const auto perspective = [&](const glm::vec4 &u, const glm::vec4 &v, const glm::vec4 &distance, const glm::vec4 &rect, float texel,
+                                 float nearPlane, float farPlane, float source)
+    {
+        const float a = farPlane / (farPlane - nearPlane);
+        out.views[views++] = {u, v, distance, tile(rect, rate(source, texel, nearPlane * a)), {texel, 0.0f, a, nearPlane * a}};
+    };
+    const auto dedicatedOf = [&](std::size_t light)
+    {
+        const std::uint32_t first = static_cast<std::uint32_t>(data.atlas.w);
+        for (std::uint32_t d = first; d < first + static_cast<std::uint32_t>(data.points.y); ++d)
+        {
+            const ShadowTileData &t = data.dedicated[d];
+            if (static_cast<std::size_t>(t.params.w) == light)
+            {
+                perspective(row(t.matrix, 0), row(t.matrix, 1), row(t.matrix, 3), t.rect, t.params.x, t.params.y, t.params.z, 0.0f);
+            }
+        }
+    };
+    const auto light = [&](float owner, const glm::vec4 &position, const glm::vec4 &axis, const glm::vec4 &range, std::uint32_t first,
+                           std::uint32_t ordinary, std::uint32_t group, bool cube, std::uint32_t firstDedicated)
+    {
+        const std::span<const ShadowReceiverView> dedicated(out.views + firstDedicated, views - firstDedicated);
+        glm::vec3 direction(axis);
+        const glm::vec4 bound = slot == 0 ? orthoBound(dedicated, data.filter.w, direction)
+                                          : coneBound(dedicated, data.filter.w, glm::vec3(position), data.atlas.y);
+        out.owners[slot / 4][slot % 4] = owner;
+        out.lights[slot++] = {
+            glm::vec4(glm::vec3(position), static_cast<float>(first)),
+            glm::vec4(direction, static_cast<float>(ordinary)),
+            range,
+            {static_cast<float>(firstDedicated), static_cast<float>(dedicated.size()), static_cast<float>(group), cube ? 1.0f : 0.0f},
+            bound};
+    };
+    for (glm::vec4 &owner : out.owners)
+    {
+        owner = glm::vec4(-1.0f);
+    }
+    // Directionnelle : cascades, casters mobiles (jusqu'à la dernière image dessinée), ombres dédiées.
+    const std::uint32_t cascades = static_cast<std::uint32_t>(data.directional.y);
+    for (std::uint32_t c = 0; c < cascades; ++c)
+    {
+        ortho(data.cascadeMatrix[c], data.cascadeRect[c], data.cascadeParams[c]);
+    }
+    std::uint32_t moving = cascades;
+    while (moving > 0 && data.cascadeMoving[moving - 1].params.z == 0.0f)
+    {
+        --moving;
+    }
+    for (std::uint32_t c = 0; c < moving; ++c)
+    {
+        ortho(data.cascadeMoving[c].matrix, data.cascadeMoving[c].rect, data.cascadeMoving[c].params);
+    }
+    const std::uint32_t sunDedicated = views;
+    for (std::uint32_t d = 0; d < static_cast<std::uint32_t>(data.atlas.w); ++d)
+    {
+        const ShadowTileData &t = data.dedicated[d];
+        ortho(t.matrix, t.rect, {t.params.x, t.params.y, t.params.z, 0.0f});
+    }
+    light(data.directional.x, {}, {}, {data.directional.z, data.directional.w, 0.0f, 0.0f}, 0, cascades + moving, cascades, false,
+          sunDedicated);
+    for (std::uint32_t s = 0; s < static_cast<std::uint32_t>(data.atlas.z); ++s)
+    {
+        const std::uint32_t first = views;
+        const glm::vec4 &params = data.spotParams[s];
+        const float source = data.spotSource[s / 4][static_cast<int>(s % 4)];
+        const glm::mat4 &m = data.spotMatrix[s];
+        perspective(row(m, 0), row(m, 1), row(m, 3), data.spotRect[s], params.w, params.y, params.z, source);
+        const ShadowTileData &t = data.spotMoving[s];
+        if (t.params.w != 0.0f)
+        {
+            perspective(row(t.matrix, 0), row(t.matrix, 1), row(t.matrix, 3), t.rect, t.params.x, t.params.y, t.params.z, source);
+        }
+        const std::uint32_t dedicated = views;
+        dedicatedOf(static_cast<std::size_t>(params.x));
+        light(params.x, data.spotPosition[s], data.spotDirection[s], {data.spotPosition[s].w, data.spotDirection[s].w, params.y, params.z},
+              first, dedicated - first, 1, false, dedicated);
+    }
+    for (std::uint32_t p = 0; p < static_cast<std::uint32_t>(data.points.x); ++p)
+    {
+        const glm::vec4 &params = data.pointParams[p];
+        const std::uint32_t first = p * kPointShadowFaces;
+        glm::vec3 faces(0.0f); // rayon de la source, plus grand texel
+        for (std::uint32_t face = first; face < first + kPointShadowFaces; ++face)
+        {
+            const glm::vec4 &faceParams = data.pointFaceParams[face];
+            // Pas encore dessinée, ou hors du cône d'un projecteur large : une tuile vide ne contient aucun point.
+            const bool drawn = faceParams.z != 0.0f;
+            out.faces[face] = drawn ? tile(data.pointFaceRect[face], faceParams.y) : glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+            faces = drawn ? glm::vec3(faceParams.w, std::max(faces.y, faceParams.y), 0.0f) : faces;
+        }
+        const std::uint32_t dedicated = views;
+        dedicatedOf(static_cast<std::size_t>(params.x));
+        light(params.x, data.pointPosition[p], glm::vec4(faces, 0.0f), {data.pointPosition[p].w, params.w, params.y, params.z}, first, 1, 1,
+              true, dedicated);
+    }
+    out.atlas.z = static_cast<float>(slot);
+    return views;
+}
+
 core::Result<> ShadowFeature::uploadFrame()
 {
-    const std::size_t used =
-        offsetof(ShadowGpuData, dedicated) + static_cast<std::size_t>(gpu_.atlas.w + gpu_.points.y) * sizeof(ShadowTileData);
-    if (auto r = dataBuffer_.update(0, std::as_bytes(std::span(&gpu_, 1)).first(used)); !r)
+    const std::uint32_t views = packShadowReceiver(gpu_, receiver_);
+    const std::size_t used = offsetof(ShadowReceiverData, views) + views * sizeof(ShadowReceiverView);
+    if (auto r = dataBuffer_.update(0, std::as_bytes(std::span(&receiver_, 1)).first(used)); !r)
     {
         return r;
     }

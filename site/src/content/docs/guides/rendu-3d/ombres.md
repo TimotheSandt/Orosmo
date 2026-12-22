@@ -229,8 +229,8 @@ projecteurs, lumières ponctuelles et lumières de surface. Éteint par défaut 
 ```cpp
 rd::ShadowSettings settings;
 settings.softShadows = true;      // pénombre variable
-settings.softSamples = 16;        // échantillons du filtre (4 à 64)
-settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32), une lecture de profondeur chacun
+settings.softSamples = 16;        // échantillons du filtre (4 à 64, arrondi au pair au-dessus)
+settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32, pair), une lecture de profondeur chacun
 settings.softMaxRadius = 8.0f;    // rayon maximal du flou, en texels de l'atlas (1 à 32)
 shadows->setSettings(settings);
 

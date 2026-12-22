@@ -396,6 +396,168 @@ TEST_SUITE("shadows")
         CHECK(h1.digest() != h3.digest());
     }
 
+    TEST_CASE(
+        "G1316 packShadowReceiver: every view keeps its projection, lights by rank, dedicated views grouped, bounds never leave one out")
+    {
+        // Vues dessinées à la main : une cascade et son image de casters mobiles, une ombre dédiée du soleil, un projecteur et une
+        // ponctuelle avec une ombre dédiée chacun, écrites entremêlées.
+        constexpr float kAtlas = 1024.0f;
+        const auto tileOf = [](std::uint32_t x, std::uint32_t y, std::uint32_t size) { return rd::AtlasTile{x, y, size}; };
+        const auto rectOf = [](const rd::AtlasTile &t)
+        {
+            return glm::vec4(static_cast<float>(t.x), static_cast<float>(t.y), static_cast<float>(t.x + t.size),
+                             static_cast<float>(t.y + t.size)) /
+                   kAtlas;
+        };
+        const auto atlasOf = [&](const rd::AtlasTile &t, const glm::mat4 &m)
+        { return rd::atlasTileMatrix(t, static_cast<std::uint32_t>(kAtlas)) * m; };
+        rd::ShadowGpuData g{};
+        g.atlas = {1.0f / kAtlas, kAtlas, 1.0f, 2.0f}; // un projecteur, deux ombres dédiées du soleil
+        g.filter = {1.0f, 1.0f, 1.5f, 1.0f};
+        g.soft = {16.0f, 8.0f, 8.0f, 1.0f};
+        g.softSun.x = 0.04f;
+        g.directional = {7.0f, 2.0f, 60.0f, 80.0f};
+        const glm::vec3 toSun = glm::normalize(glm::vec3(-0.3f, 1.0f, -0.2f));
+        const rd::AtlasTile cascade = tileOf(0, 0, 256);
+        const rd::ShadowViewFit sun = rd::fitSphere({1.0f, 0.5f, -2.0f}, 6.0f, toSun, 256);
+        g.cascadeMatrix[0] = atlasOf(cascade, sun.viewProjection);
+        g.cascadeRect[0] = rectOf(cascade);
+        g.cascadeParams[0] = {sun.texelWorld, 1.0f / sun.depthRange, 1.0f, 0.01f};
+        const rd::AtlasTile mobile = tileOf(256, 0, 256);
+        g.cascadeMoving[0] = {atlasOf(mobile, sun.viewProjection), rectOf(mobile), {sun.texelWorld, 1.0f / sun.depthRange, 1.0f, 0.0f}};
+        for (std::uint32_t d = 0; d < 2; ++d)
+        {
+            const rd::AtlasTile t = tileOf(512 + 128 * d, 0, 128);
+            const rd::ShadowViewFit fit = rd::fitSphere({2.0f + 1.5f * static_cast<float>(d), 0.5f, 1.0f}, 0.6f, toSun, 128);
+            g.dedicated[d] = {atlasOf(t, fit.viewProjection), rectOf(t), {fit.texelWorld, 1.0f / fit.depthRange, 1.0f, 0.0f}};
+        }
+        const glm::vec3 lamp(-1.0f, 3.0f, 0.5f);
+        const rd::AtlasTile spotTile = tileOf(0, 256, 256);
+        const rd::ShadowViewFit spot = rd::fitSpot(lamp, {0, -1, 0}, glm::radians(40.0f), 0.1f, 20.0f, 256);
+        g.spotMatrix[0] = atlasOf(spotTile, spot.viewProjection);
+        g.spotRect[0] = rectOf(spotTile);
+        g.spotParams[0] = {3.0f, spot.nearPlane, spot.farPlane, spot.texelWorld};
+        g.spotPosition[0] = glm::vec4(lamp, 40.0f);
+        g.spotDirection[0] = {0.0f, -1.0f, 0.0f, 50.0f};
+        g.spotSource[0].x = 0.25f;
+        const glm::vec3 bulb(0.5f, 2.0f, 0.5f);
+        g.points = {1.0f, 2.0f, 0.0f, 0.0f};
+        g.pointPosition[0] = glm::vec4(bulb, 40.0f);
+        g.pointParams[0] = {5.0f, 0.1f, 20.0f, 50.0f};
+        const float tanHalf = rd::pointShadowTanHalf(128, 10);
+        for (std::uint32_t face = 0; face < 5; ++face) // la sixième n'est pas dessinée
+        {
+            const rd::AtlasTile t = tileOf(128 * face, 512, 128);
+            g.pointFaceRect[face] = rectOf(t);
+            g.pointFaceParams[face] = {tanHalf, 2.0f * tanHalf / 128.0f, 1.0f, 0.05f};
+        }
+        const auto local = [&](std::uint32_t rank, const glm::vec3 &from, float light, std::uint32_t x)
+        {
+            const rd::AtlasTile t = tileOf(x, 640, 128);
+            const rd::ShadowViewFit fit = rd::fitSphereFromPoint(from, {0.0f, 0.4f, 0.0f}, 0.4f, 0.1f, 20.0f, 128);
+            REQUIRE(fit.valid);
+            g.dedicated[rank] = {atlasOf(t, fit.viewProjection), rectOf(t), {fit.texelWorld, fit.nearPlane, fit.farPlane, light}};
+        };
+        local(2, bulb, 5.0f, 0);
+        local(3, lamp, 3.0f, 128);
+
+        rd::ShadowReceiverData out{};
+        const std::uint32_t views = rd::packShadowReceiver(g, out);
+        CHECK(views ==
+              2 + 1 + 2 + 1 + 1 + 1); // deux cascades (une vide), mobiles, dédiées, projecteur et sa dédiée, dédiée de la ponctuelle
+        CHECK(out.atlas.z == 3.0f);
+        CHECK(out.owners[0] == glm::vec4(7.0f, 3.0f, 5.0f, -1.0f));
+        CHECK(out.owners[1] == glm::vec4(-1.0f));
+        CHECK(out.lights[0].axis.w == 3.0f);
+        CHECK(glm::vec3(out.lights[0].dedicated) == glm::vec3(3.0f, 2.0f, 2.0f));
+        CHECK(out.lights[1].position.w == 5.0f);
+        CHECK(out.lights[1].dedicated == glm::vec4(6.0f, 1.0f, 1.0f, 0.0f));
+        CHECK(out.lights[2].position.w == 0.0f); // première face
+        CHECK(out.lights[2].dedicated == glm::vec4(7.0f, 1.0f, 1.0f, 1.0f));
+        CHECK(glm::vec2(out.lights[2].axis) == glm::vec2(0.05f, g.pointFaceParams[0].y));
+        CHECK(out.views[1].params == glm::vec4(0.0f)); // cascade pas dessinée : tuile vide
+        CHECK(out.views[1].tile == glm::vec4(0.0f));
+        CHECK(out.faces[5].z == 0.0f);
+        CHECK(out.faces[4].x == doctest::Approx((128.0f * 4.5f) / kAtlas));
+        CHECK(glm::vec2(out.disk[0]) == rd::vogelDiskSample(0, 8, 0.0f));
+        CHECK(glm::vec2(out.disk[rd::kShadowDiskSearch + 7].z, out.disk[rd::kShadowDiskSearch + 7].w) == rd::vogelDiskSample(15, 16, 0.0f));
+
+        // Pénombre : taux × écart de profondeur dans l'atlas = les formules de shadows.hpp (projecteur, soleil).
+        const auto depthAt = [](const rd::ShadowReceiverView &v, float distance) { return v.params.z - v.params.w / distance; };
+        const rd::ShadowReceiverView &spotView = out.views[5];
+        CHECK(spotView.tile.w * (depthAt(spotView, 5.0f) - depthAt(spotView, 2.0f)) ==
+              doctest::Approx(rd::pcssPerspectivePenumbra(0.25f, 5.0f, 2.0f, spot.texelWorld)).epsilon(1e-3));
+        CHECK(out.views[0].tile.w * (3.0f / sun.depthRange) == doctest::Approx(rd::pcssOrthoPenumbra(0.04f, 3.0f, sun.texelWorld)));
+        CHECK(out.views[6].tile.w == 0.0f); // ombre dédiée d'une lumière locale : PCF
+
+        // Projection de chaque vue comparée à sa matrice, sur des points de la scène ; un point d'une tuile dédiée est dans la borne.
+        const auto rowOf = [](const glm::vec4 &row, const glm::vec3 &p) { return glm::dot(glm::vec3(row), p) + row.w; };
+        std::uint32_t insideSun = 0;
+        std::uint32_t insideLocal = 0;
+        for (std::uint32_t i = 0; i < 4000; ++i)
+        {
+            const glm::vec3 p(-6.0f + 12.0f * static_cast<float>(i % 20) / 19.0f, -1.0f + 3.0f * static_cast<float>(i / 20 % 10) / 9.0f,
+                              -6.0f + 12.0f * static_cast<float>(i / 200) / 19.0f);
+            const auto ortho = [&](std::uint32_t view, const glm::mat4 &m)
+            {
+                const glm::vec3 expected(m * glm::vec4(p, 1.0f));
+                const rd::ShadowReceiverView &v = out.views[view];
+                const glm::vec3 found(rowOf(v.u, p), rowOf(v.v, p), rowOf(v.depth, p));
+                CHECK(glm::length(found - expected) < 1e-5f);
+                return glm::max(std::abs(found.x - v.tile.x), std::abs(found.y - v.tile.y)) <= v.tile.z;
+            };
+            ortho(0, g.cascadeMatrix[0]);
+            ortho(2, g.cascadeMoving[0].matrix);
+            const bool dedicated = ortho(3, g.dedicated[0].matrix) || ortho(4, g.dedicated[1].matrix);
+            const glm::vec3 d = p - glm::vec3(out.lights[0].bound);
+            const float along = glm::dot(d, glm::vec3(out.lights[0].axis));
+            if (dedicated)
+            {
+                ++insideSun;
+                CHECK(glm::dot(d, d) - along * along <= out.lights[0].bound.w);
+            }
+            const auto perspective = [&](std::uint32_t view, const glm::mat4 &m, std::uint32_t slot, bool bounded)
+            {
+                const glm::vec4 clip = m * glm::vec4(p, 1.0f);
+                const rd::ShadowReceiverView &v = out.views[view];
+                const float w = rowOf(v.depth, p);
+                CHECK(w == doctest::Approx(clip.w).epsilon(1e-4));
+                if (clip.w < 0.2f)
+                {
+                    return;
+                }
+                const glm::vec2 found = glm::vec2(rowOf(v.u, p), rowOf(v.v, p)) / w;
+                CHECK(glm::length(found - glm::vec2(clip) / clip.w) < 2e-4f);
+                CHECK(v.params.z - v.params.w / w == doctest::Approx(clip.z / clip.w).epsilon(1e-3)); // profondeur de l'atlas
+                const bool inTile = glm::max(std::abs(found.x - v.tile.x), std::abs(found.y - v.tile.y)) <= v.tile.z;
+                if (bounded && inTile)
+                {
+                    ++insideLocal;
+                    const rd::ShadowReceiverLight &light = out.lights[slot];
+                    const glm::vec3 q = p - glm::vec3(light.position);
+                    const float a = glm::dot(q, glm::vec3(light.bound));
+                    CHECK(light.bound.w > 0.0f);
+                    CHECK(a > 0.0f);
+                    CHECK(a * a >= light.bound.w * glm::dot(q, q));
+                }
+            };
+            perspective(5, g.spotMatrix[0], 1, false);
+            perspective(6, g.dedicated[3].matrix, 1, true);
+            perspective(7, g.dedicated[2].matrix, 2, true);
+        }
+        CHECK(insideSun > 50);
+        CHECK(insideLocal > 50);
+
+        // Vue dédiée dessinée avant que la lumière ne bouge : plus de borne (elle serait fausse), l'ombre est toujours lue.
+        g.pointPosition[0].x += 0.5f;
+        rd::packShadowReceiver(g, out);
+        CHECK(out.lights[2].bound.w < 0.0f);
+        // Rien d'ombré : aucune vue, la directionnelle absente garde son rang.
+        CHECK(rd::packShadowReceiver(rd::ShadowGpuData{}, out) == 0);
+        CHECK(out.owners[0] == glm::vec4(-1.0f));
+        CHECK(out.atlas.z == 1.0f);
+    }
+
     TEST_CASE("Point shadow faces: right-handed bases, dominant face, view matches lookAt, shader projection matches the matrices (REN-09)")
     {
         for (std::uint32_t face = 0; face < rd::kPointShadowFaces; ++face)

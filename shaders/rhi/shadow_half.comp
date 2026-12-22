@@ -53,7 +53,7 @@ void main()
                 visibility[channel] = 0.0;
                 continue;
             }
-            visibility[channel] = orosmoLightShadow(light, position, normal, toLight, camera.position);
+            visibility[channel] = orosmoSlotShadow(channel, position, normal, toLight, camera.position);
         }
     }
     halfStore(visibility);

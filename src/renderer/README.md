@@ -1229,7 +1229,7 @@ Limites : foules sans AOV (G1140), ni lightmap ni capture de GI pour les instanc
 | --- | --- |
 | `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), pénombre variable (M10 L4 : `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, M10 L4b : `pcssPerspectiveLinearDepth`, `pcssAverageBlockerDepth` ; `pcssFilterRadius`, `vogelDiskSample`, `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound`), cache des cascades (M10 bis L11 : `TileRect`, `cascadeCacheOffset`, `lightRegionView`, `cascadeCacheCell`, `cascadeCacheStrips`, `cascadeStripView`, `cascadeCacheDepthBias`, `cascadeCacheCopyDepth`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
 | `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`, PCSS : `softShadows`, `softSamples`, `softSearchSamples`, `softMaxRadius`, `softRotate` ; M10 bis L11 : `cascadeBlend`, `cascadeCacheTexels`, `contactShadows`, `contactLength`, `contactSteps`, `contactThickness`), `shaderDefines()` (`OROSMO_CONTACT_SHADOWS`), `LightShadowParams::sourceRadius` / `sourceAngle` et `pcssSourceRadius` (taille de la source, noms d'Unreal), casters `addMeshCaster(mesh, boîte, mobilité)`, `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)` et **M10 L8c** `addSourceCaster(source, mobilité)` + `setSourceItems` (casters dessinés par leur propriétaire, `shadow_caster_source.hpp` : `ShadowCasterSource`, `ShadowSourceItem`, `shadowCasterState()` ; une foule, `anim::CrowdRenderer`), `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
-| `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`) ; debug « cascades » (M10 bis G1043, macro `OROSMO_CASCADE_DEBUG`) : `orosmoDebugCascade` (index de la première cascade qui contient le point, repli sur l'image des casters mobiles ; -1 sinon) et `orosmoCascadeDebugColor` (rouge, vert, bleu, jaune, puis cycle), lus par `mesh.frag` pour la vue de debug `cascades`. Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
+| `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, filtre, fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : face du cube par l'axe dominant (`orosmoCubeFace`) ; **G1316** : une seule boucle sur les vues de la lumière et un seul filtre (`orosmoSlotShadow`, par rang de lumière), voir « Lecture des ombres » ; debug « cascades » (M10 bis G1043, macro `OROSMO_CASCADE_DEBUG`) : `orosmoDebugCascade` (index de la première cascade qui contient le point, repli sur l'image des casters mobiles ; -1 sinon) et `orosmoCascadeDebugColor` (rouge, vert, bleu, jaune, puis cycle), lus par `mesh.frag` pour la vue de debug `cascades`. Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowReceiverData`, std140, vérifié par `static_assert`) |
 | `shaders/rhi/shadow_caster*.vert`, `shadow_caster.frag`, `shadow_tile.*` | casters (maillage : clip × modèle en push constants ; instancié : `GpuInstance` aux emplacements 8 à 11) ; effacement et recopie d'une tuile (le RHI n'a pas de copie de texture à texture : `gl_FragDepth`) |
 
 **Ombres dédiées et deux résolutions (API, lot 14).** `ShadowFeature::setCasterDedicated(caster, groupe, centre, rayon)` : les
@@ -1243,7 +1243,7 @@ même image que sa vue dédiée change : ni ombre double, ni ombre absente). **M
 objet ET par lumière ombrée qui l'atteint (G620) : sous un projecteur ou une ponctuelle, une perspective depuis la lumière cadrée
 sur la sphère (`fitSphereFromPoint` : proche à la surface de la sphère, lointain à la portée de la lumière ; ombre ordinaire si
 la lumière est dans la sphère, trop près d'elle ou si `spotNear` la coupe ; « trop près » dépend de la résolution, le cadre
-ayant un bord de cinq texels : environ 1,16 rayon à 1024, 1,84 à 16), lue par `orosmoLocalDedicated` dans la branche de la
+ayant un bord de cinq texels : environ 1,16 rayon à 1024, 1,84 à 16), lue avec les autres vues de la
 lumière (avec son fondu, dans la portée `spotNear` / `spotRange` de l'ombre comme l'ordinaire, et même hors de la tuile
 ordinaire d'un projecteur, au bord du cône),
 l'objet quittant les vues ordinaires de CETTE lumière (`servedFor`) ; les données sont rangées après celles du soleil
@@ -1258,6 +1258,24 @@ par changement de l'ensemble des réductions, quel que soit l'ordre des demandes
 G623) ; une ombre dédiée n'est jamais réduite (sans place : `dedicatedDropped`, ombre ordinaire gardée). `LightShadowParams::splitMoving` : deux vues par cascade ou projecteur, casters fixes
 gardés (`maxResolution`) et mobiles (`movingResolution`) ; les tailles sont réduites jusqu'à tenir dans l'atlas. Le récepteur
 prend le minimum des visibilités ; données : `ShadowTileData` à la suite de `ShadowGpuData` (même atlas, mêmes liaisons).
+
+**Lecture des ombres (G1316).** `ShadowGpuData` (`gpuData()`) décrit les vues publiées, par lumière ; `packShadowReceiver` en fait le bloc
+envoyé au GPU, `ShadowReceiverData` (14 560 octets au plus, seules les vues utilisées sont envoyées) :
+
+- `owners` : index de la lumière de chaque **rang** (0 la directionnelle, puis les projecteurs, puis les omnidirectionnelles ; -1 : aucune) ;
+- `lights[rang]` : première vue, nombre de vues ordinaires (cascades puis casters mobiles, projecteur puis mobiles, une face de cube), ombres
+  dédiées de cette lumière, à la suite les unes des autres, fondu, portée, et un **volume** qui contient toutes ses ombres dédiées (cylindre
+  pour le soleil, cône pour une lumière locale) : un point dehors n'en lit aucune ;
+- `views` : toutes les vues sous la même forme : trois lignes de matrice (u × w, v × w, profondeur), tuile, taille d'un texel, et de quoi passer
+  d'une distance à la profondeur de l'atlas ; `faces` : une tuile par face de cube (la projection est faite par échange d'axes) ;
+- `disk` : disque de Vogel de la recherche et du filtre, deux échantillons par vec4 (nombres d'échantillons arrondis au pair au-dessus).
+
+`orosmoSlotShadow(rang, …)` parcourt les vues de la lumière dans **une** boucle et n'a qu'**un** filtre (PCSS ou PCF). Le compilateur du pilote
+recopie une fonction à chaque appel : avant, huit copies du PCSS (cascade, fondu, casters mobiles, ombres dédiées, projecteur, face…), soit 62
+boucles et 3 868 instructions en SIMD8 dans `shadow_half.comp` ; maintenant 6 boucles, environ 800 instructions, en SIMD16 (Intel, Mesa
+26.1.6). La boucle avance du même pas pour tous les pixels : chaque vue est lue une fois par groupe de pixels, seule la face d'un cube
+dépend du pixel. Les lumières à l'ombre complète s'arrêtent là. Le PCF (2r + 1)² se fait en (r + 1)² lectures bilinéaires de mêmes poids.
+Un matériau à demi-résolution (`shadow_upsample.glsl`) calcule ses pixels de bord avant l'éclairage (`orosmoHalfShadowPrepare`).
 
 **Vues inchangées (G1317).** `ShadowSettings::keepUnchangedViews` (faux par défaut, vrai dans l'API simple) : une vue d'une lumière en mode
 `Dynamic` n'est pas redessinée si ni sa matrice, ni ses casters, ni leurs sommets (`Mesh::vertexRevision`, `setCasterRevision`, révision des
@@ -1329,8 +1347,8 @@ images, puis toutes les 600). Capture : `make demo-capture` (`build/demo-capture
 de 85 degrés (`kMaxSpotShadowHalfAngle`, que `fitSpot` refuse toujours plutôt que de tronquer le cône), est dessinée en **six vues
 perspectives dans l'atlas existant** (faces d'un cube : +X, -X, +Y, -Y, +Z, -Z ; `pointFaceBasis`, `fitPointFace`), une tuile par face,
 comme un projecteur. Un projecteur large ne demande que les faces que son cône touche (`pointShadowFacesForCone` : 5 faces pour 86 à
-125 degrés vers le bas). Le récepteur (`orosmoPointShadow`) choisit la face par l'axe dominant de (point - lumière) (`pointShadowFace`),
-projette avec la même base (`pointFaceNdc` en est la copie CPU, testée contre les matrices) et compare la profondeur le long de l'axe de
+125 degrés vers le bas). Le récepteur choisit la face par l'axe dominant de (point - lumière) (`pointShadowFace`),
+projette avec la même base (`orosmoFaceSpace` ; `pointFaceNdc` en est la copie CPU, testée contre les matrices) et compare la profondeur le long de l'axe de
 la face, recalculée comme pour un projecteur. Chaque face couvre un peu plus de 90 degrés (`pointShadowTanHalf` : une **bande de garde**
 de `pcfRadius + 2` texels autour de la région dominante, le rayon maximal du noyau + 2 avec le PCSS de L4) : le PCF et la marge du récepteur ne sortent jamais de la tuile près des
 arêtes du cube (ni fuite ni fausse ombre aux coutures, test des diagonales).
@@ -1349,7 +1367,7 @@ deux. Quand des faces de cubes sont demandées, les tailles sont réduites d'ava
 (`fitRequestsInAtlas`, comme pour les deux résolutions). Les faces d'une même lumière sont **mises à jour la même image** (une seule
 pose par lumière pour le récepteur) : la première prend sur le budget, les suivantes aussi tant qu'il en reste, puis le dépassent
 (jusqu'à cinq vues). Données du récepteur : `ShadowGpuData::points`, `pointPosition`, `pointParams`, `pointFaceRect`,
-`pointFaceParams` (avant `dedicated` ; 15 808 octets au total en L1, 15 872 avec le PCSS de L4, sous les 16 Ko garantis). Statistique : `ShadowStats::pointFaces`.
+`pointFaceParams`, envoyées dans `ShadowReceiverData::faces` (G1316). Statistique : `ShadowStats::pointFaces`.
 Tests : `tests/renderer/shadow_tests.cpp`, cas `Point shadow faces` (bases, face dominante, vue = `lookAtRH`, projection du shader =
 matrices, garde), `Point shadow faces for a wide spot`, `Point shadow atlas budget` (sans GPU) ; `Point light shadow: spheres all
 around the light` (cinq boules autour de la lumière, ombres exactes dans les six faces, éclairé aux coutures, cache), `Point light shadow
@@ -1372,7 +1390,7 @@ directionnelle (défaut `kDefaultSourceAngleDegrees` = 0,5357°, le soleil) ; `s
 `kDefaultSourceRadius` = 0,1 m ; une lumière de surface prend sa vraie taille : disque de même aire pour un rectangle) ; 0 : net
 (`pcssSourceRadius`).
 
-Algorithme (`orosmoPcss`, `shadow_receiver.glsl`), PCSS classique depuis M10 L4b : (1) recherche des bloqueurs sur un disque de
+Algorithme (`orosmoSlotShadow`, `shadow_receiver.glsl`), PCSS classique depuis M10 L4b : (1) recherche des bloqueurs sur un disque de
 rayon `wMax` = la pénombre que donnerait un bloqueur au début de la vue, bornée par `softMaxRadius` ; (2) **profondeur moyenne des
 bloqueurs** ; (3) filtre de `softSamples` échantillons d'un disque de Vogel (spirale d'angle d'or, proche d'un disque de Poisson) de
 rayon la pénombre de cette profondeur, au moins `pcfRadius`, tourné par pixel (bruit à gradient entrelacé, `softRotate`).
@@ -1381,18 +1399,18 @@ rayon la pénombre de cette profondeur, au moins `pcfRadius`, tourné par pixel 
 (`shadow.point`). Le groupe avait 8 liaisons jusqu'à L6 (`mesh_pbr.frag` prend 0 à 5, les ombres 6 et 7) ; depuis, 16 (`rhi::flatBinding` :
 emplacement OpenGL 33 pour (1, 8) ; Vulkan : layout tiré de la réflexion). La recherche lit `softSearchSamples` + 1 profondeurs (le
 premier échantillon est le point lui-même : un petit bloqueur juste au-dessus n'échappe pas à un disque large et peu échantillonné),
-garde celles plus proches de la lumière que le récepteur, les relit en distance (`pcssPerspectiveLinearDepth` : projecteurs et faces ;
-déjà linéaire pour le soleil) et en fait la moyenne (`pcssAverageBlockerDepth`) ; aucune : le point est éclairé, le shader sort sans
-filtrer. Avant L4b, faute de liaison libre, la recherche ne faisait que des comparaisons et prenait la pénombre **médiane** par
+garde celles plus proches de la lumière que le récepteur et en fait la moyenne **dans l'atlas** (G1316) : la pénombre est proportionnelle à
+l'écart de profondeur de l'atlas (`ShadowReceiverView::tile.w`), la moyenne des profondeurs donne donc la moyenne des pénombres
+(`pcssPerspectivePenumbra`, `pcssOrthoPenumbra`) sans repasser en distance ; aucune : le point est éclairé, sans filtre. Avant L4b, faute de liaison libre, la recherche ne faisait que des comparaisons et prenait la pénombre **médiane** par
 dichotomie (4 pas, `(softSearchSamples + 1) × 5` comparaisons bilinéaires) : `pcssMedianPenumbra` et `kPcssSearchSteps` sont retirés,
 `pcssPerspectiveBlocker` et `pcssOrthoHeight` restent (inverses, pour les tests). Chaque échantillon est comparé à la profondeur du **plan
-du récepteur** sous lui (gradient de la profondeur par différences finies le long de deux tangentes, pente bornée à 10) : un grand noyau
+du récepteur** sous lui (gradient exact, tiré de la normale : la profondeur de l'atlas est affine en uv sur un plan ; pente bornée à 10) : un grand noyau
 sur une pente ne s'ombre pas lui-même. Les échantillons sont bornés à la tuile ; sur une face de cube, le rayon est borné par la bande
 de garde réelle de la face (`pointShadowGuardOf`, `pointShadowKernelBound` : garde − 1,5 texel), et la garde est élargie au rayon
 maximal quand le PCSS est allumé (`pointShadowGuardTexels` : `ceil(softMaxRadius) + 2`, au plus le quart de la face) : le noyau ne lit
 jamais la tuile voisine de l'atlas (pas de fuite aux arêtes). Aucune capacité optionnelle : comparaisons et boucles du cœur de
 GLSL 4.3 et Vulkan 1.3 (règle 11 sans repli nécessaire). Données : `ShadowGpuData::soft`, `softSun`, `spotSource`,
-`pointFaceParams[].w` (15 872 octets).
+`pointFaceParams[].w`.
 
 **Taille de la source par lumière** : `ShadowFeature::setLightParams(index, {.sourceRadius = …})` ou `{.sourceAngle = …}` règle
 **une** lumière ; deux lumières du même type gardent chacune la leur (cas « PCSS per light… » : deux projecteurs, 0,25 et 0,75 m,
@@ -1424,8 +1442,8 @@ l'empreinte de la géométrie fixe de la cellule change. Compteurs : `ShadowStat
 **Fondu entre cascades.** `ShadowSettings::cascadeBlend` (0 à 0,5, 0 par défaut : image inchangée) : fraction du demi-côté de la
 tuile où une cascade se mélange à la suivante qui contient le point (`smoothstep` sur la distance au bord de la tuile, en uv de
 l'atlas : `cascadeParams[c].w` et `cascadeMoving[c].params.w`), éclairé s'il n'y en a pas. Même chose pour l'image des casters
-mobiles des deux résolutions ; marche avec le PCF et le PCSS (chaque cascade avec son filtre). Fonctions : `orosmoCascade`,
-`orosmoMovingCascade`, `orosmoBlendWeight` (`shadow_receiver.glsl`). Limites : G1146.
+mobiles des deux résolutions ; marche avec le PCF et le PCSS (chaque cascade avec son filtre), dans la boucle des vues (`orosmoSlotShadow`,
+variables `group` et `remaining`). Limites : G1146.
 
 **Ombres de contact.** `ShadowSettings::contactShadows` (faux par défaut), `contactLength` (0,25 m), `contactSteps` (12),
 `contactThickness` (0,15 m) : pour la directionnelle ombrée, une courte marche en espace écran vers la lumière ; le point est à l'ombre
