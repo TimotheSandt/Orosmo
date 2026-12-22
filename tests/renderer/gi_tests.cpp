@@ -19,6 +19,7 @@
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
+#include <orosmo/renderer/half_lighting.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/ibl.hpp>
 #include <orosmo/renderer/light.hpp>
@@ -451,6 +452,93 @@ TEST_SUITE("renderer/gi/gpu")
             const TextureHandle off = scene.render();
             CHECK(diff(scene.at(off, nearRed), redBefore) <= 1);
             CHECK(diff(scene.at(off, nearGreen), greenBefore) <= 1);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1312 half-resolution GI: off, no pass nor texture; on, the same picture as every pixel computed (at most 8/255, less than "
+              "0.5 % of the pixels more than 2/255 apart), its two "
+              "passes after the depth prepass and before the scene, the prepass forced; off again, the picture of before")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            // Un objet au milieu : ses bords (deux surfaces voisines à l'écran) refont le calcul entier.
+            scene.add(box({0.4f, 0.4f, 0.1f}, {0.35f, 0.4f, 0.35f}, glm::vec3(0.7f), "half.box"));
+            rd::GiFeature &gi = scene.addGi(fastSettings());
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            // 256 pixels : deux voisins de demi-résolution y sont à quelques centimètres, comme à l'écran (à 64, ils voient des lumières
+            // différentes).
+            constexpr Extent2D kLarge{256, 256};
+            scene.renderer->setOutputResolution(kLarge.width, kLarge.height);
+            const auto picture = [&](int frames)
+            {
+                const TextureHandle image = scene.render(frames, kLarge);
+                TextureCopy c;
+                c.size = {kLarge.width, kLarge.height, 1};
+                auto raw = scene.gpu.device->readTexture(image, c);
+                REQUIRE(raw.has_value());
+                std::vector<std::uint8_t> bytes(raw->size());
+                std::memcpy(bytes.data(), raw->data(), bytes.size());
+                return bytes;
+            };
+            for (int frame = 0; frame < 400 && (frame == 0 || gi.stats().updating); ++frame)
+            {
+                scene.render(1, kLarge);
+            }
+            REQUIRE_FALSE(gi.stats().updating);
+            const std::vector<std::uint8_t> whole = picture(1);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            CHECK(scene.renderer->halfLighting().texture().isNull());
+            const auto passes = [&] { return scene.renderer->renderGraph().executionOrder(); };
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
+            CHECK_FALSE(scene.renderer->depthPrepass());
+
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            rd::GiSettings settings = gi.settings();
+            settings.halfResolution = true;
+            REQUIRE(gi.setSettings(settings).has_value());
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfGiTile));
+            const std::vector<std::uint8_t> half = picture(2);
+            CHECK(gi.stats().wakeups == wakeups); // les sondes ne changent pas : rien à recapturer
+            CHECK(scene.renderer->halfLighting().tileCount() == 2);
+            CHECK(scene.renderer->halfLighting().tileSize().width == kLarge.width / 2);
+            const std::vector<std::string> order = passes();
+            const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+            REQUIRE(rank("scene") < static_cast<std::ptrdiff_t>(order.size()));
+            CHECK(rank("depth-prepass") < rank("half.guide"));
+            CHECK(rank("half.guide") < rank("scene"));
+            CHECK(rank("gi.half") < rank("scene"));
+            CHECK(rank("depth-prepass") < rank("gi.half"));
+            // Quelques pixels, là où la lumière tourne vite (coins de la boîte, sondes cachées par un mur) ; rien ailleurs.
+            CHECK(maxImageDifference(whole, half) <= 8);
+            std::size_t visible = 0;
+            for (std::size_t p = 0; p < whole.size(); p += 4)
+            {
+                visible += std::abs(int{whole[p]} - int{half[p]}) > 2 || std::abs(int{whole[p + 1]} - int{half[p + 1]}) > 2 ||
+                                   std::abs(int{whole[p + 2]} - int{half[p + 2]}) > 2
+                               ? 1u
+                               : 0u;
+            }
+            INFO("pixels more than 2/255 apart: ", visible, " of ", whole.size() / 4);
+            CHECK(visible < whole.size() / 4 / 200); // moins de 0,5 %
+            CHECK(half != std::vector<std::uint8_t>(half.size(), 0));
+
+            // Éteint de nouveau : l'image d'avant, à l'octet.
+            settings.halfResolution = false;
+            REQUIRE(gi.setSettings(settings).has_value());
+            CHECK(picture(2) == whole);
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
+
+            // Désactivé avec le réglage allumé : plus aucune tuile.
+            settings.halfResolution = true;
+            REQUIRE(gi.setSettings(settings).has_value());
+            gi.setEnabled(false);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            scene.render(1, kLarge);
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }

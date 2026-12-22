@@ -12,6 +12,8 @@
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/render_graph.hpp>
+#include <orosmo/renderer/scene_renderer.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -240,6 +242,56 @@ TEST_SUITE("app/simple/gpu")
 
             d.game.detach();
             CHECK(d.application->globalIllumination() == nullptr);
+        }
+    }
+
+    TEST_CASE("G1312 setGlobalIlluminationHalfResolution : off by default ; asked before attach or while running, almost the same "
+              "picture ; off again, the picture of before")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            DrivenL6 d(backend);
+            d.game.enableGlobalIllumination();
+            CHECK_FALSE(d.game.globalIlluminationHalfResolution());
+            d.steps().start = [](Scene &scene) { wallScene(scene, true, false); };
+            d.start();
+            orosmo::renderer::GiFeature *gi = d.application->globalIllumination();
+            REQUIRE(gi != nullptr);
+            CHECK_FALSE(gi->settings().halfResolution);
+            d.picture(1); // the scene gives its grid
+            orosmo::renderer::GiSettings settings = gi->settings();
+            settings.convergencePasses = 6; // a short phase for the test
+            REQUIRE(gi->setSettings(settings).has_value());
+            orosmo::renderer::Image whole = d.picture(1);
+            for (int i = 0; i < 200 && gi->stats().updating; ++i)
+                whole = d.picture(1);
+            REQUIRE_FALSE(gi->stats().updating);
+
+            d.game.setGlobalIlluminationHalfResolution(true);
+            CHECK(d.game.globalIlluminationHalfResolution());
+            CHECK(gi->settings().halfResolution);
+            const orosmo::renderer::Image half = d.picture();
+            CHECK_FALSE(gi->stats().updating); // the probes are the same : nothing to capture again
+            CHECK(std::ranges::count(d.application->scene().renderGraph().executionOrder(), "gi.half") == 1);
+            INFO("largest difference ", largestDifferenceL6(whole, half));
+            CHECK(largestDifferenceL6(whole, half) <= 8);
+
+            d.game.setGlobalIlluminationHalfResolution(false);
+            CHECK(largestDifferenceL6(whole, d.picture()) == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+
+            // Asked before `attach` : kept for it.
+            DrivenL6 early(backend);
+            early.game.enableGlobalIllumination().setGlobalIlluminationHalfResolution(true);
+            early.steps().start = [](Scene &scene) { wallScene(scene, true, false); };
+            early.start();
+            REQUIRE(early.application->globalIllumination() != nullptr);
+            CHECK(early.application->globalIllumination()->settings().halfResolution);
+            early.picture();
+            CHECK(early.application->device().validationErrorCount() == 0);
+            CHECK(early.game.error().empty());
         }
     }
 
