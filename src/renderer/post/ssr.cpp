@@ -7,6 +7,8 @@
 #include "orosmo/renderer/gi_feature.hpp"
 #include "orosmo/renderer/ibl.hpp"
 
+#include <orosmo/core/log.hpp>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -464,6 +466,25 @@ SsrTrace ssrTraceFor(const rhi::Capabilities &capabilities, const SsrSettings &s
 
 // ── SsrFeature ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
+namespace
+{
+// Règle 11 : écrire du RG32F en compute est facultatif sous Vulkan (shaderStorageImageExtendedFormats). Refusé : marche linéaire.
+bool pyramidFormatSupported(rhi::Device &device)
+{
+    auto texture = device.createTexture({.format = rhi::Format::kRG32Float,
+                                         .size = {1, 1, 1},
+                                         .usage = rhi::TextureUsage::kStorage | rhi::TextureUsage::kSampled,
+                                         .debugName = "post.ssr.hiz (format probe)"});
+    if (!texture)
+    {
+        LOG_INFO("SsrFeature: no RG32F storage image (", texture.error().message, "); the linear march is used");
+        return false;
+    }
+    device.destroy(*texture);
+    return true;
+}
+} // namespace
+
 core::Result<std::unique_ptr<SsrFeature>> SsrFeature::create(std::shared_ptr<PostContext> context)
 {
     if (context == nullptr)
@@ -475,7 +496,7 @@ core::Result<std::unique_ptr<SsrFeature>> SsrFeature::create(std::shared_ptr<Pos
     {
         return std::unexpected(linear.error());
     }
-    if (feature->context_->device().capabilities().compute)
+    if (feature->context_->device().capabilities().compute && pyramidFormatSupported(feature->context_->device()))
     {
         auto fromDepth = feature->context_->library().loadCompute(feature->context_->shaderDirectory() / "post" / "ssr_hiz.comp",
                                                                   {{"OROSMO_SSR_FROM_DEPTH", "1"}});
