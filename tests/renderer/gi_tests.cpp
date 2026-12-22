@@ -405,11 +405,11 @@ TEST_SUITE("renderer/gi/gpu")
                 {
                     rd::Mesh &mesh = scene.add(block);
                     mesh.setPosition(at);
-                    CHECK(mesh.localBoundsCurrent());
+                    CHECK(mesh.staticVertices());
                     if (unbounded)
                     {
                         REQUIRE(mesh.updateVertices(block.vertices).has_value());
-                        CHECK_FALSE(mesh.localBoundsCurrent());
+                        CHECK_FALSE(mesh.staticVertices());
                     }
                 }
                 rd::GiFeature &gi = scene.addGi(fastSettings());
@@ -434,6 +434,15 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(more.drawsRecorded >= 3 * faces);
             CHECK(more.drawsRecorded < 9 * faces); // les murs derrière la face
             CHECK((culled == whole));
+
+            // Sommets écrits par un compute (skinning) : la boîte de `create` ne les borne pas.
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            rd::MeshData skinned = box({0, 0, 0}, glm::vec3(0.1f), glm::vec3(1.0f), "skinned");
+            skinned.extraVertexUsage = BufferUsage::kStorage;
+            auto mesh = rd::Mesh::create(*gpu.device, skinned);
+            REQUIRE(mesh.has_value());
+            CHECK_FALSE(mesh->staticVertices());
         }
     }
 

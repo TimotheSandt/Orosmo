@@ -913,7 +913,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         geometry.modelOffset = modelOffset;
         geometry.materialGroup = draw.textureGroup;
         geometry.frontFace = mesh.frontFace();
-        if (mesh.localBoundsCurrent())
+        if (mesh.staticVertices() && mesh.localBounds().valid()) // sinon : inconnue (skinning, sommets réécrits)
         {
             // Le modèle du bloc est celui que lisent les shaders (relatif à la caméra en rendu relatif), pour CE dessin.
             glm::mat4 model(1.0f);
