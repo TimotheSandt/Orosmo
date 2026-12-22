@@ -2,6 +2,7 @@
 
 #include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/forward_plus.hpp"
+#include "orosmo/renderer/glow_light.hpp"
 
 #include <glm/trigonometric.hpp>
 
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <utility>
 
 namespace orosmo::renderer
 {
@@ -149,6 +151,152 @@ glm::vec3 lightDirection(const Light &light) noexcept
     return glm::vec3(0.0f);
 }
 
+namespace
+{
+// Écart relatif accepté entre les six faces d'un pavé : elles sortent d'un même calcul en float (appendGlowLights).
+constexpr float kBoxTolerance = 1.0e-3f;
+constexpr float kAlignedCosine = 1.0f - 1.0e-5f; // un quart de degré
+
+bool nearlyEqual(float a, float b) noexcept { return std::abs(a - b) <= kBoxTolerance * std::max(std::abs(a), std::abs(b)); }
+
+void store(float (&out)[3], const glm::vec3 &v) noexcept
+{
+    out[0] = v.x;
+    out[1] = v.y;
+    out[2] = v.z;
+}
+
+GpuLight gpuLight(const Light &l) noexcept
+{
+    GpuLight g{};
+    g.type = static_cast<std::int32_t>(l.type);
+    const bool ranged = l.type != LightType::kNone && l.type != LightType::kAmbient && l.type != LightType::kDirectional;
+    g.range = ranged ? lightRange(l) : kLightMaxRange;
+    store(g.position, l.position);
+    store(g.direction, l.direction);
+    store(g.color, l.color);
+    g.strength = l.strength;
+    g.outerCone = l.outerCone;
+    g.innerCone = l.innerCone;
+    g.a = l.a;
+    g.b = l.b;
+    store(g.axis, l.axis);
+    g.halfWidth = l.halfWidth;
+    g.halfHeight = l.halfHeight;
+    g.twoSided = l.twoSided ? 1.0f : 0.0f;
+    g.boundingRadius = isAreaLight(l.type) ? areaLightBoundingRadius(l) : 0.0f;
+    if (l.type == LightType::kRect)
+    {
+        if (l.halfHeight > l.halfWidth) // largeur : le plus grand côté, coupé en morceaux d'un allongement de 1,5 au plus, trois au plus
+        {
+            store(g.axis, glm::cross(l.axis, l.direction));
+            std::swap(g.halfWidth, g.halfHeight);
+        }
+        g.parts = std::clamp(std::ceil(g.halfWidth / (1.5f * std::max(g.halfHeight, 1.0e-6f))), 1.0f, 3.0f);
+    }
+    return g;
+}
+} // namespace
+
+bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept
+{
+    constexpr std::size_t kFaces = 6;
+    if (faces.size() < kFaces)
+    {
+        return false;
+    }
+    const Light &first = faces[0];
+    for (std::size_t i = 0; i < kFaces; ++i)
+    {
+        const Light &face = faces[i];
+        if (face.type != LightType::kRect || face.twoSided || face.shadowMode != ShadowMode::kNone || face.color != first.color ||
+            face.strength != first.strength || face.b != 0.0f || !(face.halfWidth > 0.0f) || !(face.halfHeight > 0.0f))
+        {
+            return false;
+        }
+    }
+    // Paires de faces opposées, dans l'ordre d'appendGlowLights : la largeur d'une paire est le long de la normale de la suivante, sa
+    // hauteur le long de celle d'après.
+    const glm::vec3 center = 0.5f * (faces[0].position + faces[1].position);
+    const float size = std::max({first.halfWidth, first.halfHeight, faces[2].halfHeight});
+    const float slack = kBoxTolerance * size + 1.0e-6f * glm::length(center);
+    float range = 0.0f;
+    for (std::size_t k = 0; k < 3; ++k)
+    {
+        const Light &front = faces[2 * k];
+        const Light &back = faces[2 * k + 1];
+        const Light &next = faces[(2 * k + 2) % kFaces];
+        const Light &after = faces[(2 * k + 4) % kFaces];
+        const float depth = next.halfHeight; // demi-taille du pavé le long de la normale de la paire
+        const glm::vec3 apart = 0.5f * (front.position - back.position);
+        const float along = glm::dot(apart, front.direction);
+        const bool paired = glm::length(front.direction + back.direction) <= kBoxTolerance && front.halfWidth == back.halfWidth &&
+                            front.halfHeight == back.halfHeight && std::abs(glm::dot(front.direction, next.direction)) <= kBoxTolerance &&
+                            std::abs(glm::dot(front.axis, next.direction)) >= kAlignedCosine &&
+                            std::abs(glm::dot(back.axis, next.direction)) >= kAlignedCosine;
+        const bool fits = nearlyEqual(front.halfWidth, after.halfHeight) && nearlyEqual(front.halfHeight, next.halfWidth) &&
+                          glm::length(0.5f * (front.position + back.position) - center) <= slack &&
+                          glm::length(apart - along * front.direction) <= slack && along >= depth - slack &&
+                          along <= depth + 2.0f * kGlowLightOffset * (1.0f + size) + slack;
+        if (!paired || !fits)
+        {
+            return false;
+        }
+        range = std::max(range, lightRange(front));
+    }
+    out = gpuLight(first);
+    out.type = kGpuBoxLight;
+    out.range = range;
+    store(out.axis, first.axis);
+    out.halfWidth = first.halfWidth;
+    out.halfHeight = first.halfHeight;
+    out.halfDepth = faces[2].halfHeight;
+    out.boundingRadius = glm::length(glm::vec3(out.halfWidth, out.halfHeight, out.halfDepth));
+    store(out.position, center);
+    out.twoSided = 1.0f; // les faces cachées sont écartées avant l'intégrale : ni demi-espace à tester, ni signe à garder
+    return true;
+}
+
+void packLights(std::span<const Light> lights, BakedLightingState baked, GpuLightHeader &header, std::vector<GpuLight> &out)
+{
+    // M10 L7 : une lumière qui n'éclaire pas en temps réel (Baked chargée, ou non cuite pendant la cuisson) part comme une lumière vide
+    // (type 0) : les shaders l'ignorent, son rang ne change pas (ombres, index).
+    const auto shines = [baked](const Light &l) { return resolveShadowBehavior(l.mobility, l.shadowMode, baked).lights; };
+    constexpr std::size_t kFaces = 6;
+    out.assign(lights.size(), GpuLight{});
+    for (std::size_t i = 0; i < lights.size(); ++i)
+    {
+        if (!shines(lights[i]))
+        {
+            continue;
+        }
+        if (i + kFaces <= lights.size() && std::ranges::all_of(lights.subspan(i, kFaces), shines) &&
+            boxLightFromFaces(lights.subspan(i, kFaces), out[i]))
+        {
+            i += kFaces - 1; // les cinq autres faces restent vides
+            continue;
+        }
+        out[i] = gpuLight(lights[i]);
+    }
+    header.size = static_cast<std::int32_t>(lights.size());
+    // Chaîne faite à l'envers : les lumières de surface d'abord (la fin), puis les autres.
+    const auto chain = [&out](std::int32_t next, bool area)
+    {
+        for (std::size_t i = out.size(); i-- > 0;)
+        {
+            const bool isArea = out[i].type >= static_cast<std::int32_t>(LightType::kRect);
+            if (out[i].type != 0 && isArea == area)
+            {
+                out[i].next = next;
+                next = out[i].range > 0.0f ? static_cast<std::int32_t>(i) : next;
+            }
+        }
+        return next;
+    };
+    header.firstArea = chain(header.size, true);
+    header.first = chain(header.firstArea, false);
+}
+
 core::Result<LightManager> LightManager::create(rhi::Device &device, std::uint32_t initialCapacity)
 {
     LightManager out;
@@ -229,6 +377,11 @@ void LightManager::setBakedLighting(BakedLightingState state) noexcept
     }
 }
 
+bool LightManager::areaLightShadows() const noexcept
+{
+    return std::ranges::any_of(lights_, [](const Light &l) { return isAreaLight(l.type) && l.shadowMode != ShadowMode::kNone; });
+}
+
 core::Result<> LightManager::upload()
 {
     if (!buffer_.valid())
@@ -262,56 +415,22 @@ core::Result<> LightManager::upload()
         tableWritten_ = true;
     }
     std::vector<std::byte> bytes(sizeof(GpuLightHeader));
-    std::vector<std::byte> array(lights_.size() * sizeof(GpuLight));
+    std::vector<GpuLight> array;
     GpuLightHeader header{};
-    header.size = static_cast<std::int32_t>(lights_.size());
+    packLights(lights_, baked_, header, array);
     header.ambientColor[0] = ambient_.color.x;
     header.ambientColor[1] = ambient_.color.y;
     header.ambientColor[2] = ambient_.color.z;
     header.ambientColor[3] = 1.0f;
     header.ambientStrength = ambient_.strength;
     std::memcpy(bytes.data(), &header, sizeof header);
-    for (std::size_t i = 0; i < lights_.size(); ++i)
-    {
-        const Light &l = lights_[i];
-        GpuLight g{};
-        // M10 L7 : une lumière qui n'éclaire pas en temps réel (Baked chargée, ou non cuite pendant la cuisson) part comme une
-        // lumière vide (type 0) : mesh.frag et light_clusters.comp l'ignorent, son rang ne change pas (ombres, index).
-        if (!resolveShadowBehavior(l.mobility, l.shadowMode, baked_).lights)
-        {
-            std::memcpy(array.data() + i * sizeof g, &g, sizeof g);
-            continue;
-        }
-        g.type = static_cast<std::int32_t>(l.type);
-        g.position[0] = l.position.x;
-        g.position[1] = l.position.y;
-        g.position[2] = l.position.z;
-        g.direction[0] = l.direction.x;
-        g.direction[1] = l.direction.y;
-        g.direction[2] = l.direction.z;
-        g.color[0] = l.color.x;
-        g.color[1] = l.color.y;
-        g.color[2] = l.color.z;
-        g.strength = l.strength;
-        g.outerCone = l.outerCone;
-        g.innerCone = l.innerCone;
-        g.a = l.a;
-        g.b = l.b;
-        g.axis[0] = l.axis.x;
-        g.axis[1] = l.axis.y;
-        g.axis[2] = l.axis.z;
-        g.halfWidth = l.halfWidth;
-        g.halfHeight = l.halfHeight;
-        g.twoSided = l.twoSided ? 1.0f : 0.0f;
-        std::memcpy(array.data() + i * sizeof g, &g, sizeof g);
-    }
     if (auto r = buffer_.update(0, bytes); !r)
     {
         return r;
     }
     if (!array.empty())
     {
-        if (auto r = buffer_.update(kLightArrayOffset, array); !r)
+        if (auto r = buffer_.update(kLightArrayOffset, std::as_bytes(std::span(array))); !r)
         {
             return r;
         }

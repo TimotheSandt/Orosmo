@@ -10,6 +10,7 @@
 #include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/forward_plus.hpp>
+#include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
@@ -17,6 +18,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -196,10 +198,211 @@ rd::Light ceilingPanel()
         {.position = {0.0f, 1.5f, 0.0f}, .direction = {0, -1, 0}, .width = 2.0f, .height = 1.0f, .intensity = 1.0f, .range = 100.0f});
 }
 
+// ltcIntegrate (area_lights.glsl) sur le GPU. Trois vec4 par surface : centre (w : 1 rectangle, 0 disque), T (w : deux faces), B, dans le
+// repère où l'horizon est z = 0.
+std::vector<float> gpuIntegrals(Gpu &gpu, std::span<const glm::vec4> frames)
+{
+    const char *cs = R"(#version 450
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "light_block.glsl"
+#include "area_lights.glsl"
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { float o[]; };
+layout(set = 0, binding = 2, std430) readonly buffer In { vec4 f[]; };
+void main()
+{
+    for (int k = 0; k < f.length() / 3; ++k)
+    {
+    AreaLightFrame frame = AreaLightFrame(f[3 * k].xyz, f[3 * k + 1].xyz, f[3 * k + 2].xyz);
+    o[k] = ltcIntegrate(frame, f[3 * k].w > 0.5, f[3 * k + 1].w > 0.5);
+    }
+}
+)";
+    const std::size_t count = frames.size() / 3;
+    CompileOptions options;
+    options.name = "area-lights-far";
+    options.includeResolver = fileIncludeResolver({shaderDir()});
+    auto shader = createShaderFromGlsl(*gpu.device, ShaderStage::kCompute, cs, options);
+    INFO((shader ? std::string() : shader.error().message));
+    REQUIRE(shader.has_value());
+    auto pipe = gpu->createComputePipeline({.compute = *shader});
+    REQUIRE(pipe.has_value());
+    const BufferHandle in = gpu.buffer(BufferUsage::kStorage, std::as_bytes(frames), frames.size_bytes());
+    const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, count * 4);
+    auto lights = rd::LightManager::create(*gpu.device, 1); // le bloc des lumières reste déclaré par area_lights.glsl
+    REQUIRE(lights.has_value());
+    REQUIRE(lights->upload().has_value());
+    BindGroupDesc g;
+    g.entries = {{.binding = 0, .type = BindingType::kStorageBuffer, .buffer = out},
+                 {.binding = 1, .type = BindingType::kStorageBuffer, .buffer = lights->buffer().handle()},
+                 {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = in}};
+    auto group = gpu->createBindGroup(g);
+    REQUIRE(group.has_value());
+    gpu.run(
+        [&](CommandEncoder &e)
+        {
+            e.bindComputePipeline(*pipe);
+            e.setBindGroup(0, *group);
+            e.dispatch(1, 1, 1);
+        });
+    auto data = gpu->readBuffer(out, 0, count * 4);
+    REQUIRE(data.has_value());
+    std::vector<float> values(count);
+    std::memcpy(values.data(), data->data(), count * 4);
+    return values;
+}
+
+// La même surface intégrée sur le CPU : arêtes du polygone, exactes.
+float cpuIntegral(std::span<const glm::vec4, 3> frame)
+{
+    const glm::vec3 c(frame[0]);
+    const glm::vec3 t(frame[1]);
+    const glm::vec3 b(frame[2]);
+    std::vector<glm::vec3> polygon;
+    if (frame[0].w > 0.5f)
+        polygon = {c - t - b, c + t - b, c + t + b, c - t + b};
+    else
+        for (int i = 0; i < 16; ++i)
+        {
+            const float angle = 6.28318531f * static_cast<float>(i) / 16.0f;
+            polygon.push_back(c + std::cos(angle) * t + std::sin(angle) * b);
+        }
+    return rd::ltcIntegrate(polygon, frame[1].w > 0.5f);
+}
+
+// Intégrale normalisée du cosinus sur la lumière, en double et sans borne sur l'angle des arêtes (rd::ltcIntegrate borne leur cosinus :
+// faux tout près d'un bord). `lobe` : matrice LTC inverse, repère local x vers la vue, z normale.
+double exactIntegral(const rd::Light &light, const glm::dvec3 &p, const glm::dvec3 &n, const glm::dvec3 &toEye, const glm::dmat3 &lobe)
+{
+    const glm::dvec3 t1 = glm::normalize(toEye - n * glm::dot(toEye, n));
+    const glm::dmat3 toCosine = lobe * glm::transpose(glm::dmat3(t1, glm::cross(n, t1), n));
+    std::vector<glm::dvec3> kept;
+    const std::vector<glm::vec3> polygon = rd::areaLightPolygon(light);
+    for (std::size_t i = 0; i < polygon.size(); ++i)
+    {
+        const glm::dvec3 a = toCosine * (glm::dvec3(polygon[i]) - p);
+        const glm::dvec3 b = toCosine * (glm::dvec3(polygon[(i + 1) % polygon.size()]) - p);
+        if (a.z >= 0.0)
+        {
+            kept.push_back(glm::normalize(a));
+        }
+        if ((a.z >= 0.0) != (b.z >= 0.0))
+        {
+            kept.push_back(glm::normalize(a + (b - a) * (a.z / (a.z - b.z))));
+        }
+    }
+    double sum = 0.0;
+    for (std::size_t i = 0; i < kept.size(); ++i)
+    {
+        const glm::dvec3 &a = kept[i];
+        const glm::dvec3 &b = kept[(i + 1) % kept.size()];
+        const glm::dvec3 c = glm::cross(a, b);
+        const double sine = glm::length(c);
+        sum += sine > 1e-12 ? c.z * std::atan2(sine, glm::dot(a, b)) / sine : 0.0;
+    }
+    return light.twoSided ? std::abs(sum) / (2.0 * kPi) : std::max(sum, 0.0) / (2.0 * kPi);
+}
+
+// Lumières d'un pavé qui luit (REN-43) : six rectangles à une face.
+std::vector<rd::Light> glowingBox(const glm::mat4 &transform, const glm::vec3 &half, const glm::vec3 &emission)
+{
+    std::vector<rd::Light> lights;
+    rd::appendGlowLights({.shape = rd::GlowShape::kBox, .transform = transform, .bounds = {-half, half}, .emission = emission}, true,
+                         lights);
+    return lights;
+}
+
+glm::mat4 placedBox()
+{
+    return glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(0.4f, 1.2f, -0.3f)), 0.7f, glm::normalize(glm::vec3(0.2f, 1.0f, 0.3f)));
+}
+
 } // namespace
 
 TEST_SUITE("renderer/area-light")
 {
+    TEST_CASE("G1361 the six faces of a glowing box are packed as one box light; the lights that shine are chained, area lights last")
+    {
+        const glm::vec3 half(0.5f, 0.2f, 0.3f);
+        const std::vector<rd::Light> box = glowingBox(placedBox(), half, {1.6f, 0.8f, 0.2f});
+        REQUIRE(box.size() == 6u);
+        rd::GpuLight g{};
+        REQUIRE(rd::boxLightFromFaces(box, g));
+        CHECK(g.type == rd::kGpuBoxLight);
+        CHECK(glm::length(glm::vec3(g.position[0], g.position[1], g.position[2]) - glm::vec3(0.4f, 1.2f, -0.3f)) < 1e-5f);
+        CHECK(g.halfDepth == doctest::Approx(half.x));
+        CHECK(g.halfWidth == doctest::Approx(half.y));
+        CHECK(g.halfHeight == doctest::Approx(half.z));
+        CHECK(g.strength == doctest::Approx(1.6f));
+        float range = 0.0f;
+        for (const rd::Light &face : box)
+        {
+            range = std::max(range, rd::areaLightRange(face));
+        }
+        CHECK(g.range == doctest::Approx(range));
+
+        // Le rang des lumières ne change pas ; les cinq autres faces sont vides ; la chaîne saute ce qui n'éclaire pas.
+        std::vector<rd::Light> lights = {ceilingPanel(), rd::pointLight({0, 1, 0}, glm::vec3(1.0f), 1.0f, 1.0f, 0.0f)};
+        lights.insert(lights.end(), box.begin(), box.end());
+        lights.push_back(rd::pointLight({0, 1, 0}, glm::vec3(1.0f), 0.0f, 1.0f, 0.0f)); // portée nulle
+        lights.push_back(rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f));
+        lights.push_back(rd::diskLight({.position = {0, 2, 0}}));
+        rd::GpuLightHeader header{};
+        std::vector<rd::GpuLight> packed;
+        const auto chain = [&]
+        {
+            std::vector<int> out;
+            for (std::int32_t i = header.first; i != header.size; i = packed[static_cast<std::size_t>(i)].next)
+            {
+                REQUIRE(out.size() < packed.size());
+                out.push_back(i);
+            }
+            return out;
+        };
+        rd::packLights(lights, rd::BakedLightingState::kNone, header, packed);
+        REQUIRE(packed.size() == lights.size());
+        CHECK(header.size == static_cast<std::int32_t>(lights.size()));
+        CHECK(packed[2].type == rd::kGpuBoxLight);
+        for (std::size_t i = 3; i < 8; ++i)
+        {
+            CHECK(packed[i].type == 0);
+        }
+        CHECK(chain() == std::vector<int>{1, 9, 0, 2, 10});
+        CHECK(header.firstArea == 0);
+
+        // Lumières cuites (Baked, données chargées) : vides et hors de la chaîne.
+        lights[1].mobility = rd::LightMobility::kStatic;
+        lights[1].shadowMode = rd::ShadowMode::kBaked;
+        rd::packLights(lights, rd::BakedLightingState::kLoaded, header, packed);
+        CHECK(packed[1].type == 0);
+        CHECK(chain() == std::vector<int>{9, 0, 2, 10});
+        rd::packLights({}, rd::BakedLightingState::kNone, header, packed);
+        CHECK(chain().empty());
+        CHECK(header.firstArea == 0);
+
+        // Pas un pavé entier, ou des faces qui ne se valent pas : six rectangles, comme avant.
+        const auto merges = [&g](std::vector<rd::Light> faces) { return rd::boxLightFromFaces(faces, g); };
+        CHECK(merges(box));
+        CHECK_FALSE(merges({box.begin(), box.begin() + 5}));
+        const auto changed = [&box](auto &&change)
+        {
+            std::vector<rd::Light> faces = box;
+            change(faces);
+            return faces;
+        };
+        CHECK_FALSE(merges(changed([](auto &f) { f[3].shadowMode = rd::ShadowMode::kDynamic; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[4].strength *= 1.1f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[5].color.y += 0.01f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[0].twoSided = true; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[2].position.x += 0.05f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[1].halfWidth *= 1.2f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { std::swap(f[1], f[2]); })));
+        glm::mat4 sheared(1.0f);
+        sheared[1][0] = 0.4f; // parallélépipède penché : ses faces ne sont pas des rectangles
+        CHECK_FALSE(merges(glowingBox(sheared, half, glm::vec3(1.0f))));
+    }
+
     TEST_CASE("REN-42 rectLight / diskLight descriptors: readable units, orthonormal frame, range as for a point light")
     {
         const rd::Light rect = rd::rectLight({.position = {1, 2, 3},
@@ -520,36 +723,194 @@ void main()
         }
     }
 
-    TEST_CASE("G1308 ltcIntegrate on the GPU: the seven-point rule of a distant light and the clipped polygon stay within 3e-5 of the "
-              "CPU integral, above the horizon, on it and across it")
+    TEST_CASE(
+        "G1363 area lights seen from afar (second order) and close (polygon) match the CPU integrals: rectangle, long rectangle, disk; "
+        "G1361 a box light gives the sum of its six faces, none on itself; G1362 the polynomial matrix of mesh.frag follows the table")
     {
         const char *cs = R"(#version 450
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/lights.glsl"
 #include "light_block.glsl"
 #include "area_lights.glsl"
-layout(local_size_x = 1) in;
+layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, std430) buffer Out { float o[]; };
 layout(set = 0, binding = 2, std430) readonly buffer In { vec4 f[]; };
 void main()
 {
-    for (int k = 0; k < 8; ++k)
-    {
-        AreaLightFrame frame = AreaLightFrame(f[3 * k].xyz, f[3 * k + 1].xyz, f[3 * k + 2].xyz);
-        o[k] = ltcIntegrate(frame, f[3 * k].w > 0.5, f[3 * k + 1].w > 0.5);
-    }
+    const int k = int(gl_GlobalInvocationID.x);
+    const LightStruct l = lights.lights[int(f[3 * k].w)];
+    const vec3 p = f[3 * k].xyz;
+    const vec3 n = f[3 * k + 1].xyz;
+    const vec3 v = f[3 * k + 2].xyz;
+    const mat3 wide = ltcInversePhong16(dot(n, v));
+    float formFactor;
+    float specular;
+    vec2 magnitude;
+    areaLightIntegrals(l, l.position, p, n, v, 0.45, formFactor, specular, magnitude);
+    o[10 * k] = formFactor;
+    o[10 * k + 1] = specular;
+    o[10 * k + 2] = areaLightFormFactor(l, l.position, p, n);
+    o[10 * k + 3] = areaLightWindow(l, l.position, p);
+    areaLightLobes(l, l.position, p, areaView(n, v, wide), OROSMO_LOBE_POINT, formFactor, specular);
+    o[10 * k + 4] = areaLightFacesAway(l, l.position, p) ? 0.0 : specular;
+    vec2 unused;
+    o[10 * k + 5] = areaLightFar(l, l.position - p, areaView(n, v, wide), OROSMO_LOBE_POINT, unused) ? 1.0 : 0.0;
+    o[10 * k + 6] = wide[0][0];
+    o[10 * k + 7] = wide[0][2];
+    o[10 * k + 8] = wide[2][0];
+    o[10 * k + 9] = wide[2][2];
 }
 )";
+        const glm::vec3 half(0.5f, 0.2f, 0.3f);
+        const std::vector<rd::Light> box = glowingBox(placedBox(), half, glm::vec3(1.0f));
+        const glm::vec3 at(placedBox()[3]);
+        // Rangs dans le tampon : 0 carré, 1 néon (plus haut que large : retourné à l'envoi), 2 disque à deux faces, 3 à 8 le pavé.
+        std::vector<rd::Light> lights = {
+            rd::rectLight({.position = at, .direction = {0.3f, -1.0f, 0.2f}, .width = 0.8f, .height = 0.7f}),
+            rd::rectLight({.position = at, .direction = {0.0f, -0.4f, 1.0f}, .width = 0.1f, .height = 1.4f}),
+            rd::diskLight({.position = at, .direction = {-0.2f, 0.1f, 1.0f}, .radius = 0.4f, .twoSided = true})};
+        lights.insert(lights.end(), box.begin(), box.end());
+        constexpr std::size_t kPoints = 4096;
+        std::vector<glm::vec4> in;
+        std::uint32_t seed = 7;
+        const auto random = [&seed] { return static_cast<float>((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.0f * 2.0f - 1.0f; };
+        const auto direction = [&random] { return glm::normalize(glm::vec3(random(), random(), random()) + glm::vec3(1e-3f)); };
+        for (std::size_t k = 0; k < kPoints; ++k)
+        {
+            // Un quart des points par lumière, de 0,05 à 6 m ; les premiers du pavé sont sur le pavé lui-même : rien.
+            const std::size_t light = k % 4;
+            glm::vec3 p = at + direction() * (0.05f * std::exp2(7.0f * (0.5f + 0.5f * random())));
+            if (light == 3)
+            {
+                glm::vec3 local = direction();
+                local /= std::max({std::abs(local.x) / half.x, std::abs(local.y) / half.y, std::abs(local.z) / half.z}); // sur le pavé
+                local *= k < 128 ? 1.0f : 1.0f + 0.05f * std::exp2(8.0f * (0.5f + 0.5f * random()));
+                p = glm::vec3(placedBox() * glm::vec4(local, 1.0f));
+            }
+            else if (const float height = glm::dot(p - at, lights[light].direction); std::abs(height) < 0.01f)
+            {
+                // Dans le plan de la lampe, presque sur elle : l'arête qui ferme le polygone sur l'horizon vaut un demi-tour, que ltcEdge
+                // ne sait pas mesurer en simple précision (G1365).
+                p += lights[light].direction * 0.02f;
+            }
+            const glm::vec3 n = direction();
+            const glm::vec3 v = direction();
+            in.emplace_back(p, static_cast<float>(light));
+            in.emplace_back(n, 0.0f);
+            in.emplace_back(glm::dot(n, v) < 0.0f ? -v : v, 0.0f);
+        }
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            CompileOptions options;
+            options.name = "area-lights-shapes";
+            options.includeResolver = fileIncludeResolver({shaderDir()});
+            auto shader = createShaderFromGlsl(*gpu.device, ShaderStage::kCompute, cs, options);
+            INFO((shader ? std::string() : shader.error().message));
+            REQUIRE(shader.has_value());
+            auto pipe = gpu->createComputePipeline({.compute = *shader});
+            REQUIRE(pipe.has_value());
+            auto manager = rd::LightManager::create(*gpu.device);
+            REQUIRE(manager.has_value());
+            manager->addLights(lights);
+            REQUIRE(manager->upload().has_value());
+            constexpr std::size_t kValues = 10;
+            const BufferHandle input = gpu.buffer(BufferUsage::kStorage, std::as_bytes(std::span(in)), in.size() * sizeof(glm::vec4));
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, kPoints * kValues * 4);
+            BindGroupDesc g;
+            g.entries = {{.binding = 0, .type = BindingType::kStorageBuffer, .buffer = out},
+                         {.binding = 1, .type = BindingType::kStorageBuffer, .buffer = manager->buffer().handle()},
+                         {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = input}};
+            auto group = gpu->createBindGroup(g);
+            REQUIRE(group.has_value());
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, *group);
+                    e.dispatch(static_cast<std::uint32_t>(kPoints / 64), 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, kPoints * kValues * 4);
+            REQUIRE(data.has_value());
+            std::vector<float> values(kPoints * kValues);
+            std::memcpy(values.data(), data->data(), values.size() * 4);
+            // Écarts les plus grands : facteur de forme, lobe PBR (rugosité 0,45), facteur de forme seul, fenêtre, lobe large, matrice.
+            float worst[4][6] = {};
+            int far[4] = {};
+            int lit[4] = {};
+            for (std::size_t k = 0; k < kPoints; ++k)
+            {
+                const float *value = values.data() + k * kValues;
+                const std::size_t light = k % 4;
+                const glm::vec3 p(in[3 * k]);
+                const glm::vec3 n(in[3 * k + 1]);
+                const glm::vec3 v(in[3 * k + 2]);
+                double formFactor = 0.0;
+                double specular = 0.0;
+                double wide = 0.0;
+                float window = 0.0f;
+                const glm::mat3 wideMatrix = rd::ltcCoefficients(0.58f, glm::dot(n, v)).inverse;
+                const glm::dmat3 lobe(rd::ltcCoefficients(0.45f, glm::dot(n, v)).inverse);
+                for (std::size_t face = light; face < (light == 3 ? 9u : light + 1u); ++face)
+                {
+                    formFactor += exactIntegral(lights[face], p, n, v, glm::dmat3(1.0));
+                    specular += exactIntegral(lights[face], p, n, v, lobe);
+                    wide += exactIntegral(lights[face], p, n, v, glm::dmat3(wideMatrix));
+                    window = std::max(window, rd::areaLightWindow(lights[face], p));
+                }
+                const float errors[6] = {static_cast<float>(std::abs(value[0] - formFactor)),
+                                         static_cast<float>(std::abs(value[1] - specular)),
+                                         static_cast<float>(std::abs(value[2] - formFactor)),
+                                         std::abs(value[3] - window),
+                                         static_cast<float>(std::abs(value[4] - wide)),
+                                         std::max({std::abs(value[6] - wideMatrix[0][0]), std::abs(value[7] - wideMatrix[0][2]),
+                                                   std::abs(value[8] - wideMatrix[2][0]), std::abs(value[9] - wideMatrix[2][2])})};
+                for (int e = 0; e < 6; ++e)
+                {
+                    CHECK(std::isfinite(errors[e]));
+                    worst[light][e] = std::max(worst[light][e], errors[e]);
+                }
+                far[light] += value[5] > 0.5f ? 1 : 0;
+                lit[light] += formFactor > 0.01 ? 1 : 0;
+                if (light == 3 && k < 128)
+                {
+                    CHECK(value[0] == 0.0f);
+                }
+            }
+            const std::string names[4] = {"square", "neon", "disk", "box"};
+            for (int light = 0; light < 4; ++light)
+            {
+                const float *w = worst[light];
+                MESSAGE(names[light], ": form factor ", w[0], ", lobe ", w[1], ", form factor alone ", w[2], ", window ", w[3],
+                        ", wide lobe ", w[4], ", matrix ", w[5], ", far ", far[light], ", lit ", lit[light]);
+                CHECK(w[0] < 8e-4f);
+                CHECK(w[1] < 6e-4f);
+                CHECK(w[2] < 8e-4f);
+                CHECK(w[3] < (light == 3 ? 0.03f : 1e-4f)); // pavé : distance prise à sa sphère, plus à celle de chaque face
+                CHECK(w[4] < 1e-2f);                        // compte pour 1/17 dans mesh.frag
+                CHECK(w[5] < 6.5e-3f);
+                CHECK(far[light] > 150); // les deux calculs sont essayés
+                CHECK(far[light] < 900);
+                CHECK(lit[light] > 100);
+            }
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1308 ltcIntegrate on the GPU: the polygon of a distant light, clipped or not, stays within 3e-5 of the "
+              "CPU integral, above the horizon, on it and across it")
+    {
         // Centre (w : 1 rectangle, 0 disque), T (w : deux faces), B, dans le repère où l'horizon est z = 0.
         const glm::vec4 frames[8 * 3] = {
             {3.07f, 0.0f, 0.7601f, 1.0f}, {0.6f, 0.0f, 0.8f, 0.0f},
             {0.0f, -0.5f, 0.0f, 0.0f}, // traverse l'horizon : découpé (revue de #189)
             {3.07f, 0.0f, 0.7995f, 1.0f}, {0.6f, 0.0f, 0.8f, 0.0f},
-            {0.0f, -0.5f, 0.0f, 0.0f}, // dépasse à peine : sept points
+            {0.0f, -0.5f, 0.0f, 0.0f}, // dépasse à peine : polygone
             {3.10f, 0.0f, 0.8f, 1.0f},    {0.6f, 0.0f, 0.8f, 0.0f},
-            {0.0f, -0.5f, 0.0f, 0.0f}, // posé sur l'horizon : sept points
+            {0.0f, -0.5f, 0.0f, 0.0f}, // posé sur l'horizon : polygone
             {1.0f, 2.0f, 3.0f, 1.0f},     {0.5f, 0.0f, 0.1f, 0.0f},
-            {0.0f, 0.4f, 0.2f, 0.0f}, // au-dessus : sept points
+            {0.0f, 0.4f, 0.2f, 0.0f}, // au-dessus
             {0.3f, 0.2f, 1.2f, 1.0f},     {0.5f, 0.0f, 0.1f, 0.0f},
             {0.0f, 0.4f, 0.2f, 0.0f}, // proche : polygone
             {4.1f, 0.0f, 0.7995f, 0.0f},  {0.6f, 0.0f, 0.8f, 0.0f},
@@ -563,52 +924,11 @@ void main()
         {
             Gpu gpu(backend);
             REQUIRE(gpu.device);
-            CompileOptions options;
-            options.name = "area-lights-far";
-            options.includeResolver = fileIncludeResolver({shaderDir()});
-            auto shader = createShaderFromGlsl(*gpu.device, ShaderStage::kCompute, cs, options);
-            INFO((shader ? std::string() : shader.error().message));
-            REQUIRE(shader.has_value());
-            auto pipe = gpu->createComputePipeline({.compute = *shader});
-            REQUIRE(pipe.has_value());
-            const BufferHandle in = gpu.buffer(BufferUsage::kStorage, std::as_bytes(std::span(frames)), sizeof frames);
-            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 8 * 4);
-            BindGroupDesc g;
-            auto lights = rd::LightManager::create(*gpu.device, 1); // le bloc des lumières reste déclaré par area_lights.glsl
-            REQUIRE(lights.has_value());
-            REQUIRE(lights->upload().has_value());
-            g.entries = {{.binding = 0, .type = BindingType::kStorageBuffer, .buffer = out},
-                         {.binding = 1, .type = BindingType::kStorageBuffer, .buffer = lights->buffer().handle()},
-                         {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = in}};
-            auto group = gpu->createBindGroup(g);
-            REQUIRE(group.has_value());
-            gpu.run(
-                [&](CommandEncoder &e)
-                {
-                    e.bindComputePipeline(*pipe);
-                    e.setBindGroup(0, *group);
-                    e.dispatch(1, 1, 1);
-                });
-            auto data = gpu->readBuffer(out, 0, 8 * 4);
-            REQUIRE(data.has_value());
-            float v[8];
-            std::memcpy(v, data->data(), sizeof v);
-            for (int k = 0; k < 8; ++k)
+            const std::vector<float> v = gpuIntegrals(gpu, frames);
+            for (std::size_t k = 0; k < 8; ++k)
             {
                 INFO("frame ", k);
-                const glm::vec3 c(frames[3 * k]);
-                const glm::vec3 t(frames[3 * k + 1]);
-                const glm::vec3 b(frames[3 * k + 2]);
-                std::vector<glm::vec3> polygon;
-                if (frames[3 * k].w > 0.5f)
-                    polygon = {c - t - b, c + t - b, c + t + b, c - t + b};
-                else
-                    for (int i = 0; i < 16; ++i)
-                    {
-                        const float angle = 6.28318531f * static_cast<float>(i) / 16.0f;
-                        polygon.push_back(c + std::cos(angle) * t + std::sin(angle) * b);
-                    }
-                const float reference = rd::ltcIntegrate(polygon, frames[3 * k + 1].w > 0.5f);
+                const float reference = cpuIntegral(std::span<const glm::vec4, 3>(frames + 3 * k, 3));
                 CHECK(std::abs(v[k] - reference) < 3e-5f);
                 if (k != 7)
                     CHECK(reference > 1e-3f);
@@ -782,6 +1102,23 @@ TEST_SUITE("renderer/area-light")
                     .has_value());
             const double diskFactor = 0.64 / (0.64 + 1.0);
             CHECK(std::abs(centerValue(f.render(f.forward)) - kGround * diskFactor) <= 0.05 * kGround * diskFactor);
+
+            // G1361, G1364 : un pavé lumineux, un néon et une ponctuelle ; le forward calcule les surfaces dans leur boucle, le forward+
+            // avec les autres lumières.
+            for (const rd::Light &face : glowingBox(placedBox(), {0.5f, 0.2f, 0.3f}, {1.6f, 0.8f, 0.2f}))
+            {
+                f.lights->addLight(face);
+            }
+            f.lights->addLight(rd::rectLight({.position = {-2, 1, 0}, .direction = {0.5f, -1, 0}, .width = 2.0f, .height = 0.1f}));
+            f.lights->addLight(rd::pointLight({.position = {2, 1, 1}, .intensity = 0.3f, .range = 6.0f}));
+            const rd::Image mixed = f.render(f.forward);
+            CHECK(maxRed(mixed) > 60);
+            fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
+            REQUIRE(fp.has_value());
+            diff = rd::compareImages(mixed, f.render(f.forwardPlus), 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            rd::disableForwardPlus(*f.renderer);
             f.gpu.expectNoValidationErrors();
         }
     }

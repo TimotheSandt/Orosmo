@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace orosmo::renderer
@@ -112,7 +113,9 @@ glm::vec3 lightDirection(const Light &light) noexcept;
 struct GpuLight
 {
     std::int32_t type;
-    float pad0[3];
+    std::int32_t next; // G1361 : rang de la prochaine lumière qui éclaire (le nombre de lumières : aucune)
+    float range;       // G1361 : lightRange
+    float halfDepth;   // G1361 : pavé (kGpuBoxLight), demi-taille le long de `direction`
     float position[3];
     float pad1;
     float direction[3];
@@ -126,13 +129,18 @@ struct GpuLight
     float axis[3]; // REN-42 : lumières de surface (vec3 aligné sur 16 octets)
     float halfWidth;
     float halfHeight;
-    float twoSided; // 1 : double face
-    float pad3[2];
+    float twoSided;       // 1 : double face
+    float parts;          // G1363 : rectangle, morceaux le long de la largeur (area_lights.glsl)
+    float boundingRadius; // G1361 : lumière de surface, demi-diagonale
 };
 static_assert(sizeof(GpuLight) == 112, "LightStruct std430 : 112 octets");
 static_assert(offsetof(GpuLight, axis) == 80 && offsetof(GpuLight, halfWidth) == 92 && offsetof(GpuLight, halfHeight) == 96 &&
                   offsetof(GpuLight, twoSided) == 100,
               "LightStruct std430 : axis (80), halfWidth (92), halfHeight (96), twoSided (100)");
+static_assert(offsetof(GpuLight, next) == 4 && offsetof(GpuLight, range) == 8 && offsetof(GpuLight, halfDepth) == 12,
+              "LightStruct std430 : next (4), range (8), halfDepth (12), avant position");
+static_assert(offsetof(GpuLight, parts) == 104 && offsetof(GpuLight, boundingRadius) == 108,
+              "LightStruct std430 : parts (104), boundingRadius (108), après twoSided");
 static_assert(offsetof(GpuLight, position) == 16 && offsetof(GpuLight, direction) == 32 && offsetof(GpuLight, color) == 48,
               "les vec3 de LightStruct sont alignés sur 16 octets");
 static_assert(offsetof(GpuLight, strength) == 60 && offsetof(GpuLight, outerCone) == 64 && offsetof(GpuLight, b) == 76,
@@ -141,14 +149,18 @@ static_assert(offsetof(GpuLight, strength) == 60 && offsetof(GpuLight, outerCone
 struct GpuLightHeader
 {
     std::int32_t size;
-    std::int32_t pad0[3];
+    std::int32_t first;     // G1361 : rang de la première lumière qui éclaire (`size` : aucune) ; la suite par GpuLight::next
+    std::int32_t firstArea; // G1361 : rang de la première lumière de surface de cette suite, qui finit par elles (`size` : aucune)
+    std::int32_t pad0;
     float ambientColor[4];
     float ambientStrength;
     float pad1[3];
 };
 static_assert(sizeof(GpuLightHeader) == 48, "la table LTC (REN-42), puis le tableau de lumières, commencent à l'offset 48");
-static_assert(offsetof(GpuLightHeader, ambientColor) == 16 && offsetof(GpuLightHeader, ambientStrength) == 32,
-              "LightBlock std430 : int size (0), vec4 AmbientLightColor (16), float AmbientLightStrength (32)");
+static_assert(
+    offsetof(GpuLightHeader, first) == 4 && offsetof(GpuLightHeader, firstArea) == 8 && offsetof(GpuLightHeader, ambientColor) == 16 &&
+        offsetof(GpuLightHeader, ambientStrength) == 32,
+    "LightBlock std430 : int size (0), int first (4), int firstArea (8), vec4 AmbientLightColor (16), float AmbientLightStrength (32)");
 static_assert(sizeof(GpuLightHeader) % 16 == 0 && sizeof(GpuLight) % 16 == 0,
               "std430 : le tableau de LightStruct (alignement 16, celui de ses vec3) commence et avance par multiples de 16");
 static_assert(offsetof(GpuLight, type) == 0 && offsetof(GpuLight, innerCone) == 68 && offsetof(GpuLight, a) == 72,
@@ -161,6 +173,17 @@ inline constexpr std::size_t kLtcTableFloats = std::size_t{kLtcTableSize} * kLtc
 inline constexpr std::size_t kLightTableOffset = sizeof(GpuLightHeader);
 inline constexpr std::size_t kLightArrayOffset = kLightTableOffset + kLtcTableFloats * sizeof(float);
 static_assert(kLightArrayOffset % 16 == 0, "std430 : le tableau de LightStruct commence sur un multiple de 16");
+
+// G1361 : type d'un pavé dans le tampon GPU seulement (light_block.glsl) : les six rectangles à une face d'un objet lumineux
+// (glow_light.hpp), réunis à l'envoi. Un point n'en voit que trois au plus, et chaque lumière parcourue coûte même si elle n'apporte rien.
+inline constexpr std::int32_t kGpuBoxLight = 7;
+// Les six lumières qui commencent à `faces[0]` sont-elles les faces d'un même pavé (par paires opposées, mêmes couleur et intensité, sans
+// ombre) ? Si oui, `out` reçoit sa disposition GPU (hors `next`).
+bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept;
+// Disposition GPU des lumières. Une lumière qui n'éclaire pas en temps réel (`resolveShadowBehavior`) est vide (type 0) ; les rangs ne
+// changent pas (les ombres et les clusters désignent une lumière par son rang). `next` chaîne celles qui éclairent (une portée nulle
+// n'éclaire rien), les lumières de surface à la fin ; `header` : seulement `size`, `first` et `firstArea`.
+void packLights(std::span<const Light> lights, BakedLightingState baked, GpuLightHeader &header, std::vector<GpuLight> &out);
 
 class LightManager
 {
@@ -189,6 +212,9 @@ class LightManager
 
     // Envoie les changements au GPU (agrandit le tampon au besoin ; le handle change alors : relire `buffer()`).
     core::Result<> upload();
+
+    // G1364 : une lumière de surface au moins demande une ombre (ShadowFeature::shaderDefines).
+    bool areaLightShadows() const noexcept;
 
     const GpuBuffer &buffer() const noexcept { return buffer_; }
     bool dirty() const noexcept { return dirty_; }
