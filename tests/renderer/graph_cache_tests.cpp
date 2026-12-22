@@ -316,7 +316,8 @@ TEST_SUITE("renderer/graph-cache")
                 {"operator", [&] { fx.tonemap->settings().tonemapper = rd::Tonemapper::kReinhardExtended; }},
                 {"vignette", [&] { fx.vignette->settings().intensity = 0.9f; }},
                 {"lut", [&] { REQUIRE(fx.colorGrading->setLut(inverted).has_value()); }},
-                {"strength", [&] { fx.colorGrading->setStrength(0.5f); }},
+                {"strength",
+                 [&] { fx.colorGrading->setStrength(0.25f); }}, // 0,5 et la LUT inversée : gris uniforme, quoi qu'on change ensuite
                 {"bloom", [&] { fx.bloom->settings() = {.threshold = 0.05f, .intensity = 0.9f}; }},
                 {"bloom off", [&] { fx.bloom->setEnabled(false); }},
             };

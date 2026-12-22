@@ -529,7 +529,8 @@ class VulkanDevice final : public Device
 
     VkSemaphore timeline_ = VK_NULL_HANDLE;
     Serial lastSubmitted_ = 0;
-    mutable Serial completedSeen_ = 0; // plus grande série finie déjà lue (elle ne fait que croître)
+    mutable Serial completedSeen_ =
+        0; // plus grande série finie déjà lue (elle ne fait que croître) ; un seul fil, comme tout le périphérique
     // Réserves de tampons de commandes (README.md, « Tampons de commandes ») : une réserve courante donne ses tampons dans
     // l'ordre ; elle est remise à zéro EN BLOC (vkResetCommandPool) quand elle n'est plus courante, que tous ses tampons sont
     // rendus (`outstanding` nul) et que le GPU a fini la plus grande série de ses soumissions (`lastSerial`).

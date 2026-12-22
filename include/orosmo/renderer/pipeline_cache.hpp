@@ -64,7 +64,7 @@ class PipelineCache
     rhi::Device &device_;
     std::unordered_map<std::string, Entry> entries_;
     std::unordered_map<std::uint64_t, std::uint32_t> pushSizes_; // par pipeline vivant : `pushConstantSize` est lue à chaque dessin
-    std::string key_;                                            // réutilisée : une recherche n'alloue rien
+    std::string key_; // réutilisée : une recherche n'alloue rien. Un seul fil, comme le périphérique (src/rhi/README.md)
     std::size_t hits_ = 0;
     std::size_t misses_ = 0;
     std::optional<core::Error> lastError_;

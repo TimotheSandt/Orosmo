@@ -1,4 +1,4 @@
-#renderer
+# renderer
 
 Couche 3 de `docs/03` : ce qui se construit **sur** le RHI. Archive : `librenderer.a` (`src/renderer/`), API publique
 `include/orosmo/renderer/`. Dépend de `rhi`, `platform` et `core` seulement. Namespace `orosmo::renderer`.
@@ -104,8 +104,8 @@ const RgTexture scene = builder.resources().sceneColor;                     // r
 const RgTexture bright = graph.createTexture("bloom.bright", {.format = rhi::Format::kRGBA16Float,
                                                                .size = builder.resources().renderSize}); // transitoire
 graph.addPass("bloom.extract", PassType::kRaster, [=](RenderPassContext &ctx) -> core::Result<> {
-    ctx.encoder().setBindGroup(0, ctx.frame()->group); // groupe 0 : caméra, lumières, FrameData
-    /* lier ctx.texture(scene) au groupe 1, dessiner un triangle plein écran */ return {};
+         ctx.encoder().setBindGroup(0, ctx.frame()->group);                 // groupe 0 : caméra, lumières, FrameData
+         /* lier ctx.texture(scene) au groupe 1, dessiner un triangle plein écran */ return {};
      })
     .read(scene)                 // entrée : la scène telle qu'elle est à ce point de la déclaration
     .writeColor(bright);         // sortie : attachement (le graphe ouvre et referme la passe de rendu)
@@ -489,8 +489,7 @@ leurs données (taille et niveaux réglés sur le fichier), lumières en `kLoade
 
 ```cpp
 auto bake = GiBake::begin(*gi, lights, {.bounces = 4});       // gi : GiFeature avec setVolume / addReflectionProbe
-while (!bake->done()) {
-    bake->update(); /* une image */ }
+while (!bake->done()) { bake->update(); /* une image */ }
 auto data = bake->finish();                                    // BakedLighting
 (void)saveBakedLighting("scene.oglight", *data);
 // Plus tard, même sans compute :
@@ -875,9 +874,9 @@ if (scene->supported()) {
     auto box = scene->addMesh(rd::MeshBuilder().addBox({0.5f, 0.5f, 0.5f}).build()).value();
     auto id = scene->addInstance({.mesh = box, .transform = model, .instanceId = 7}).value();
     // Shader : #include "orosmo/ray_query.glsl" juste après #version, compilé avec scene->shaderDefines().
-    scene->commit(encoder); // avant le dispatch, dans le même encodeur
+    scene->commit(encoder);                                    // avant le dispatch, dans le même encodeur
     rhi::BindGroupDesc group;
-    scene->appendBindings(group.entries, 0); // liaisons 0 à 3 ; celles du plugin à partir de 4
+    scene->appendBindings(group.entries, 0);                   // liaisons 0 à 3 ; celles du plugin à partir de 4
 }
 ```
 
