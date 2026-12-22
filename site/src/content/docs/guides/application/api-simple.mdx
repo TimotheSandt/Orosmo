@@ -544,6 +544,9 @@ lampe.setSourceRadius(0.3f);                 // grosse ampoule...
 veilleuse.setSourceRadius(0.02f);            // ...et petite ampoule à côté : chacune sa pénombre
 ```
 
+Si les ombres douces coûtent trop cher, `game.setShadowHalfResolution(true)` les calcule pour un pixel sur quatre, puis les agrandit
+en suivant les surfaces (*half resolution*) : le bord flou est un peu plus granuleux, les bords nets ne changent pas.
+
 ### Drapeaux d'ombre
 
 `setShadow` prend des drapeaux que l'on combine avec `|`. **Seul ce qui est nommé change** : une sphère projette déjà son

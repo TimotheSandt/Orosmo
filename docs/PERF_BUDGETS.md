@@ -226,16 +226,17 @@ images, meilleur de deux tours entrelacés. Chaque morceau seul comprend le trac
 Scène `lighting`, tous les effets, release, 1430 × 1683. Sans fenêtre : somme des passes GPU, 10e centile de 300 images, meilleur de deux
 tours entrelacés (un seul sous OpenGL). En fenêtre : gamescope sans affichage, `--vsync off`, pleine résolution, trois lancements.
 
-| | Tout par pixel | Éclairage global à demi-résolution |
-| --- | ---: | ---: |
-| Vulkan, passe `scene` | 12,9 ms | 10,1 ms |
-| Vulkan, total | 20,6 ms | **18,6 ms** |
-| OpenGL, total | 25,0 ms | 24,2 ms |
-| Vulkan, en fenêtre | 38 à 39 images/s | 41 à 42 images/s |
+| | Tout par pixel | Éclairage global à demi-résolution | Et les ombres (G1314) |
+| --- | ---: | ---: | ---: |
+| Vulkan, passe `scene` | 12,9 ms | 10,1 ms | 6,5 ms |
+| Vulkan, total | 20,6 ms | 18,6 ms | **16,2 ms** |
+| OpenGL, total | 25,0 ms | 24,2 ms | 21,4 ms |
+| Vulkan, en fenêtre | 38 à 39 images/s | 41 à 42 images/s | **47 à 48 images/s** |
 
-Passes ajoutées (Vulkan) : `half.guide` 0,15 ms, `gi.half` 0,57 ms. L'essai de G1311 annonçait plus : il ne comptait ni les bords refaits en
-entier (environ 3 % des pixels), ni la recherche des voisins de la même surface. Image : 9 pixels sur 2,4 millions au-delà d'un niveau,
-2/255 au plus.
+Passes ajoutées (Vulkan) : `half.guide` 0,15 ms, `gi.half` 0,57 ms, `shadow.half` 1,1 ms. L'essai de G1311 annonçait plus : il ne comptait ni les bords refaits en
+entier (environ 3 % des pixels), ni la recherche des voisins de la même surface. Image : éclairage global,
+9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
+pénombres.
 
 ## Gains du lot
 
