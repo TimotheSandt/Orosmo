@@ -125,6 +125,7 @@ struct ReflectedDescriptor
     std::uint32_t binding = 0;
     BindingType type = BindingType::kUniformBuffer;
     std::uint32_t count = 1;
+    bool writable = false; // tampon de stockage sans `readonly` (G1342)
 };
 
 struct ShaderInterface
@@ -182,6 +183,7 @@ struct PipelineRes
     VkPipeline pipeline = VK_NULL_HANDLE;
     VkPipelineLayout layout = VK_NULL_HANDLE; // dédupliqué, appartient au périphérique
     bool compute = false;
+    bool writesBuffers = false; // un étage déclare un tampon de stockage inscriptible (G1342 : barrière qui suit la commande)
     // Disposition de chaque groupe ; nul : le pipeline n'utilise pas ce groupe. Appartient au périphérique.
     std::array<const SetLayout *, kGroupCount> sets{};
     std::uint32_t pushConstantSize = 0;

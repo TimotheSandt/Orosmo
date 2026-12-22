@@ -281,6 +281,7 @@ class ShadowFeature : public RenderFeature
     ShadowFeature &operator=(const ShadowFeature &) = delete;
 
     std::string name() const override { return "shadows"; }
+    bool leavesSceneColor() const noexcept override { return true; }
     core::Result<> prepare(const FrameData &frame) override;
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     std::uint32_t halfLightingTiles() const noexcept override; // G1312

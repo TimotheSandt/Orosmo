@@ -59,7 +59,8 @@ class PostContext
     // Dossier des shaders (`blit.vert`, `post/`) : pour un effet qui compile ses propres variantes (ex. `SsrFeature`).
     const std::filesystem::path &shaderDirectory() const noexcept { return shaderDirectory_; }
     // Programme plein écran : `blit.vert` + `<shaderDirectory>/post/<fragment>`.
-    core::Result<std::shared_ptr<ShaderProgram>> fullscreenProgram(const std::string &fragment) const;
+    core::Result<std::shared_ptr<ShaderProgram>> fullscreenProgram(const std::string &fragment,
+                                                                   const std::vector<Define> &defines = {}) const;
     core::Result<std::shared_ptr<ShaderProgram>> computeProgram(const std::string &file) const;
 
   private:
@@ -86,6 +87,7 @@ class PostEffect : public RenderFeature
     // Vrai : l'effet a besoin d'une scène en virgule flottante (voir PostEffects::sync).
     virtual bool needsHdr() const noexcept { return true; }
     bool postProcessesScene() const noexcept override { return enabled_; }
+    bool leavesSceneColor() const noexcept override { return !enabled_; }
     core::Result<> declarePasses(RenderGraphBuilder &builder) final;
     std::optional<std::uint64_t> passSignature() const final;
     void frameEnded() noexcept final { groups_.frameEnded(); }
@@ -99,7 +101,11 @@ class PostEffect : public RenderFeature
     virtual std::optional<std::uint64_t> declareSignature() const { return std::nullopt; }
     // Groupe de liaison valable pour l'image en cours.
     core::Result<rhi::BindGroupHandle> frameGroup(const rhi::BindGroupDesc &desc);
-    // Passe raster `name` qui copie `source` (transitoire) dans la couleur de la scène.
+    // G1341 : cible RGBA16F de la taille de rendu où un effet écrit la scène remplacée : la texture de rechange du renderer quand
+    // la scène est en RGBA16F (`RenderGraphBuilder::nextSceneColor`), sinon une texture transitoire `name`.
+    static RgTexture sceneOutput(RenderGraphBuilder &builder, const std::string &name);
+    // `source` devient la couleur de la scène : simple échange si elle vient de `sceneOutput` et que le renderer en a une de
+    // rechange (aucune passe), sinon passe raster `name` qui la recopie.
     void declareCopyToScene(RenderGraphBuilder &builder, const std::string &name, RgTexture source);
     // Pipeline plein écran d'une cible au format `format` (mélange et masque au choix).
     core::Result<rhi::PipelineHandle> fullscreenPipeline(const ShaderProgram &program, rhi::Format format,
@@ -215,15 +221,34 @@ class TonemapFeature final : public PostEffect
     std::string name() const override { return kName; }
     core::Result<> prepare(const FrameData &frame) override;
     TonemapSettings &settings() noexcept { return settings_; }
+    bool acceptsSceneAddition() const noexcept override { return enabled(); } // G1343 : le bloom, ajouté dans sa passe
+    bool canPresentScene() const noexcept override { return enabled(); }      // G1344
+    core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override { return draw(ctx, format); }
 
   private:
     explicit TonemapFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    core::Result<> draw(RenderPassContext &ctx, rhi::Format format);
     std::optional<std::uint64_t> declareSignature() const override;
 
+    struct Push
+    {
+        glm::vec4 params;
+        glm::vec4 bloom; // seulement avec le bloom (`Inputs::bloom`)
+    };
+    // Ce que lit la passe déclarée pour l'image en cours.
+    struct Inputs
+    {
+        RgTexture scene;
+        RgBuffer exposure;
+        RgTexture bloom; // G1343 : invalide sans bloom à ajouter
+        Push push;
+    };
     TonemapSettings settings_;
+    Inputs inputs_;
     std::shared_ptr<ShaderProgram> program_;
-    rhi::BufferHandle unitExposure_; // vec4(1) : lu quand l'exposition automatique est absente
+    std::shared_ptr<ShaderProgram> bloomProgram_; // variante OROSMO_TONEMAP_BLOOM, compilée au premier bloom
+    rhi::BufferHandle unitExposure_;              // vec4(1) : lu quand l'exposition automatique est absente
     float frameExposure_ = 1.0f;
 };
 

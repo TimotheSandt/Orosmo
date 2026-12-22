@@ -70,9 +70,10 @@ PostContext::~PostContext()
     device_.destroy(nearest_);
 }
 
-core::Result<std::shared_ptr<ShaderProgram>> PostContext::fullscreenProgram(const std::string &fragment) const
+core::Result<std::shared_ptr<ShaderProgram>> PostContext::fullscreenProgram(const std::string &fragment,
+                                                                            const std::vector<Define> &defines) const
 {
-    return library_.loadGraphics(shaderDirectory_ / "blit.vert", shaderDirectory_ / "post" / fragment);
+    return library_.loadGraphics(shaderDirectory_ / "blit.vert", shaderDirectory_ / "post" / fragment, defines);
 }
 
 core::Result<std::shared_ptr<ShaderProgram>> PostContext::computeProgram(const std::string &file) const
@@ -115,8 +116,22 @@ core::Result<rhi::PipelineHandle> PostEffect::fullscreenPipeline(const ShaderPro
     return context_->pipelines().graphics(program, state);
 }
 
+RgTexture PostEffect::sceneOutput(RenderGraphBuilder &builder, const std::string &name)
+{
+    if (const RgTexture next = builder.nextSceneColor(kPostFormat); next.valid())
+    {
+        return next;
+    }
+    return builder.graph().createTexture(name, {.format = kPostFormat, .size = builder.resources().renderSize});
+}
+
 void PostEffect::declareCopyToScene(RenderGraphBuilder &builder, const std::string &name, RgTexture source)
 {
+    if (builder.isNextSceneColor(source))
+    {
+        builder.replaceSceneColor();
+        return;
+    }
     const RgTexture scene = builder.resources().sceneColor;
     builder.graph()
         .addPass(name, PassType::kRaster, [this, source, scene](RenderPassContext &ctx) -> core::Result<>
@@ -172,46 +187,92 @@ std::optional<std::uint64_t> TonemapFeature::declareSignature() const
 core::Result<> TonemapFeature::declare(RenderGraphBuilder &builder)
 {
     RenderGraph &graph = builder.graph();
-    const RgTexture scene = builder.resources().sceneColor;
-    const RgTexture out = graph.createTexture("post.tonemap.out", {.format = kPostFormat, .size = builder.resources().renderSize});
-    const RgBuffer exposure = settings_.useAutoExposure ? graph.findBuffer(AutoExposureFeature::kExposureBuffer) : RgBuffer{};
-    const glm::vec4 params(frameExposure_ * std::exp2(settings_.exposureEv), settings_.whitePoint, static_cast<float>(settings_.tonemapper),
-                           settings_.encodeSrgb ? 1.0f : 0.0f);
-    auto pass = graph.addPass(kName, PassType::kRaster,
-                              [this, scene, exposure, params](RenderPassContext &ctx) -> core::Result<>
-                              {
-                                  auto pipeline = fullscreenPipeline(*program_, kPostFormat);
-                                  if (!pipeline)
-                                  {
-                                      return std::unexpected(pipeline.error());
-                                  }
-                                  rhi::BindGroupDesc desc;
-                                  desc.entries.push_back({.binding = 0,
-                                                          .type = rhi::BindingType::kSampledTexture,
-                                                          .texture = ctx.texture(scene),
-                                                          .sampler = context_->nearestSampler()});
-                                  desc.entries.push_back({.binding = 1,
-                                                          .type = rhi::BindingType::kUniformBuffer,
-                                                          .buffer = exposure.valid() ? ctx.buffer(exposure) : unitExposure_,
-                                                          .size = sizeof(glm::vec4)});
-                                  desc.debugName = "post.tonemap";
-                                  auto group = frameGroup(desc);
-                                  if (!group)
-                                  {
-                                      return std::unexpected(group.error());
-                                  }
-                                  ctx.encoder().setPipeline(*pipeline);
-                                  ctx.encoder().setBindGroup(1, *group);
-                                  ctx.encoder().setPushConstants(asBytes(params));
-                                  ctx.encoder().draw(3);
-                                  return {};
-                              });
-    pass.read(scene).writeColor(out, rhi::LoadOp::kDontCare);
-    if (exposure.valid())
+    inputs_ = {};
+    inputs_.scene = builder.resources().sceneColor;
+    inputs_.exposure = settings_.useAutoExposure ? graph.findBuffer(AutoExposureFeature::kExposureBuffer) : RgBuffer{};
+    inputs_.push.params = {frameExposure_ * std::exp2(settings_.exposureEv), settings_.whitePoint, static_cast<float>(settings_.tonemapper),
+                           settings_.encodeSrgb ? 1.0f : 0.0f};
+    if (const auto addition = builder.takeSceneAddition()) // G1343 : le bloom juste avant laisse son image floue à ajouter ici
     {
-        pass.read(exposure);
+        if (bloomProgram_ == nullptr)
+        {
+            auto program = context_->fullscreenProgram("tonemap.frag", {{"OROSMO_TONEMAP_BLOOM", "1"}});
+            if (!program)
+            {
+                return std::unexpected(program.error());
+            }
+            bloomProgram_ = *program;
+        }
+        inputs_.bloom = addition->texture;
+        inputs_.push.bloom = {addition->params[0], addition->params[1], addition->params[2], addition->params[3]};
+    }
+    const auto readInputs = [this](RenderGraph::PassBuilder &pass)
+    {
+        // readFinal : la passe de sortie du renderer est déclarée avant les effets qui écrivent ces ressources.
+        pass.readFinal(inputs_.scene);
+        if (inputs_.bloom.valid())
+        {
+            pass.readFinal(inputs_.bloom);
+        }
+        if (inputs_.exposure.valid())
+        {
+            pass.readFinal(inputs_.exposure);
+        }
+    };
+    if (auto present = builder.presentPass(*this)) // G1344 : droit dans la sortie, par `presentScene`
+    {
+        readInputs(*present);
+        return {};
+    }
+    const RgTexture out = sceneOutput(builder, "post.tonemap.out");
+    auto pass = graph.addPass(kName, PassType::kRaster, [this](RenderPassContext &ctx) { return draw(ctx, kPostFormat); });
+    pass.read(inputs_.scene).writeColor(out, rhi::LoadOp::kDontCare);
+    if (inputs_.bloom.valid())
+    {
+        pass.read(inputs_.bloom);
+    }
+    if (inputs_.exposure.valid())
+    {
+        pass.read(inputs_.exposure);
     }
     declareCopyToScene(builder, "post.tonemap.copy", out);
+    return {};
+}
+
+core::Result<> TonemapFeature::draw(RenderPassContext &ctx, rhi::Format format)
+{
+    const bool bloom = inputs_.bloom.valid();
+    auto pipeline = fullscreenPipeline(bloom ? *bloomProgram_ : *program_, format);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    rhi::BindGroupDesc desc;
+    desc.entries.push_back({.binding = 0,
+                            .type = rhi::BindingType::kSampledTexture,
+                            .texture = ctx.texture(inputs_.scene),
+                            .sampler = context_->nearestSampler()});
+    desc.entries.push_back({.binding = 1,
+                            .type = rhi::BindingType::kUniformBuffer,
+                            .buffer = inputs_.exposure.valid() ? ctx.buffer(inputs_.exposure) : unitExposure_,
+                            .size = sizeof(glm::vec4)});
+    if (bloom)
+    {
+        desc.entries.push_back({.binding = 2,
+                                .type = rhi::BindingType::kSampledTexture,
+                                .texture = ctx.texture(inputs_.bloom),
+                                .sampler = context_->linearSampler()});
+    }
+    desc.debugName = "post.tonemap";
+    auto group = frameGroup(desc);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    ctx.encoder().setPipeline(*pipeline);
+    ctx.encoder().setBindGroup(1, *group);
+    ctx.encoder().setPushConstants(bloom ? asBytes(inputs_.push) : asBytes(inputs_.push.params));
+    ctx.encoder().draw(3);
     return {};
 }
 
@@ -310,7 +371,7 @@ core::Result<> ColorGradingFeature::declare(RenderGraphBuilder &builder)
 {
     RenderGraph &graph = builder.graph();
     const RgTexture scene = builder.resources().sceneColor;
-    const RgTexture out = graph.createTexture("post.color-grading.out", {.format = kPostFormat, .size = builder.resources().renderSize});
+    const RgTexture out = sceneOutput(builder, "post.color-grading.out");
     if (pendingLut_)
     {
         // Début d'image : la LUT en attente devient la LUT active ; l'ancienne n'est plus référencée par une passe à exécuter.

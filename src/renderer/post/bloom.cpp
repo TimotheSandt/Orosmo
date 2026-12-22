@@ -145,8 +145,12 @@ core::Result<> BloomFeature::declare(RenderGraphBuilder &builder)
             .read(source)
             .writeColor(levels[i], rhi::LoadOp::kLoad);
     }
-    // Ajout à la scène.
+    // Ajout à la scène : par l'effet suivant s'il l'accepte (tonemapping, G1343), sinon par une passe additive.
     const glm::vec4 push(texelSize(sizes[0]), s.radius, std::max(s.intensity, 0.0f));
+    if (builder.deferSceneAddition({.texture = levels[0], .params = {push.x, push.y, push.z, push.w}}))
+    {
+        return {};
+    }
     graph
         .addPass("post.bloom.composite", PassType::kRaster, [this, draw, scene, source = levels[0], push, additive](RenderPassContext &ctx)
                  { return draw(ctx, *up_, source, ctx.desc(scene).format, additive, rgbMask(), asBytes(push)); })

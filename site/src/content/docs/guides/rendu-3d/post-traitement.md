@@ -256,7 +256,8 @@ réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le derni
 - L'agrandissement par défaut est une copie bilinéaire ; FSR1 se choisit à part ([FSR1](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net)).
   Aucun effet ne s'exécute après la mise à l'échelle (grain de film, G1083). Une seule caméra par scène dans l'API simple : la
   profondeur de champ est réglée pour le jeu, pas par caméra. Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
-- Chaque effet qui relit la scène recopie son résultat (une copie plein écran par effet).
+- Sur une scène HDR, un effet remplace la scène sans recopie, et le tonemapping ajoute lui-même le bloom ; sur une scène RGBA8, chaque
+  effet qui relit la scène recopie encore son résultat (une copie plein écran par effet).
 - L'exposition automatique mesure toute l'image, sans pondération au centre.
 - Pas de sortie HDR vers l'écran (PQ, scRGB).
 

@@ -4,6 +4,8 @@
 #include "orosmo/renderer/image.hpp"
 #include "orosmo/core/log.hpp"
 
+#include <glm/gtc/type_ptr.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -803,6 +805,35 @@ core::Result<> SceneRenderer::ensureTransmissionColor(rhi::Extent2D size, rhi::F
 
 core::Result<> SceneRenderer::copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor)
 {
+    transmissionRead_ = transmissionRead();
+    if (transmissionRead_.levels > 0)
+    {
+        // G1340 : seulement les texels que les dessins transmissifs lisent. Niveau 0 au plus proche ; niveau 1 depuis la scène
+        // elle-même (même contenu que le niveau 0) au filtre linéaire, comme `generateMips`. Le reste de la texture n'est pas écrit.
+        const auto level = [&](std::uint32_t mip, const rhi::Rect &area, rhi::SamplerHandle sampler) -> core::Result<>
+        {
+            rhi::RenderPassDesc pass;
+            pass.colors.push_back({.texture = transmissionColor_, .mipLevel = mip, .load = rhi::LoadOp::kDontCare});
+            pass.debugName = "transmission.copy";
+            ctx.encoder().beginRenderPass(pass);
+            ctx.encoder().setScissor(area);
+            auto r = blit_->draw(ctx.encoder(), ctx.texture(sceneColor), sampler, transmissionFormat_);
+            ctx.encoder().endRenderPass();
+            return r;
+        };
+        const rhi::Rect &area = transmissionRead_.area;
+        if (auto r = level(0, area, blit_->nearestSampler()); !r || transmissionRead_.levels < 2)
+        {
+            return r;
+        }
+        const std::int32_t x = area.x / 2;
+        const std::int32_t y = area.y / 2;
+        const auto end = [](std::int32_t from, std::uint32_t extent, std::uint32_t size)
+        { return std::min((from + static_cast<std::int32_t>(extent) + 1) / 2, static_cast<std::int32_t>(std::max(size / 2, 1u))); };
+        const std::int32_t right = std::max(end(area.x, area.width, transmissionSize_.width), x + 1);
+        const std::int32_t bottom = std::max(end(area.y, area.height, transmissionSize_.height), y + 1);
+        return level(1, {x, y, static_cast<std::uint32_t>(right - x), static_cast<std::uint32_t>(bottom - y)}, blit_->linearSampler());
+    }
     // Copie 1:1 (texels au centre : échantillonneur au plus proche), puis la chaîne de mips (filtre linéaire du backend).
     if (auto r = blit_->copy(ctx.encoder(), ctx.texture(sceneColor), blit_->nearestSampler(), transmissionColor_, transmissionFormat_,
                              "transmission.copy");
@@ -812,6 +843,42 @@ core::Result<> SceneRenderer::copyTransmissionColor(RenderPassContext &ctx, RgTe
     }
     ctx.encoder().generateMips(transmissionColor_);
     return {};
+}
+
+SceneRenderer::TransmissionRead SceneRenderer::transmissionRead() const
+{
+    // Le tri linéaire entre niveaux lit les niveaux floor(lod) et floor(lod) + 1, quatre texels de chacun : au niveau 1, jusqu'à deux
+    // texels de lui de part et d'autre, soit quatre du niveau 0 ; le reste de la marge couvre le décalage des tailles impaires et le
+    // sous-pixel de la caméra (jitter).
+    constexpr std::int32_t kMargin = 8;
+    const glm::mat4 viewProjection = glm::make_mat4(cameraData_.matrix);
+    TransmissionRead read{.area = {}, .levels = 1};
+    for (const SceneDraw &draw : draws_)
+    {
+        if (!draw.transmission)
+        {
+            continue;
+        }
+        if (draw.material == nullptr || !draw.transmissionBox.valid())
+        {
+            return {};
+        }
+        const PbrParams &params = draw.material->params();
+        // Rugosité la plus forte du matériau (la carte ne fait que la réduire ; mesh_pbr.frag la borne à 0,03).
+        const float roughness = std::clamp(params.roughness, 0.03f, 1.0f);
+        const float lod = transmissionLod(roughness, params.ior, static_cast<float>(transmissionSize_.width));
+        if (!(lod < 1.0f)) // verre dépoli : niveaux 2 et au-delà
+        {
+            return {};
+        }
+        if (lod > 0.0f)
+        {
+            read.levels = 2;
+        }
+        read.area = rectUnion(read.area, transmissionReadRect(draw.transmissionBox, params.thickness * draw.transmissionScale,
+                                                              viewProjection, transmissionSize_, kMargin));
+    }
+    return read;
 }
 
 core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset, bool lightmapped)
@@ -902,6 +969,15 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     {
         const glm::vec3 toCamera = mesh.position() - glm::vec3(cameraWorld_);
         draw.distance2 = glm::dot(toCamera, toCamera);
+        if (&program == &drawProgram && mesh.program() == nullptr && mesh.material() != nullptr && !mesh.instanced() &&
+            mesh.staticVertices() && mesh.localBounds().valid())
+        {
+            glm::mat4 model = mesh.modelMatrix(); // comme prepareTransform : relatif à l'origine de la caméra
+            model[3] -= glm::vec4(cameraOrigin_, 0.0f);
+            draw.transmissionBox = mesh.localBounds().transformed(model);
+            draw.transmissionScale =
+                std::max({glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[1])), glm::length(glm::vec3(model[2]))});
+        }
     }
     draw.textureGroup = mesh.textureGroup();
     draw.material = mesh.material(); // revue PR #37 : un setMaterial avant endFrame ne détruit pas le groupe de CE dessin
@@ -1369,6 +1445,29 @@ void SceneRenderer::setRenderGraphCaching(bool enabled) noexcept
     graphValid_ = false; // la prochaine image reconstruit (et garde ou non) le graphe
 }
 
+RenderFeature *SceneRenderer::scenePresenter(const UpscaleTarget &output) const
+{
+    // Mêmes conditions que le dessin droit dans la sortie (A63), sauf le format et les AOV : l'effet lit la cible de scène.
+    if (!renderIntoOutput_ || output.texture.isNull() || scaled() || modeRuns() || needsHistory() || frameGenMode_ != nullptr ||
+        !postProcessPasses_.empty() || output.size.width != static_cast<std::uint32_t>(frameWidth_) ||
+        output.size.height != static_cast<std::uint32_t>(frameHeight_))
+    {
+        return nullptr;
+    }
+    for (auto it = features_.rbegin(); it != features_.rend(); ++it)
+    {
+        if ((*it)->canPresentScene())
+        {
+            return it->get();
+        }
+        if (!(*it)->leavesSceneColor())
+        {
+            return nullptr; // ce plugin écrit dans la scène (ou la lit) après l'effet
+        }
+    }
+    return nullptr;
+}
+
 core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHistory)
 {
     graphReused_ = false;
@@ -1380,7 +1479,8 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
         postProcessPasses_.empty() && aovLayout_.set().list().empty() && output.format == sceneTarget_.info().colorFormats[0] &&
         output.size.width == renderSize.width && output.size.height == renderSize.height &&
         std::ranges::none_of(features_, [](const auto &f) { return f->postProcessesScene(); }) && outputSampled(output.texture);
-    renderedIntoOutput_ = intoOutput;
+    presenter_ = intoOutput ? nullptr : scenePresenter(output);
+    renderedIntoOutput_ = intoOutput || presenter_ != nullptr;
 
     // ── Historique en double tampon : lecture de l'image précédente, copie de l'image courante dans l'autre tampon ──────
     // L'historique n'est « l'image précédente » que s'il a été écrit avec succès à l'image précédente, à la même taille.
@@ -1447,6 +1547,7 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.aovs = aovLayout_.set();
     key.depth = !sceneTarget_.depth().isNull();
     key.intoOutput = intoOutput;
+    key.presenter = presenter_;
     key.prepass = prepassThisFrame_;
     key.clearDepth = frameOptions_.clearDepth;
     key.clearColor = frameOptions_.clearColor;
@@ -1510,6 +1611,18 @@ core::Result<> SceneRenderer::refreshGraphImports(const UpscaleTarget &output)
     if (in.sceneColor.valid() && in.sceneColor != in.output)
     {
         if (auto r = set(in.sceneColor, sceneTarget_.color(0)); !r)
+        {
+            return r;
+        }
+    }
+    if (in.nextScene.valid())
+    {
+        auto next = sceneTarget_.alternateColor();
+        if (!next)
+        {
+            return std::unexpected(next.error());
+        }
+        if (auto r = set(in.nextScene, *next); !r)
         {
             return r;
         }
@@ -1692,7 +1805,15 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     graphImports_.nextHistory = nextHistory;
 
     // ── Mise à l'échelle (ou copie 1:1) vers la sortie ────────────────────────────────────────────────────────────────
-    if (!intoOutput && (modeRuns() || !scaled()))
+    std::optional<RenderGraph::PassBuilder> presentPass;
+    if (presenter_ != nullptr)
+    {
+        // G1344 : le dernier effet écrit la sortie à la place de la copie ; il ajoute ses lectures dans `declarePasses`.
+        presentPass = graph_.addPass(presenter_->name(), PassType::kRaster,
+                                     [this](RenderPassContext &ctx) { return presenter_->presentScene(ctx, passOutput_.format); });
+        presentPass->writeColor(known.output, rhi::LoadOp::kDontCare);
+    }
+    else if (!intoOutput && (modeRuns() || !scaled()))
     {
         if (!known.output.valid())
         {
@@ -1832,11 +1953,50 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
 
     // ── Plugins (préparés par buildGraph) ─────────────────────────────────────────────────────────────────────────────
     RenderGraphBuilder builder(graph_, known, device_.capabilities(), "scene", &featureFrameBindings_);
-    for (const auto &feature : features_)
-    {
-        if (auto r = feature->declarePasses(builder); !r)
+    // G1341 : un effet qui remplace la scène écrit dans la couleur de rechange de la cible, échangée avec la première avant
+    // l'exécution (endFrame) : `sceneTarget_.color(0)` est toujours l'image finie pour ce qui passe après les effets.
+    builder.provideNextSceneColor(
+        [this, intoOutput, renderSize](rhi::Format format) -> RgTexture
         {
-            return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            if (intoOutput || sceneTarget_.info().colorFormats.front() != format)
+            {
+                return {};
+            }
+            auto next = sceneTarget_.alternateColor();
+            if (!next)
+            {
+                LOG_WARNING("SceneRenderer: no second scene color (", next.error().message, "); effects copy the scene instead");
+                return {};
+            }
+            graphImports_.nextScene = graph_.importTexture("scene.color.next", *next, {.format = format, .size = renderSize});
+            return graphImports_.nextScene;
+        });
+    if (presentPass)
+    {
+        builder.setPresentPass(presenter_, *presentPass);
+    }
+    for (std::size_t i = 0; i < features_.size(); ++i)
+    {
+        builder.setAdditionAccepted(i + 1 < features_.size() && features_[i + 1]->acceptsSceneAddition()); // G1343
+        if (auto r = features_[i]->declarePasses(builder); !r)
+        {
+            return makeError(r.error().code, "feature '" + features_[i]->name() + "': " + r.error().message, r.error().where);
+        }
+    }
+    graphImports_.sceneReplaced = builder.sceneReplaced();
+    if (!graphImports_.nextScene.valid())
+    {
+        sceneTarget_.releaseAlternateColor(); // plus aucun effet ne remplace la scène : sa mémoire est rendue
+    }
+    const RgTexture finalScene = builder.resources().sceneColor;
+    if (finalScene != known.sceneColor)
+    {
+        for (const char *reader : {"upscale", "frame-generation", "history"}) // déclarées avant les effets
+        {
+            if (auto pass = graph_.pass(reader))
+            {
+                pass->readFinal(finalScene);
+            }
         }
     }
 
@@ -1859,8 +2019,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
                          FrameContext context{device_, ctx.encoder(), *blit_};
                          return post->process(context, sceneTarget_);
                      })
-            .read(known.sceneColor)
-            .write(known.sceneColor);
+            .read(finalScene)
+            .write(finalScene);
     }
     return {};
 }
@@ -1977,6 +2137,10 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
             }
         }
     }
+    if (graphImports_.sceneReplaced)
+    {
+        sceneTarget_.swapAlternateColor(); // G1341 : le graphe garde ses ressources importées ; `color(0)` est la scène finie
+    }
     if (auto r = graph_.execute(encoder); !r)
     {
         graphValid_ = false; // une passe a échoué : l'image suivante redéclare tout
@@ -1999,7 +2163,7 @@ core::Result<> SceneRenderer::saveColorPng(const std::filesystem::path &path) co
     {
         return makeError(ErrorCode::kUnsupported,
                          "SceneRenderer::saveColorPng: the last frame was drawn into the output (setRenderIntoOutput), "
-                         "the scene target was not written");
+                         "the scene target does not hold the finished picture");
     }
     return savePng(device_, sceneTarget_.color(0), path);
 }

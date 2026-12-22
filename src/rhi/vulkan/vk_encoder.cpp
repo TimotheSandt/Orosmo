@@ -278,8 +278,7 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
         views[viewCount++] = *view;
     }
 
-    // Tout ce qui précède est fini et visible ; chaque attachement quitte sa disposition de repos.
-    memoryBarrierAll(commandBuffer_);
+    // Tout ce qui précède est fini et visible (barrière qui suit chaque commande) ; chaque attachement quitte sa disposition de repos.
     // Une image 3D n'a qu'une couche Vulkan : plusieurs tranches du même niveau partagent une seule transition.
     for (std::size_t i = 0; i < attachments.size(); ++i)
     {
@@ -331,6 +330,7 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
     vkCmdBeginRendering(commandBuffer_, &rendering);
 
     inPass_ = true;
+    passWritesBuffers_ = false;
     passDepthFormat_ = depthFormat;
     passExtent_ = extent;
     pipeline_ = {};
@@ -351,7 +351,7 @@ void VkEncoder::endRenderPass()
         if (t != nullptr && !isRepeatedLevel(passAttachments_, i, *t))
             transition(*t, a.layout, t->restLayout, a.mip, 1, a.layer, 1);
     }
-    memoryBarrierAll(commandBuffer_);
+    passWritesBuffers_ ? memoryBarrierAll(commandBuffer_) : imageBarrier(commandBuffer_);
     if (passLabel_)
     {
         vkCmdEndDebugUtilsLabelEXT(commandBuffer_);
@@ -685,6 +685,7 @@ bool VkEncoder::beforeDraw(bool indexed, const char *what)
             recordedIndexType_ = indexType_;
         }
     }
+    passWritesBuffers_ = passWritesBuffers_ || p->writesBuffers;
     applyViewportAndScissor();
     return bindResources(*p, VK_PIPELINE_BIND_POINT_GRAPHICS, what);
 }
@@ -788,12 +789,11 @@ void VkEncoder::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z)
         !check(x <= caps.maxComputeWorkGroupCount[0] && y <= caps.maxComputeWorkGroupCount[1] && z <= caps.maxComputeWorkGroupCount[2],
                ErrorCode::kOutOfRange, "dispatch: group count exceeds the device limit"))
         return;
-    memoryBarrierAll(commandBuffer_);
     vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
     if (!bindResources(*p, VK_PIPELINE_BIND_POINT_COMPUTE, "dispatch"))
         return;
     vkCmdDispatch(commandBuffer_, x, y, z);
-    memoryBarrierAll(commandBuffer_);
+    p->writesBuffers ? memoryBarrierAll(commandBuffer_) : imageBarrier(commandBuffer_);
     countDispatch();
 }
 
@@ -811,12 +811,11 @@ void VkEncoder::dispatchIndirect(BufferHandle args, std::uint64_t offset)
                "dispatchIndirect: offset out of range or unaligned"))
         return;
     const VkBuffer buffer = b->buffer;
-    memoryBarrierAll(commandBuffer_);
     vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_COMPUTE, p->pipeline);
     if (!bindResources(*p, VK_PIPELINE_BIND_POINT_COMPUTE, "dispatchIndirect"))
         return;
     vkCmdDispatchIndirect(commandBuffer_, buffer, offset);
-    memoryBarrierAll(commandBuffer_);
+    p->writesBuffers ? memoryBarrierAll(commandBuffer_) : imageBarrier(commandBuffer_);
     countDispatch();
 }
 
@@ -838,7 +837,6 @@ void VkEncoder::copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy 
         check(src != dst || r.srcOffset + r.size <= r.dstOffset || r.dstOffset + r.size <= r.srcOffset, ErrorCode::kInvalidArgument,
               "copyBuffer: overlapping ranges in the same buffer"))
     {
-        memoryBarrierAll(commandBuffer_);
         const VkBufferCopy region{r.srcOffset, r.dstOffset, r.size};
         vkCmdCopyBuffer(commandBuffer_, s->buffer, d->buffer, 1, &region);
         memoryBarrierAll(commandBuffer_);
@@ -870,11 +868,10 @@ void VkEncoder::copyBufferToTexture(BufferHandle src, TextureHandle dst, const T
         !check(rangeFits(copy.bufferOffset, bytes, b->desc.size), ErrorCode::kOutOfRange, "copyBufferToTexture: region exceeds the buffer"))
         return;
     const VkBufferImageCopy imageCopy = bufferImageCopy(*t, *region, copy.bufferOffset, copy.bufferRowLength);
-    memoryBarrierAll(commandBuffer_);
     transition(*t, t->restLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, region->mip, 1, region->layer, region->layerCount);
     vkCmdCopyBufferToImage(commandBuffer_, b->buffer, t->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &imageCopy);
     transition(*t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t->restLayout, region->mip, 1, region->layer, region->layerCount);
-    memoryBarrierAll(commandBuffer_);
+    imageBarrier(commandBuffer_);
 }
 
 void VkEncoder::copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &copy)
@@ -902,7 +899,6 @@ void VkEncoder::copyTextureToBuffer(TextureHandle src, BufferHandle dst, const T
         !check(rangeFits(copy.bufferOffset, bytes, b->desc.size), ErrorCode::kOutOfRange, "copyTextureToBuffer: region exceeds the buffer"))
         return;
     const VkBufferImageCopy imageCopy = bufferImageCopy(*t, *region, copy.bufferOffset, copy.bufferRowLength);
-    memoryBarrierAll(commandBuffer_);
     transition(*t, t->restLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, region->mip, 1, region->layer, region->layerCount);
     vkCmdCopyImageToBuffer(commandBuffer_, t->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, b->buffer, 1, &imageCopy);
     transition(*t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t->restLayout, region->mip, 1, region->layer, region->layerCount);
@@ -954,14 +950,13 @@ void VkEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureT
     region.dstSubresource = {d->aspect, to->mip, to->layer, to->layerCount};
     region.dstOffset = {to->offset.x, to->offset.y, to->offset.z};
     region.extent = {from->extent.width, from->extent.height, std::max(from->extent.depth, to->extent.depth)};
-    memoryBarrierAll(commandBuffer_);
     transition(*s, s->restLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, from->mip, 1, from->layer, from->layerCount);
     transition(*d, d->restLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to->mip, 1, to->layer, to->layerCount);
     vkCmdCopyImage(commandBuffer_, s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                    &region);
     transition(*s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->restLayout, from->mip, 1, from->layer, from->layerCount);
     transition(*d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, d->restLayout, to->mip, 1, to->layer, to->layerCount);
-    memoryBarrierAll(commandBuffer_);
+    imageBarrier(commandBuffer_);
 }
 
 void VkEncoder::generateMips(TextureHandle handle)
@@ -987,7 +982,6 @@ void VkEncoder::generateMips(TextureHandle handle)
         return;
     const bool is3D = t->desc.dimension == TextureDimension::k3D;
     const std::uint32_t layers = is3D ? 1 : t->layers;
-    memoryBarrierAll(commandBuffer_);
     transition(*t, t->restLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, t->levels, 0, layers);
     for (std::uint32_t level = 1; level < t->levels; ++level)
     {
@@ -1006,7 +1000,7 @@ void VkEncoder::generateMips(TextureHandle handle)
     }
     transition(*t, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, t->restLayout, 0, t->levels - 1, 0, layers);
     transition(*t, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, t->restLayout, t->levels - 1, 1, 0, layers);
-    memoryBarrierAll(commandBuffer_);
+    imageBarrier(commandBuffer_);
 }
 
 // ── Debug et minuteries ──────────────────────────────────────────────────────

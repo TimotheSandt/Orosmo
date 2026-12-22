@@ -111,6 +111,7 @@ class ForwardPlusLighting final : public RenderFeature
     static bool supportedBy(const rhi::Capabilities &capabilities) noexcept;
 
     std::string name() const override { return kName; }
+    bool leavesSceneColor() const noexcept override { return true; }
     bool supports(const rhi::Capabilities &capabilities) const noexcept override { return supportedBy(capabilities); }
     // Crée ou recrée les tampons des clusters (nouveaux réglages) avant la signature de l'image (A61 C).
     core::Result<> prepare(const FrameData &frame) override;

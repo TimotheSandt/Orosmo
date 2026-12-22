@@ -80,6 +80,7 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
                 d.set = compiler.get_decoration(r.id, spv::DecorationDescriptorSet);
                 d.binding = compiler.get_decoration(r.id, spv::DecorationBinding);
                 d.type = type;
+                d.writable = type == BindingType::kStorageBuffer && !compiler.get_buffer_block_flags(r.id).get(spv::DecorationNonWritable);
                 const spirv_cross::SPIRType &t = compiler.get_type(r.type_id);
                 std::uint64_t count = 1;
                 for (std::size_t i = 0; i < t.array.size(); ++i)
@@ -460,6 +461,13 @@ Result<VkPipelineLayout> VulkanDevice::pipelineLayoutFor(const std::array<const 
 
 namespace
 {
+// Un étage déclare un tampon de stockage inscriptible (G1342).
+bool writesBuffers(std::span<const ShaderRes *const> shaders)
+{
+    return std::ranges::any_of(shaders, [](const ShaderRes *shader)
+                               { return std::ranges::any_of(shader->interface.descriptors, &ReflectedDescriptor::writable); });
+}
+
 Result<LayoutResult> layoutsFor(VulkanDevice &device, std::span<const ShaderRes *const> shaders, const std::string &name)
 {
     auto groups = mergeInterfaces(shaders, name);
@@ -679,6 +687,7 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
     setObjectName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(res.pipeline), desc.debugName);
     res.layout = layouts->layout;
     res.compute = false;
+    res.writesBuffers = writesBuffers(stagesRes);
     res.sets = layouts->sets;
     res.pushConstantSize = layouts->pushSize;
     res.pushStages = layouts->pushStages;
@@ -710,6 +719,7 @@ Result<PipelineHandle> VulkanDevice::createComputePipeline(const ComputePipeline
     setObjectName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(res.pipeline), desc.debugName);
     res.layout = layouts->layout;
     res.compute = true;
+    res.writesBuffers = writesBuffers(stagesRes);
     res.sets = layouts->sets;
     res.pushConstantSize = layouts->pushSize;
     res.pushStages = layouts->pushStages;
