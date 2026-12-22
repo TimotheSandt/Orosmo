@@ -411,6 +411,7 @@ void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
     stored.game = &game;
     game.enableShadows(setup.shadowQuality);
     game.setSoftShadows(setup.effects.softShadows);
+    game.setShadowHalfResolution(setup.effects.halfShadows);
     // Pour mesurer le coût d'un effet, il n'est pas créé du tout quand il est éteint ; avec les touches, il l'est toujours.
     if (setup.effects.reflections || setup.liveToggles)
         game.enableReflections(oro::ReflectionQuality::High);
