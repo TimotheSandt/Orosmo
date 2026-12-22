@@ -410,7 +410,6 @@ class ShadowFeature : public RenderFeature
     std::uint64_t frameCounter() const noexcept { return frame_; }
 
   private:
-    bool moreLightsThanHalfChannels() const noexcept;
     bool staticWorkPlanned() const noexcept;
     bool copiesPlanned() const noexcept;
     struct MeshCaster
@@ -601,7 +600,7 @@ class ShadowFeature : public RenderFeature
     // G1315 : plus de quatre lumières ombrées vues depuis le dernier setSettings : les programmes gardent le calcul entier (collant : une
     // recompilation au plus).
     bool halfOverflow_ = false;
-    glm::vec3 eye_{0.0f};                          // caméra (monde) de la dernière image préparée
+    bool halfChannelsSuffice() const noexcept;     // compté sur les lumières de l'image, avant de choisir les programmes
     std::shared_ptr<ShaderProgram> halfProgram_;   // shadow_half.comp, chargé à la première image à demi-résolution (G1312)
     std::vector<rhi::BindGroupHandle> halfGroups_; // ses groupes de l'image
     // API-26 : variantes de receiverProgramWith, par (définitions dans l'ordre donné, instancié).

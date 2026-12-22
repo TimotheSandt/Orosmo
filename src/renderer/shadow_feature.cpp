@@ -1278,7 +1278,6 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     const glm::dvec3 world = glm::dvec3(frame.cameraWorldHigh) + glm::dvec3(frame.cameraWorldLow);
     const glm::vec3 origin = glm::vec3(world - glm::dvec3(frame.cameraRelativeOrigin));
     const glm::vec3 eye = glm::vec3(world);
-    eye_ = eye;
 
     std::vector<Request> requests;
     const std::size_t lightCount = lights_ != nullptr ? lights_->lights().size() : 0;
@@ -1647,7 +1646,7 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     if (halfLightingTiles() != 0)
     {
         defines.emplace_back("OROSMO_SHADOW_HALF", "1");
-        if (!halfOverflow_ && !moreLightsThanHalfChannels())
+        if (!halfOverflow_ && halfChannelsSuffice())
         {
             defines.emplace_back("OROSMO_SHADOW_HALF_ALL", "1");
         }
@@ -1655,26 +1654,25 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     return defines;
 }
 
-bool ShadowFeature::moreLightsThanHalfChannels() const noexcept
+bool ShadowFeature::halfChannelsSuffice() const noexcept
 {
-    // Lue au début de l'image, avant `prepare` : les programmes de cette image ont déjà le calcul entier pour la cinquième lumière.
-    // Distance à la caméra de l'image précédente : une lumière qui entre dans sa portée commence à la fin de son fondu, sans ombre visible.
     if (lights_ == nullptr)
     {
         return false;
     }
-    const std::vector<Light> &lights = lights_->lights();
-    std::size_t shadowed = 1; // la voie de la directionnelle
-    for (std::size_t i = 0; i < lights.size() && shadowed <= kHalfShadowLights; ++i)
+    // La directionnelle a toujours sa voie ; une locale qui demande une ombre en prend une, même si le budget ne la sert pas. Une
+    // lumière cuite chargée n'a plus d'ombre en temps réel : elle n'en prend pas.
+    std::uint32_t channels = 1;
+    for (const Light &light : lights_->lights())
     {
-        const Light &light = lights[i];
-        const bool local = light.type == LightType::kSpot || light.type == LightType::kPoint || isAreaLight(light.type);
-        shadowed += local && glm::length(light.position - eye_) < paramsFor(i).fadeEnd &&
-                            resolveShadowBehavior(light.mobility, light.shadowMode, lights_->bakedLighting()).realtime
-                        ? 1u
-                        : 0u;
+        const bool local = light.type != LightType::kNone && light.type != LightType::kAmbient && light.type != LightType::kDirectional;
+        if (local && resolveShadowBehavior(light.mobility, light.shadowMode, lights_->bakedLighting()).realtime &&
+            ++channels > kHalfShadowLights)
+        {
+            return false; // une scène peut avoir des centaines de lumières : la cinquième suffit
+        }
     }
-    return shadowed > kHalfShadowLights;
+    return true;
 }
 
 std::uint32_t ShadowFeature::halfLightingTiles() const noexcept
@@ -1941,7 +1939,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.contact = gpu_.contact;
     g.contactDepth = gpu_.contactDepth;
     g.points.x = static_cast<float>(pointOfLight.size());
-    halfOverflow_ = halfOverflow_ || moreLightsThanHalfChannels() || 1 + spots + pointOfLight.size() > kHalfShadowLights;
+    halfOverflow_ = halfOverflow_ || (lights_ != nullptr && !halfChannelsSuffice()); // sans lumières encore : rien à retenir
     g.points.y = static_cast<float>(local);
     gpu_ = g;
 }

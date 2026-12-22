@@ -778,6 +778,72 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("G1315 setHalfResolutionEdges : an application's own choice is kept until the game asks ; with fast edges a fifth shadowed "
+              "light changes the programs before the picture that shows it")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows().setSoftShadows().setShadowHalfResolution(true);
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+                p.cube({.position = {0.0f, 0.5f, 0.0f}, .size = {0.8f, 1.0f, 0.8f}, .color = Color::grey});
+                p.sunLight({0.6f, -1.0f, -0.4f}, Color::white, 0.5f);
+                for (const float x : {-2.0f, 0.0f, 2.0f})
+                    p.spotLight({x, 3.0f, 2.0f}, {-0.3f * x, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f).setShadow(Shadow::Cast);
+                p.placeCamera({0.0f, 2.6f, 4.2f}, {0.0f, 0.2f, 0.0f});
+            };
+            auto created = app::Application::create(d.game.settings());
+            REQUIRE(created.has_value());
+            d.application = std::move(*created);
+            orosmo::renderer::SceneRenderer &renderer = d.application->scene();
+            renderer.setHalfLightingEdges(orosmo::renderer::HalfLightingEdges::kFast); // the application's own
+            REQUIRE(d.game.attach(*d.application, "probe").has_value());
+            CHECK((renderer.halfLightingEdges() == orosmo::renderer::HalfLightingEdges::kFast));
+            // The definitions the programs of the picture are made with (frozen at `beginFrame`), read while it is drawn.
+            bool all = false;
+            d.application->onRender(
+                [&all](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+                {
+                    const auto info = frame.scene.sceneDrawInfo();
+                    REQUIRE(info.has_value());
+                    all = std::ranges::any_of(info->defines, [](const auto &define) { return define.first == "OROSMO_SHADOW_HALF_ALL"; });
+                    return {};
+                });
+            d.picture();
+            CHECK(all); // the sun and three spot lights : a channel each
+
+            // A baked light whose data is loaded has no shadow of its own any more : no channel, nothing remembered.
+            d.application->lights().setBakedLighting(orosmo::renderer::BakedLightingState::kLoaded);
+            const Entity baked = d.scene().spotLight({0.7f, 3.0f, 2.0f}, {-0.2f, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f);
+            baked.setLightMode(LightMode::Baked);
+            d.frames(2);
+            CHECK(all);
+            baked.setActive(false);
+            d.frames(1);
+            d.application->lights().setBakedLighting(orosmo::renderer::BakedLightingState::kNone);
+            d.frames(1);
+            CHECK(all);
+
+            const Entity fifth = d.scene().spotLight({-0.7f, 3.0f, 2.0f}, {0.2f, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f);
+            fifth.setShadow(Shadow::Cast);
+            d.frames(1);
+            CHECK_FALSE(all); // counted before the programs of that picture were chosen
+            fifth.setActive(false);
+            d.frames(2);
+            CHECK_FALSE(all); // sticky : no recompilation each time a light comes and goes
+
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Exact);
+            CHECK((renderer.halfLightingEdges() == orosmo::renderer::HalfLightingEdges::kExact));
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
     TEST_CASE("G1304 bloom and tonemapping redone after the reflections added later : same picture, still last in the graph")
     {
         REQUIRE_GPU_ALLOWED();
