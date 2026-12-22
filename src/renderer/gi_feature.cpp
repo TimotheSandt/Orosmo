@@ -1511,6 +1511,7 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
     reflectionSlot_.reset();
     stats_.probesCaptured = 0;
     stats_.reflectionsCaptured = 0;
+    stats_.drawsRecorded = 0;
     stats_.framesPerSweep = 0;
     stats_.largestProbeGap = 0;
 
@@ -1778,6 +1779,7 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
     }
     GraphicsState skyState;
     skyState.raster.cull = rhi::CullMode::kNone;
+    skyState.depth = {true, false, rhi::CompareOp::kGreaterEqual}; // au plan lointain (0) : seulement là où rien n'a été dessiné
     skyState.colorTargets.assign(1, rhi::ColorTargetState{.format = kCaptureFormat});
     skyState.depthFormat = kCaptureDepthFormat;
     skyState.debugName = "gi.sky";
@@ -1807,36 +1809,43 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
 
     rhi::CommandEncoder &e = ctx.encoder();
     const glm::mat4 projection = captureProjection(settings_.nearPlane);
+    e.setBindGroup(0, frame->group); // gardé d'un pipeline à l'autre
+    rhi::BindGroupHandle material;
     for (std::size_t row = 0; row < probes.size(); ++row)
     {
         for (std::uint32_t face = 0; face < kCaptureFaces; ++face)
         {
-            const std::uint32_t x = face * size;
-            const std::uint32_t y = static_cast<std::uint32_t>(row) * size;
-            e.setViewport({.x = static_cast<float>(x),
-                           .y = static_cast<float>(y),
-                           .width = static_cast<float>(size),
-                           .height = static_cast<float>(size)});
-            e.setScissor({.x = static_cast<std::int32_t>(x), .y = static_cast<std::int32_t>(y), .width = size, .height = size});
             // Une seule mise à jour des push constants par face : elles restent d'un pipeline à l'autre (RHI), et OpenGL les envoie
             // par un tampon dont chaque mise à jour coûte.
             const CapturePush push{projection * captureFaceView(face, probes[row]), glm::vec4(probes[row], static_cast<float>(face))};
-            e.setPushConstants(asBytes(push));
-            e.setPipeline(*sky);
-            e.setBindGroup(0, frame->group);
-            e.draw(3);
+            // Chaque face voit un sixième des directions : un dessin hors de sa pyramide n'y écrirait aucun pixel.
+            const Frustum frustum = Frustum::fromMatrix(push.viewProj);
+            bool open = false; // vue de la face posée au premier dessin qu'elle voit
             for (std::size_t i = 0; i < geometry.size(); ++i)
             {
-                if (drawPipelines[i].isNull())
+                const SceneGeometryDraw &draw = geometry[i];
+                if (drawPipelines[i].isNull() || (draw.bounds.valid() && frustum.test(draw.bounds) == CullResult::kOutside))
                 {
                     continue;
                 }
-                const SceneGeometryDraw &draw = geometry[i];
+                if (!open)
+                {
+                    const std::uint32_t x = face * size;
+                    const std::uint32_t y = static_cast<std::uint32_t>(row) * size;
+                    e.setViewport({.x = static_cast<float>(x),
+                                   .y = static_cast<float>(y),
+                                   .width = static_cast<float>(size),
+                                   .height = static_cast<float>(size)});
+                    e.setScissor({.x = static_cast<std::int32_t>(x), .y = static_cast<std::int32_t>(y), .width = size, .height = size});
+                    e.setPushConstants(asBytes(push));
+                    open = true;
+                }
+                ++stats_.drawsRecorded;
                 e.setPipeline(drawPipelines[i]);
-                e.setBindGroup(0, frame->group);
-                if (!draw.materialGroup.isNull())
+                if (!draw.materialGroup.isNull() && draw.materialGroup != material)
                 {
                     e.setBindGroup(1, draw.materialGroup);
+                    material = draw.materialGroup;
                 }
                 const std::uint32_t offset = draw.modelOffset;
                 e.setBindGroup(2, frame->modelGroup, std::span(&offset, 1));
@@ -1846,6 +1855,13 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
             }
         }
     }
+    // Le ciel, en un seul dessin pour tout l'atlas (gi_sky.frag retrouve la face de chaque texel), derrière la géométrie.
+    const auto rows = static_cast<std::uint32_t>(probes.size());
+    e.setViewport({.width = static_cast<float>(kCaptureFaces * size), .height = static_cast<float>(rows * size)});
+    e.setScissor({.width = kCaptureFaces * size, .height = rows * size});
+    e.setPushConstants(asBytes(CapturePush{glm::mat4(1.0f), glm::vec4(0.0f, 0.0f, 0.0f, static_cast<float>(rows))}));
+    e.setPipeline(*sky);
+    e.draw(3);
     return {};
 }
 

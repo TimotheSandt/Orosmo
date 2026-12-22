@@ -927,6 +927,13 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         geometry.modelOffset = modelOffset;
         geometry.materialGroup = draw.textureGroup;
         geometry.frontFace = mesh.frontFace();
+        if (mesh.localBoundsCurrent())
+        {
+            // Le modèle du bloc est celui que lisent les shaders (relatif à la caméra en rendu relatif), pour CE dessin.
+            glm::mat4 model(1.0f);
+            std::memcpy(&model, mesh.modelBlock().data(), sizeof model);
+            geometry.bounds = mesh.localBounds().transformed(model);
+        }
         if (!geometry.materialGroup.isNull())
         {
             for (const rhi::ReflectedBinding &b : drawProgram.reflection().bindings)

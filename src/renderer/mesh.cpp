@@ -426,6 +426,7 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
     {
         return makeError(ErrorCode::kOutOfRange, "Mesh::updateVertices: offset beyond the vertex buffer");
     }
+    verticesUpdated_ = verticesUpdated_ || !data.empty();
     return vertexBuffer_.update(offsetFloats * sizeof(float), std::as_bytes(data));
 }
 
@@ -510,6 +511,7 @@ void Mesh::reset() noexcept
     instancedProgram_.reset();
     lightmapProgram_.reset();
     localBounds_ = Aabb::empty();
+    verticesUpdated_ = false;
     localArea_ = 0.0f;
     material_.reset();
     pushConstants_.clear();
@@ -548,6 +550,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(instancedProgram_, other.instancedProgram_);
     std::swap(lightmapProgram_, other.lightmapProgram_);
     std::swap(localBounds_, other.localBounds_);
+    std::swap(verticesUpdated_, other.verticesUpdated_);
     std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);
     std::swap(pushConstants_, other.pushConstants_);
