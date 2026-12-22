@@ -30,12 +30,13 @@ template <typename T> std::span<const std::byte> asBytes(const T &value) { retur
 
 constexpr rhi::Format kCaptureFormat = rhi::Format::kRGBA16Float;
 constexpr rhi::Format kCaptureDepthFormat = rhi::Format::kD32Float;
-constexpr std::uint32_t kFilterWorkgroup = 8;                                      // local_size de gi_reflection_filter.comp
-constexpr std::uint32_t kProjectTasks = kGiVisibilityTile * kGiVisibilityTile + 1; // gi_project.comp : texels de la tuile, harmoniques
+constexpr std::uint32_t kFilterWorkgroup = 8;                                          // local_size de gi_reflection_filter.comp
+constexpr std::uint32_t kProjectTasks = kGiVisibilityTexels * kGiVisibilityTexels + 5; // gi_project.comp : visibilité, harmoniques
 constexpr std::uint64_t kProbeBytes = 9 * sizeof(glm::vec4);
 // M10 bis L12 : captures demandées (kOnChange) à une sonde de cascade entrée par défilement (ses voisines sont convergées ; la
 // première capture est sans hystérésis, la seconde reprend le rebond des nouvelles voisines).
 constexpr std::uint32_t kScrolledProbePasses = 2;
+constexpr std::uint16_t kNoFade = 0xFFFF; // fades_ : sonde sans valeur d'avant à fondre (G1330)
 
 // Variantes de capture (bits) : sommets, puis groupe 1 du dessin, puis IBL.
 constexpr std::uint32_t kVariantUv = 1u << 0;
@@ -57,12 +58,13 @@ static_assert(sizeof(CapturePush) == 80);
 // ProjectBlock de gi_project.comp (std140).
 struct ProjectBlock
 {
-    glm::vec4 params; // x : côté d'une face, y : hystérésis, z : netteté, w : 0
-    glm::uvec4 info;  // x : sondes capturées ; y, z : bits « première capture » (rangs 0 à 31, 32 à 63)
+    glm::vec4 params; // x : côté d'une face, y : cosinus sous lequel le lobe des moments est négligé, z : netteté, w : 0
+    glm::uvec4 info;  // x : sondes capturées
     std::array<glm::uvec4, kMaxGiProbesPerFrame / 4> probes{};      // indices de rangement (grilles bout à bout)
     std::array<glm::vec4, kMaxGiProbesPerFrame / 4> maxDistances{}; // M10 bis L12 : distance maximale (celle de la grille)
+    std::array<glm::vec4, kMaxGiProbesPerFrame / 4> hysteresis{};   // part de l'ancienne valeur gardée (G1330 : propre à chaque sonde)
 };
-static_assert(sizeof(ProjectBlock) == 32 + 32 * (kMaxGiProbesPerFrame / 4));
+static_assert(sizeof(ProjectBlock) == 32 + 48 * (kMaxGiProbesPerFrame / 4));
 
 // FilterBlock de gi_reflection_filter.comp (std140).
 struct FilterBlock
@@ -71,6 +73,13 @@ struct FilterBlock
     glm::vec4 atlas;  // x : couche, y : 1 / largeur, z : 1 / hauteur, w : angle solide moyen d'un texel capturé
 };
 static_assert(sizeof(FilterBlock) == 32);
+
+// Cosinus sous lequel un texel de capture ne compte pas dans les moments de distance : poids cos^netteté sous 1e-5 (la part laissée est
+// bien sous la précision des demi-flottants) ; jamais moins de 3 / côté radians autour de l'axe, pour garder les texels les plus proches.
+float momentCosine(const GiSettings &s) noexcept
+{
+    return std::min(std::pow(1e-5f, 1.0f / s.depthSharpness), std::cos(3.0f / static_cast<float>(s.captureResolution)));
+}
 
 std::uint32_t fullMipChain(std::uint32_t size) noexcept
 {
@@ -556,6 +565,7 @@ core::Result<> GiFeature::storeGrids(std::vector<Grid> grids, std::vector<std::o
         return std::unexpected(preserved.error());
     }
     std::vector<bool> captured(static_cast<std::size_t>(total), false);
+    std::vector<std::uint16_t> fades(static_cast<std::size_t>(total), 0);
     std::uint32_t first = 0;
     for (Grid &grid : grids)
     {
@@ -571,6 +581,7 @@ core::Result<> GiFeature::storeGrids(std::vector<Grid> grids, std::vector<std::o
             for (std::uint32_t p = 0; p < kept[k].probeCount(); ++p)
             {
                 captured[grids[g].first + p] = kept[k].first + p < captured_.size() && captured_[kept[k].first + p];
+                fades[grids[g].first + p] = kept[k].first + p < fades_.size() ? fades_[kept[k].first + p] : std::uint16_t{0};
             }
         }
     }
@@ -603,6 +614,7 @@ core::Result<> GiFeature::storeGrids(std::vector<Grid> grids, std::vector<std::o
     installVolumeResources(std::move(*resources));
     grids_ = std::move(grids);
     captured_ = std::move(captured);
+    fades_ = std::move(fades);
     rebuildSchedule();
     headerDirty_ = true;
     return writeHeader();
@@ -630,7 +642,8 @@ void GiFeature::rebuildSchedule(std::uint64_t freshUid)
         {
             positions.push_back(glm::vec3(grid.probePosition(p)));
             units.push_back(grid.minCellSize());
-            from.push_back(keep ? std::int64_t{old->start} + p : -1);
+            const bool filled = grid.first + p < captured_.size() && captured_[grid.first + p];
+            from.push_back(keep ? std::int64_t{old->start} + p : filled ? ProbeScheduler::kProbeWithValue : -1);
             probes.push_back(grid.first + p);
         }
     }
@@ -884,6 +897,7 @@ core::Result<> GiFeature::setVolumeData(VolumeId id, const IrradianceVolumeData 
         for (std::uint32_t p = 0; p < data.layout.probeCount(); ++p)
         {
             captured_[found->first + p] = data.state[p] != kProbeEmpty;
+            fades_[found->first + p] = 0;
         }
         if (capturesGrid(*found))
         {
@@ -1375,6 +1389,7 @@ void GiFeature::invalidate() noexcept
 void GiFeature::wake() noexcept
 {
     scheduler_.wake();
+    std::ranges::fill(fades_, std::uint16_t{0}); // un nouveau changement à fondre
     for (ReflectionSlot &slot : reflectionSlots_)
     {
         slot.fresh = false;
@@ -1396,6 +1411,8 @@ ProbeScheduleSettings GiFeature::scheduleSettings() const noexcept
     return {.budget = settings_.probesPerFrame,
             .mode = settings_.updateMode,
             .convergencePasses = ProbeScheduler::convergencePassesFor(settings_.convergencePasses, settings_.hysteresis),
+            // Nombre de captures donné par l'application : il vaut aussi pour une sonde neuve.
+            .fadePasses = settings_.convergencePasses == 0 ? ProbeScheduler::fadePassesFor(settings_.hysteresis) : 0u,
             .prioritizeCamera = settings_.prioritizeCamera,
             .maxProbeAge = settings_.maxProbeAge};
 }
@@ -1494,6 +1511,24 @@ core::Result<> GiFeature::writeHeader()
     return {};
 }
 
+// Part de l'ancienne valeur gardée par la capture de cette image (décidée ici, pas par l'état lu sur le GPU) ; compte la capture.
+float GiFeature::captureHysteresis(std::uint32_t probe, std::uint32_t passes) noexcept
+{
+    if (!captured_[probe]) // jamais capturée : prise telle quelle, et les suivantes aussi (rien à fondre)
+    {
+        captured_[probe] = true;
+        fades_[probe] = kNoFade;
+        return 0.0f;
+    }
+    if (settings_.updateMode == GiUpdateMode::kContinuous)
+    {
+        return settings_.hysteresis; // sans fin : filtre temporel ordinaire
+    }
+    const std::uint16_t done = fades_[probe];
+    fades_[probe] = done == kNoFade ? done : static_cast<std::uint16_t>(done + 1);
+    return done == kNoFade ? 0.0f : ProbeScheduler::fadeHysteresis(done, passes, settings_.hysteresis);
+}
+
 // ── Image ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 core::Result<> GiFeature::prepare(const FrameData &frame)
@@ -1553,7 +1588,8 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
         if (n > 0)
         {
             ProjectBlock block{};
-            block.params = glm::vec4(static_cast<float>(settings_.captureResolution), settings_.hysteresis, settings_.depthSharpness, 0.0f);
+            block.params =
+                glm::vec4(static_cast<float>(settings_.captureResolution), momentCosine(settings_), settings_.depthSharpness, 0.0f);
             block.info = glm::uvec4(n, 0, 0, 0);
             for (std::uint32_t k = 0; k < n; ++k)
             {
@@ -1563,11 +1599,7 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
                 batchPositions_.push_back(relative(grid->probePosition(index - grid->first)));
                 block.probes[k / 4][k % 4] = index;
                 block.maxDistances[k / 4][k % 4] = grid->maxVisibilityDistance();
-                if (!captured_[index]) // jamais capturée : sans hystérésis (décidé ici, pas par l'état lu sur le GPU)
-                {
-                    block.info[k < 32 ? 1 : 2] |= 1u << (k % 32);
-                    captured_[index] = true;
-                }
+                block.hysteresis[k / 4][k % 4] = captureHysteresis(index, schedule.convergencePasses);
             }
             if (auto r = projectParams_.update(0, asBytes(block)); !r)
             {

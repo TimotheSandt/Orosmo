@@ -174,9 +174,9 @@ une mise à jour : scène immobile, **0 ms** (aucune passe de capture) en mode h
 - Sondes fixes : un mur plus mince qu'environ un cinquième de l'écart laisse passer un peu de lumière.
 - Seuls les objets dessinés un par un sont vus par les sondes (pas les instances, le rendu piloté par le GPU ni `heightPlane`) ;
   l'API simple dessine donc chaque forme seule quand l'éclairage global est demandé.
-- Les sondes captent le diffus ; les rebonds arrivent en quelques images. Avec l'hystérésis par défaut, une mise à jour
-  complète dure longtemps (72 captures par sonde : environ 19 s pour 125 sondes à 8 par image et 60 images/s) avant de se
-  rendormir.
+- Les sondes captent le diffus ; les rebonds arrivent en quelques images. Une grille neuve est au repos après 8 captures par
+  sonde (environ 2 s pour 125 sondes à 8 par image et 60 images/s), un changement de lumière après 14 (environ 4 s) : il se
+  fond en sept captures, sans saut visible, puis les rebonds se terminent.
 - Les sondes gardent les ombres vues de la caméra de leur dernière mise à jour (cascades du soleil).
 - 8 volumes et 4 cascades au plus, 32 768 sondes en tout ; les cascades ne sont pas cuites ; une caméra qui bouge sans cesse
   garde les cascades en mise à jour. 8 sondes de reflet au plus, une capturée par image, coutures légères entre les faces.

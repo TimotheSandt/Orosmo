@@ -6,7 +6,7 @@
 //   - kContinuous : une phase de mise à jour sans fin, `budget` sondes par image (ancien comportement de L6) ;
 //   - kOnChange (hybride) : rien n'est capturé tant que rien ne change ; `wake()` (un changement détecté) ouvre une phase qui dure
 //     jusqu'à ce que chaque sonde ait été capturée `convergencePasses` fois depuis le dernier changement, puis l'ordonnanceur se
-//     rendort.
+//     rendort. Une sonde sans valeur d'avant (jamais capturée) n'a pas de fondu à faire : elle saute `fadePasses` captures.
 //
 // Ordre (`prioritizeCamera`) :
 //   - faux : tour à tour dans l'ordre des indices (L6, déterministe ; la cuisson de L7 l'impose) ;
@@ -49,6 +49,7 @@ struct ProbeScheduleSettings
     std::uint32_t budget = 8; // sondes par image (au plus le nombre de sondes)
     GiUpdateMode mode = GiUpdateMode::kOnChange;
     std::uint32_t convergencePasses = 1; // kOnChange : captures de chaque sonde après un changement avant de se rendormir (>= 1)
+    std::uint32_t fadePasses = 0; // kOnChange : parmi elles, celles du fondu, comptées comme faites pour une sonde sans valeur d'avant
     bool prioritizeCamera = true;
     std::uint32_t maxProbeAge = 120; // images ; ramené à kMaxProbeAgeLimit, relevé à ceil(sondes / budget) si plus petit
 };
@@ -68,7 +69,9 @@ class ProbeScheduler
     // l'unité de distance de chaque sonde (la plus petite cellule de sa grille) ; vide : celle de la vue (`ProbeScheduleView::unit`).
     void reset(std::span<const glm::vec3> positions, std::span<const float> units = {});
     // M10 bis L12 : nouvelles positions (et unités) ; la sonde i reprend l'état (âge, passages) de l'ancienne sonde `from[i]`, ou
-    // attend des captures si `from[i]` est négatif (sonde nouvelle : une phase s'ouvre). L'ordre tour à tour repart de 0.
+    // attend des captures si `from[i]` est négatif (sonde nouvelle : une phase s'ouvre ; kProbeWithValue : nouvelle ici, mais avec une
+    // valeur d'avant, chargée). L'ordre tour à tour repart de 0.
+    static constexpr std::int64_t kProbeWithValue = -2;
     void rebuild(std::span<const glm::vec3> positions, std::span<const float> units, std::span<const std::int64_t> from);
     // M10 bis L12 : sondes déplacées (cascade qui défile) : nouvelle position, âge remis à zéro, `passesDone` passages comptés comme
     // faits (kOnChange : elles attendent convergencePasses − passesDone captures ; les autres sondes ne bougent pas). Ouvre une phase
@@ -97,6 +100,15 @@ class ProbeScheduler
     std::uint32_t lastLargestGap() const noexcept { return lastLargestGap_; }
     // Âge maximum réellement garanti : max(min(maxProbeAge, kMaxProbeAgeLimit), ceil(sondes / budget)).
     static std::uint32_t effectiveMaxAge(const ProbeScheduleSettings &settings, std::uint32_t probeCount) noexcept;
+    // Fondu d'un changement en kOnChange (G1330). La capture d'une sonde ne dépend que de la scène et de la grille : aucun bruit à
+    // moyenner, l'hystérésis ne sert qu'à étaler le changement. Le fondu est donc linéaire : chaque capture avance d'au plus
+    // 1 - `hysteresis` du changement (le pas de la première), la valeur d'avant a disparu après ceil(1 / (1 - hysteresis)) captures,
+    // et les suivantes sont prises telles quelles (un rebond de plus chacune).
+    // Part de l'ancienne valeur gardée par la capture `pass` (0 : la première après le changement) ; `passes` captures en tout : si
+    // le fondu n'y tient pas, son pas s'allonge pour finir avec elles.
+    static float fadeHysteresis(std::uint32_t pass, std::uint32_t passes, float hysteresis) noexcept;
+    // Captures qui gardent une part de l'ancienne valeur (6 à 0,85 ; 1 à 0,5 ; 0 à 0).
+    static std::uint32_t fadePassesFor(float hysteresis) noexcept;
     // Nombre de captures par sonde après un changement : `convergencePasses` s'il est donné, sinon (0) déduit de l'hystérésis
     // (voir GiSettings::convergencePasses).
     static std::uint32_t convergencePassesFor(std::uint32_t convergencePasses, float hysteresis) noexcept;
@@ -111,6 +123,7 @@ class ProbeScheduler
     std::vector<float> units_; // M10 bis L12 : unité de distance par sonde (vide : celle de la vue)
     std::vector<std::uint32_t> ages_;
     std::vector<std::uint32_t> passes_; // captures depuis le dernier changement (kOnChange)
+    std::vector<std::uint8_t> blank_;   // 1 : sonde sans valeur d'avant (pas de fondu : `fadePasses` comptées comme faites)
     std::uint32_t cursor_ = 0;          // ordre tour à tour
     std::uint32_t pending_ = 0;
     std::uint32_t lastLargestGap_ = 0;

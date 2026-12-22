@@ -768,8 +768,8 @@ TEST_SUITE("renderer/gi/gpu")
             // Copie : INFO est évalué à la demande (jusqu'au MESSAGE de la fin du cas), après `scene.removeGi()` qui détruit `gi`.
             const std::uint32_t passes = gi.stats().convergencePasses;
             INFO("first phase: ", first, " frames, ", passes, " passes per probe");
-            CHECK(passes == 20); // déduit de l'hystérésis 0,5
-            CHECK(first >= 20 * 27 / 16);
+            CHECK(passes == 9);          // déduit de l'hystérésis 0,5 : une capture de fondu, huit prises telles quelles (G1330)
+            CHECK(first >= 8 * 27 / 16); // grille neuve : rien à fondre
             const std::uint64_t updates = gi.stats().probeUpdates;
             const std::uint64_t reflections = gi.stats().reflectionUpdates;
             TextureHandle still{};
@@ -813,6 +813,77 @@ TEST_SUITE("renderer/gi/gpu")
             MESSAGE(std::string(tests::backendName(backend)), " GI on change: first phase ", first, " frames, after the light moved ",
                     second, " frames, then asleep; largest difference with the continuous mode (whole image): ", largest, "/255");
             CHECK(largest <= 3);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("GI G1330 convergence: with the default hysteresis a new grid rests after 8 captures per probe and a moved light after 14; "
+              "both pictures are those of a grid captured 40 times without memory; the borders of the visibility tiles copy their "
+              "neighbours")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 27; // la grille entière à chaque image : une image par capture
+            settings.hysteresis = rd::GiSettings{}.hysteresis;
+            const rd::ReflectionProbeDesc probe{
+                .position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}};
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(gi.addReflectionProbe(probe).has_value());
+            const std::uint64_t start = gi.stats().probeUpdates;
+            renderUntilAsleep(scene, gi);
+            CHECK(gi.stats().convergencePasses == 14);
+            CHECK(gi.stats().probeUpdates - start == 8 * 27);
+            const std::vector<std::uint8_t> first = readImage(scene, scene.render());
+
+            moveCornellLight(scene, {-1.2f, 2.4f, 0.6f});
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            renderUntilAsleep(scene, gi);
+            CHECK(gi.stats().probeUpdates - updates == 14 * 27);
+            const std::vector<std::uint8_t> moved = readImage(scene, scene.render());
+
+            // Bordures de l'atlas de visibilité, écrites par la projection.
+            auto raw = scene.gpu.device->readTexture(gi.visibilityTexture());
+            REQUIRE(raw.has_value());
+            std::vector<std::uint16_t> texels(raw->size() / sizeof(std::uint16_t));
+            std::memcpy(texels.data(), raw->data(), texels.size() * sizeof(std::uint16_t));
+            const std::uint32_t width = rd::giVisibilityAtlasSize(27).x;
+            int wrong = 0;
+            for (std::uint32_t p = 0; p < 27; ++p)
+            {
+                for (std::uint32_t y = 0; y < rd::kGiVisibilityTile; ++y)
+                {
+                    for (std::uint32_t x = 0; x < rd::kGiVisibilityTile; ++x)
+                    {
+                        const glm::uvec2 source = rd::visibilityBorderSource({x, y}) + 1u;
+                        const std::size_t at = (std::size_t{y} * width + p * rd::kGiVisibilityTile + x) * 4;
+                        const std::size_t from = (std::size_t{source.y} * width + p * rd::kGiVisibilityTile + source.x) * 4;
+                        wrong += texels[at] != texels[from] || texels[at + 1] != texels[from + 1] || texels[at] == 0 ? 1 : 0;
+                    }
+                }
+            }
+            CHECK(wrong == 0);
+
+            // Référence : 40 captures sans mémoire de chaque sonde (0,75 d'albédo : 1e-5 du changement).
+            scene.removeGi();
+            rd::GiSettings exact = settings;
+            exact.hysteresis = 0.0f;
+            exact.updateMode = rd::GiUpdateMode::kContinuous;
+            rd::GiFeature &reference = scene.addGi(exact);
+            REQUIRE(reference.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(reference.addReflectionProbe(probe).has_value());
+            const int movedError = maxImageDifference(moved, readImage(scene, scene.render(40)));
+            moveCornellLight(scene, {0.0f, 2.6f, 0.0f});
+            const int firstError = maxImageDifference(first, readImage(scene, scene.render(40)));
+            MESSAGE(std::string(tests::backendName(backend)),
+                    " GI convergence: largest difference with 40 captures without memory: new grid ", firstError, "/255, moved light ",
+                    movedError, "/255");
+            CHECK(firstError <= 2);
+            CHECK(movedError <= 2);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }

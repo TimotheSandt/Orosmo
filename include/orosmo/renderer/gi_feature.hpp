@@ -111,16 +111,19 @@ struct GiSettings
     float intensity = 1.0f;               // multiplie l'irradiance de la grille
     std::uint32_t captureResolution = 16; // côté d'une face de capture d'une sonde de la grille (texels, 4 à 64)
     std::uint32_t probesPerFrame = 8;     // budget : sondes de la grille capturées par image (1 à kMaxGiProbesPerFrame)
-    float hysteresis = 0.85f;             // part de l'ancienne valeur gardée à chaque capture (0 : aucune mémoire)
-    float normalBias = 0.2f;              // décalage du point lu le long de la normale, en part de la plus petite cellule
-    float viewBias = 0.3f;                // décalage vers l'observateur, même unité
-    float depthSharpness = 50.0f;         // netteté du lobe des moments de distance
-    float nearPlane = 0.05f;              // plan proche des captures (m)
-    bool dynamicUpdates = true;           // faux : plus aucune capture (données chargées ou précalculées, L7)
+    // Part de l'ancienne valeur gardée à chaque capture (0 : aucune mémoire). kOnChange (G1330) : règle seulement le pas du fondu d'un
+    // changement, 1 - hysteresis par capture (ProbeScheduler::fadeHysteresis).
+    float hysteresis = 0.85f;
+    float normalBias = 0.2f;      // décalage du point lu le long de la normale, en part de la plus petite cellule
+    float viewBias = 0.3f;        // décalage vers l'observateur, même unité
+    float depthSharpness = 50.0f; // netteté du lobe des moments de distance
+    float nearPlane = 0.05f;      // plan proche des captures (m)
+    bool dynamicUpdates = true;   // faux : plus aucune capture (données chargées ou précalculées, L7)
     // M10 L6b (A136 points 5 et 7). Mise à jour : kOnChange (hybride, défaut) ou kContinuous (L6, sans fin). Même image convergée.
     GiUpdateMode updateMode = GiUpdateMode::kOnChange;
     // kOnChange : captures de chaque sonde après un changement avant de se rendormir (rebonds et hystérésis convergés). 0 : déduit
-    // de `hysteresis` pour que l'écart restant tombe sous 1/256 du changement (72 à 0,85 ; 20 à 0,5 ; 8 à 0) ; au plus 1000.
+    // de `hysteresis` pour que l'écart restant tombe sous 1/256 du changement (14 à 0,85 ; 9 à 0,5 ; 8 à 0 et pour une sonde jamais
+    // capturée) ; au plus 1000. Donné : la valeur d'avant a disparu à la dernière capture, même s'il y en a moins que le fondu n'en veut.
     std::uint32_t convergencePasses = 0;
     // D'abord les sondes proches de la caméra (et devant elle), avec la garantie `maxProbeAge` ; faux : tour à tour (L6, cuisson).
     bool prioritizeCamera = true;
@@ -367,6 +370,7 @@ class GiFeature final : public RenderFeature
     std::uint32_t batchSize() const noexcept;
     ProbeScheduleSettings scheduleSettings() const noexcept;
     void wake() noexcept;
+    float captureHysteresis(std::uint32_t probe, std::uint32_t passes) noexcept;
     bool capturesVolume() const noexcept;
     bool capturesReflection() const noexcept;
     rhi::TextureUsage storageUsage() const noexcept;
@@ -413,10 +417,11 @@ class GiFeature final : public RenderFeature
     // Image en cours (lu par les passes à l'exécution).
     glm::dvec3 shaderOrigin_{0.0};
     bool headerDirty_ = true;
-    ProbeScheduler scheduler_;                // M10 L6b : sondes de la grille capturées à chaque image
-    std::optional<SceneSignature> scene_;     // résumé de la dernière image observée
-    bool sceneChanged_ = true;                // changement détecté, pas encore pris en compte par `prepare`
-    std::vector<bool> captured_;              // par sonde (rangement) : déjà capturée ou chargée (sinon première capture sans hystérésis)
+    ProbeScheduler scheduler_;            // M10 L6b : sondes de la grille capturées à chaque image
+    std::optional<SceneSignature> scene_; // résumé de la dernière image observée
+    bool sceneChanged_ = true;            // changement détecté, pas encore pris en compte par `prepare`
+    std::vector<bool> captured_;          // par sonde (rangement) : déjà capturée ou chargée (sinon première capture sans hystérésis)
+    std::vector<std::uint16_t> fades_;    // par sonde (rangement) : captures depuis le dernier changement (G1330, kNoFade : aucun fondu)
     std::vector<std::uint32_t> batchStorage_; // M10 bis L12 : indices de rangement des sondes du lot
     std::vector<std::uint32_t> batch_;        // sondes capturées à cette image (indices de l'ordonnanceur)
     std::vector<glm::vec3> batchPositions_;   // leurs positions (repère des shaders)
