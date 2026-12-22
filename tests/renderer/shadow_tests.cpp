@@ -1,7 +1,5 @@
 // REN-06, REN-07, REN-08 : ombres. Partie CPU (comportement de chaque combinaison mobilité × mode, cascades stables, atlas, matrices)
 // sans GPU ; partie GPU (plugin ShadowFeature dans le graphe de SceneRenderer) sur chaque backend, couches de validation à 0.
-#include <iterator>
-#include <map>
 #include <doctest/doctest.h>
 
 #include "renderer/repo_paths.hpp"
@@ -29,6 +27,8 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <map>
 #include <chrono>
 #include <sstream>
 #include <string>
@@ -414,7 +414,7 @@ TEST_SUITE("shadows")
                 sizes[name] = value;
             }
         }
-        const rd::ShadowReceiverData data;
+        const rd::ShadowReceiverData data{};
         CHECK(sizes["OROSMO_SHADOW_LIGHTS"] == std::size(data.lights));
         CHECK(sizes["OROSMO_SHADOW_FACES"] == std::size(data.faces));
         CHECK(sizes["OROSMO_SHADOW_VIEWS"] == std::size(data.views));
