@@ -257,7 +257,8 @@ En OpenGL (llvmpipe, 40 images moins 20) : 61,7 → 31,1 millions d'instructions
 
 En fenêtre (gamescope sans affichage, 1430 × 1683, Vulkan, `--vsync off`, `--perf-report`), deux tours entrelacés, machine chargée par
 d'autres compilations : debug 27 et 42 → **49 et 52 images/s** (travail du processeur 29,0 et 20,7 → 12,8 et 11,2 ms) ; release 55 et 53 →
-56 et 54 images/s (12,6 et 10,3 → **2,4 et 2,8 ms**) : le GPU y fixe la cadence.
+56 et 54 images/s (12,6 et 10,3 → **2,4 et 2,8 ms**) : le GPU y fixe la cadence. À titre indicatif : la mesure sur une machine au repos
+manque encore.
 
 En debug, le moteur seul coûte 2,0 millions d'instructions par image ; le reste est la validation Vulkan, qui se paie à l'appel. Les
 options de compilation du debug (`-O1 -g`) n'y changent donc presque rien.

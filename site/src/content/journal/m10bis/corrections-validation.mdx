@@ -230,8 +230,8 @@ Trois autres changements vont dans le même sens :
 - une sonde d'éclairage regarde dans six directions : chaque vue ne dessine plus que les objets qu'elle peut voir ;
 - les groupes de ressources et le graphe de passes sont gardés d'une image à l'autre, post-traitements compris.
 
-Par image, les appels Vulkan passent de 6 600 à 1 820. En debug, le processeur exécute 4,5 fois moins d'instructions. En release, le GPU
-fixe toujours la cadence : le nombre d'images par seconde change peu. L'image est la même, à l'octet près.
+Par image, les appels Vulkan passent de 6 600 à 1 820. En debug, le processeur exécute 4,5 fois moins d'instructions. En release, c'est
+le GPU qui fixe la cadence : ce travail y change peu de chose. L'image est la même, à l'octet près.
 
 ## Tout le code formaté d'un coup
 
