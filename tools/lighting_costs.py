@@ -2,7 +2,7 @@
 """Coût GPU par passe des effets de M10 (M10 L9) : la scène `--scene lighting` de la démo, avec chaque effet puis sans lui.
 
     lighting_costs.py [--bin apps/demo/bin/release/Orosmo] [--api vulkan,opengl] [--runs 3] [--frames 240]
-                      [--size 1280x720] [--baked] [--out FICHIER.json]
+                      [--size 1280x720] [--baked | --isolated] [--out FICHIER.json]
 
 Binaire par défaut : celui de `make all-release` (ou `make demo-release`), `apps/demo/bin/release/Orosmo` : le Makefile racine
 donne ce nom à la démo (`DEMO_NAME`, passé en `PROJECT_NAME` ; `apps/demo/config.mk` reste le modèle d'`orosmo init`, A158).
@@ -19,6 +19,9 @@ puis pour la médiane, deux tableaux Markdown par backend : les passes avec tous
 (total des passes avec lui moins sans lui, et la part de la passe de scène). `--out` garde aussi chaque exécution (`runs`). Sur un GPU partagé, les autres travaux ne font
 qu'allonger des images : le 10e centile approche le coût au repos, la médiane le coût vécu. Valeurs indicatives, répéter
 (`--runs`). Utiliser un binaire RELEASE (validation coupée).
+
+`--isolated` : l'inverse, chaque effet SEUL (tout le reste éteint, boule de verre comprise). Un tableau par backend et par
+statistique : total, ce que l'effet ajoute à la scène sans aucun effet, et les passes où il l'ajoute.
 """
 import argparse
 import json
@@ -52,7 +55,29 @@ CONFIGS = [
     ("gi", ["--gi", "off"]),
     ("dedicated-shadows", ["--dedicated-shadows", "off"]),
 ]
+# `--isolated` : effets allumés un par un (`glass` : la boule de verre, donc la transparence).
+EFFECTS = [name for name, _ in CONFIGS if name != "all"] + ["glass"]
 BAKED = ("baked-lighting", ["--baked-lighting", "on", "--gi", "off"])
+
+
+def isolated_configs():
+    """Aucun effet, puis chaque effet seul, puis tous."""
+    def options(on):
+        return [word for effect in EFFECTS for word in ("--" + effect, "on" if effect in on else "off")]
+    return [("none", options([]))] + [(effect, options([effect])) for effect in EFFECTS] + [("all", options(EFFECTS))]
+
+
+def isolated_markdown(api, results, label):
+    base, base_total = results["none"]
+    out = [f"### {api}, {label}, chaque effet seul", "", "| Effet seul | Total (ms) | Ajouté (ms) | Où |", "|---|---:|---:|---|",
+           f"| aucun | {base_total:.2f} | | `scene` {base.get('scene', 0.0):.2f} |"]
+    for name, (passes, total) in results.items():
+        if name == "none":
+            continue
+        deltas = sorted(((passes[n] - base.get(n, 0.0), n) for n in passes), reverse=True)
+        where = ", ".join(f"`{n}` {d:+.2f}" for d, n in deltas[:4] if d >= 0.05) or "—"
+        out.append(f"| {'tous' if name == 'all' else name} | {total:.2f} | {total - base_total:+.2f} | {where} |")
+    return "\n".join(out) + "\n"
 
 
 def parse_passes(log, statistic="median"):
@@ -162,7 +187,9 @@ def main(argv=None):
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--frames", type=int, default=240)
     parser.add_argument("--size", default="1280x720")
-    parser.add_argument("--baked", action="store_true", help="ajoute l'éclairage précalculé (cuit une fois avant)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--baked", action="store_true", help="ajoute l'éclairage précalculé (cuit une fois avant)")
+    mode.add_argument("--isolated", action="store_true", help="chaque effet seul, au lieu de tout sauf lui")
     parser.add_argument("--out")
     args = parser.parse_args(argv)
     if args.bin is None:
@@ -177,7 +204,7 @@ def main(argv=None):
 
 
 def measure(args):
-    configs = CONFIGS + ([BAKED] if args.baked else [])
+    configs = isolated_configs() if args.isolated else CONFIGS + ([BAKED] if args.baked else [])
     report = {}
     for api in args.api.split(","):
         if args.baked:
@@ -193,7 +220,7 @@ def measure(args):
         for statistic, label in STATISTICS:
             results = {name: median_runs([r[statistic] for r in runs[name]]) for name, _ in configs}
             report[api][statistic] = results
-            print(markdown(api, results, label))
+            print((isolated_markdown if args.isolated else markdown)(api, results, label))
     if args.out:
         Path(args.out).write_text(json.dumps(
             {a: {st: (r if st == "runs" else {n: {"passes": p, "total": t} for n, (p, t) in r.items()}) for st, r in by.items()}
