@@ -46,6 +46,21 @@ Branche `fix/M10bis-perf-cpu` (2026-12-22). Demande de l'auteur : chercher tous 
 - **Tests** : « bindings follow each draw… », « GI captures: each face records only the draws it can see… », « post effects keep the
   graph… », « BindGroupCache… », sur OpenGL et Vulkan. Proposé, non fait : G1374.
 
+## M10 bis, performances : lumières de surface et objets lumineux (`fix/M10bis-perf-lampes`, G1361 à G1365)
+
+Branche `fix/M10bis-perf-lampes` (2026-12-22), depuis `dev`.
+- **Pavé en une lumière** (G1361) : les six rectangles d'un cube qui luit sont réunis à l'envoi (`packLights`, `boxLightFromFaces`,
+  `light.cpp`) ; portée calculée sur le processeur, lumières vides sautées (`GpuLight::next`).
+- **Calcul de loin** (G1363) : développement au second ordre (`areaLightFar`, `area_lights.glsl`), polygone exact de près ; matrice du lobe
+  de `mesh.frag` en polynôme (G1362).
+- **Boucle à part** (G1364) : `OROSMO_AREA_LIGHTS_APART`, si aucune lumière de surface n'a d'ombre (`LightManager::areaLightShadows`).
+- **Mesuré** (`docs/PERF_BUDGETS.md`), scène `lighting`, 1430 × 1683, pleine résolution : temps GPU de l'image −21 %
+  sous Vulkan, −18 % sous OpenGL ; passe de scène 5,9 → 3,2 ms, total 15,3 → 12,4 ms (Vulkan, machine calme).
+- **Image** : 12 pixels sur 2,4 millions changent de plus de 1/255, dont 4 de plus de 8 (34 au plus), au bord de la boule de verre, où
+  Vulkan et OpenGL différaient déjà autant avant ce changement.
+- **Tests** : cas « G1361 », « G1363 » (`tests/renderer/area_light_tests.cpp`), « G1364 » (`tests/app/simple_light_tests.cpp`), Vulkan et
+  OpenGL. Démo : `apps/demo/bin/release/Orosmo --scene lighting`.
+
 ## M10 bis, performances : ombres à demi-résolution (`feat/M10bis-ombres-demi`, G1314)
 
 Branche `feat/M10bis-ombres-demi` (2026-12-21), PR #192 vers `dev`, construite sur la PR #191 (à fusionner avant).
@@ -747,6 +762,9 @@ n'est rendu** (M10 bis L8 et L9).
 | Documentation | Fait | `docs/FORMATS.md` (glTF, META 2), `src/assets/README.md`, `docs/GAPS.md` G1020 à G1024 (G932 mis à jour), `docs/02` REN-12 et REN-43 ; site : `guides/contenus/objets-et-groupes.md`, `guides/contenus/gltf.md`, `reference/formats.md` |
 
 ## CI : vitesse (`chore/ci-vitesse`, 2026-12-11, décisions de l'auteur du même jour)
+
+**2026-12-22** : la partie « simple API 1 » atteignait 33 à 45 min sous ASan (limite : 45, dépassée par la PR #194). Ses cas « M10* » (18 min)
+ont leur propre partie, « simple API 3 » (`.github/test-parts.json`) ; `tools/check_test_parts.py` vérifie que chaque cas est dans une seule partie.
 
 Point de départ (run 48701842544, PR #114) : 52 min ; Linux x64 51 min (étape Tests 35,4 min), Linux arm64 49,5, ASan
 `renderer` 49,4 (dont 22 min de compilation, refaite par chacune des quatre parties), Windows 47,2 (vcpkg 18,4), macOS x64 52
