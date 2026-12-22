@@ -665,10 +665,15 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
     // M10 bis L10 : programmes des matériaux résolus comme InstanceRenderer::draw (définitions de l'image, mode de debug) ; l'historique
     // des instances n'est tenu que si l'un d'eux le lit.
     std::vector<std::shared_ptr<ShaderProgram>> programs(materialCount_);
+    SceneDrawInfo programInfo = *info;
+    if (std::ranges::any_of(info->defines, [](const Define &d) { return d.first == "OROSMO_HALF_FAST_EDGES"; }))
+    {
+        programInfo.defines.emplace_back("OROSMO_OUTSIDE_PREPASS", "1"); // G1315 : absents de la pré-passe, calcul entier gardé
+    }
     bool history = false;
     for (std::uint32_t material = 0; material < materialCount_; ++material)
     {
-        auto resolved = meshes_.resolveProgram(*meshes_.material(material), *info);
+        auto resolved = meshes_.resolveProgram(*meshes_.material(material), programInfo);
         if (!resolved)
         {
             return std::unexpected(resolved.error());

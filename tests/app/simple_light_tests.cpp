@@ -734,6 +734,22 @@ TEST_SUITE("app/simple/gpu")
             CHECK(apart < whole.rgba.size() / 4 / 100); // under 1 %, in the soft edges
             CHECK(largestDifference(whole, half) > 0);  // the shadows do come from the half-resolution pass
 
+            // Fast edges : no whole computation in the programs. Five shadowed lights : the shadows keep it (one has no channel).
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Fast);
+            CHECK((d.game.halfResolutionEdges() == HalfResolutionEdges::Fast));
+            const auto defined = [&](const char *name)
+            { return std::ranges::any_of(renderer.shaderDefines(), [name](const auto &define) { return define.first == name; }); };
+            const auto fast = d.picture();
+            CHECK(defined("OROSMO_HALF_FAST_EDGES"));
+            CHECK_FALSE(defined("OROSMO_SHADOW_HALF_ALL"));
+            std::size_t fastApart = 0;
+            for (std::size_t i = 0; i < whole.rgba.size(); i += 4)
+                fastApart += std::abs(int{whole.rgba[i + 1]} - int{fast.rgba[i + 1]}) > 24 ? 1u : 0u;
+            INFO("fast edges: pixels more than 24/255 apart: ", fastApart);
+            CHECK(fastApart < whole.rgba.size() / 4 / 50); // under 2 %
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Exact);
+            CHECK(largestDifference(d.picture(), half) == 0);
+
             d.game.setShadowHalfResolution(false);
             CHECK(largestDifference(d.picture(), whole) == 0);
             CHECK(std::ranges::count(passes(), "shadow.half") == 0);

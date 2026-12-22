@@ -4,8 +4,13 @@
 #ifndef OROSMO_SHADOW_UPSAMPLE_GLSL
 #define OROSMO_SHADOW_UPSAMPLE_GLSL
 
-#if defined(OROSMO_SHADOW_HALF) && defined(OROSMO_SHADOWS) && !defined(OROSMO_CASCADE_DEBUG)
+#if defined(OROSMO_SHADOW_HALF) && defined(OROSMO_HALF_LIGHTING) && defined(OROSMO_SHADOWS) && !defined(OROSMO_CASCADE_DEBUG)
 #include "shadow_half_common.glsl"
+
+// Bords rapides et une voie pour chaque lumière ombrée (OROSMO_SHADOW_HALF_ALL, ShadowFeature) : le calcul entier n'est pas dans le programme.
+#if defined(OROSMO_HALF_ONLY) && defined(OROSMO_SHADOW_HALF_ALL)
+#define OROSMO_SHADOW_HALF_ONLY 1
+#endif
 
 // Écart entre voisins au-delà duquel l'ombre a un bord net entre eux : l'agrandir l'étalerait d'un pixel, calcul entier. Une pénombre
 // varie moins que cela d'un texel à l'autre.
@@ -46,7 +51,9 @@ void orosmoHalfShadowPrepare()
         }
     }
     orosmoHalfShadow = sum;
+#ifndef OROSMO_SHADOW_HALF_ONLY
     orosmoHalfShadowSharp = greaterThan(highest - lowest, vec4(kHalfShadowEdge));
+#endif
 }
 
 float orosmoLightShadowUpsampled(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
@@ -73,7 +80,11 @@ float orosmoLightShadowUpsampled(int lightIndex, vec3 position, vec3 n, vec3 toL
             return visibility;
         }
     }
+#ifdef OROSMO_SHADOW_HALF_ONLY
+    return 1.0; // lumière sans ombre
+#else
     return orosmoLightShadow(lightIndex, position, n, toLight, eye); // bord net, ou au-delà des quatre voies
+#endif
 }
 #else
 void orosmoHalfShadowPrepare() {}

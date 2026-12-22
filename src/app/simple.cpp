@@ -853,6 +853,20 @@ void Game::applyTransparencyMode()
                                                                                              : rd::TransparencyMode::kSorted);
 }
 
+Game &Game::setHalfResolutionEdges(HalfResolutionEdges edges)
+{
+    halfEdges_ = edges;
+    applyHalfResolutionEdges();
+    return *this;
+}
+
+void Game::applyHalfResolutionEdges()
+{
+    if (app_ != nullptr)
+        app_->scene().setHalfLightingEdges(halfEdges_ == HalfResolutionEdges::Fast ? rd::HalfLightingEdges::kFast
+                                                                                   : rd::HalfLightingEdges::kExact);
+}
+
 Game &Game::enableGlobalIllumination(GlobalIlluminationQuality quality)
 {
     giAsked_ = true;
@@ -1332,6 +1346,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     applyDynamicResolution();
     applyReflections();
     applyTransparencyMode(); // M10 bis L5
+    applyHalfResolutionEdges(); // G1315
     readDesyncOptions();     // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
@@ -1619,6 +1634,7 @@ void Game::detach()
         giReflections_.clear();
         if (transparencyMode_ != TransparencyMode::Sorted) // M10 bis L5 : the renderer's default again
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
+            app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;

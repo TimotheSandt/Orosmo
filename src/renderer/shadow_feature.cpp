@@ -194,6 +194,7 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
     // G1312 : la résolution de la lecture ne change ni les images d'ombre ni ce que voient les captures.
     ShadowSettings reading = s;
     reading.halfResolution = settings_.halfResolution;
+    halfOverflow_ = false;
     if (!recreate && reading == settings_)
     {
         settings_ = s;
@@ -1631,6 +1632,10 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     if (halfLightingTiles() != 0)
     {
         defines.emplace_back("OROSMO_SHADOW_HALF", "1");
+        if (!halfOverflow_)
+        {
+            defines.emplace_back("OROSMO_SHADOW_HALF_ALL", "1");
+        }
     }
     return defines;
 }
@@ -1899,6 +1904,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.contact = gpu_.contact;
     g.contactDepth = gpu_.contactDepth;
     g.points.x = static_cast<float>(pointOfLight.size());
+    halfOverflow_ = halfOverflow_ || 1 + spots + pointOfLight.size() > kHalfShadowLights;
     g.points.y = static_cast<float>(local);
     gpu_ = g;
 }

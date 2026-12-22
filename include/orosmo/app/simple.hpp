@@ -393,6 +393,14 @@ enum class ReflectionQuality : std::uint8_t
     High,   // 64
 };
 
+// G1315 : the edges of what is computed at half resolution (`Game::setHalfResolutionEdges`, with
+// `setGlobalIlluminationHalfResolution` and `setShadowHalfResolution`).
+enum class HalfResolutionEdges : std::uint8_t
+{
+    Exact, // computed whole : the outlines and the sharp edges of the shadows as without the half resolution
+    Fast,  // never computed whole : a little faster, small steps on the thin shadows
+};
+
 // M10 bis L5 (REN-40) : how what lets light through is drawn (`Game::setTransparencyMode`). The names of Unreal's
 // « Order Independent Transparency » and Unity's sorting of transparent objects.
 enum class TransparencyMode : std::uint8_t
@@ -2468,6 +2476,9 @@ class Game
     // layers become a mean weighted by the distance (an approximation). Any time, from the main thread. The transparent
     // materials of models (glTF `BLEND`) are not concerned yet : they are drawn with the opaque ones, unsorted (G1101).
     Game &setTransparencyMode(TransparencyMode mode);
+    // G1315 : any time, from the main thread ; `Exact` by default. No effect without anything computed at half resolution.
+    Game &setHalfResolutionEdges(HalfResolutionEdges edges);
+    HalfResolutionEdges halfResolutionEdges() const noexcept { return halfEdges_; }
     TransparencyMode transparencyMode() const noexcept { return transparencyMode_; }
     // M10 L6 : light that bounces off what it lights (global illumination), in the boxes of `Scene::irradianceVolume`, and the
     // reflection probes of `Scene::reflectionProbe`. Before `run` / `attach` (each shape is then drawn alone : one draw call per
@@ -3098,6 +3109,8 @@ class Game
     void applyReflections();
     TransparencyMode transparencyMode_ = TransparencyMode::Sorted; // M10 bis L5 : `setTransparencyMode`
     void applyTransparencyMode();
+    HalfResolutionEdges halfEdges_ = HalfResolutionEdges::Exact; // G1315 : `setHalfResolutionEdges`
+    void applyHalfResolutionEdges();
     // REN-20 : camera effects and render scale ; `...Asked_` : set by the game (the application is left alone otherwise).
     bool dofAsked_ = false;
     bool dofOn_ = false;

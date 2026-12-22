@@ -31,6 +31,15 @@ inline constexpr std::uint32_t kHalfLightingBinding = 13; // groupe 0
 inline constexpr std::uint32_t kHalfGuideTile = 0;
 inline constexpr std::uint32_t kHalfGiTile = 1;
 inline constexpr std::uint32_t kHalfShadowTile = 2;
+inline constexpr std::uint32_t kHalfShadowLights = 4; // voies de la tuile des ombres (OROSMO_SHADOW_HALF_LIGHTS)
+
+// G1315 : pixels sans assez de voisins sur leur surface (`SceneRenderer::setHalfLightingEdges`).
+enum class HalfLightingEdges : std::uint8_t
+{
+    kExact, // calcul entier : contours et bords nets d'ombre comme sans demi-résolution
+    kFast,  // jamais de calcul entier (il n'est plus dans le programme, plus court) : le voisin le plus ressemblant ; petites marches
+            // sur les ombres fines
+};
 constexpr std::uint32_t halfTileBit(std::uint32_t tile) noexcept { return 1u << tile; }
 
 // Côté d'une tuile pour une scène de `size` pixels.

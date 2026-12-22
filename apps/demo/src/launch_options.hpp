@@ -98,6 +98,7 @@ struct LightingEffects
     bool giCascades = false; // --gi-cascades : cascades de sondes qui suivent la caméra (Scene::probeCascades)
     bool halfGi = true;      // --half-gi : éclairage global à demi-résolution (G1312) ; off : pour chaque pixel
     bool halfShadows = true; // --half-shadows : ombres à demi-résolution (G1312) ; off : pour chaque pixel
+    bool halfExactEdges = true; // --half-exact-edges : contours calculés en entier (G1315) ; off : bords rapides
     bool glass = true;       // --glass : la boule de verre (transmission) ; off : ni elle ni son socle (mesure du transparent)
 };
 
