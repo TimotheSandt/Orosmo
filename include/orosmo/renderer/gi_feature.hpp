@@ -16,7 +16,8 @@
 // ait été capturée `convergencePasses` fois, puis chaque sonde de reflet une fois, et le plugin se rendort (coût de capture nul).
 // kContinuous : l'ancien comportement, sans fin.
 //
-// Sondes de reflet : une par image au plus (`reflectionProbesPerFrame`), capturée de même (« gi.reflection.capture », faces
+// Sondes de reflet : une par image au plus (`reflectionProbesPerFrame` ; kOnChange : aussitôt après un changement de la scène, puis une
+// image sur huit tant que seule la grille avance, G1332), capturée de même (« gi.reflection.capture », faces
 // plus fines, mips) puis préfiltrée par rugosité dans sa couche (« gi.reflection.filter »).
 //
 // Lecture par les matériaux (règle 4 : tout passe par le RHI ; shaders/rhi/gi.glsl, programmes compilés avec `giDefines()`,
@@ -323,14 +324,17 @@ class GiFeature final : public RenderFeature
         ReflectionProbeId id = 0;
         ReflectionProbeDesc desc;
         bool used = false;
-        bool ready = false; // capturée ou chargée au moins une fois
-        bool fresh = false; // M10 L6b : capturée depuis la dernière capture de la grille (kOnChange : rien à refaire)
+        bool ready = false;  // capturée ou chargée au moins une fois
+        bool fresh = false;  // M10 L6b : capturée depuis la dernière capture de la grille (kOnChange : rien à refaire)
+        bool changed = true; // la scène a changé depuis sa capture (G1332) : à reprendre dès que possible
     };
 
     GiFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines, std::filesystem::path shaderDirectory,
               const GiSettings &settings);
     core::Result<> createResources();
     core::Result<> createReflectionTexture();
+    core::Result<> updateFilterSamples();
+    std::optional<std::uint32_t> chooseReflection(bool gridUpdating) noexcept;
     // M10 bis L12 : grilles rangées de nouveau (bout à bout), contenu de chacune : `contents[i]` s'il est donné, sinon celui
     // d'avant (relu sur le GPU s'il y a des captures), sinon vide.
     core::Result<> storeGrids(std::vector<Grid> grids, std::vector<std::optional<GridContent>> contents);
@@ -402,6 +406,17 @@ class GiFeature final : public RenderFeature
     rhi::SamplerHandle mipSampler_;       // reflets, captures de reflet (trilinéaire)
     GpuBuffer projectParams_;             // ProjectBlock (gi_project.comp)
     std::vector<GpuBuffer> filterParams_; // FilterBlock par niveau (gi_reflection_filter.comp)
+    // Échantillons du préfiltrage, niveaux bout à bout : refaits quand le nombre de niveaux, d'échantillons ou la taille des captures
+    // change.
+    struct FilterLevel
+    {
+        std::uint32_t first = 0;
+        std::uint32_t count = 0;
+        float inverseWeight = 0.0f;
+    };
+    GpuBuffer filterSamples_;
+    std::vector<FilterLevel> filterLevels_;
+    std::array<std::uint32_t, 3> filterKey_{}; // niveaux, échantillons, côté d'une face
 
     std::shared_ptr<ShaderProgram> projectProgram_;
     std::shared_ptr<ShaderProgram> halfProgram_; // gi_half.comp, chargé à la première image à demi-résolution (G1312)
@@ -426,6 +441,7 @@ class GiFeature final : public RenderFeature
     std::vector<std::uint32_t> batch_;        // sondes capturées à cette image (indices de l'ordonnanceur)
     std::vector<glm::vec3> batchPositions_;   // leurs positions (repère des shaders)
     std::uint32_t reflectionCursor_ = 0;
+    std::uint32_t reflectionWait_ = 0;            // images depuis la dernière capture de reflet
     std::optional<std::uint32_t> reflectionSlot_; // couche capturée à cette image
     std::vector<rhi::BindGroupHandle> frameGroups_;
     GiStats stats_;

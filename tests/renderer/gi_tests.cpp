@@ -818,8 +818,8 @@ TEST_SUITE("renderer/gi/gpu")
     }
 
     TEST_CASE("GI G1330 convergence: with the default hysteresis a new grid rests after 8 captures per probe and a moved light after 14; "
-              "both pictures are those of a grid captured 40 times without memory; the borders of the visibility tiles copy their "
-              "neighbours")
+              "both pictures are those of a grid captured 40 times without memory; the reflection probe follows the change at once, then "
+              "one frame in eight; the borders of the visibility tiles copy their neighbours")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -842,8 +842,12 @@ TEST_SUITE("renderer/gi/gpu")
 
             moveCornellLight(scene, {-1.2f, 2.4f, 0.6f});
             const std::uint64_t updates = gi.stats().probeUpdates;
+            const std::uint64_t reflections = gi.stats().reflectionUpdates;
+            scene.render();
+            CHECK(gi.stats().reflectionsCaptured == 1); // l'image du changement
             renderUntilAsleep(scene, gi);
             CHECK(gi.stats().probeUpdates - updates == 14 * 27);
+            CHECK(gi.stats().reflectionUpdates - reflections == 3); // le changement, huit images plus tard, la grille au repos
             const std::vector<std::uint8_t> moved = readImage(scene, scene.render());
 
             // Bordures de l'atlas de visibilité, écrites par la projection.
