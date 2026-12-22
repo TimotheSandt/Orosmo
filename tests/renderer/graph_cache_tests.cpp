@@ -12,6 +12,7 @@
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/frame_ring.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
+#include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/render_graph.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -19,10 +20,13 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace rd = orosmo::renderer;
@@ -259,6 +263,78 @@ TEST_SUITE("renderer/graph-cache")
             CHECK(s.renderer->graphReused());
             CHECK(feature->declared == 9);
             CHECK(feature->executed == 11);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE(
+        "post effects keep the graph while their settings stay the same; a setting rebuilds it once, with the image of a full rebuild")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Scene s(backend);
+            auto added = rd::addPostEffects(*s.renderer, *s.gpu.device, *s.library, *s.pipelines, shaderDir());
+            INFO((added ? std::string() : added.error().message));
+            REQUIRE(added.has_value());
+            rd::PostEffects fx = *added;
+            for (rd::PostEffect *e : std::initializer_list<rd::PostEffect *>{fx.bloom, fx.tonemap, fx.colorGrading, fx.vignette})
+            {
+                e->setEnabled(true);
+            }
+            REQUIRE(fx.sync(*s.renderer).has_value());
+            const TextureHandle out = s.gpu.target(Format::kRGBA8Unorm, {8, 8}, "output");
+            rd::FrameOptions options;
+            options.clearColor = {0.9f, 0.4f, 0.2f, 1.0f};
+            const auto image = [&](int frames)
+            {
+                for (int f = 0; f < frames; ++f)
+                {
+                    auto r = s.frame(out, {8, 8}, options);
+                    INFO((r ? std::string() : r.error().message));
+                    REQUIRE(r.has_value());
+                }
+                auto bytes = s.gpu->readTexture(out);
+                REQUIRE(bytes.has_value());
+                return *bytes;
+            };
+            image(static_cast<int>(s.renderer->framesInFlight()) + 1); // un groupe 0 par zone de l'anneau
+            const std::uint64_t builds = s.renderer->graphBuildCount();
+            const std::uint32_t groups = s.gpu->stats().bindGroups;
+            auto previous = image(6);
+            CHECK(s.renderer->graphReused());
+            CHECK(s.renderer->graphBuildCount() == builds);
+            CHECK(s.gpu->stats().bindGroups <= groups); // groupes de liaison gardés, pas un de plus par image
+
+            // Chaque réglage : une seule reconstruction, et la même image qu'un graphe refait à chaque image.
+            rd::ColorLut inverted = rd::identityLut(4);
+            for (glm::vec3 &v : inverted.values)
+            {
+                v = glm::vec3(1.0f) - v;
+            }
+            const std::vector<std::pair<std::string, std::function<void()>>> changes{
+                {"exposure", [&] { fx.tonemap->settings().exposureEv = -1.0f; }},
+                {"operator", [&] { fx.tonemap->settings().tonemapper = rd::Tonemapper::kReinhardExtended; }},
+                {"vignette", [&] { fx.vignette->settings().intensity = 0.9f; }},
+                {"lut", [&] { REQUIRE(fx.colorGrading->setLut(inverted).has_value()); }},
+                {"strength",
+                 [&] { fx.colorGrading->setStrength(0.25f); }}, // 0,5 et la LUT inversée : gris uniforme, quoi qu'on change ensuite
+                {"bloom", [&] { fx.bloom->settings() = {.threshold = 0.05f, .intensity = 0.9f}; }},
+                {"bloom off", [&] { fx.bloom->setEnabled(false); }},
+            };
+            for (const auto &[name, change] : changes)
+            {
+                INFO(name);
+                const std::uint64_t before = s.renderer->graphBuildCount();
+                change();
+                const auto kept = image(3);
+                CHECK(s.renderer->graphBuildCount() == before + 1);
+                CHECK((kept != previous));
+                s.renderer->setRenderGraphCaching(false);
+                CHECK((image(1) == kept));
+                s.renderer->setRenderGraphCaching(true);
+                image(1);
+                previous = kept;
+            }
             s.gpu.expectNoValidationErrors();
         }
     }

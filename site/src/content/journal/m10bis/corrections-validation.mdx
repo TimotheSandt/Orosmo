@@ -231,6 +231,44 @@ En option, les **rayons guides** (`SsrSettings::guideSpacing`) : un rayon comple
 point que leurs voisins ont touché. Encore 11 % de moins sur les réflexions, au risque de perdre un objet très fin dans un reflet. Éteints
 par défaut.
 
+## Moins de travail pour le processeur
+
+En debug, le processeur limitait la scène `lighting`, pas le GPU. Un profil a montré une cause inattendue : pour chaque commande,
+le moteur préparait le texte d'un message d'erreur, même quand tout allait bien. Environ 65 000 petites allocations par image. Le texte
+n'est maintenant écrit que si la vérification échoue.
+
+Trois autres changements vont dans le même sens :
+
+- une liaison (*binding*) déjà faite n'est plus envoyée au pilote une seconde fois ;
+- une sonde d'éclairage regarde dans six directions : chaque vue ne dessine plus que les objets qu'elle peut voir ;
+- les groupes de ressources et le graphe de passes sont gardés d'une image à l'autre, post-traitements compris.
+
+Par image, les appels Vulkan passent de 6 600 à 1 820. En debug, le processeur exécute 4,5 fois moins d'instructions. En release, c'est
+le GPU qui fixe la cadence : ce travail y change peu de chose. L'image est la même, à l'octet près.
+
+## Des lampes trois fois moins chères
+
+Dans la scène `lighting`, le néon, le disque et le cube qui luit coûtaient à eux seuls les deux tiers de la passe de scène. Chaque pixel
+parcourait six lumières pour le cube, une par face, même celles qui lui tournent le dos. Le moteur les réunit maintenant en une seule, et le
+shader ne calcule que les faces visibles.
+
+De loin, une lampe n'a plus besoin de ses bords exacts : un petit développement mathématique autour de son centre (*Taylor expansion*)
+suffit, sans racine ni boucle. De près, le calcul exact reste.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, pleine résolution, 10e centile de 300 images, médiane de trois tours entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-22">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Lampes de la scène (néon, disque, cube) | 4,1 | 1,4 |
+| Passe de scène | 5,9 | 3,2 |
+| Total des passes | 15,3 | 12,4 |
+
+</Mesures>
+
+L'image ne change pas à l'œil : 12 pixels sur 2,4 millions bougent de plus d'un niveau sur 255, au bord de la boule de verre.
+
+Les lampes qui ont une ombre gagnent un peu moins : leur calcul reste mêlé à celui des ombres.
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603

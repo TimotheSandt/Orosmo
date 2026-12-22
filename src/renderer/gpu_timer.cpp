@@ -23,7 +23,7 @@ void GpuTimer::begin(rhi::CommandEncoder &encoder)
     {
         encoder.writeTimestamp(pool_, 0);
         begun_ = true;
-        ended_ = false;
+        ended_ = ready_ = false;
     }
 }
 
@@ -42,8 +42,12 @@ bool GpuTimer::isReady() const
     {
         return false;
     }
-    auto ready = device_.timestampsReady(pool_, 0, 2);
-    return ready && *ready;
+    if (!ready_)
+    {
+        auto ready = device_.timestampsReady(pool_, 0, 2);
+        ready_ = ready && *ready;
+    }
+    return ready_;
 }
 
 std::optional<std::chrono::nanoseconds> GpuTimer::elapsed() const

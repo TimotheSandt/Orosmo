@@ -224,7 +224,7 @@ Result<> VulkanDevice::updateBuffer(BufferHandle handle, std::uint64_t offset, s
     if (data.empty())
         return {};
     const bool upload = buffer->desc.memory == MemoryKind::kUpload && buffer->mapped != nullptr;
-    if (upload && buffer->gpuUse <= completedSerial())
+    if (upload && serialDone(buffer->gpuUse))
     {
         // Tampon « écrit par le CPU, lu par le GPU » que plus aucun travail du GPU n'utilise (soumission finie, aucune copie en
         // attente) : écriture directe dans sa mémoire mappée, sans transfert ni barrière (les écritures de l'hôte faites avant une
@@ -616,7 +616,7 @@ Result<bool> VulkanDevice::timestampsReady(QueryPoolHandle handle, std::uint32_t
         return true;
     // Écriture enregistrée pas encore soumise, ou soumise pas encore terminée : la disponibilité lue serait celle de la mesure
     // précédente (G192).
-    if (pool->unsubmitted || pool->lastWrite > completedSerial())
+    if (pool->unsubmitted || !serialDone(pool->lastWrite))
         return false;
     // (valeur, disponibilité) par requête ; quelques requêtes (cas courant : début et fin d'une passe) sans allocation.
     std::array<std::uint64_t, 16> small{};
@@ -652,23 +652,34 @@ Result<std::vector<std::uint64_t>> VulkanDevice::readTimestamps(QueryPoolHandle 
         return values;
     // Attend les horodatages écrits : un horodatage jamais écrit ne se résoudra pas (kBusy, pas de blocage éternel). Seuls des
     // encodeurs soumis écrivent des horodatages (jamais le lot de transferts) : déjà prêts, ils se lisent sans soumission ni attente.
-    auto ready = timestampsReady(handle, first, count);
-    if (!ready)
-        return std::unexpected(ready.error());
-    if (!*ready)
+    // Un seul appel au pilote dans le cas courant : la lecture dit elle-même si chaque horodatage existe.
+    const auto read = [&]() -> Result<bool>
+    {
+        std::vector<std::uint64_t> pairs(static_cast<std::size_t>(count) * 2);
+        const VkResult result =
+            vkGetQueryPoolResults(device_, pool->pool, first, count, pairs.size() * sizeof(std::uint64_t), pairs.data(),
+                                  2 * sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (result != VK_SUCCESS && result != VK_NOT_READY)
+            return std::unexpected(fromVk(result, "vkGetQueryPoolResults").error());
+        bool all = true;
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            values[i] = pairs[static_cast<std::size_t>(i) * 2];
+            all = all && pairs[static_cast<std::size_t>(i) * 2 + 1] != 0;
+        }
+        return all;
+    };
+    auto ready = pool->unsubmitted || !serialDone(pool->lastWrite) ? Result<bool>(false) : read();
+    if (ready && !*ready)
     {
         if (auto r = waitSerial(lastSubmitted_); !r)
             return std::unexpected(r.error());
-        ready = timestampsReady(handle, first, count);
-        if (!ready)
-            return std::unexpected(ready.error());
-        if (!*ready)
-            return makeError(ErrorCode::kBusy, "readTimestamps: a timestamp was never written");
+        ready = pool->unsubmitted ? Result<bool>(false) : read(); // écriture enregistrée, jamais soumise : l'ancienne mesure
     }
-    const VkResult result = vkGetQueryPoolResults(device_, pool->pool, first, count, values.size() * sizeof(std::uint64_t), values.data(),
-                                                  sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-    if (result != VK_SUCCESS)
-        return std::unexpected(fromVk(result, "vkGetQueryPoolResults").error());
+    if (!ready)
+        return std::unexpected(ready.error());
+    if (!*ready)
+        return makeError(ErrorCode::kBusy, "readTimestamps: a timestamp was never written");
     const double period = properties_.limits.timestampPeriod; // nanosecondes par tic
     for (std::uint64_t &v : values)
         v = static_cast<std::uint64_t>(static_cast<double>(v) * period);

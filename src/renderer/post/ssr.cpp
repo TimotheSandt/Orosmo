@@ -646,6 +646,16 @@ SsrFeature::HiZTextures SsrFeature::declareHiZ(RenderGraph &graph, RgTexture dep
     return {.pyramid = pyramid, .tiles = tiles};
 }
 
+std::optional<std::uint64_t> SsrFeature::declareSignature() const
+{
+    // L'IBL et les sondes lues (`hasFrameBinding`) sont dans les signatures de leurs plugins.
+    const SsrSettings &s = settings_;
+    const std::uint64_t mixed =
+        mixPassSignature(0, {s.roughnessFadeStart, s.maxRoughness, s.edgeFade, s.intensity, s.maxDistance, s.thickness});
+    return mixPassSignature(mixPassSignature(mixed, std::uint64_t{s.guideSpacing}),
+                            (std::uint64_t{s.steps} << 1) | (s.preferHiZ ? 1u : 0u));
+}
+
 core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
 {
     RenderGraph &graph = builder.graph();

@@ -29,19 +29,11 @@ HalfLighting::~HalfLighting()
     {
         return;
     }
-    frameEnded();
     device_->destroy(texture_); // destruction différée par le RHI
     device_->destroy(sampler_);
 }
 
-void HalfLighting::frameEnded() noexcept
-{
-    for (const rhi::BindGroupHandle group : groups_)
-    {
-        device_->destroy(group);
-    }
-    groups_.clear();
-}
+void HalfLighting::frameEnded() noexcept { groups_.frameEnded(); }
 
 core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library, const std::filesystem::path &shaderDirectory,
                                     rhi::Extent2D renderSize, std::uint32_t tiles)
@@ -130,12 +122,11 @@ core::Result<HalfLightingTargets> HalfLighting::declareGuide(RenderGraph &graph,
                     {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(targets.depth), .sampler = sampler_},
                     {.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(targets.normals), .sampler = sampler_},
                     {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = ctx.texture(targets.target)}};
-                auto group = device_->createBindGroup(desc);
+                auto group = groups_.get(*device_, desc);
                 if (!group)
                 {
                     return std::unexpected(group.error());
                 }
-                groups_.push_back(*group);
                 const HalfLightingPush push = halfLightingPush(tileSize_, kHalfGuideTile);
                 rhi::CommandEncoder &e = ctx.encoder();
                 e.bindComputePipeline(*pipeline);

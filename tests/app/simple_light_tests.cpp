@@ -946,4 +946,52 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.game.error().empty());
         }
     }
+
+    TEST_CASE("G1364 area lights are computed in their own loop when none has a shadow : same picture as in the common loop")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity panel{};
+            d.steps().start = [&](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}, .color = Color::grey});
+                panel = s.areaLight({-2.0f, 2.0f, 0.0f}, {0.2f, -1.0f, 0.0f}, 3.0f, 0.3f, Color::white, 10.0f, 100.0f);
+                s.diskLight({3.0f, 3.0f, -2.0f}, {0.0f, -1.0f, 0.0f}, 0.5f, Color::white, 8.0f, 100.0f).setShadow(Shadow::NoCast);
+                s.pointLight({0.0f, 2.0f, 4.0f}, Color::white, 0.3f, 20.0f);
+                s.cube({.position = {2.5f, 1.0f, 3.0f},
+                        .size = {1.0f, 1.0f, 1.0f},
+                        .color = Color::black,
+                        .glow = {Color{1.0f, 0.5f, 0.2f, 1.0f}, 3.0f, true}})
+                    .setShadow(Shadow::NoCast); // nothing in the panel's light : its shadow changes nothing
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 10.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto apart = [&]
+            {
+                return std::ranges::any_of(d.application->scene().shaderDefines(),
+                                           [](const auto &define) { return define.first == "OROSMO_AREA_LIGHTS_UNSHADOWED"; });
+            };
+            const auto common = d.picture(); // the panel asks for a shadow : one loop for every light
+            CHECK_FALSE(apart());
+            panel.setShadow(Shadow::NoCast);
+            const auto alone = d.picture();
+            CHECK(apart());
+            CHECK(largestDifference(common, alone) <= 1);
+            std::size_t lit = 0;
+            for (std::size_t i = 1; i < alone.rgba.size(); i += 4)
+                lit += alone.rgba[i] > 40 ? 1u : 0u;
+            CHECK(lit > 200); // the lights are there : the two pictures are not both dark
+            panel.setShadow(Shadow::Cast);
+            CHECK(largestDifference(d.picture(), common) == 0);
+            CHECK_FALSE(apart());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
 }

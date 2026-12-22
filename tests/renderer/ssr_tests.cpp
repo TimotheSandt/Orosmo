@@ -27,6 +27,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -978,6 +979,53 @@ TEST_SUITE("renderer/ssr/gpu")
                             spacing);
                     CHECK(different <= reflected / 50); // les bords du reflet, trouvés à une fraction de pixel près par la dichotomie
                 }
+            }
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1372 SSR keeps the graph from one frame to the next ; each setting declares the passes again, once")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            SsrScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            scene.addSsr(true);
+            auto floor = makeMesh(scene, floorQuad({0.2f, 0.2f, 0.2f}));
+            floor->setSurface(0.0f, 1.0f);
+            const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {128, 128}, "ssr.graph");
+            const auto frames = [&](int count)
+            {
+                for (int i = 0; i < count; ++i)
+                {
+                    scene.gpu.run(
+                        [&](CommandEncoder &e)
+                        {
+                            REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                            REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                            REQUIRE(scene.renderer->drawMesh(*floor).has_value());
+                            REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {128, 128}}).has_value());
+                        });
+                }
+                return scene.renderer->graphBuildCount();
+            };
+            std::uint64_t builds = frames(4);
+            CHECK(frames(6) == builds);
+            rd::SsrSettings &s = scene.ssr->settings();
+            const std::pair<const char *, std::function<void()>> changes[] = {{"steps", [&] { s.steps = 48; }},
+                                                                              {"intensity", [&] { s.intensity = 0.5f; }},
+                                                                              {"maxRoughness", [&] { s.maxRoughness = 0.6f; }},
+                                                                              {"roughnessFadeStart", [&] { s.roughnessFadeStart = 0.2f; }},
+                                                                              {"maxDistance", [&] { s.maxDistance = 20.0f; }},
+                                                                              {"thickness", [&] { s.thickness = 0.3f; }},
+                                                                              {"edgeFade", [&] { s.edgeFade = 0.2f; }},
+                                                                              {"guideSpacing", [&] { s.guideSpacing = 4; }},
+                                                                              {"preferHiZ", [&] { s.preferHiZ = false; }}};
+            for (const auto &[name, change] : changes)
+            {
+                CAPTURE(name);
+                change();
+                CHECK(frames(3) == ++builds);
             }
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }

@@ -219,6 +219,7 @@ class SsrFeature final : public PostEffect
   private:
     explicit SsrFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
     struct HiZTextures
     {
         RgTexture pyramid;
