@@ -126,11 +126,11 @@ récent (Ubuntu 24.04+) ; Windows et macOS ne sont pas vérifiés ([docs/GAPS.md
 
 ## Compiler
 
-### Linux (apt d'abord, vcpkg pour glad, msdfgen, nlohmann-json et GLFW)
+### Linux (apt d'abord, vcpkg pour glad, glm, msdfgen, nlohmann-json et GLFW)
 
 ```bash
 sudo apt install build-essential cmake cargo python3 \
-    libglm-dev libstb-dev libshaderc-dev glslc doctest-dev libfreetype-dev \
+    libstb-dev libshaderc-dev glslc doctest-dev libfreetype-dev \
     libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool \
     pkg-config libwayland-dev libxkbcommon-dev wayland-protocols libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -138,7 +138,7 @@ sudo apt install build-essential cmake cargo python3 \
 # de l'outil orosmo) : cargo --version. Le paquet cargo d'Ubuntu 24.04 est en 1.75 :
 # dans ce cas, Rust par rustup (https://rustup.rs), comme la CI.
 
-# glad (v1), msdfgen, nlohmann-json (JSON) et GLFW (3.4 et plus : Wayland natif, X11 sinon ; le paquet apt d'Ubuntu 24.04
+# glad (v1), glm (1.0.3, comme Windows et macOS), msdfgen, nlohmann-json (JSON) et GLFW (3.4 et plus : Wayland natif, X11 sinon ; le paquet apt d'Ubuntu 24.04
 # est en 3.3, X11 seulement, donc XWayland sous Wayland) viennent de vcpkg, en UNE commande qui lit vcpkg.json (et
 # vcpkg-configuration.json : l'overlay port de xatlas, tools/vcpkg-ports/xatlas)
 sh tools/vcpkg-bootstrap.sh ~/vcpkg           # vcpkg au commit épinglé par vcpkg.json (builtin-baseline), comme la CI ;
@@ -147,6 +147,8 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg           # vcpkg au commit épinglé par vc
 
 make all-debug                           # relie les paquets apt tout seul, puis moteur -> démo (debug)
 ```
+
+Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et s'arrête en demandant de relancer `~/vcpkg/vcpkg install`. Lancez ensuite `make fclean demo-fclean` avant de recompiler : les objets faits avec l'ancien glm ne sont pas refaits tout seuls (`libglm-dev` peut rester installé, il n'est plus lu).
 
 Dans un terminal, `make` affiche une barre de progression (`tools/build_progress.py`) au lieu des commandes : fichiers compilés,
 en cours, restants et à jour (sautés), puis un résumé ; les avertissements, erreurs et sorties des tests s'affichent au-dessus.

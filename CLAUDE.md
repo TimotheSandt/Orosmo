@@ -62,8 +62,8 @@ On suit `docs/03` §2 (arborescence `include/orosmo/<module>/*.hpp`, `src/<modul
 Linux (Ubuntu/Debian ; g++ 13.3 vérifié). Dépôt sur un disque monté sans bit exécutable : lancer les scripts avec `sh`.
 
 ```bash
-# 1. Dépendances (une fois). apt pour ce qu'il a ; UNE commande vcpkg (lit vcpkg.json) pour glad v1, msdfgen et GLFW 3.4+ (Wayland natif).
-sudo apt install build-essential cmake cargo python3 libglm-dev libstb-dev libshaderc-dev glslc \
+# 1. Dépendances (une fois). apt pour ce qu'il a ; UNE commande vcpkg (lit vcpkg.json) pour glm, glad v1, msdfgen et GLFW 3.4+ (Wayland natif).
+sudo apt install build-essential cmake cargo python3 libstb-dev libshaderc-dev glslc \
     doctest-dev libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool pkg-config libwayland-dev libxkbcommon-dev wayland-protocols \
     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
