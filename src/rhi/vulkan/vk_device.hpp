@@ -355,6 +355,8 @@ class VulkanDevice final : public Device
     // `waitFrames` faux : ressource interne (tampons de transfert), libérée dès que le GPU a fini.
     void queueRelease(std::function<void()> release, bool waitFrames = true);
     void collectReleases(bool ignoreFrames = false);
+    // Fin de l'image courante, dont `serial` est la dernière soumission : ce qui a été détruit pendant l'image l'attend aussi.
+    void finishFrame(Serial serial);
 
     // Tampon de commandes primaire prêt à enregistrer, tiré de la réserve courante (README.md, « Tampons de commandes »).
     // `retireCommandBuffer` : soumis avec la série `serial`. `releaseUnsubmitted` : jamais soumis (abandon, refus), quel que soit
