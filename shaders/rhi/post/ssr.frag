@@ -53,7 +53,6 @@ layout(push_constant) uniform Push
 } pc;
 
 const int kRefineSteps = 6;
-const int kStartLevel = 2; // kStartLevel (ssr.cpp)
 const float kGuideAgreement = 6.0; // écart accepté entre les points touchés par quatre guides voisins, en part de leur espacement
 
 ivec2 texelOf(vec2 p, ivec2 size) { return clamp(ivec2(floor(p * vec2(size))), ivec2(0), size - 1); }
@@ -125,7 +124,7 @@ Hit trace(SsrRay ray, int steps, float thickness)
     return kMiss;
 }
 #else
-// Même parcours que ssrTraceHiZ (ssr.cpp). La boucle fait l'essentiel du coût de la passe (25 itérations par rayon en moyenne) : chaque
+// Même parcours que ssrTraceHiZ (ssr.cpp). La boucle fait l'essentiel du coût de la passe (34 itérations par rayon en moyenne) : chaque
 // opération y compte. Les profondeurs y sont des ssrScreenDepth : s.x + s.y t le long du rayon, plus grand quand il est plus près.
 Hit trace(SsrRay ray, int steps, float thickness)
 {
@@ -143,8 +142,7 @@ Hit trace(SsrRay ray, int steps, float thickness)
     float t = min(abs(invD.x), abs(invD.y)); // un pixel
     float nudge = 0.01 * t;                  // passe la frontière d'une case
     ivec2 texel = ivec2(p0 + d * t);
-    int level = kStartLevel;
-    bool parentFailed = false; // la case au-dessus a déjà été essayée : inutile d'y remonter avant d'en sortir
+    int level = 0;
 #ifdef OROSMO_SSR_GUIDED
     vec2 corner = (floor((gl_FragCoord.xy - 0.5) / pc.target.z) + 1.0) / vec2(textureSize(guides, 0)); // entre les quatre guides
     vec4 guideX = textureGather(guides, corner, 0);
@@ -162,8 +160,6 @@ Hit trace(SsrRay ray, int steps, float thickness)
         vec4 along = ((guideX * pc.size.x - p0.x) * d.x + (guideY * pc.size.y - p0.y) * d.y) / dot(d, d);
         t = max(t, min(min(along.x, along.y), min(along.z, along.w)) - t);
         texel = ivec2(p0 + d * t);
-        level = 1;
-        parentFailed = true;
     }
 #endif
     for (int i = 2 * steps; i > 0 && t < tMax; --i) // ssrHiZIterations : deux itérations par pas
@@ -183,31 +179,23 @@ Hit trace(SsrRay ray, int steps, float thickness)
         }
         vec2 ends = s.x + s.y * vec2(t, tEnd);
         float nearest = max(ends.x, ends.y);
-        // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut (sauf si la case
-        // au-dessus a échoué et que le rayon y est encore).
+        // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut.
         if (min(ends.x, ends.y) > range.x || nearest < range.y)
         {
             t = tExit + nudge;
-            ivec2 next = ivec2(p0 + d * t);
-            ivec2 crossed = next ^ texel;
-            parentFailed = parentFailed && ((crossed.x | crossed.y) >> (level + 1)) == 0;
-            level = parentFailed ? level : min(level + 1, maxLevel);
-            texel = next;
+            texel = ivec2(p0 + d * t);
+            level = min(level + 1, maxLevel);
             continue;
         }
-        // Rien à toucher avant que le rayon n'atteigne la plus proche (ou, en revenant, la plus lointaine) : il y va tout droit. Au
-        // niveau 0, c'est l'intersection avec la profondeur du texel.
-        float plane = s.y < 0.0 || level == 0 ? range.x : range.y;
-        t = min(max(t, (plane - s.x) * invS), tEnd);
         if (level == 0)
         {
+            // Intersection avec la profondeur du texel, bornée à la traversée du texel.
+            t = min(max(t, (range.x - s.x) * invS), tEnd);
             vec2 travelled = d * t;
             vec2 depths = ssrScreenDepth(vec2(nearest, range.x), orthographic);
             return Hit(t, (p0 + travelled) * pc.size.zw, max(depths.x - depths.y, 0.0), max(abs(travelled.x), abs(travelled.y)));
         }
-        texel = ivec2(p0 + d * t);
         --level;
-        parentFailed = true;
     }
     return kMiss;
 }

@@ -290,10 +290,9 @@ l'exposition automatique mesure toute l'image (pas de pondération centrale) ; p
 | `post.ssr.trace` (carrés de 64 pixels qui contiennent un carré marqué, `ssr_tiles.vert` ; plein écran en marche linéaire) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, couleur touchée lue sur le cône du reflet, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) ; un pixel sans reflet n'est pas écrit (`discard`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramide ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F, effacé à 0 ; alpha 1 : reflet trouvé) |
 | `post.ssr.composite` (mêmes carrés) | reporte dans la scène les seuls pixels qui ont un reflet (`ssr_composite.frag`) ; l'alpha de la scène ne change pas | `post.ssr.out` → scène |
 
-La boucle de la marche Hi-Z fait l'essentiel du coût (scène `lighting` : 25 itérations par rayon en moyenne). Elle part du niveau 2 ;
-devant ou derrière toute la case, elle la saute et monte d'un niveau, sauf si la case au-dessus a déjà échoué et que le rayon y est
-encore ; sinon le rayon avance d'abord jusqu'à la profondeur la plus proche de la case (rien ne peut être touché avant), puis descend.
-Le shader de `ssr.frag` doit rester en SIMD16 sur Intel : ce qui sert après la marche est relu et recalculé, pas gardé en registres.
+La boucle de la marche Hi-Z fait l'essentiel du coût (scène `lighting` : 34 itérations par rayon en moyenne) : elle ne compare que des
+grandeurs linéaires en t, sans division. Ce qui sert après la marche est relu et recalculé, pas gardé en registres : gardées, ces
+valeurs coûtaient un quart de la marche (`ssr.frag` ne tenait plus en SIMD16 sur Intel).
 
 **Rayons guides** (`SsrSettings::guideSpacing`, éteints par défaut : 1 ; 2, 4 ou 8 : un guide tous les 2, 4 ou 8 pixels). Deux pixels voisins d'un sol suivent
 presque le même chemin. Un pixel dont les quatre guides voisins ont touché à moins de 6 × `guideSpacing` pixels les uns des autres part un

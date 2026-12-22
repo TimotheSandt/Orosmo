@@ -411,6 +411,7 @@ TEST_SUITE("renderer/ssr")
         CHECK(rd::ssrHiZIterations(1000) == 512);
         const rd::SsrSettings defaults;
         CHECK(defaults.maxRoughness <= 0.5f); // le matériau par défaut de mesh.frag (rugosité 0,5) ne reflète rien
+        CHECK(defaults.guideSpacing == 1);    // rayons guides éteints : ils peuvent manquer un reflet étroit (G1353)
     }
 
     TEST_CASE("SSR fades: roughness (full, linear, none), screen edges, end of the ray")
