@@ -7,36 +7,73 @@
 #if defined(OROSMO_SHADOW_HALF) && defined(OROSMO_SHADOWS) && !defined(OROSMO_CASCADE_DEBUG)
 #include "shadow_half_common.glsl"
 
+// Écart entre voisins au-delà duquel l'ombre a un bord net entre eux : l'agrandir l'étalerait d'un pixel, calcul entier. Une pénombre
+// varie moins que cela d'un texel à l'autre.
+const float kHalfShadowEdge = 0.5;
+
 vec4 orosmoHalfShadow = vec4(1.0);
+bvec4 orosmoHalfShadowSharp = bvec4(false);
+ivec4 orosmoHalfShadowLights = ivec4(-1); // lumière de chaque voie, cherchée une fois par pixel
+bool orosmoHalfShadowAll = false;         // toutes les lumières ombrées ont une voie : une lumière sans voie n'a pas d'ombre
 
 void orosmoHalfShadowPrepare()
 {
-    if (orosmoHalfUsable && (shadowFlags & 1u) == 0u)
+    if (!orosmoHalfUsable)
     {
-        orosmoHalfShadow = orosmoHalfRead(OROSMO_HALF_SHADOW_TILE);
+        return;
     }
+    for (int channel = 0; channel < OROSMO_SHADOW_HALF_LIGHTS; ++channel)
+    {
+        orosmoHalfShadowLights[channel] = orosmoHalfShadowLight(channel);
+    }
+    orosmoHalfShadowAll = 1 + int(orosmoShadows.atlas.z) + int(orosmoShadows.points.x) <= OROSMO_SHADOW_HALF_LIGHTS;
+    if ((shadowFlags & 1u) != 0u)
+    {
+        return; // ne reçoit pas d'ombre
+    }
+    vec4 sum = vec4(0.0);
+    vec4 lowest = vec4(1.0);
+    vec4 highest = vec4(0.0);
+    for (int k = 0; k < 4; ++k)
+    {
+        const float w = orosmoHalfWeights[k];
+        if (w > 0.0)
+        {
+            const vec4 v = texelFetch(orosmoHalfLighting, orosmoHalfTexels[k] + ivec2(OROSMO_HALF_SHADOW_TILE * orosmoHalfTile.x, 0), 0);
+            sum += w * v;
+            lowest = min(lowest, v);
+            highest = max(highest, v);
+        }
+    }
+    orosmoHalfShadow = sum;
+    orosmoHalfShadowSharp = greaterThan(highest - lowest, vec4(kHalfShadowEdge));
 }
 
 float orosmoLightShadowUpsampled(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
 {
     if (orosmoHalfUsable)
     {
-        for (int channel = 0; channel < OROSMO_SHADOW_HALF_LIGHTS; ++channel)
+        const bvec4 mine = equal(orosmoHalfShadowLights, ivec4(lightIndex));
+        if (!any(mine))
         {
-            if (orosmoHalfShadowLight(channel) == lightIndex)
+            if (orosmoHalfShadowAll)
             {
-                float visibility = orosmoHalfShadow[channel];
-#ifdef OROSMO_CONTACT_SHADOWS
-                if (channel == 0 && visibility > 0.0 && (shadowFlags & 1u) == 0u)
-                {
-                    visibility = min(visibility, orosmoContactShadow(position, n, toLight));
-                }
-#endif
-                return visibility;
+                return 1.0;
             }
         }
+        else if (!any(mix(bvec4(false), orosmoHalfShadowSharp, mine)))
+        {
+            float visibility = dot(orosmoHalfShadow, mix(vec4(0.0), vec4(1.0), mine));
+#ifdef OROSMO_CONTACT_SHADOWS
+            if (mine.x && visibility > 0.0 && (shadowFlags & 1u) == 0u)
+            {
+                visibility = min(visibility, orosmoContactShadow(position, n, toLight));
+            }
+#endif
+            return visibility;
+        }
     }
-    return orosmoLightShadow(lightIndex, position, n, toLight, eye); // aussi au-delà des quatre voies
+    return orosmoLightShadow(lightIndex, position, n, toLight, eye); // bord net, ou au-delà des quatre voies
 }
 #else
 void orosmoHalfShadowPrepare() {}
