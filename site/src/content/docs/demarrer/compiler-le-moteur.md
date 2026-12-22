@@ -39,6 +39,8 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg     # vcpkg au commit épinglé par vcpkg.js
 ~/vcpkg/vcpkg install                   # à la racine du dépôt
 ```
 
+Le compilateur du langage d'interface (`tools/cui-rs`) demande **Rust 1.85 ou plus** (édition 2024), et l'outil `orosmo` (`make engine-tool`) **Rust 1.86 ou plus** (dépendance verrouillée `idna_adapter` 1.2.2) : vérifiez `cargo --version`. Le paquet `cargo` d'Ubuntu 24.04 est en 1.75 (celui de Pop!_OS 24.04, utilisé ici, en 1.95) ; s'il est trop ancien, installez Rust par [rustup](https://rustup.rs) (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, comme la CI qui prend la version stable), puis vérifiez que `which cargo` donne `~/.cargo/bin/cargo`.
+
 Au premier `make`, le script `tools/setup-linux-deps.sh` relie les paquets apt au dossier `vcpkg_installed/` ; il n'y a rien
 d'autre à lancer. Si le dépôt est sur un disque monté sans bit exécutable, lancez les scripts avec `sh`.
 
@@ -84,8 +86,11 @@ make cui-test                                # compilateur .cui
 
 ## Problèmes courants
 
-- **`<stacktrace>` ne se lie pas.** `engine.mk` choisit `-lstdc++_libbacktrace` avec GCC 13 et `-lstdc++exp` avec GCC 14 et
-  plus. Si vous écrivez votre propre commande d'édition de liens, ajoutez la bibliothèque qui correspond à votre version.
+- **`<stacktrace>` ne se lie pas.** `engine.mk` choisit d'après la libstdc++ réellement utilisée (sa macro
+  `_GLIBCXX_RELEASE`), pas d'après le compilateur : `-lstdc++_libbacktrace` avec la libstdc++ 13, `-lstdc++exp` avec la 14
+  et plus, rien avec la libc++ ; clang 19 sur une libstdc++ 13 prend donc `-lstdc++_libbacktrace`. Si vous écrivez votre
+  propre commande d'édition de liens, ajoutez la bibliothèque qui correspond à votre libstdc++
+  (`g++ -x c++ -include cstddef -E -dM /dev/null | grep _GLIBCXX_RELEASE`).
 - **`Permission denied` sur un script.** Le dépôt est sur un disque sans bit exécutable : `sh tools/setup-linux-deps.sh`.
 - **Vulkan ne démarre pas.** La démo l'écrit sur la sortie d'erreur et utilise OpenGL. `--strict-backend` interdit ce repli.
   `--list-apis` dit ce qui est compilé.

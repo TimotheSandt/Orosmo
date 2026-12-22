@@ -34,7 +34,8 @@ struct TempDir
             // le test tout de suite au lieu de boucler sans fin.
             if (ec || !std::filesystem::exists(path))
             {
-                FAIL("cannot create the temporary directory " << path.string() << ": " << (ec ? ec.message() : std::string("unknown error")));
+                FAIL("cannot create the temporary directory " << path.string() << ": "
+                                                              << (ec ? ec.message() : std::string("unknown error")));
             }
         }
     }

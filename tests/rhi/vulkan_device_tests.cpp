@@ -312,8 +312,8 @@ TEST_SUITE("rhi/vulkan/device")
 layout(location = 0) out vec4 a;
 layout(location = 1) out vec4 b;
 void main() { a = vec4(1.0, 0.0, 0.0, 1.0); b = vec4(0.0, 1.0, 0.0, 1.0); })";
-        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs),
-                                                 {ColorTargetState{}, ColorTargetState{}});
+        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450),
+                                                 gpu.shader(ShaderStage::kFragment, fs), {ColorTargetState{}, ColorTargetState{}});
         RenderPassDesc pass;
         pass.colors.push_back({.texture = *volume, .layer = 0});
         pass.colors.push_back({.texture = *volume, .layer = 1});
@@ -353,7 +353,8 @@ void main() { a = vec4(1.0, 0.0, 0.0, 1.0); b = vec4(0.0, 1.0, 0.0, 1.0); })";
 layout(std140, set = 0, binding = 0) uniform U { vec4 color; } u;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = u.color; })";
-        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+        const PipelineHandle pipe =
+            gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
         BindGroupDesc gd;
         gd.entries = {{.binding = 0, .type = BindingType::kUniformBuffer, .buffer = ubuf, .size = 0, .dynamicOffset = true}};
         auto group = gpu->createBindGroup(gd);
@@ -383,7 +384,8 @@ void main() { outColor = u.color; })";
 layout(set = 0, binding = 0) uniform sampler2D tex;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = texture(tex, vec2(0.5)); })";
-        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+        const PipelineHandle pipe =
+            gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
         BindGroupDesc gd;
         gd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = *tex, .sampler = *sampler}};
         auto group = gpu->createBindGroup(gd);

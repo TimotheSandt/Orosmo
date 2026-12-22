@@ -69,8 +69,7 @@ struct ViewHostSettings
     bool notify = true;
     // Lance la construction et rend son résultat à venir. Vide : `platform::runCommand` sur un autre thread. Les tests le
     // remplacent pour piloter la fin de la construction (sans processus ni horloge).
-    std::function<std::future<core::Result<platform::CommandResult>>(const std::string &command,
-                                                                     const std::filesystem::path &directory)>
+    std::function<std::future<core::Result<platform::CommandResult>>(const std::string &command, const std::filesystem::path &directory)>
         startBuild{};
 };
 

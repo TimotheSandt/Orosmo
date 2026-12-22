@@ -105,8 +105,7 @@ bool crosses(const Occluder &occluder, const core::DVec3 &from, const core::DVec
                                                    : boxCrossed(a, b, core::DVec3(occluder.centre), half);
 }
 
-Occlusion occlusionBetween(const core::DVec3 &source, const core::DVec3 &listener, std::span<const Occluder> occluders,
-                           std::uint64_t owner)
+Occlusion occlusionBetween(const core::DVec3 &source, const core::DVec3 &listener, std::span<const Occluder> occluders, std::uint64_t owner)
 {
     if (occluders.empty())
         return {};

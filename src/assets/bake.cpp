@@ -111,7 +111,8 @@ struct Layout
 Layout layoutOf(const MeshPrimitive &p)
 {
     Layout l;
-    const auto take = [&l](bool present, std::size_t &offset, std::size_t size) {
+    const auto take = [&l](bool present, std::size_t &offset, std::size_t size)
+    {
         if (present)
         {
             offset = l.stride;
@@ -144,13 +145,20 @@ std::vector<float> interleave(const MeshPrimitive &p, const Layout &l)
     {
         float *v = &out[i * l.stride];
         putVec<core::Vec3, 3>(v, p.positions[i]);
-        if (!p.normals.empty()) putVec<core::Vec3, 3>(v + l.normal, p.normals[i]);
-        if (!p.tangents.empty()) putVec<core::Vec4, 4>(v + l.tangent, p.tangents[i]);
-        if (!p.uv0.empty()) putVec<core::Vec2, 2>(v + l.uv0, p.uv0[i]);
-        if (!p.uv1.empty()) putVec<core::Vec2, 2>(v + l.uv1, p.uv1[i]);
-        if (!p.colors.empty()) putVec<core::Vec4, 4>(v + l.color, p.colors[i]);
-        if (!p.joints.empty()) putVec<glm::u16vec4, 4>(v + l.joint, p.joints[i]);
-        if (!p.weights.empty()) putVec<core::Vec4, 4>(v + l.weight, p.weights[i]);
+        if (!p.normals.empty())
+            putVec<core::Vec3, 3>(v + l.normal, p.normals[i]);
+        if (!p.tangents.empty())
+            putVec<core::Vec4, 4>(v + l.tangent, p.tangents[i]);
+        if (!p.uv0.empty())
+            putVec<core::Vec2, 2>(v + l.uv0, p.uv0[i]);
+        if (!p.uv1.empty())
+            putVec<core::Vec2, 2>(v + l.uv1, p.uv1[i]);
+        if (!p.colors.empty())
+            putVec<core::Vec4, 4>(v + l.color, p.colors[i]);
+        if (!p.joints.empty())
+            putVec<glm::u16vec4, 4>(v + l.joint, p.joints[i]);
+        if (!p.weights.empty())
+            putVec<core::Vec4, 4>(v + l.weight, p.weights[i]);
     }
     return out;
 }
@@ -245,8 +253,8 @@ core::Result<> checkSource(const MeshPrimitive &p)
         return makeError(ErrorCode::kInvalidArgument, "indices non multiples de 3 ou trop de sommets");
     }
     const auto sized = [n](std::size_t count) { return count == 0 || count == n; };
-    if (!sized(p.normals.size()) || !sized(p.tangents.size()) || !sized(p.uv0.size()) || !sized(p.uv1.size()) ||
-        !sized(p.colors.size()) || !sized(p.joints.size()) || !sized(p.weights.size()))
+    if (!sized(p.normals.size()) || !sized(p.tangents.size()) || !sized(p.uv0.size()) || !sized(p.uv1.size()) || !sized(p.colors.size()) ||
+        !sized(p.joints.size()) || !sized(p.weights.size()))
     {
         return makeError(ErrorCode::kInvalidArgument, "attribut de longueur différente des positions");
     }
@@ -261,23 +269,27 @@ core::Result<> checkSource(const MeshPrimitive &p)
 
 class Writer
 {
-public:
+  public:
     void u8(std::uint8_t v) { out_.push_back(static_cast<std::byte>(v)); }
     void u16(std::uint16_t v) { u8(static_cast<std::uint8_t>(v & 0xff)), u8(static_cast<std::uint8_t>(v >> 8)); }
     void u32(std::uint32_t v) { u16(static_cast<std::uint16_t>(v & 0xffff)), u16(static_cast<std::uint16_t>(v >> 16)); }
     void i16(std::int16_t v) { u16(static_cast<std::uint16_t>(v)); }
     void i32(std::int32_t v) { u32(static_cast<std::uint32_t>(v)); }
     void f32(float v) { u32(std::bit_cast<std::uint32_t>(v)); }
-    void magic() { for (char c : kMagic) u8(static_cast<std::uint8_t>(c)); }
+    void magic()
+    {
+        for (char c : kMagic)
+            u8(static_cast<std::uint8_t>(c));
+    }
     std::vector<std::byte> take() { return std::move(out_); }
 
-private:
+  private:
     std::vector<std::byte> out_;
 };
 
 class Reader
 {
-public:
+  public:
     explicit Reader(std::span<const std::byte> d) : d_(d) {}
     std::size_t remaining() const noexcept { return d_.size() - pos_; }
     // Vrai si `count` éléments de `size` octets tiennent encore (sans dépassement d'entier).
@@ -306,7 +318,7 @@ public:
     std::int32_t i32() { return static_cast<std::int32_t>(u32()); }
     float f32() { return std::bit_cast<float>(u32()); }
 
-private:
+  private:
     std::span<const std::byte> d_;
     std::size_t pos_ = 0;
     bool failed_ = false;
@@ -314,7 +326,8 @@ private:
 
 template <typename V, typename F> void writeStream(Writer &w, const std::vector<V> &s, F &&each)
 {
-    for (const V &v : s) each(w, v);
+    for (const V &v : s)
+        each(w, v);
 }
 
 } // namespace
@@ -348,7 +361,10 @@ core::Result<BakedPrimitive> bakePrimitive(const MeshPrimitive &source, const Ba
         // meshopt_quantizeHalf renvoie l'infini au-delà de 65504 (borne de binary16) : refus explicite plutôt qu'un UV infini.
         constexpr float kHalfMax = 65504.0f;
         const auto outside = [](const std::vector<core::Vec2> &uvs)
-        { return std::any_of(uvs.begin(), uvs.end(), [](const core::Vec2 &v) { return !(std::abs(v.x) <= kHalfMax && std::abs(v.y) <= kHalfMax); }); };
+        {
+            return std::any_of(uvs.begin(), uvs.end(),
+                               [](const core::Vec2 &v) { return !(std::abs(v.x) <= kHalfMax && std::abs(v.y) <= kHalfMax); });
+        };
         if (outside(primitive.uv0) || (!unitRange(primitive.uv1) && outside(primitive.uv1)))
         {
             return makeError(ErrorCode::kInvalidArgument,
@@ -375,7 +391,8 @@ core::Result<BakedPrimitive> bakePrimitive(const MeshPrimitive &source, const Ba
         meshopt_optimizeVertexCache(indices.data(), indices.data(), indices.size(), unique);
         meshopt_optimizeOverdraw(indices.data(), indices.data(), indices.size(), vertices.data(), unique, vsize, 1.05f);
         std::vector<float> fetched(vertices.size());
-        const std::size_t kept = meshopt_optimizeVertexFetch(fetched.data(), indices.data(), indices.size(), vertices.data(), unique, vsize);
+        const std::size_t kept =
+            meshopt_optimizeVertexFetch(fetched.data(), indices.data(), indices.size(), vertices.data(), unique, vsize);
         fetched.resize(kept * layout.stride);
         vertices = std::move(fetched);
     }
@@ -436,9 +453,12 @@ core::Result<MeshPrimitive> unbake(const BakedPrimitive &b, std::size_t lod)
     p.boundsMax = b.boundsMax;
     if (b.quantized)
     {
-        for (const auto &v : b.normals) p.normals.emplace_back(unsnorm(v.x), unsnorm(v.y), unsnorm(v.z));
-        for (const auto &v : b.tangents) p.tangents.emplace_back(unsnorm(v.x), unsnorm(v.y), unsnorm(v.z), unsnorm(v.w));
-        for (const auto &v : b.uv0) p.uv0.emplace_back(meshopt_dequantizeHalf(v.x), meshopt_dequantizeHalf(v.y));
+        for (const auto &v : b.normals)
+            p.normals.emplace_back(unsnorm(v.x), unsnorm(v.y), unsnorm(v.z));
+        for (const auto &v : b.tangents)
+            p.tangents.emplace_back(unsnorm(v.x), unsnorm(v.y), unsnorm(v.z), unsnorm(v.w));
+        for (const auto &v : b.uv0)
+            p.uv0.emplace_back(meshopt_dequantizeHalf(v.x), meshopt_dequantizeHalf(v.y));
         const bool uv1Unorm = b.uv1Encoding == UvEncoding::kUnorm16;
         for (const auto &v : b.uv1)
         {
@@ -453,9 +473,11 @@ core::Result<MeshPrimitive> unbake(const BakedPrimitive &b, std::size_t lod)
         p.uv0 = b.uv0F;
         p.uv1 = b.uv1F;
     }
-    for (const auto &c : b.colors) p.colors.emplace_back(c.x / 255.0f, c.y / 255.0f, c.z / 255.0f, c.w / 255.0f);
+    for (const auto &c : b.colors)
+        p.colors.emplace_back(c.x / 255.0f, c.y / 255.0f, c.z / 255.0f, c.w / 255.0f);
     p.joints = b.joints;
-    for (const auto &w : b.weights) p.weights.emplace_back(w.x / 65535.0f, w.y / 65535.0f, w.z / 65535.0f, w.w / 65535.0f);
+    for (const auto &w : b.weights)
+        p.weights.emplace_back(w.x / 65535.0f, w.y / 65535.0f, w.z / 65535.0f, w.w / 65535.0f);
     (void)n;
     return p;
 }
@@ -477,12 +499,15 @@ core::Result<std::vector<std::byte>> writeBakedMesh(std::span<const BakedPrimiti
             return std::unexpected(ok.error());
         }
         w.i32(b.material);
-        for (int k = 0; k < 3; ++k) w.f32(b.boundsMin[k]);
-        for (int k = 0; k < 3; ++k) w.f32(b.boundsMax[k]);
+        for (int k = 0; k < 3; ++k)
+            w.f32(b.boundsMin[k]);
+        for (int k = 0; k < 3; ++k)
+            w.f32(b.boundsMax[k]);
         w.u32(static_cast<std::uint32_t>(b.positions.size()));
         w.u32(maskOf(b));
         w.u32(static_cast<std::uint32_t>(b.lods.size()));
-        for (const auto &lod : b.lods) w.u32(static_cast<std::uint32_t>(lod.size()));
+        for (const auto &lod : b.lods)
+            w.u32(static_cast<std::uint32_t>(lod.size()));
         writeStream(w, b.positions, [](Writer &o, const core::Vec3 &v) { o.f32(v.x), o.f32(v.y), o.f32(v.z); });
         writeStream(w, b.normals, [](Writer &o, const glm::i16vec4 &v) { o.i16(v.x), o.i16(v.y), o.i16(v.z), o.i16(v.w); });
         writeStream(w, b.normalsF, [](Writer &o, const core::Vec3 &v) { o.f32(v.x), o.f32(v.y), o.f32(v.z); });
@@ -495,7 +520,9 @@ core::Result<std::vector<std::byte>> writeBakedMesh(std::span<const BakedPrimiti
         writeStream(w, b.colors, [](Writer &o, const glm::u8vec4 &v) { o.u8(v.x), o.u8(v.y), o.u8(v.z), o.u8(v.w); });
         writeStream(w, b.joints, [](Writer &o, const glm::u16vec4 &v) { o.u16(v.x), o.u16(v.y), o.u16(v.z), o.u16(v.w); });
         writeStream(w, b.weights, [](Writer &o, const glm::u16vec4 &v) { o.u16(v.x), o.u16(v.y), o.u16(v.z), o.u16(v.w); });
-        for (const auto &lod : b.lods) for (const std::uint32_t i : lod) w.u32(i);
+        for (const auto &lod : b.lods)
+            for (const std::uint32_t i : lod)
+                w.u32(i);
     }
     return w.take();
 }
@@ -538,8 +565,10 @@ core::Result<std::vector<BakedPrimitive>> readBakedMesh(std::span<const std::byt
         }
         BakedPrimitive b;
         b.material = r.i32();
-        for (int k = 0; k < 3; ++k) b.boundsMin[k] = r.f32();
-        for (int k = 0; k < 3; ++k) b.boundsMax[k] = r.f32();
+        for (int k = 0; k < 3; ++k)
+            b.boundsMin[k] = r.f32();
+        for (int k = 0; k < 3; ++k)
+            b.boundsMax[k] = r.f32();
         const std::uint32_t n = r.u32();
         const std::uint32_t mask = r.u32();
         const std::uint32_t lodCount = r.u32();
@@ -572,34 +601,107 @@ core::Result<std::vector<BakedPrimitive>> readBakedMesh(std::span<const std::byt
         {
             return truncated();
         }
-        const auto readAll = [n](auto &vec, auto &&one) {
+        const auto readAll = [n](auto &vec, auto &&one)
+        {
             vec.resize(n);
-            for (auto &v : vec) v = one();
+            for (auto &v : vec)
+                v = one();
         };
-        readAll(b.positions, [&] { const float x = r.f32(), y = r.f32(), z = r.f32(); return core::Vec3(x, y, z); });
+        readAll(b.positions,
+                [&]
+                {
+                    const float x = r.f32(), y = r.f32(), z = r.f32();
+                    return core::Vec3(x, y, z);
+                });
         if (flag(kNormals))
         {
-            if (q) readAll(b.normals, [&] { const auto x = r.i16(), y = r.i16(), z = r.i16(), w = r.i16(); return glm::i16vec4(x, y, z, w); });
-            else readAll(b.normalsF, [&] { const float x = r.f32(), y = r.f32(), z = r.f32(); return core::Vec3(x, y, z); });
+            if (q)
+                readAll(b.normals,
+                        [&]
+                        {
+                            const auto x = r.i16(), y = r.i16(), z = r.i16(), w = r.i16();
+                            return glm::i16vec4(x, y, z, w);
+                        });
+            else
+                readAll(b.normalsF,
+                        [&]
+                        {
+                            const float x = r.f32(), y = r.f32(), z = r.f32();
+                            return core::Vec3(x, y, z);
+                        });
         }
         if (flag(kTangents))
         {
-            if (q) readAll(b.tangents, [&] { const auto x = r.i16(), y = r.i16(), z = r.i16(), w = r.i16(); return glm::i16vec4(x, y, z, w); });
-            else readAll(b.tangentsF, [&] { const float x = r.f32(), y = r.f32(), z = r.f32(), w = r.f32(); return core::Vec4(x, y, z, w); });
+            if (q)
+                readAll(b.tangents,
+                        [&]
+                        {
+                            const auto x = r.i16(), y = r.i16(), z = r.i16(), w = r.i16();
+                            return glm::i16vec4(x, y, z, w);
+                        });
+            else
+                readAll(b.tangentsF,
+                        [&]
+                        {
+                            const float x = r.f32(), y = r.f32(), z = r.f32(), w = r.f32();
+                            return core::Vec4(x, y, z, w);
+                        });
         }
         if (flag(kUv0))
         {
-            if (q) readAll(b.uv0, [&] { const auto x = r.u16(), y = r.u16(); return glm::u16vec2(x, y); });
-            else readAll(b.uv0F, [&] { const float x = r.f32(), y = r.f32(); return core::Vec2(x, y); });
+            if (q)
+                readAll(b.uv0,
+                        [&]
+                        {
+                            const auto x = r.u16(), y = r.u16();
+                            return glm::u16vec2(x, y);
+                        });
+            else
+                readAll(b.uv0F,
+                        [&]
+                        {
+                            const float x = r.f32(), y = r.f32();
+                            return core::Vec2(x, y);
+                        });
         }
         if (flag(kUv1))
         {
-            if (q) readAll(b.uv1, [&] { const auto x = r.u16(), y = r.u16(); return glm::u16vec2(x, y); });
-            else readAll(b.uv1F, [&] { const float x = r.f32(), y = r.f32(); return core::Vec2(x, y); });
+            if (q)
+                readAll(b.uv1,
+                        [&]
+                        {
+                            const auto x = r.u16(), y = r.u16();
+                            return glm::u16vec2(x, y);
+                        });
+            else
+                readAll(b.uv1F,
+                        [&]
+                        {
+                            const float x = r.f32(), y = r.f32();
+                            return core::Vec2(x, y);
+                        });
         }
-        if (flag(kColors)) readAll(b.colors, [&] { const auto x = r.u8(), y = r.u8(), z = r.u8(), w = r.u8(); return glm::u8vec4(x, y, z, w); });
-        if (flag(kJoints)) readAll(b.joints, [&] { const auto x = r.u16(), y = r.u16(), z = r.u16(), w = r.u16(); return glm::u16vec4(x, y, z, w); });
-        if (flag(kWeights)) readAll(b.weights, [&] { const auto x = r.u16(), y = r.u16(), z = r.u16(), w = r.u16(); return glm::u16vec4(x, y, z, w); });
+        if (flag(kColors))
+            readAll(b.colors,
+                    [&]
+                    {
+                        const auto x = r.u8(), y = r.u8(), z = r.u8(), w = r.u8();
+                        return glm::u8vec4(x, y, z, w);
+                    });
+        if (flag(kJoints))
+            readAll(b.joints,
+                    [&]
+                    {
+                        const auto x = r.u16(), y = r.u16(), z = r.u16(), w = r.u16();
+                        return glm::u16vec4(x, y, z, w);
+                    });
+        if (flag(kWeights))
+            readAll(b.weights,
+                    [&]
+                    {
+                        const auto x = r.u16(), y = r.u16(), z = r.u16(), w = r.u16();
+                        return glm::u16vec4(x, y, z, w);
+                    });
         for (const std::uint32_t s : lodSizes)
         {
             std::vector<std::uint32_t> lod(s);

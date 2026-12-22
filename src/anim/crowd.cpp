@@ -1,6 +1,7 @@
 #include "orosmo/anim/crowd.hpp"
 
 #include "orosmo/core/hash.hpp"
+#include "orosmo/core/log.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
 #include "orosmo/renderer/material.hpp"
 
@@ -48,15 +49,12 @@ bool CrowdRenderer::supportedBy(const rhi::Capabilities &capabilities) noexcept
     return capabilities.maxStorageBufferBindings > kPaletteFlatBinding;
 }
 
-CrowdRenderer::~CrowdRenderer()
-{
-    device_.destroy(paletteGroup_);
-}
+CrowdRenderer::~CrowdRenderer() { device_.destroy(paletteGroup_); }
 
 core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &device, renderer::ShaderLibrary &library,
-                                                                   renderer::PipelineCache &pipelines, const std::filesystem::path &shaderDirectory,
-                                                                   const assets::Model &model, const assets::RenderModel &render,
-                                                                   const CrowdOptions &options)
+                                                                   renderer::PipelineCache &pipelines,
+                                                                   const std::filesystem::path &shaderDirectory, const assets::Model &model,
+                                                                   const assets::RenderModel &render, const CrowdOptions &options)
 {
     if (!supportedBy(device.capabilities()))
     {
@@ -77,6 +75,7 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
     float maxSum = -std::numeric_limits<float>::infinity();
 
     std::vector<char> seen(render.meshCount(), 0);
+    bool warnedTextureLimit = false; // un seul avertissement par foule, comme PbrShaderCache
     for (const assets::RenderModel::Item &item : render.items())
     {
         const int skin = model.nodes[static_cast<std::size_t>(item.node)].skin;
@@ -101,8 +100,9 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
             {
                 if (prim.joints[v][k] >= skinData.joints.size())
                 {
-                    return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: " + name + " vertex " + std::to_string(v) + " uses joint " +
-                                                                      std::to_string(prim.joints[v][k]) + " beyond its skin");
+                    return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: " + name + " vertex " + std::to_string(v) +
+                                                                      " uses joint " + std::to_string(prim.joints[v][k]) +
+                                                                      " beyond its skin");
                 }
                 influences[v].joints[k] = out->skinOffsets_[static_cast<std::size_t>(skin)] + prim.joints[v][k];
                 influences[v].weights[k] = prim.weights[v][k];
@@ -122,7 +122,22 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         }
         const auto &materials = render.materials();
         const auto &material = prim.material >= 0 ? materials[static_cast<std::size_t>(prim.material)] : materials.back();
-        std::vector<renderer::Define> defines = renderer::pbrDefines(material->features());
+        // M10 bis L8 (A139 Q4) : même budget de textures que PbrShaderCache (normale du vernis, puis parallaxe, retirées au-delà).
+        const std::uint32_t limit = device.capabilities().maxSampledTexturesPerStage;
+        const renderer::PbrTextureFit fit = renderer::fitPbrTextureLimit(material->features(), options.extraDefines, limit);
+        if ((fit.removed != 0 || !fit.fits) && !warnedTextureLimit)
+        {
+            warnedTextureLimit = true;
+            LOG_WARNING("Crowd '", name, "': ", renderer::pbrSampledTextureCount(material->features(), options.extraDefines),
+                        " sampled textures for ", limit, " allowed per fragment stage (Capabilities::maxSampledTexturesPerStage)",
+                        (fit.removed & renderer::kPbrClearcoatNormalMap) != 0 ? "; drawn without its clearcoat normal map" : "",
+                        (fit.removed & renderer::kPbrParallax) != 0 ? "; drawn without parallax" : "",
+                        fit.fits ? "" : "; still over the limit", " (warned once)");
+        }
+        // M10 bis L9 : une foule est dessinée dans la passe de scène, avant la copie de la scène : sans transmission (G1164).
+        const std::uint32_t features =
+            fit.features & ~(renderer::kPbrTransmission | renderer::kPbrTransmissionMap | renderer::kPbrThicknessMap);
+        std::vector<renderer::Define> defines = renderer::pbrDefines(features);
         defines.insert(defines.end(), options.extraDefines.begin(), options.extraDefines.end());
         auto program = library.loadGraphics(shaderDirectory / "mesh_pbr_crowd.vert", shaderDirectory / "mesh_pbr.frag", defines);
         if (!program)
@@ -201,11 +216,13 @@ core::Result<> CrowdRenderer::agentPalette(const Pose &pose, std::span<core::Mat
     return {};
 }
 
-core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std::span<const std::uint32_t> clips, std::span<const float> times)
+core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std::span<const std::uint32_t> clips,
+                                        std::span<const float> times)
 {
     if (clips_.empty())
     {
-        return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: the crowd was not created from an AnimatedModel (no clips)");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "CrowdRenderer::setAgents: the crowd was not created from an AnimatedModel (no clips)");
     }
     if (worlds.size() != clips.size() || worlds.size() != times.size())
     {
@@ -217,12 +234,13 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
     {
         if (clips[a] >= clips_.size())
         {
-            return makeError(ErrorCode::kOutOfRange, "CrowdRenderer::setAgents: agent " + std::to_string(a) + " plays clip " + std::to_string(clips[a]) +
-                                                         " of " + std::to_string(clips_.size()));
+            return makeError(ErrorCode::kOutOfRange, "CrowdRenderer::setAgents: agent " + std::to_string(a) + " plays clip " +
+                                                         std::to_string(clips[a]) + " of " + std::to_string(clips_.size()));
         }
         if (!std::isfinite(times[a]))
         {
-            return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: agent " + std::to_string(a) + " has a non-finite time");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "CrowdRenderer::setAgents: agent " + std::to_string(a) + " has a non-finite time");
         }
         const Clip &clip = clips_[clips[a]];
         float t = clip.duration() > 0.0f ? std::fmod(times[a], clip.duration()) : 0.0f;
@@ -285,7 +303,8 @@ core::Result<> CrowdRenderer::setPoses(std::span<const core::Mat4> worlds, std::
     return upload(worlds);
 }
 
-core::Result<> CrowdRenderer::ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name, bool &recreated)
+core::Result<> CrowdRenderer::ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name,
+                                           bool &recreated)
 {
     recreated = false;
     if (buffer.valid() && buffer.size() >= bytes)
@@ -311,8 +330,8 @@ core::Result<> CrowdRenderer::setAgentPalettes(std::span<const core::Mat4> world
 {
     if (palettes.size() != worlds.size() * jointCount_)
     {
-        return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgentPalettes: expected " + std::to_string(worlds.size() * jointCount_) +
-                                                          " palette matrices");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "CrowdRenderer::setAgentPalettes: expected " + std::to_string(worlds.size() * jointCount_) + " palette matrices");
     }
     revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
@@ -387,7 +406,9 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
         scratch_[a].info = glm::uvec4(static_cast<std::uint32_t>(a) * jointCount_, 0, 0, 0);
     }
     bool recreated = false;
-    if (auto r = ensureBuffer(instanceBuffer_, scratch_.size() * sizeof(CrowdGpuInstance), rhi::BufferUsage::kVertex, "crowd.instances", recreated); !r)
+    if (auto r = ensureBuffer(instanceBuffer_, scratch_.size() * sizeof(CrowdGpuInstance), rhi::BufferUsage::kVertex, "crowd.instances",
+                              recreated);
+        !r)
     {
         return std::unexpected(r.error());
     }
@@ -449,7 +470,8 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
     const rhi::BindGroupHandle palettes = paletteGroup_;
     const auto count = static_cast<std::uint32_t>(agents_);
     auto record = scene.drawCustom(
-        [commands = std::move(commands), instances, palettes, count](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
+        [commands = std::move(commands), instances, palettes, count](rhi::CommandEncoder &e,
+                                                                     rhi::BindGroupHandle frameGroup) -> core::Result<>
         {
             for (const Command &c : commands)
             {
@@ -521,7 +543,7 @@ core::Result<> CrowdRenderer::prepareShadowDraws(std::span<const std::uint32_t> 
             return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: no shader library for the shadow variant");
         }
         auto program = library_->loadGraphics(shaderDirectory_ / "mesh_pbr_crowd.vert", shaderDirectory_ / "shadow_caster.frag",
-                                               {{"OROSMO_CROWD_SHADOW", "1"}});
+                                              {{"OROSMO_CROWD_SHADOW", "1"}});
         if (!program)
         {
             return std::unexpected(program.error());
@@ -535,8 +557,8 @@ core::Result<> CrowdRenderer::prepareShadowDraws(std::span<const std::uint32_t> 
         const std::uint32_t agent = items[i];
         if (agent >= agents_)
         {
-            return makeError(ErrorCode::kOutOfRange, "CrowdRenderer::prepareShadowDraws: agent " + std::to_string(agent) + " of " +
-                                                         std::to_string(agents_));
+            return makeError(ErrorCode::kOutOfRange,
+                             "CrowdRenderer::prepareShadowDraws: agent " + std::to_string(agent) + " of " + std::to_string(agents_));
         }
         for (int c = 0; c < 4; ++c)
         {
@@ -558,8 +580,8 @@ core::Result<> CrowdRenderer::prepareShadowDraws(std::span<const std::uint32_t> 
     return shadowInstanceBuffer_.update(0, std::as_bytes(std::span(shadowScratch_)));
 }
 
-core::Result<std::uint32_t> CrowdRenderer::recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection, std::uint32_t first,
-                                                             std::uint32_t count)
+core::Result<std::uint32_t> CrowdRenderer::recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection,
+                                                             std::uint32_t first, std::uint32_t count)
 {
     if (!shadowProgram_ || paletteGroup_.isNull() || !shadowInstanceBuffer_.valid())
     {

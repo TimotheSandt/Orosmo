@@ -157,17 +157,17 @@ TEST_SUITE("assets/pbr")
         p.indices = {0, 1, 2};
         const auto v = as::pbrVertices(p);
         REQUIRE(v.size() == 3 * rd::kPbrVertexFloats);
-        CHECK(v[3 + 2] == doctest::Approx(1.0f));  // normale +Z (sens direct)
-        CHECK(v[8] == doctest::Approx(1.0f));      // tangente = +X (u croît vers +X)
-        CHECK(v[11] == doctest::Approx(1.0f));     // signe : bitangente +Y = cross(n, t)
-        CHECK(v[12] == 1.0f);                      // couleur blanche par défaut
+        CHECK(v[3 + 2] == doctest::Approx(1.0f)); // normale +Z (sens direct)
+        CHECK(v[8] == doctest::Approx(1.0f));     // tangente = +X (u croît vers +X)
+        CHECK(v[11] == doctest::Approx(1.0f));    // signe : bitangente +Y = cross(n, t)
+        CHECK(v[12] == 1.0f);                     // couleur blanche par défaut
         CHECK(v[15] == 1.0f);
         p.uv0 = {{0, 0}, {1, 0}, {0, -1}}; // v inversé : bitangente opposée
         CHECK(as::pbrVertices(p)[11] == doctest::Approx(-1.0f));
     }
 
-    TEST_CASE("RenderModel: unlit, lit dielectric, ambient-only metal, sRGB base colour map, culling, mask, instance"
-              * doctest::test_suite("assets/pbr/gpu"))
+    TEST_CASE("RenderModel: unlit, lit dielectric, ambient-only metal, sRGB base colour map, culling, mask, instance" *
+              doctest::test_suite("assets/pbr/gpu"))
     {
         FOR_EACH_BACKEND(backend)
         {

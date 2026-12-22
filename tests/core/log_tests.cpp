@@ -137,10 +137,12 @@ TEST_SUITE("Logger")
         constexpr int kThreads = 4, kPerThread = 100;
         std::vector<std::thread> threads;
         for (int t = 0; t < kThreads; ++t)
-            threads.emplace_back([t] {
-                for (int i = 0; i < kPerThread; ++i)
-                    LOG_INFO("thread ", t, " message ", i);
-            });
+            threads.emplace_back(
+                [t]
+                {
+                    for (int i = 0; i < kPerThread; ++i)
+                        LOG_INFO("thread ", t, " message ", i);
+                });
         for (auto &th : threads)
             th.join();
         Logger::FlushToFile();

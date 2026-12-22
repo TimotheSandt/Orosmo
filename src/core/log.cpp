@@ -260,30 +260,8 @@ void Logger::TrimLocked()
     lastFlushedIndex = lastFlushedIndex > drop ? lastFlushedIndex - drop : 0;
 }
 
-size_t getTerminalWidth() { return orosmo::core::system::terminalWidth(); } // OS : src/platform/system.cpp
-
-size_t Logger::CalculateLogLength(const LogMessage &log)
-{
-    size_t length = 4;
-    length += FormatTimestamp(log.time).size() + 2; // +2 for "[]"
-    if (log.repetition > 1)
-    {
-        length += std::to_string(log.repetition).size() + 2; // +2 for "[]"
-    }
-    length += LevelToString(log.level).size() + 2; // +2 for "[]"
-#ifdef DEBUG
-    if (!log.stackTrace.empty())
-    {
-        length += log.stackTrace.size() + 1; // +1 for " "
-    }
-#endif
-#ifdef DEBUG
-    length += log.file.size() + 1;             // +1 for ":"
-    length += std::to_string(log.line).size(); // +1 for ":"
-#endif
-    length += log.message.size();
-    return length;
-}
+// Interne à ce fichier (aucun en-tête ne la déclare).
+static size_t getTerminalWidth() { return orosmo::core::system::terminalWidth(); } // OS : src/platform/system.cpp
 
 size_t Logger::CalculateNumberOfLines(const LogMessage &log, size_t terminalWidth)
 {

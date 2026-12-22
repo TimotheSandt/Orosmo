@@ -144,7 +144,7 @@ void frame(Hero &h, rd::SceneRenderer &renderer, rd::Camera &camera, orosmo::rhi
 
 Il faut un fichier glTF avec une peau et au moins une animation. La démo n'en fournit pas : elle génère son personnage par code (`makeAnimatedFigure`) puis l'écrit avec `saveGltf`. Pour votre jeu, exportez un personnage depuis Blender en `.glb` ; les noms des animations sont dans `model.animations[i].name`. Les noms d'état ci-dessus sont ceux des clips ; adaptez les transitions aux vôtres. L'échelle et la position se règlent avec `render->setRootTransform(...)` (un glTF est en mètres, Y en haut).
 
-Source : `apps/demo/src/Scene/anim_scene.cpp` (`AnimScene::init`, `buildModels`, `update`, `dispatch`, `render`), adapté. L'ordre des appels d'une image (deux `beginFrame`, encodeur, `endFrame`) est expliqué dans [Lire la boucle d'une application](/demarrer/premiere-application/). La démo : `apps/demo/bin/debug/main --scene anim` après `make all-debug`.
+Source : `apps/demo/src/scene/anim_scene.cpp` (`AnimScene::init`, `buildModels`, `update`, `dispatch`, `render`), adapté. L'ordre des appels d'une image (deux `beginFrame`, encodeur, `endFrame`) est expliqué dans [Lire la boucle d'une application](/demarrer/premiere-application/). La démo : `apps/demo/bin/debug/main --scene anim` après `make all-debug`.
 
 Pièges :
 
@@ -250,6 +250,27 @@ for (std::size_t i = 0; i < h.render->meshCount(); ++i) {
 ```
 
 `shadowFeature` est le `ShadowFeature *` obtenu à la création du plugin. Les casters ne sont pas possédés : retirez-les (`removeCaster`) avant de détruire le modèle. Un maillage GPU dessiné par plusieurs nœuds n'a qu'une matrice : l'ombre suit le dernier nœud dessiné. Le guide [Ajouter des ombres](/guides/rendu-3d/ombres/#un-modèle-animé-skinning) décrit la lumière ombrée et les réglages, et le [tutoriel du jeu 3D](/demarrer/tutoriel-jeu-3d/) assemble le tout.
+
+## Niveaux de détail
+
+Un modèle plus léger peut remplacer le personnage au loin (ANIM-07). `useClipsOf` en fait un niveau du modèle : il pourra jouer
+chaque clip du modèle, par son nom, à la même durée. Soit il a ses propres clips aux mêmes noms (étirés à la durée de ceux du
+modèle), soit il reprend ceux du modèle sur son squelette, os par os, par leurs noms (mêmes parents ; moins d'os permis). Sinon
+l'appel rend une erreur `kInvalidArgument` qui nomme les clips et les os en cause, et rien ne change.
+
+```cpp
+namespace an = orosmo::anim;
+auto loin = an::AnimatedModel::create(*context, loader, "heros_loin.glb");
+if (!loin) { /* fichier illisible */ }
+if (auto pret = (*loin)->useClipsOf(**heros); !pret) {
+    LOG_WARNING(pret.error().message);          // « ... the clips 'court' ... bones missing from the model: 'main_g' »
+}
+// au changement de niveau, l'état entier passe d'un lecteur à l'autre :
+(*loin)->setPlayback((*heros)->playback());     // clip, temps, vitesse, boucle, fondu, pause, couches
+```
+
+`LevelClips` dit ce qui a été fait : `own` (ses clips gardés), `stretched` (parmi eux, ceux étirés), `shared` (clips du modèle
+repris). L'[API simple](/guides/application/api-simple/#détail-selon-la-distance) fait tout cela dans `setLod`.
 
 ## Limites
 

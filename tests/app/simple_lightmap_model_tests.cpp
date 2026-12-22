@@ -7,8 +7,11 @@
 
 #include "renderer/repo_paths.hpp"
 #include "rhi/backends.hpp"
+#include "support/result_support.hpp"
+#include "support/temp_dir.hpp"
 #include "support/test_support.hpp"
 
+#include <orosmo/assets/asset_build.hpp>
 #include <orosmo/assets/lightmap_uv.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/core/log.hpp>
@@ -63,6 +66,7 @@ struct ProbeLm8 : Scene
     using Scene::irradianceVolume;
     using Scene::lightmapResolution;
     using Scene::model;
+    using Scene::object;
     using Scene::placeCamera;
     using Scene::plane;
     using Scene::sunLight;
@@ -156,11 +160,15 @@ std::vector<char> bytesOf8(const fs::path &file)
 }
 
 // Programme lancé avec --bake-lighting : il tourne jusqu'à l'écriture du fichier, puis s'arrête.
-void bakeWith8(rhi::Backend backend, const std::function<void(Scene &)> &scene, const fs::path &file, bool shadows = false)
+// `configure` : réglages du jeu avant le démarrage (M10 bis, G1090 : fichiers d'objet lus des sources ou compilés).
+void bakeWith8(rhi::Backend backend, const std::function<void(Scene &)> &scene, const fs::path &file, bool shadows = false,
+               const std::function<void(Game &)> &configure = {})
 {
     std::error_code ec;
     fs::remove(file, ec);
     DrivenLm8 d(backend, true);
+    if (configure)
+        configure(d.game);
     d.game.enableBakedLighting();
     if (shadows)
         d.game.enableShadows();
@@ -238,7 +246,8 @@ std::size_t refusedWarnings8()
 {
     std::size_t count = 0;
     for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
-        if (record.message.find("left without lightmap UVs") != std::string::npos && record.message.find("mesh 0, primitive 0") != std::string::npos)
+        if (record.message.find("left without lightmap UVs") != std::string::npos &&
+            record.message.find("mesh 0, primitive 0") != std::string::npos)
             count += record.repetition;
     return count;
 }
@@ -347,6 +356,28 @@ void litSlab(Scene &scene, const std::string &file, bool contribute = true)
     s.ambientLight(0.0f);
     s.placeCamera({0.0f, 6.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
     s.bakedLighting(file);
+}
+
+// M10 bis (G1090) : la même dalle, décrite par un fichier d'objet (`props/floor.object.json`, clé `generateLightmapUvs`).
+void litObjectSlab(Scene &scene, const std::string &file)
+{
+    ProbeLm8 &s = static_cast<ProbeLm8 &>(scene);
+    const Entity floor = s.object("props/floor");
+    floor.setContributeGI();
+    s.data<StepsLm8>().made.push_back(floor);
+    s.sunLight({0.0f, -1.0f, 0.0f}, Color::white, 0.8f).setLightMode(LightMode::Baked);
+    s.ambientLight(0.0f);
+    s.placeCamera({0.0f, 6.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+    s.bakedLighting(file);
+}
+
+std::size_t warnings8(std::uint64_t after, const std::string &text)
+{
+    std::size_t count = 0;
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(after))
+        if (record.message.find(text) != std::string::npos)
+            count += record.repetition;
+    return count;
 }
 
 // La référence : la même dalle, éclairée par une ambiante blanche de l'intensité du soleil, sans lightmap.
@@ -577,14 +608,17 @@ TEST_SUITE("app/simple/gpu")
                     StepsLm8 &steps = s.data<StepsLm8>();
                     steps.made.push_back(s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey}).setContributeGI());
                     // A closed box (a slab alone, seen from behind, would let the light through) ; no UV2 asked.
-                    const Entity cover = s.model(crateModel({2.0f, 0.1f, 2.0f}, {0.5f, 0.5f, 0.5f, 1.0f}), {.position = {0.0f, 2.0f, 0.0f}});
+                    const Entity cover =
+                        s.model(crateModel({2.0f, 0.1f, 2.0f}, {0.5f, 0.5f, 0.5f, 1.0f}), {.position = {0.0f, 2.0f, 0.0f}});
                     if (roof)
                         cover.setContributeGI();
                     steps.made.push_back(cover);
-                    steps.made.push_back(s.model(movingSlab(), {.position = {40.0f, 0.0f, 0.0f}, .generateLightmapUvs = true}).setContributeGI());
+                    steps.made.push_back(
+                        s.model(movingSlab(), {.position = {40.0f, 0.0f, 0.0f}, .generateLightmapUvs = true}).setContributeGI());
                     const Group decor = s.group("decor");
                     // Its first primitive is degenerate (refused by the unwrap) : the slab after it still gets its UV2 and a place.
-                    steps.made.push_back(decor.model(slabAfterDegenerate(2.0f), {.position = {-4.5f, 0.5f, 0.0f}, .generateLightmapUvs = true}));
+                    steps.made.push_back(
+                        decor.model(slabAfterDegenerate(2.0f), {.position = {-4.5f, 0.5f, 0.0f}, .generateLightmapUvs = true}));
                     steps.made.push_back(decor.model(movingSlab(), {.position = {44.0f, 0.0f, 0.0f}}));
                     decor.setContributeGI();
                     s.sunLight({0.0f, -1.0f, 0.0f}, Color::white, 0.8f).setLightMode(LightMode::Baked);
@@ -629,7 +663,7 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.application->lightmaps()->active());
                 const std::vector<Entity> &made = d.steps().made;
                 CHECK(made.at(1).contributeGI() == roof);
-                CHECK(d.places(made.at(1)).empty()); // no lightmap UVs : no place
+                CHECK(d.places(made.at(1)).empty());    // no lightmap UVs : no place
                 CHECK_FALSE(made.at(2).contributeGI()); // animated : refused
                 CHECK(d.places(made.at(2)).empty());
                 CHECK(made.at(3).contributeGI()); // by its group
@@ -706,6 +740,118 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("M10bis-G1090 a model of an object file baked from its sources (orosmo bake, debug) is read from its compiled .asset "
+              "(final build), and the other way ; a stale bake is refused with one clear warning")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"m10bis_g1090"};
+        const fs::path root = dir.path / "assets";
+        const fs::path out = dir.path / "bin" / "assets";
+        fs::create_directories(root / "props");
+        REQUIRE(as::saveGltf(slabModel(30.0f), root / "props" / "floor.glb").has_value());
+        std::ofstream(root / "props" / "floor.object.json", std::ios::binary)
+            << R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true})";
+        as::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        options.compile.texture.uastcLevel = 0;
+        options.compile.texture.zstd = false;
+        const as::BuildReport report = tests::valueOf(as::buildAssets(options));
+        for (const auto &failure : report.failures)
+            MESSAGE(failure.file, ": ", failure.error.message);
+        REQUIRE(report.ok());
+        const auto reading = [&](AssetFiles files)
+        { return [&, files](Game &game) { game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out); }; };
+        // What changed (G1090) : the compiled geometry is not the one of the sources, their fingerprint of the sources is the same.
+        {
+            std::ifstream in(out / "props" / "floor.asset", std::ios::binary);
+            const std::vector<char> raw{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+            std::vector<std::byte> bytes(raw.size());
+            std::transform(raw.begin(), raw.end(), bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
+            const as::LoadedObject compiled = tests::valueOf(as::loadObject(bytes));
+            const as::ResolvedObject resolved = tests::valueOf(as::resolveObject(
+                tests::valueOf(as::parseObject(R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true})", "floor.object.json"))));
+            const as::LoadedObject source = tests::valueOf(as::loadObjectSource(resolved, root / "props"));
+            const as::MeshPrimitive &c = compiled.model->meshes.at(0).primitives.at(0);
+            const as::MeshPrimitive &p = source.model->meshes.at(0).primitives.at(0);
+            CHECK(as::geometryFingerprint(c) != as::geometryFingerprint(p));
+            CHECK(c.sourceFingerprint == p.sourceFingerprint);
+        }
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            const fs::path fromSources = fileFor8(backend, "object_sources");
+            const fs::path fromCompiled = fileFor8(backend, "object_compiled");
+            const auto scene = [](const fs::path &file) { return [file](Scene &s) { litObjectSlab(s, file.string()); }; };
+            bakeWith8(backend, scene(fromSources), fromSources, false, reading(AssetFiles::Sources));
+            bakeWith8(backend, scene(fromCompiled), fromCompiled, false, reading(AssetFiles::Compiled));
+            auto sources = rd::loadBakedLighting(fromSources);
+            auto compiled = rd::loadBakedLighting(fromCompiled);
+            REQUIRE(sources.has_value());
+            REQUIRE(compiled.has_value());
+            REQUIRE(sources->lightmaps.has_value());
+            REQUIRE(compiled->lightmaps.has_value());
+            REQUIRE(sources->lightmaps->fingerprint.objects.size() == 1);
+            REQUIRE(compiled->lightmaps->fingerprint.objects.size() == 1);
+            // The same fingerprint, whichever files the bake read (the one of the sources).
+            const rd::LightmapObjectFingerprint &a = sources->lightmaps->fingerprint.objects[0];
+            const rd::LightmapObjectFingerprint &b = compiled->lightmaps->fingerprint.objects[0];
+            CHECK(a.geometry == b.geometry);
+            CHECK(a.vertexCount == 4);
+            CHECK(b.vertexCount == 4);
+            CHECK(a.indexCount == b.indexCount);
+
+            // Each file read by each version : lightmaps used, the floor in its place, no warning, the same picture.
+            std::vector<rd::Image> pictures;
+            for (const fs::path &file : {fromSources, fromCompiled})
+                for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+                {
+                    CAPTURE(file.filename().string());
+                    CAPTURE(static_cast<int>(files));
+                    const std::uint64_t since = orosmo::core::Logger::LastSequence();
+                    DrivenLm8 d(backend, false);
+                    reading(files)(d.game);
+                    d.game.enableBakedLighting();
+                    d.steps().start = scene(file);
+                    d.start();
+                    pictures.push_back(d.picture());
+                    REQUIRE(d.application->lightmaps() != nullptr);
+                    CHECK(d.application->lightmaps()->active());
+                    CHECK(d.places(d.steps().made.at(0)) == std::vector<std::uint32_t>{0});
+                    CHECK(warnings8(since, "made for another scene") == 0);
+                    CHECK(centrePixel8(pictures.back()) > 60); // the Baked sun, from the lightmap (no ambient)
+                    CHECK(largestDifference8(pictures.back(), pictures.front()) <= 3);
+                    CHECK(d.application->device().validationErrorCount() == 0);
+                    CHECK(d.game.error().empty());
+                }
+
+            // A stale bake : the floor of the sources changed since (another size), the .asset not compiled again ; the sources
+            // are read : refused, the light probes instead, ONE warning that says why, even when the file is read again.
+            REQUIRE(as::saveGltf(slabModel(20.0f), root / "props" / "floor.glb").has_value());
+            {
+                const std::uint64_t since = orosmo::core::Logger::LastSequence();
+                DrivenLm8 d(backend, false);
+                reading(AssetFiles::Sources)(d.game);
+                d.game.enableBakedLighting();
+                d.steps().start = scene(fromSources);
+                d.start();
+                d.picture();
+                REQUIRE(d.application->lightmaps() != nullptr);
+                CHECK_FALSE(d.application->lightmaps()->active());
+                CHECK(d.places(d.steps().made.at(0)).empty());
+                CHECK(warnings8(since, "made for another scene (static object 0: its mesh changed") == 1);
+                CHECK(warnings8(since, "orosmo bake") == 1);
+                CHECK(d.application->loadBakedLighting(fromSources).has_value());
+                d.picture();
+                CHECK(warnings8(since, "made for another scene") == 1);
+                CHECK(d.application->device().validationErrorCount() == 0);
+            }
+            REQUIRE(as::saveGltf(slabModel(30.0f), root / "props" / "floor.glb").has_value());
+            std::error_code ec;
+            fs::remove_all(fromSources.parent_path(), ec);
+        }
+    }
+
     TEST_CASE("M10-L7c8 pictures before / after of the workshop with a model (OROSMO_TEST_DUMP=<folder>, for the devlog ; skipped "
               "without it)")
     {
@@ -753,8 +899,8 @@ TEST_SUITE("app/simple/gpu")
                 const rd::Image picture = d.picture(5);
                 CHECK(d.application->lightmaps() != nullptr);
                 CHECK(d.application->device().validationErrorCount() == 0);
-                CHECK(rd::savePng(picture, dir / (std::string("m10-l7c8-") + (lightmapped ? "apres-modele-lightmap-" : "avant-modele-sans-lightmap-") +
-                                                  tag + ".png"))
+                CHECK(rd::savePng(picture, dir / (std::string("m10-l7c8-") +
+                                                  (lightmapped ? "apres-modele-lightmap-" : "avant-modele-sans-lightmap-") + tag + ".png"))
                           .has_value());
                 fs::remove(file, ec);
             }

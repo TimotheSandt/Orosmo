@@ -116,8 +116,8 @@ core::Result<rhi::BindGroupHandle> PostEffect::frameGroup(const rhi::BindGroupDe
     return *group;
 }
 
-core::Result<rhi::PipelineHandle> PostEffect::fullscreenPipeline(const ShaderProgram &program, rhi::Format format, const rhi::BlendState &blend,
-                                                                 rhi::ColorWriteMask mask)
+core::Result<rhi::PipelineHandle> PostEffect::fullscreenPipeline(const ShaderProgram &program, rhi::Format format,
+                                                                 const rhi::BlendState &blend, rhi::ColorWriteMask mask)
 {
     GraphicsState state;
     state.raster.cull = rhi::CullMode::kNone;
@@ -130,8 +130,7 @@ void PostEffect::declareCopyToScene(RenderGraphBuilder &builder, const std::stri
 {
     const RgTexture scene = builder.resources().sceneColor;
     builder.graph()
-        .addPass(name, PassType::kRaster,
-                 [this, source, scene](RenderPassContext &ctx) -> core::Result<>
+        .addPass(name, PassType::kRaster, [this, source, scene](RenderPassContext &ctx) -> core::Result<>
                  { return context_->blit().draw(ctx.encoder(), ctx.texture(source), context_->nearestSampler(), ctx.desc(scene).format); })
         .read(source)
         .writeColor(scene, rhi::LoadOp::kDontCare);
@@ -257,9 +256,13 @@ core::Result<> ColorGradingFeature::setLut(const ColorLut &lut)
         return makeError(ErrorCode::kInvalidArgument, "ColorGradingFeature::setLut: the LUT needs size^3 colors (size >= 2)");
     }
     // Toutes les composantes dans [0, 1] et finies, avant toute création : la LUT précédente reste intacte sinon.
-    const bool inRange = std::ranges::all_of(lut.values, [](const glm::vec3 &v)
-                                             { return std::isfinite(v.r) && std::isfinite(v.g) && std::isfinite(v.b) && glm::all(glm::greaterThanEqual(v, glm::vec3(0.0f))) &&
-                                                      glm::all(glm::lessThanEqual(v, glm::vec3(1.0f))); });
+    const bool inRange = std::ranges::all_of(lut.values,
+                                             [](const glm::vec3 &v)
+                                             {
+                                                 return std::isfinite(v.r) && std::isfinite(v.g) && std::isfinite(v.b) &&
+                                                        glm::all(glm::greaterThanEqual(v, glm::vec3(0.0f))) &&
+                                                        glm::all(glm::lessThanEqual(v, glm::vec3(1.0f)));
+                                             });
     if (!inRange)
     {
         return makeError(ErrorCode::kInvalidArgument, "ColorGradingFeature::setLut: every LUT component must be finite and in [0, 1]");
@@ -326,9 +329,12 @@ core::Result<> ColorGradingFeature::declare(RenderGraphBuilder &builder)
                          return std::unexpected(pipeline.error());
                      }
                      rhi::BindGroupDesc desc;
+                     desc.entries.push_back({.binding = 0,
+                                             .type = rhi::BindingType::kSampledTexture,
+                                             .texture = ctx.texture(scene),
+                                             .sampler = context_->nearestSampler()});
                      desc.entries.push_back(
-                         {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(scene), .sampler = context_->nearestSampler()});
-                     desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = lut, .sampler = context_->linearSampler()});
+                         {.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = lut, .sampler = context_->linearSampler()});
                      desc.debugName = "post.color-grading";
                      auto group = frameGroup(desc);
                      if (!group)
@@ -376,8 +382,13 @@ core::Result<> VignetteFeature::declare(RenderGraphBuilder &builder)
     } push{{settings_.intensity, settings_.radius, settings_.softness, settings_.roundness},
            {static_cast<float>(size.width) / static_cast<float>(std::max(size.height, 1u)), 0.0f, 0.0f, 0.0f}};
     // Multiplication de la scène : destination × source, alpha inchangé.
-    const rhi::BlendState multiply{true, rhi::BlendFactor::kZero, rhi::BlendFactor::kSrcColor, rhi::BlendOp::kAdd,
-                                   rhi::BlendFactor::kZero, rhi::BlendFactor::kOne, rhi::BlendOp::kAdd};
+    const rhi::BlendState multiply{true,
+                                   rhi::BlendFactor::kZero,
+                                   rhi::BlendFactor::kSrcColor,
+                                   rhi::BlendOp::kAdd,
+                                   rhi::BlendFactor::kZero,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendOp::kAdd};
     builder.graph()
         .addPass(kName, PassType::kRaster,
                  [this, scene, push, multiply](RenderPassContext &ctx) -> core::Result<>
@@ -402,7 +413,8 @@ core::Result<> VignetteFeature::declare(RenderGraphBuilder &builder)
 bool PostEffects::hdrActive() const noexcept
 {
     const PostEffect *effects[] = {autoExposure, bloom, tonemap, colorGrading, vignette};
-    return std::any_of(std::begin(effects), std::end(effects), [](const PostEffect *e) { return e != nullptr && e->enabled() && e->needsHdr(); });
+    return std::any_of(std::begin(effects), std::end(effects),
+                       [](const PostEffect *e) { return e != nullptr && e->enabled() && e->needsHdr(); });
 }
 
 core::Result<> PostEffects::sync(SceneRenderer &renderer) const
@@ -431,7 +443,8 @@ core::Result<PostEffects> addPostEffects(SceneRenderer &renderer, rhi::Device &d
     }
     // Tout est créé avant d'enregistrer quoi que ce soit : un échec ne laisse aucun effet à moitié installé.
     std::unique_ptr<AutoExposureFeature> autoExposure;
-    if (AutoExposureFeature::supportedBy(device.capabilities())) // capacités lues (règle 11) : sinon pas d'exposition automatique, exposition unitaire
+    if (AutoExposureFeature::supportedBy(
+            device.capabilities())) // capacités lues (règle 11) : sinon pas d'exposition automatique, exposition unitaire
     {
         auto created = AutoExposureFeature::create(*context);
         if (!created)

@@ -50,11 +50,10 @@ template <> struct orosmo::core::Reflect<TerrainParams>
     static constexpr auto fields()
     {
         return std::make_tuple(field("frequency", &TerrainParams::frequency, range(0.0, 16.0), "base noise frequency"),
-                               field("octaves", &TerrainParams::octaves, range(1, 16)),
-                               field("seed", &TerrainParams::seed), field("wireframe", &TerrainParams::wireframe),
-                               field("label", &TerrainParams::label), field("origin", &TerrainParams::origin),
-                               field("mode", &TerrainParams::mode), field("layers", &TerrainParams::layers),
-                               field("resolution", &TerrainParams::resolution));
+                               field("octaves", &TerrainParams::octaves, range(1, 16)), field("seed", &TerrainParams::seed),
+                               field("wireframe", &TerrainParams::wireframe), field("label", &TerrainParams::label),
+                               field("origin", &TerrainParams::origin), field("mode", &TerrainParams::mode),
+                               field("layers", &TerrainParams::layers), field("resolution", &TerrainParams::resolution));
     }
 };
 
@@ -81,14 +80,16 @@ TEST_SUITE("core/serialization")
     {
         TerrainParams p;
         int count = 0;
-        forEachField(p, [&](const char *name, auto &value, const Range &) {
-            ++count;
-            if (std::string(name) == "octaves")
-            {
-                if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, int>)
-                    value = 9;
-            }
-        });
+        forEachField(p,
+                     [&](const char *name, auto &value, const Range &)
+                     {
+                         ++count;
+                         if (std::string(name) == "octaves")
+                         {
+                             if constexpr (std::is_same_v<std::remove_cvref_t<decltype(value)>, int>)
+                                 value = 9;
+                         }
+                     });
         CHECK(count == 9);
         CHECK(p.octaves == 9);
     }
@@ -180,7 +181,8 @@ TEST_SUITE("core/serialization")
     {
         // Version 1 appelait le champ « freq » ; la version 2 l'appelle « frequency ».
         MigrationTable migrations;
-        migrations[1] = [](Json &data) -> Result<> {
+        migrations[1] = [](Json &data) -> Result<>
+        {
             if (data.contains("freq"))
             {
                 data["frequency"] = data["freq"];

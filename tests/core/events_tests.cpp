@@ -90,11 +90,13 @@ TEST_SUITE("core/events")
         EventBus bus;
         int a = 0, late = 0;
         Subscription lateSub, self;
-        self = bus.subscribe<Damage>([&](const Damage &) {
-            ++a;
-            self.reset();
-            lateSub = bus.subscribe<Damage>([&](const Damage &) { ++late; });
-        });
+        self = bus.subscribe<Damage>(
+            [&](const Damage &)
+            {
+                ++a;
+                self.reset();
+                lateSub = bus.subscribe<Damage>([&](const Damage &) { ++late; });
+            });
         bus.publish(Damage{1});
         CHECK(a == 1);
         CHECK(late == 0); // le nouvel abonné ne reçoit pas l'événement en cours
@@ -127,11 +129,13 @@ TEST_SUITE("core/events")
         Ctx *c = &ctx;
         // 16 octets, trivialement copiable : la capture est stockée dans le std::function lui-même, donc dans le
         // tableau des abonnés. Si ce tableau se réalloue pendant l'appel, elle serait déplacée sous les pieds du handler.
-        auto first = ctx.bus.subscribe<Damage>([c, probe = 42](const Damage &) {
-            for (int i = 0; i < 200; ++i)
-                c->subs.push_back(c->bus.subscribe<Damage>([](const Damage &) {}));
-            c->seen = probe; // lu après les abonnements : doit toujours valoir 42
-        });
+        auto first = ctx.bus.subscribe<Damage>(
+            [c, probe = 42](const Damage &)
+            {
+                for (int i = 0; i < 200; ++i)
+                    c->subs.push_back(c->bus.subscribe<Damage>([](const Damage &) {}));
+                c->seen = probe; // lu après les abonnements : doit toujours valoir 42
+            });
         ctx.bus.publish(Damage{1});
         CHECK(ctx.seen == 42);
         CHECK(ctx.bus.subscriberCount<Damage>() == 201);

@@ -29,7 +29,8 @@ class VkEncoder final : public CommandEncoder
     void setPushConstants(std::span<const std::byte> data) override;
     void setViewport(const Viewport &viewport) override;
     void setScissor(const Rect &rect) override;
-    void draw(std::uint32_t vertexCount, std::uint32_t instanceCount = 1, std::uint32_t firstVertex = 0, std::uint32_t firstInstance = 0) override;
+    void draw(std::uint32_t vertexCount, std::uint32_t instanceCount = 1, std::uint32_t firstVertex = 0,
+              std::uint32_t firstInstance = 0) override;
     void drawIndexed(std::uint32_t indexCount, std::uint32_t instanceCount = 1, std::uint32_t firstIndex = 0, std::int32_t vertexOffset = 0,
                      std::uint32_t firstInstance = 0) override;
     void drawIndirect(BufferHandle args, std::uint64_t offset, std::uint32_t drawCount, std::uint32_t stride = 0) override;
@@ -40,7 +41,10 @@ class VkEncoder final : public CommandEncoder
     void copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy &region) override;
     void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) override;
     void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) override;
+    void copyTexture(TextureHandle src, TextureHandle dst, const TextureToTextureCopy &region) override;
     void generateMips(TextureHandle texture) override;
+    // EXT-03 (vk_acceleration.cpp)
+    void buildAccelerationStructure(AccelerationStructureHandle handle, AccelerationStructureBuildMode mode) override;
     void beginDebugGroup(const char *name) override;
     void endDebugGroup() override;
     void writeTimestamp(QueryPoolHandle pool, std::uint32_t index) override;
@@ -65,8 +69,8 @@ class VkEncoder final : public CommandEncoder
     void applyViewport();
     void releaseCommandBuffers() noexcept;
     // Transition d'une sous-ressource (niveau, couche ou tranche) d'une texture vivante.
-    void transition(const TextureRes &texture, VkImageLayout from, VkImageLayout to, std::uint32_t mip, std::uint32_t mipCount, std::uint32_t layer,
-                    std::uint32_t layerCount);
+    void transition(const TextureRes &texture, VkImageLayout from, VkImageLayout to, std::uint32_t mip, std::uint32_t mipCount,
+                    std::uint32_t layer, std::uint32_t layerCount);
 
     VulkanDevice &device_;
     VkCommandBuffer commandBuffer_ = VK_NULL_HANDLE;

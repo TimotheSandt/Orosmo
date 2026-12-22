@@ -321,7 +321,8 @@ void Widget::drawText(const Ui &ui, renderer::DrawList &list, std::string_view t
     else if (align == Align::kEnd)
         x += r.size.x - size.x;
     const float y = r.position.y + (r.size.y - size.y) * 0.5f;
-    ui.font().draw(list, text, {std::round(x), std::round(y)}, style.fontSize, color != nullptr ? *color : style.foreground, style.font.get());
+    ui.font().draw(list, text, {std::round(x), std::round(y)}, style.fontSize, color != nullptr ? *color : style.foreground,
+                   style.font.get());
 }
 
 Rect Widget::inset(const Rect &r, float padding) noexcept
@@ -342,6 +343,7 @@ bool Widget::onSecondaryClick(Ui &, glm::vec2) { return false; }
 bool Widget::openContextMenu(Ui &, glm::vec2) { return false; }
 void Widget::onOutsideClick(Ui &) {}
 void Widget::onHoverChanged(Ui &, bool) {}
+bool Widget::scrollChildIntoView(Rect &) { return false; }
 bool Widget::onWheel(Ui &, glm::vec2) { return false; }
 void Widget::onKey(Ui &, int) {}
 bool Widget::usesArrowKey(int, bool) const { return false; }

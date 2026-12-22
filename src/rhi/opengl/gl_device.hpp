@@ -2,11 +2,14 @@
 #pragma once
 
 #include "orosmo/rhi/device.hpp"
+#include "../memory_ledger.hpp"
 
 #include <glad/glad.h>
 
 #include <array>
+#include <bitset>
 #include <string>
+#include <string_view>
 #include <cstdint>
 #include <atomic>
 #include <deque>
@@ -46,7 +49,7 @@ struct TextureRes
     GLenum target = 0;
     TextureDesc desc;
     std::uint32_t levels = 1;
-    std::uint32_t layers = 1; // couches réelles (6 pour un cube)
+    std::uint32_t layers = 1;        // couches réelles (6 pour un cube)
     bool defaultFramebuffer = false; // backbuffer d'une fenêtre : framebuffer 0, non échantillonnable
 };
 
@@ -59,12 +62,20 @@ struct ShaderRes
 {
     GLuint id = 0;
     ShaderStage stage = ShaderStage::kVertex;
+    bool mayWriteStorage = true; // M10 bis L15 : glslMayWriteStorage du source (vrai dans le doute)
 };
+
+// M10 bis L15 : vrai si le source GLSL peut écrire dans le stockage : un bloc `buffer` sans `readonly`, une image `uniform` sans
+// `readonly`, ou un `atomic_uint`. Lecture du texte (commentaires retirés), sans préprocesseur : un qualificatif venu d'une macro
+// ou un bloc écrit dans une branche `#if` inactive compte comme une écriture. Faux seulement quand chaque bloc de stockage et
+// chaque image sont déclarés `readonly` en toutes lettres (le GLSL 430 de `translateToGlsl430` le fait).
+bool glslMayWriteStorage(std::string_view source);
 
 struct PipelineRes
 {
     bool compute = false;
-    bool usesStorage = false; // le programme déclare un bloc de stockage ou une image (lu à l'édition de liens)
+    bool usesStorage = false;  // le programme déclare un bloc de stockage ou une image (lu à l'édition de liens)
+    bool writesStorage = true; // M10 bis L15 : un de ses shaders peut écrire dans le stockage (glslMayWriteStorage)
     GLuint program = 0;
     GLuint vao = 0;
     GLenum topology = GL_TRIANGLES;
@@ -74,11 +85,25 @@ struct PipelineRes
     Format depthFormat = Format::kUndefined;
     std::array<std::uint32_t, 16> strides{}; // par binding de sommets
     std::array<bool, 16> bindingUsed{};
+    // G1296 : emplacements plats lus par le programme (réflexion à l'édition de liens), par espace de liaison d'OpenGL
+    // (`BindingSpace`) ; l'encodeur refuse un dessin ou un calcul dont un emplacement n'est fourni par aucun groupe lié, comme
+    // Vulkan (sans cela, OpenGL lit sans erreur ce qu'un groupe précédent y avait laissé). L'UBO des push constants n'y est pas.
+    std::array<std::bitset<kFlatBindingCount>, 4> reads{};
+};
+
+// G1296 : espaces de liaison d'OpenGL (un même emplacement plat n'y désigne pas la même chose).
+enum class BindingSpace : std::uint8_t
+{
+    kUniformBlock,
+    kStorageBlock,
+    kTexture,
+    kImage,
 };
 
 struct BindGroupRes
 {
     std::vector<BindGroupEntry> entries;
+    std::string debugName; // G1296 : nommé dans le refus d'une liaison absente, comme sous Vulkan
 };
 
 struct QueryPoolRes
@@ -135,6 +160,8 @@ class GlDevice final : public Device
     void destroy(PipelineHandle handle) override;
     void destroy(BindGroupHandle handle) override;
     void destroy(QueryPoolHandle handle) override;
+    // EXT-03 : pas de structures d'accélération sur OpenGL : les fonctions de `Device` refusent (kUnsupported) ; destroy est sans effet.
+    using Device::destroy;
 
     Result<TextureDesc> textureDesc(TextureHandle texture) const override;
     Result<> updateBuffer(BufferHandle buffer, std::uint64_t offset, std::span<const std::byte> data) override;
@@ -156,6 +183,7 @@ class GlDevice final : public Device
 
     std::uint64_t validationErrorCount() const noexcept override { return validationErrors_.load(); }
     DeviceStats stats() const noexcept override;
+    MemoryStats memoryStats() const override; // M10 bis L15
 
     // ── Usage interne (GlEncoder) ────────────────────────────────────────────────────────────────────────────────
     // Un tampon mappé obtenu ici par l'encodeur est « utilisé » par le lot en cours (voir BufferRes::lastUse) : marquage prudent,
@@ -181,7 +209,8 @@ class GlDevice final : public Device
     void uploadRegion(const TextureRes &texture, const SliceRegion &region, std::uint32_t rowLength, std::uintptr_t source);
     Result<> readRegion(const TextureRes &texture, const SliceRegion &region, std::uint32_t rowLength, std::uintptr_t destination);
 
-    GLuint framebufferFor(const FboKey &key, std::uint32_t colorCount, const std::array<const TextureRes *, kMaxAttachments + 1> &attachments);
+    GLuint framebufferFor(const FboKey &key, std::uint32_t colorCount,
+                          const std::array<const TextureRes *, kMaxAttachments + 1> &attachments);
     GLuint scratchFramebuffer() const noexcept { return scratchFbo_; }
     GLuint pushConstantBuffer() const noexcept { return pushBuffer_; }
     GLuint emptyVertexArray() const noexcept { return emptyVao_; }
@@ -229,7 +258,7 @@ class GlDevice final : public Device
     Result<> refreshWindowBackbuffer();
 
     GLFWwindow *window_ = nullptr;
-    bool ownsWindow_ = true;  // false : fenêtre adoptée, détruite par son créateur
+    bool ownsWindow_ = true; // false : fenêtre adoptée, détruite par son créateur
     bool windowed_ = false;
     bool glReady_ = false;
     bool debugCallbackInstalled_ = false;
@@ -266,7 +295,7 @@ class GlDevice final : public Device
     std::vector<FrameFence> fences_;
     // Lots de soumission (un par `submit`) pour les tampons kUpload mappés : une clôture par lot qui en a utilisé un.
     bool bufferStorage_ = false;
-    std::uint64_t useSerial_ = 1;   // lot en cours d'enregistrement
+    std::uint64_t useSerial_ = 1;    // lot en cours d'enregistrement
     std::uint64_t completedUse_ = 0; // dernier lot dont la clôture est franchie
     bool batchUsesMapped_ = false;
     struct UseFence
@@ -277,6 +306,11 @@ class GlDevice final : public Device
     std::deque<UseFence> useFences_;
     std::uint64_t mappedWrites_ = 0;
     std::uint64_t orderedWrites_ = 0;
+    // M10 bis L15 : octets par catégorie (données des tampons et des textures ; le framebuffer d'une fenêtre ne compte pas) et
+    // commandes soumises.
+    detail::MemoryLedger memory_;
+    std::uint64_t drawCalls_ = 0;
+    std::uint64_t dispatches_ = 0;
     std::vector<std::pair<FboKey, GLuint>> framebuffers_;
     GLuint scratchFbo_ = 0;
     GLuint pushBuffer_ = 0;

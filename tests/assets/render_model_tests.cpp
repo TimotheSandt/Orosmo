@@ -161,8 +161,8 @@ using namespace render_model_test;
 
 TEST_SUITE("assets/render_model")
 {
-    TEST_CASE("pbrMaterialDesc: texture, image and sampler indices out of range are errors, never reads"
-              * doctest::test_suite("assets/render_model/gpu"))
+    TEST_CASE("pbrMaterialDesc: texture, image and sampler indices out of range are errors, never reads" *
+              doctest::test_suite("assets/render_model/gpu"))
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -243,8 +243,8 @@ TEST_SUITE("assets/render_model")
         }
     }
 
-    TEST_CASE("RenderModel: embedded images of two models in one cache do not collide; one image referenced twice is shared"
-              * doctest::test_suite("assets/render_model/gpu"))
+    TEST_CASE("RenderModel: embedded images of two models in one cache do not collide; one image referenced twice is shared" *
+              doctest::test_suite("assets/render_model/gpu"))
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -265,7 +265,7 @@ TEST_SUITE("assets/render_model")
                 return m;
             };
             auto red = scene.model(withImage(pngBytes(dir, "red.png", 255, 0, 0), 2)); // clé de source par défaut
-            CHECK(scene.textures->size() == 1);                                          // même image, même rôle : partagée
+            CHECK(scene.textures->size() == 1);                                        // même image, même rôle : partagée
             auto green = scene.model(withImage(pngBytes(dir, "green.png", 0, 255, 0), 1));
             CHECK(scene.textures->size() == 2);
             const auto pxRed = scene.render(red);
@@ -278,8 +278,8 @@ TEST_SUITE("assets/render_model")
         }
     }
 
-    TEST_CASE("RenderModel: two skinned nodes on one primitive get their own GPU mesh; static nodes share theirs, at rest"
-              * doctest::test_suite("assets/render_model/gpu"))
+    TEST_CASE("RenderModel: two skinned nodes on one primitive get their own GPU mesh; static nodes share theirs, at rest" *
+              doctest::test_suite("assets/render_model/gpu"))
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -396,8 +396,8 @@ TEST_SUITE("assets/render_model")
         }
     }
 
-    TEST_CASE("RenderModel: a mirrored node keeps its normal map's green axis (lit the same from +Y)"
-              * doctest::test_suite("assets/render_model/gpu"))
+    TEST_CASE("RenderModel: a mirrored node keeps its normal map's green axis (lit the same from +Y)" *
+              doctest::test_suite("assets/render_model/gpu"))
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -431,8 +431,8 @@ TEST_SUITE("assets/render_model")
         }
     }
 
-    TEST_CASE("RenderModel::rebuildMaterials: new groups reach every mesh; the variant follows shadow reception"
-              * doctest::test_suite("assets/render_model/gpu"))
+    TEST_CASE("RenderModel::rebuildMaterials: new groups reach every mesh; the variant follows shadow reception" *
+              doctest::test_suite("assets/render_model/gpu"))
     {
         FOR_EACH_BACKEND(backend)
         {

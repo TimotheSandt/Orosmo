@@ -83,7 +83,7 @@ struct Model;
 struct LoadedObject;
 struct OpenedGroup;
 class TextureCache;
-}
+} // namespace orosmo::assets
 namespace orosmo::anim
 {
 class AnimatedModel;
@@ -95,7 +95,9 @@ struct Clip;
 namespace orosmo::renderer
 {
 class Texture;
-}
+struct PbrMaterialDesc;
+class PbrMaterial;
+} // namespace orosmo::renderer
 namespace orosmo::core
 {
 class TaskSystem;
@@ -261,8 +263,8 @@ struct HeightPlane
     Vec3 position{0.0f};
     // x and z : the extent (metres) ; y : the height of a texel worth 1 (the red channel of the image : R32F, RG32F, RGBA16F or RGBA8).
     Vec3 size{10.0f, 1.0f, 10.0f};
-    Color color = Color::white; // tints it
-    GpuImage colors{};          // optional : the colour of each texel (RGBA8, RGBA16F), the same size or not ; else `color`
+    Color color = Color::white;   // tints it
+    GpuImage colors{};            // optional : the colour of each texel (RGBA8, RGBA16F), the same size or not ; else `color`
     std::uint32_t resolution = 0; // vertices per side, 2 to 1024 ; 0 : the width of the image (at most 1024)
 };
 
@@ -391,6 +393,14 @@ enum class ReflectionQuality : std::uint8_t
     High,   // 64
 };
 
+// M10 bis L5 (REN-40) : how what lets light through is drawn (`Game::setTransparencyMode`). The names of Unreal's
+// « Order Independent Transparency » and Unity's sorting of transparent objects.
+enum class TransparencyMode : std::uint8_t
+{
+    Sorted,          // the default : each transparent object drawn from the back to the front (by its centre)
+    WeightedBlended, // order-independent transparency, weighted blended : crossing objects mix right whatever the order, approached
+};
+
 // M10 L6 : light that bounces (`Game::enableGlobalIllumination`). The probes of the volume see the scene a few at a time, each
 // picture : the more probes per picture and the finer their views, the faster the light follows what moves, and the dearer.
 enum class GlobalIlluminationQuality : std::uint8_t
@@ -420,6 +430,15 @@ enum class BakedLightingQuality : std::uint8_t
     High,    // 20 texels per metre, 256 samples, 3 bounces : the final version
 };
 
+// M10 bis L20 (A155 point 6) : what bakes the lightmaps (`Game::setLightmapper`), Unity's Lighting Settings › Lightmapper (Progressive
+// CPU, Progressive GPU) ; Blender says Device : CPU / GPU Compute. The same pictures within a small difference, faster on the GPU.
+enum class Lightmapper : std::uint8_t
+{
+    Cpu,  // the default : on the processor (all its cores), the reference
+    Gpu,  // on the graphics card (compute, or its ray tracing when it has it) ; without what it needs : on the CPU, with a warning
+    Auto, // the GPU when it can, else the CPU (a message says which)
+};
+
 // M10 L7c-7 : what an object that contributes to the baked lighting (`Entity::setContributeGI`) reads (Unity's Receive Global
 // Illumination).
 enum class ReceiveGI : std::uint8_t
@@ -428,11 +447,20 @@ enum class ReceiveGI : std::uint8_t
     LightProbes, // the probes of `irradianceVolume`, as a moving object (it still hides and bounces light in the bake)
 };
 
+// REN-20 (A162 point 10) : how the scene, drawn smaller than the window (`Game::setUpscaler`), is brought back to its size. Unity's
+// URP names (Upscaling Filter : Bilinear, FidelityFX Super Resolution 1.0) and Unreal's (TAAU, Temporal Anti-Aliasing Upsample).
+enum class Upscaler : std::uint8_t
+{
+    Bilinear, // the default : stretched smoothly ; at scale 1 the picture is the same as without any upscaler
+    Fsr1,     // AMD FidelityFX Super Resolution 1 : sharper edges than Bilinear, at almost the same cost
+    Taau,     // temporal upsampling : the pictures before add their details (smoother edges, also at scale 1) ; set before run
+};
+
 enum class ShadowQuality : std::uint8_t
 {
-    Low,    // short range, small pictures of the shadows : weak machines
+    Low, // short range, small pictures of the shadows : weak machines
     Medium,
-    High,   // the defaults of the engine
+    High, // the defaults of the engine
 };
 
 // ── Objects, chained : `Entity` ──────────────────────────────────────────────
@@ -496,8 +524,8 @@ enum class GroupSetting : std::uint8_t
     ShadowLod,      // simpler meshes for the shadow
     Lod,            // simpler meshes for the picture (models)
     Visible,
-    Receive,        // receives shadows or not (API-24)
-    Active,         // `setActive` (API-34)
+    Receive,          // receives shadows or not (API-24)
+    Active,           // `setActive` (API-34)
     AnimationEndPose, // `setAnimationEndPose` (API-41)
     ContributeGI,     // `setContributeGI` (M10 L7c-7)
 };
@@ -574,19 +602,41 @@ class Entity : public orosmo::scene::Entity
     // finite number : refused (logged). A model or a textured shape keeps its material's (logged).
     Entity setRoughness(float roughness) const;
     Entity setMetallic(float metallic) const;
+    // M10 bis L20 (A153 point 5) : glass. Names of glTF (KHR_materials_transmission, KHR_materials_volume, KHR_materials_ior) and
+    // of Blender's Principled BSDF (Transmission, IOR) ; Unity HDRP and Unreal say Refraction. Set on every PBR material of the object
+    // (all those of a model, of its levels of `setLod` too), as `setGlow` : what is behind it is seen through it, bent.
+    //   `factor` : how much light goes through, 0 (opaque) to 1 (clear glass) ; `ior` : index of refraction (1.5 : glass, 1.33 :
+    //   water, 1 : no bending), 1 or more. Its colour (the shape's, the material's base colour) tints what is seen.
+    // A cube, sphere or plane that is not textured gets a PBR material of its own, drawn alone, smooth (roughness 0.05, metallic 0,
+    // or those of `setRoughness` / `setMetallic` given before) : it then keeps it, `setTransmission(0)` included, and refuses
+    // `setRoughness` / `setMetallic` (as a shape of an object file with layers). A shape that contributes to the lightmaps
+    // (`setContributeGI`) : refused, as a crowd. Out of bounds : bounded ([0, 1], 1 or more) ; not finite : refused (logged).
+    Entity setTransmission(float factor, float ior = 1.5f) const;
+    // Thick glass : `thickness` (metres, in the object's own frame : 0 thin walls, no shift), and what the light loses on its way
+    // through (Beer-Lambert) : `attenuationColor` is what is left after `attenuationDistance` metres (0 : nothing lost, whatever the
+    // length). glTF's thicknessFactor, attenuationColor, attenuationDistance (KHR_materials_volume). Seen only with `setTransmission`.
+    Entity setVolume(float thickness, Color attenuationColor = {1.0f, 1.0f, 1.0f}, float attenuationDistance = 0.0f) const;
+    // A mask laid over the transmission (glTF's transmissionTexture, its red channel, multiplied by the factor) : black, opaque ;
+    // white, as `setTransmission` says. An image of the project (PNG, JPEG, KTX2 ; relative paths : from the program, then its
+    // resources), read as data (not sRGB), on the object's UV. Without `setTransmission` before, a factor of 0 becomes 1 (the mask
+    // alone decides) ; after it, even `setTransmission(0)`, the factor stays. Empty path : the mask is taken off (factor and volume
+    // unchanged). The same file twice is read once. A file that cannot be read, or a material that cannot be made : refused, nothing
+    // changed on any material. A model's own transmission map (glTF) is replaced ; its thickness map, in the
+    // green channel of the same file, is no longer read (one binding for both, G1162).
+    Entity setTransmissionTexture(const std::string &path) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
     Entity setShadow(Shadow flags) const;
     Entity setShadowImportance(ShadowImportance importance) const;
-    Entity setShadowResolution(std::uint32_t pixels) const;      // lights
-    Entity setShadowResolution(ShadowResolution pixels) const;   // lights
-    Entity setShadowPriority(int priority) const;                // lights
-    Entity setSourceRadius(float metres) const;                  // lights (M10 L4, `Scene::setSourceRadius`)
-    Entity setSourceAngle(float degrees) const;                  // the sun (M10 L4, `Scene::setSourceAngle`)
-    Entity setShadowMaxDistance(float metres) const;             // shapes and models ; 0 : no limit
-    Entity setLod(std::vector<DetailLevel> levels) const;        // models
-    Entity setShadowLod(std::vector<DetailLevel> levels) const;  // shapes and models
+    Entity setShadowResolution(std::uint32_t pixels) const;     // lights
+    Entity setShadowResolution(ShadowResolution pixels) const;  // lights
+    Entity setShadowPriority(int priority) const;               // lights
+    Entity setSourceRadius(float metres) const;                 // lights (M10 L4, `Scene::setSourceRadius`)
+    Entity setSourceAngle(float degrees) const;                 // the sun (M10 L4, `Scene::setSourceAngle`)
+    Entity setShadowMaxDistance(float metres) const;            // shapes and models ; 0 : no limit
+    Entity setLod(std::vector<DetailLevel> levels) const;       // models
+    Entity setShadowLod(std::vector<DetailLevel> levels) const; // shapes and models
 
     // ── Spot lights (API-40, `Scene::spotLight`) ──
     // Half the opening of the cone : from its axis to its edge, in degrees, more than 0 and less than 180 (else refused, logged).
@@ -651,14 +701,14 @@ class Entity : public orosmo::scene::Entity
     bool exists() const;
     Position position() const; // a copy
     Vec3 scale() const;
-    Vec3 rotation() const;     // degrees
-    bool visible() const;      // as `setVisible` set it, even while inactive
-    bool active() const;       // API-34 : false after `setActive(false)` (or its group's)
-    void destroy() const;      // with what hangs on it
+    Vec3 rotation() const; // degrees
+    bool visible() const;  // as `setVisible` set it, even while inactive
+    bool active() const;   // API-34 : false after `setActive(false)` (or its group's)
+    void destroy() const;  // with what hangs on it
     // A name of your own (API-25) : shown by `Scene::objects()` and the debug tools (F12), found by `Scene::find`. Several
     // objects may share one ; an empty name removes it.
     Entity setName(std::string name) const;
-    std::string name() const;  // empty : none
+    std::string name() const; // empty : none
 
   private:
     friend class Scene;
@@ -819,8 +869,8 @@ class Group
     friend bool operator==(const Group &, const Group &) = default; // the same group (not two of the same name in different scenes)
 
     // ── Settings of every object that did not set its own ──
-    Group setShadow(Shadow flags) const; // Cast, NoCast, Static, Dynamic, Ordinary, Dedicated, Hero, Normal, Minor
-    Group setShadowMaxDistance(float metres) const; // 0 : no limit
+    Group setShadow(Shadow flags) const;                       // Cast, NoCast, Static, Dynamic, Ordinary, Dedicated, Hero, Normal, Minor
+    Group setShadowMaxDistance(float metres) const;            // 0 : no limit
     Group setLod(std::vector<DetailLevel> levels) const;       // models ; each object loads its own levels
     Group setShadowLod(std::vector<DetailLevel> levels) const; // shapes and models
     Group setVisible(bool visible) const;
@@ -862,8 +912,8 @@ enum class ObjectKind : std::uint8_t
     Cube,
     Sphere,
     Plane,
-    Model,  // `model(...)`
-    File,   // `object(...)`, or an object of `loadGroup(...)`
+    Model, // `model(...)`
+    File,  // `object(...)`, or an object of `loadGroup(...)`
     SunLight,
     PointLight,
     AmbientLight,
@@ -878,7 +928,7 @@ std::string_view kindName(ObjectKind kind) noexcept;
 // One object of a scene, as it is now (a copy : read it again to see it change).
 struct ObjectInfo
 {
-    Entity entity{};    // the handle : `info.entity.setPosition(...)`
+    Entity entity{}; // the handle : `info.entity.setPosition(...)`
     ObjectKind kind = ObjectKind::Cube;
     std::string name{}; // `Entity::setName` ; empty : none
     Position position{0.0};
@@ -891,12 +941,66 @@ struct ObjectInfo
 // ── Input ────────────────────────────────────────────────────────────────────
 enum class Key : std::uint8_t
 {
-    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
-    Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
-    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
-    Left, Right, Up, Down,
-    Space, Enter, Escape, Tab, Backspace,
-    Shift, Control, Alt, // either side of the keyboard
+    A,
+    B,
+    C,
+    D,
+    E,
+    F,
+    G,
+    H,
+    I,
+    J,
+    K,
+    L,
+    M,
+    N,
+    O,
+    P,
+    Q,
+    R,
+    S,
+    T,
+    U,
+    V,
+    W,
+    X,
+    Y,
+    Z,
+    Num0,
+    Num1,
+    Num2,
+    Num3,
+    Num4,
+    Num5,
+    Num6,
+    Num7,
+    Num8,
+    Num9,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    Left,
+    Right,
+    Up,
+    Down,
+    Space,
+    Enter,
+    Escape,
+    Tab,
+    Backspace,
+    Shift,
+    Control,
+    Alt, // either side of the keyboard
     kCount,
 };
 enum class Mouse : std::uint8_t
@@ -909,7 +1013,21 @@ enum class Mouse : std::uint8_t
 // Gamepad buttons (Xbox names ; PlayStation : A = cross, B = circle).
 enum class Pad : std::uint8_t
 {
-    A, B, X, Y, LB, RB, Back, Start, Guide, LeftStick, RightStick, Up, Right, Down, Left,
+    A,
+    B,
+    X,
+    Y,
+    LB,
+    RB,
+    Back,
+    Start,
+    Guide,
+    LeftStick,
+    RightStick,
+    Up,
+    Right,
+    Down,
+    Left,
     kCount,
 };
 
@@ -940,10 +1058,7 @@ class Input
   public:
     // `Key::kCount` and the like are no input : such a value never does anything.
     constexpr Input(Key key) : index_(key < Key::kCount ? static_cast<std::size_t>(key) : kNone) {}
-    constexpr Input(Mouse button)
-        : index_(button < Mouse::kCount ? kKeys + static_cast<std::size_t>(button) : kNone)
-    {
-    }
+    constexpr Input(Mouse button) : index_(button < Mouse::kCount ? kKeys + static_cast<std::size_t>(button) : kNone) {}
     constexpr Input(Pad button) : index_(button < Pad::kCount ? kKeys + kMice + static_cast<std::size_t>(button) : kNone) {}
 
   private:
@@ -1020,13 +1135,13 @@ struct SoundDesc
     // ignored (ten balls bouncing on the same spot : three are heard with 3).
     float cooldown = 0.0f;
     float radius = 0.0f;
-    int maxVoices = 0;                   // at most so many of it at once (0 : no limit)
-    int maxPerCooldown = 1;              // plays accepted within `cooldown` and `radius` of each other
+    int maxVoices = 0;      // at most so many of it at once (0 : no limit)
+    int maxPerCooldown = 1; // plays accepted within `cooldown` and `radius` of each other
     WhenFull whenFull = WhenFull::StopOldest;
 };
 
-// What became of the plays of a declared sound : to tune `cooldown`, `radius`, `maxVoices` and `maxPerCooldown`. Those of a scene start again
-// from zero each time it is entered ; the common ones and a monitor's count for the whole game.
+// What became of the plays of a declared sound : to tune `cooldown`, `radius`, `maxVoices` and `maxPerCooldown`. Those of a scene start
+// again from zero each time it is entered ; the common ones and a monitor's count for the whole game.
 struct SoundStats
 {
     std::uint64_t played = 0;
@@ -1123,11 +1238,11 @@ enum class PrepareState : std::uint8_t
 struct SceneProgress
 {
     PrepareState state = PrepareState::None;
-    float fraction = 0.0f;   // 0 to 1 ; only grows ; 1 when ready
-    std::size_t done = 0;    // steps done : reading a file, making what it gives, the warm-up
+    float fraction = 0.0f; // 0 to 1 ; only grows ; 1 when ready
+    std::size_t done = 0;  // steps done : reading a file, making what it gives, the warm-up
     std::size_t total = 0;
-    std::string current{};   // what is being read or made now (`props/rock`) ; empty when nothing is
-    std::string error{};     // `Failed` : the message, with the file and the folder
+    std::string current{}; // what is being read or made now (`props/rock`) ; empty when nothing is
+    std::string error{};   // `Failed` : the message, with the file and the folder
     // API-36 : the `desyncStart` part learned by playing (`Game::learnPreload`), prepared after the rest and not waited for
     // (`ready` does not count it) : its items, and those made so far (`Game::setPrepareDesyncBudget` while it is not the
     // current scene).
@@ -1282,7 +1397,7 @@ class Timer
     void stop() const;
     // Nothing more will run : `after` ran (or was dropped), `stop()` and no call running, the scene left, a reload of the scenes.
     bool done() const noexcept;
-    bool stopped() const noexcept; // `stop()` was asked before the timer was over
+    bool stopped() const noexcept;                              // `stop()` was asked before the timer was over
     explicit operator bool() const noexcept { return !done(); } // it may still run
 
   private:
@@ -1515,8 +1630,8 @@ template <class T> using WorkBox = std::optional<std::conditional_t<std::is_void
 // Picture rate, measured by the engine (zero without a window, except `low1` and the last two).
 struct FrameStats
 {
-    double fps = 0.0;          // last picture
-    double average = 0.0;      // pictures per second
+    double fps = 0.0;     // last picture
+    double average = 0.0; // pictures per second
     double min = 0.0;
     double max = 0.0;
     double milliseconds = 0.0; // duration of the last picture
@@ -1536,9 +1651,9 @@ struct FrameStats
 // The physics (`fixedUpdate`) : does it keep up ? Rates over the last second of the game.
 struct PhysicsStats
 {
-    int rate = 0;                     // steps per second asked (`setPhysicsRate`)
-    double stepsPerSecond = 0.0;      // steps played per second : below `rate`, steps were dropped
-    double stepsPerFrame = 0.0;       // on average per picture
+    int rate = 0;                // steps per second asked (`setPhysicsRate`)
+    double stepsPerSecond = 0.0; // steps played per second : below `rate`, steps were dropped
+    double stepsPerFrame = 0.0;  // on average per picture
     int stepsLastFrame = 0;
     double stepMilliseconds = 0.0;    // average duration of a step : `fixedUpdate` of the scene and the monitors
     double stepMaxMilliseconds = 0.0; // the longest one
@@ -1721,7 +1836,13 @@ class Scene
     bool animationPaused(Entity model) const;
     std::vector<std::string> animations(Entity model); // names of its clips
     // A model (`model()`) drawn with simpler meshes far from the camera ; distances grow from one level to the next, `{}`
-    // removes them. Each object loads its own levels. A level plays the clips of the same names. False (and logged) when refused.
+    // removes them. Each object loads its own levels. False (and logged) when refused.
+    // ANIM-07, animated model : a level plays the same clip at the same time, `play`, the default animation and `playWhile`
+    // included. Either it has clips of the same names (its own animations : stretched to the length of the model's, so they end
+    // together), or it takes the model's clips on a skeleton of the same bone names (it may have fewer bones, hanging from the
+    // same parents). A level that can do neither is refused, the log names the clips and bones at fault ; the levels of before
+    // stay. False then, when the model is there ; a model that waits for its file (`desyncStart`) : true, checked on arrival, the
+    // refusal only logged. Same rule for the levels of `setShadowLod` of an animated model.
     bool setLod(Entity model, std::vector<DetailLevel> levels);
     // With what hangs on it (`app().world().setParent`), and what the engine keeps for each of them.
     void destroy(Entity entity);
@@ -1730,9 +1851,10 @@ class Scene
     Position &position(Entity entity);
     // Read only : a copy, nothing is marked as moved. Several threads may read while none writes.
     Position positionOf(Entity entity) const;
-    // Moves and places the object at once (if an object it is attached to has not been recomputed yet, with it, later). `position()` and `setPosition` may be used by several threads for DIFFERENT objects,
-    // in a loop the picture waits for (`parallelFor` in `update` / `fixedUpdate`), with nothing created or destroyed meanwhile.
-    // Never from a thread that runs on its own (`every`, `startThread`, `Service`) : the picture reads while it would write.
+    // Moves and places the object at once (if an object it is attached to has not been recomputed yet, with it, later). `position()` and
+    // `setPosition` may be used by several threads for DIFFERENT objects, in a loop the picture waits for (`parallelFor` in `update` /
+    // `fixedUpdate`), with nothing created or destroyed meanwhile. Never from a thread that runs on its own (`every`, `startThread`,
+    // `Service`) : the picture reads while it would write.
     void setPosition(Entity entity, Position where);
     // Size factor (1 : as created), like `position` : `scale(e).y = 2`, `scaleOf(e)` to read, `setScale(e, 2.0f)`.
     Position &scale(Entity entity);
@@ -1762,6 +1884,10 @@ class Scene
     // M10 L3 : see `Entity::setRoughness`.
     void setRoughness(Entity shape, float roughness);
     void setMetallic(Entity shape, float metallic);
+    // M10 bis L20 : see `Entity::setTransmission`, `setVolume`, `setTransmissionTexture`.
+    void setTransmission(Entity object, float factor, float ior = 1.5f);
+    void setVolume(Entity object, float thickness, Color attenuationColor = {1.0f, 1.0f, 1.0f}, float attenuationDistance = 0.0f);
+    void setTransmissionTexture(Entity object, const std::string &path);
 
     // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
     // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
@@ -1802,8 +1928,8 @@ class Scene
     // object (`setRotation`, `rotate`) turns the beam.
     Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f,
                      float range = 10.0f);
-    void setSpotAngle(Entity spot, float degrees);       // `Entity::setSpotAngle`
-    void setSpotSoftness(Entity spot, float softness);   // `Entity::setSpotSoftness`
+    void setSpotAngle(Entity spot, float degrees);     // `Entity::setSpotAngle`
+    void setSpotSoftness(Entity spot, float softness); // `Entity::setSpotSoftness`
     // REN-42 : light from a surface, a rectangle `width` × `height` metres centred on `position`, lighting where `direction` goes
     // (one side ; `setTwoSided(true)` : both), up to `range` metres from it. Its width is horizontal (along x when it faces straight
     // up or down) ; turning the object turns it. `intensity` : a white matte wall in front of such a light filling its whole sky is
@@ -1832,9 +1958,16 @@ class Scene
     // with light probes `spacing` metres apart (the same grid on every machine) ; inside it, what the lights, the glowing objects
     // and the sky give to the walls around is given back to the objects near them : a white floor beside a red wall turns pink,
     // the light of a lamp reaches the corners it does not see. Thick walls (as thick as a fifth of the spacing at least) keep the
-    // light on their side. Outside the box, the ambient light, as before. One per scene : another call replaces it ; spacing 0
-    // removes it. Up to 32768 probes.
+    // light on their side. Outside the box, the ambient light, as before. M10 bis L12 : up to 8 per scene, each call with another box
+    // adds one (the same box again changes its spacing) ; spacing 0 removes them all. Where they overlap, the finest spacing wins
+    // (the first given for the same spacing), blended over half a cell at its edges. Up to 32768 probes in all.
     void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f);
+    // M10 bis L12 : probes that follow the camera (Godot's SDFGI cascades, DDGI's scrolling volumes) : boxes of probes centred on
+    // the camera, finer near it (2 to 4 of them, from the quality of `enableGlobalIllumination`), that move with it a cell at a
+    // time and capture only the probes that come in. Light bounces around the camera even outside the `irradianceVolume` boxes ;
+    // inside a finer volume, the volume wins. Off by default ; with `game.enableGlobalIllumination()` (compute shaders). Not
+    // baked : once the scene's `bakedLighting` is loaded, they are off.
+    void probeCascades(bool on = true);
     // M10 L6 : a reflection probe (Unity's Reflection Probe, Blender's Reflection Cubemap, Godot's ReflectionProbe) : at
     // `position`, it sees the whole scene around it, and the shiny objects (`Shape::roughness`) inside the box of `size` metres
     // centred on it reflect that instead of nothing (or the sky) : what is not on the screen too. Up to 8 per scene ; refreshed
@@ -1905,10 +2038,9 @@ class Scene
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
-    // `setPosition` and `positionOf` for DIFFERENT objects, none of them an ancestor of another of the loop ; nothing is created or destroyed meanwhile ; what it shares
-    // between elements is yours to protect (`std::atomic`).
-    // Small batches taken one after the other : right when elements cost differently. `grain` : elements per batch (0 : chosen,
-    // and fewer than 8 elements are done on the spot).
+    // `setPosition` and `positionOf` for DIFFERENT objects, none of them an ancestor of another of the loop ; nothing is created or
+    // destroyed meanwhile ; what it shares between elements is yours to protect (`std::atomic`). Small batches taken one after the other :
+    // right when elements cost differently. `grain` : elements per batch (0 : chosen, and fewer than 8 elements are done on the spot).
     void parallelFor(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t grain = 0);
     // Equal shares handed out at once : right for many cheap elements of equal cost. `parts` : 0 for one per thread.
     void parallelForEven(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t parts = 0);
@@ -1934,7 +2066,7 @@ class Scene
     void setShadowResolution(Entity light, std::uint32_t pixels);
     // `setShadowResolution(sun, {.fixed = 4096, .moving = 1024})`. Reduced when the shadows would not all fit.
     void setShadowResolution(Entity light, ShadowResolution pixels);
-    void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
+    void setShadowPriority(Entity light, int priority); // higher : served first when there is no room for all
     // M10 L4 : with `game.setSoftShadows(true)`, the size of the light, which widens the soft edge of its shadows (the names of
     // Unreal) : the radius in metres of a point, spot, rect or disk light (0.1 by default ; a rect or disk light : its own size) ;
     // the apparent diameter in degrees of the sun (0.5357 by default, the real sun's). 0 : a sharp edge ; negative : back to the
@@ -1972,7 +2104,7 @@ class Scene
     Sound playSoundOn(const std::string &sound, Entity object);
     Sound playSoundOn(const std::string &sound, Entity object, const SoundOptions &options);
     Sound playMusic(const std::string &file, const SoundOptions &options = {}); // a file ; not placed, loops, mix `Music`
-    SoundStats soundStats(std::string_view sound) const; // of a declared sound ; zero for an unknown name
+    SoundStats soundStats(std::string_view sound) const;                        // of a declared sound ; zero for an unknown name
 
     // Volumes (0 to 4, 1 : as recorded), of the whole game : they stay from one scene to the next.
     void createSoundCategory(std::string_view name, Mix parent = Mix::Effects); // again : the volume stays
@@ -2077,7 +2209,7 @@ class Scene
     friend class Animation;
     friend class PlayRule;
     friend class detail::Keeper; // API-29 : a new version of the code takes over what the scene made
-    struct Owned; // objects and meshes this scene made, destroyed with it
+    struct Owned;                // objects and meshes this scene made, destroyed with it
     // API-39 (simple_animation.cpp) : the players of a model (the one drawn now, its own, those of its levels), its plays.
     detail::Players players(Entity model) const;
     detail::Plays &plays() const;
@@ -2087,13 +2219,13 @@ class Scene
     bool makePlay(detail::Play &play);                          // on the players ; false : refused (logged), nothing changed
     void replay(detail::Play &play, const char *call);          // a setter of `Animation` changed `play` : made again, or changed in place
     void redo(detail::Play &play, bool drop, const char *call); // in its picture : made again (or undone) with the later ones
-    bool freshPlay(const detail::Play &play); // still in the picture of its chain : a setter makes it again
+    bool freshPlay(const detail::Play &play);                   // still in the picture of its chain : a setter makes it again
     // The last play of the model of `animation`, if it is still that one (else said, null) ; `call` names the setter.
     detail::Play *playOf(const Animation &animation, const char *call);
     void collectAnimationEnds(std::vector<std::pair<std::function<void(AnimationEnd)>, AnimationEnd>> &ends);
     // API-41 : the default animation of `model` goes on where it was, faded from what the whole body shows ; false : none.
     bool resumeDefault(Entity model, float fadeSeconds);
-    void showDefault(Entity model); // it is not covered by a play : shown now (from what was shown, its fade)
+    void showDefault(Entity model);                          // it is not covered by a play : shown now (from what was shown, its fade)
     bool applyEndPose(Entity object, AnimationEndPose pose); // false : not a model of this scene
     // API-41 : the rules of `playWhile`, asked (false : a condition detached the game) ; then the plays of layer 1 that ended
     // and that no rule took : the default animation, the rest pose or the last pose held.
@@ -2109,6 +2241,10 @@ class Scene
     bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape, a model or (API-40) a light
     // API-40 : `glow` (rgb : emission, w : 1 to replace a model's own) or none ; false for what is not a shape or a model.
     bool applyGlow(Entity object, std::optional<orosmo::core::Vec4> glow);
+    // M10 bis L20 : the glass asked for an object (`setTransmission`, `setVolume`, `setTransmissionTexture`), laid on its materials ;
+    // `call` names the setter in the messages. False : refused (logged), nothing changed.
+    struct Glass;
+    bool applyGlass(Entity object, const Glass &glass, const char *call);
     bool applyCast(Entity object, bool casts);
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
@@ -2124,7 +2260,7 @@ class Scene
     void applyGroup(GroupState &state, Entity object, std::uint32_t settings);
     Group groupHandle(std::uint32_t id) const;
     Entity joinNew(const Group &group, Entity made); // an object just made, into the group
-    struct FileObject; // an object read from a file, and what its own file sets (simple.cpp)
+    struct FileObject;                               // an object read from a file, and what its own file sets (simple.cpp)
     // API-32 (`desyncStart`) : what the scene asked there, made when its file has been read (simple.cpp).
     struct Waiting;
     Entity placeholder(Position position, Vec3 scale); // an object with only a place, until what it waits for arrives
@@ -2136,8 +2272,8 @@ class Scene
     Waiting *waitingFor(Entity object) const;
     Waiting *waitingFor(const Group &group) const;
     Waiting *waitingFor(const std::string &sound) const;
-    bool hurry(Waiting *waiting);                       // `need`
-    void force(Waiting *waiting, const char *call);     // `loadNow`
+    bool hurry(Waiting *waiting);                   // `need`
+    void force(Waiting *waiting, const char *call); // `loadNow`
     // Debug : `call` reads what the file of `waiting` gives, before it arrived : said once per (object, call).
     void early(const Waiting &waiting, const char *call) const;
     void earlyFind(std::string_view name) const; // `find` found nothing : the groups not arrived yet
@@ -2145,8 +2281,8 @@ class Scene
     bool fillGroup(const orosmo::assets::OpenedGroup &opened, std::uint32_t id, const Placement &where, bool keep);
     Entity spawnFile(const FileObject &file, GroupState *group, std::uint32_t id);
     float &shadowDistance(Entity object); // its own limit : negative for none of its own
-    void dropDetails(Entity object); // frees the levels of a destroyed object
-    void forget(Entity gone);        // frees what this scene keeps about a destroyed object
+    void dropDetails(Entity object);      // frees the levels of a destroyed object
+    void forget(Entity gone);             // frees what this scene keeps about a destroyed object
     // API-25 (simple_debug.cpp) : what an object is, noted when it is made ; `made` : the objects of the scene, in order.
     Entity note(Entity made, ObjectKind kind, std::string file = {});
     void forgetNote(Entity gone);
@@ -2162,7 +2298,7 @@ class Scene
     bool started_ = false; // API-28 : `start` was called (a scene started anyway waits for its preparation)
     GpuBuffer makeGpuBuffer(std::size_t elementSize, std::size_t count); // API-42 : `gpuBuffer<T>`
     Entity placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
-                      const std::string &file, const std::string &call);
+                       const std::string &file, const std::string &call);
 
     Game *game_ = nullptr;
     detail::SceneLink *link_ = nullptr; // what the handles of this scene look at
@@ -2234,8 +2370,7 @@ class Game
         : Game(simpleSettings(std::move(title)), argc, argv, build)
     {
     }
-    explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr,
-                  GameBuild build = detail::kGameBuildHere);
+    explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr, GameBuild build = detail::kGameBuildHere);
     // API-35 : the build of the game, as given at its making. `Final` refuses the debug launch options (`--desync-delay`,
     // `--desync-seed`) even when `setDebugTools(true)` keeps the debug tools.
     GameBuild build() const noexcept { return build_; }
@@ -2257,8 +2392,9 @@ class Game
     // `game.addScene<Level>("level")` : the scene is built each time it is entered.
     template <class S> Game &addScene(std::string name)
     {
-        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>(),
-                        declaredSounds<S>(), declaredPreload<S>());
+        return addScene(
+            std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>(),
+            declaredSounds<S>(), declaredPreload<S>());
     }
     Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {},
                    Sounds sounds = {}, Preload preload = {});
@@ -2291,7 +2427,8 @@ class Game
     // A monitor, built when the game starts.
     template <class M> Game &addMonitor()
     {
-        monitorFactories_.push_back({[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>(), declaredSounds<M>()});
+        monitorFactories_.push_back(
+            {[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>(), declaredSounds<M>()});
         return *this;
     }
 
@@ -2308,9 +2445,9 @@ class Game
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
     // M10 L4 : soft shadows (with `enableShadows`) : the edge of a shadow widens with the distance from what casts it to where it
-    // falls and with the size of the light (`Scene::setSourceRadius`, `setSourceAngle`), sharp where an object touches the ground (percentage-closer
-    // soft shadows). Off by default : the shadows keep the edge of `enableShadows`. The number of samples follows the quality.
-    // Dearer for the GPU (see the guide of the shadows). Any time, from the main thread.
+    // falls and with the size of the light (`Scene::setSourceRadius`, `setSourceAngle`), sharp where an object touches the ground
+    // (percentage-closer soft shadows). Off by default : the shadows keep the edge of `enableShadows`. The number of samples follows the
+    // quality. Dearer for the GPU (see the guide of the shadows). Any time, from the main thread.
     Game &setSoftShadows(bool on = true);
     bool softShadows() const noexcept { return softShadows_; }
     // M10 L3 : reflections on what shines (`Shape::roughness`, `Entity::setRoughness`), found in the picture itself (screen-space
@@ -2320,6 +2457,13 @@ class Game
     // Shown or not (after `enableReflections` ; any time, from the main thread). Strength : 1 by default, 0 none, more : stronger.
     Game &setReflections(bool on);
     Game &setReflectionStrength(float strength);
+    // M10 bis L5 (REN-40) : how the transparent objects of the renderer's transparent pass (`renderer::TransparentFeature`) are
+    // mixed. `Sorted` (default) : nothing changes. `WeightedBlended` : order-independent transparency, weighted blended
+    // (McGuire and Bavoil 2013) : objects that cross each other mix the same whatever the order they are drawn in ; several
+    // layers become a mean weighted by the distance (an approximation). Any time, from the main thread. The transparent
+    // materials of models (glTF `BLEND`) are not concerned yet : they are drawn with the opaque ones, unsorted (G1101).
+    Game &setTransparencyMode(TransparencyMode mode);
+    TransparencyMode transparencyMode() const noexcept { return transparencyMode_; }
     // M10 L6 : light that bounces off what it lights (global illumination), in the boxes of `Scene::irradianceVolume`, and the
     // reflection probes of `Scene::reflectionProbe`. Before `run` / `attach` (each shape is then drawn alone : one draw call per
     // shape ; what the scene draws itself, such as `heightPlane`, is not seen by the probes). Off by default ; nothing changes
@@ -2340,6 +2484,27 @@ class Game
     // any field before the bake (out of bounds : refused at the bake, logged). `Scene::lightmapResolution` wins for its scene's
     // texels per metre ; `--bake-quality` on the command line wins over all of them but the texels per metre.
     orosmo::renderer::LightmapSettings &lightmapSettings() noexcept { return lightmap_; }
+    // M10 bis L20 (A155 point 6) : what bakes the lightmaps (see `Lightmapper`) : sets `lightmapSettings().lightmapper`.
+    // `enableBakedLighting` never changes the lightmapper (set by this or by hand, before or after it). `--lightmapper cpu|gpu|auto`
+    // on the command line (and `orosmo bake --lightmapper`) wins. Any time before the bake.
+    Game &setLightmapper(Lightmapper lightmapper);
+    Lightmapper lightmapper() const noexcept;
+    // M10 bis (A157 point 7) : a JSON performance report (the `--perf-report` of the demo) written when the loop stops (the
+    // `--frames` limit without a window, `quit`, window closed, end of `run`), or earlier by `Application::writePerfReport`.
+    // The first `perfWarmupFrames()` frames are not measured ; the GPU timers are on for the report, unless
+    // `ApplicationSettings::perfGpuTimings` was set to false by hand (the `--gpu-timings off` of the demo). `--perf-report` on
+    // the command line wins over this, like `--lightmapper` over `setLightmapper`. Before `run` (the application keeps the
+    // settings it was made with : called while it runs, refused and logged, the readers unchanged). The path is made absolute
+    // and checked right away (`renderer::checkPerfReportPath`) : a refused path (empty parent folder, a folder, a path that
+    // cannot be made absolute) is logged and the game goes on without a report. An empty path removes the report. Same
+    // setting in the report as `ApplicationSettings::perfScene` / `perfOptions` (read on the settings).
+    Game &setPerfReport(const std::string &path);
+    const std::string &perfReport() const noexcept { return perfReport_; } // the path as given, empty : no report
+    // The frames of a report that are not measured (pipelines compiled, first submissions), 60 by default, 0 to 100000 (0 :
+    // every frame measured). Out of bounds : refused (logged), the previous value kept. Before `run` (while the application
+    // runs : refused, logged, the reader unchanged).
+    Game &setPerfWarmupFrames(int frames);
+    int perfWarmupFrames() const noexcept { return static_cast<int>(settings_.perfWarmupFrames); }
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
@@ -2421,6 +2586,41 @@ class Game
     Game &setBloom(Bloom bloom);
     Bloom bloom() const noexcept { return bloom_; }
 
+    // ── Camera effects and render scale (REN-20, A162 point 10) ──
+    // All off by default : nothing changes in the picture until one is set. Any time, from the main thread (`setMotionBlur` and
+    // `Upscaler::Taau` : before `run` / `attach`, see below). Out of bounds : refused and logged, nothing changes. The same options on
+    // the command line of the game (`--dof`, `--motion-blur`, `--dynamic-resolution`, `--upscale`, `--render-scale`) win.
+    // Depth of field (Unity's and Unreal's physical camera, Blender's Depth of Field) : sharp at `focusDistance` metres from the camera,
+    // blurred nearer and farther, the more as the aperture (f-stop, 0.7 to 32) is small and the focal length (mm, 1 to 1000) long ;
+    // `focalLength` 0 : the one of the camera's field of view. One camera per scene (`placeCamera`) : the setting is the game's.
+    Game &setDepthOfField(float focusDistance, float aperture = 2.8f, float focalLength = 0.0f);
+    Game &disableDepthOfField();
+    bool depthOfField() const noexcept { return dofOn_; }
+    float focusDistance() const noexcept { return focusDistance_; }
+    float aperture() const noexcept { return aperture_; }
+    float focalLength() const noexcept { return focalLength_; } // 0 : from the field of view
+    // Motion blur of what moves on the screen (objects and camera) : `intensity` from 0 to 1 is the part of the time between two
+    // pictures the shutter stays open (0.5 : a 180 degree shutter, the film look ; Unreal's Motion Blur Amount). Before `run` /
+    // `attach` : the shapes then write how they move, and are drawn one by one (later : the shapes made so far do not blur).
+    Game &setMotionBlur(float intensity = 0.5f);
+    Game &disableMotionBlur();
+    bool motionBlur() const noexcept { return motionBlurOn_; }
+    float motionBlurIntensity() const noexcept { return motionBlurIntensity_; }
+    // Dynamic resolution (Unity's Dynamic Resolution, Unreal's r.DynamicRes) : the scene is drawn smaller when the graphics card
+    // needs more than `targetFrameMs` milliseconds for a picture (down to `minScale` of the size, 0.25 to 1), and back to full size
+    // when it has time again ; brought back by the upscaler of `setUpscaler`. Measured with the GPU timers (without them : the time
+    // of the whole picture). While on, the render scale of `setUpscaler` is not used.
+    Game &setDynamicResolution(float targetFrameMs, float minScale = 0.5f);
+    Game &disableDynamicResolution();
+    bool dynamicResolution() const noexcept { return dynamicOn_; }
+    float targetFrameMs() const noexcept { return targetFrameMs_; }
+    float minRenderScale() const noexcept { return minRenderScale_; }
+    // The scene drawn at `renderScale` of the window size (0.25 to 1 : fewer pixels, faster) and brought back by `upscaler` (see
+    // `Upscaler`). `Upscaler::Taau` : before `run` / `attach` (the shapes write how they move, drawn one by one).
+    Game &setUpscaler(Upscaler upscaler, float renderScale = 1.0f);
+    Upscaler upscaler() const noexcept { return upscaler_; }
+    float renderScale() const noexcept { return renderScale_; } // the one asked (dynamic resolution chooses its own)
+
     // ── Preparing scenes (API-27, see `Preload`) ──
     // Starts preparing `scene` : what its `static void preload` lists, its declared sounds, the warm-up of the shapes. Nothing
     // when it is being prepared or is ready ; prepared again after a failure. Several scenes may be prepared at once (one at a
@@ -2490,9 +2690,9 @@ class Game
     bool learnPreload() const;
     // API-36 : the next pass of `scene` replaces what was learned for it (copies too), even when little changed ; learns it even
     // when `learnPreload` is off. Also `--relearn <scene>` (`--relearn all` : every scene played in this run). Debug and dev builds
-    // of the game only (`build()`, then `debugToolsEnabled` at attach, as `--desync-delay`) ; otherwise a warning. Unlike `testScenes` (every scene, a few
-    // pictures without input, then quits), the game is played as usual : what the player reaches in `start` and `desyncStart`
-    // is learned. Before `run` / `attach`, or later (its next end).
+    // of the game only (`build()`, then `debugToolsEnabled` at attach, as `--desync-delay`) ; otherwise a warning. Unlike `testScenes`
+    // (every scene, a few pictures without input, then quits), the game is played as usual : what the player reaches in `start` and
+    // `desyncStart` is learned. Before `run` / `attach`, or later (its next end).
     Game &relearn(std::string_view scene);
     Game &relearnAll();
     // Plays every scene `pictures` pictures, without input : the first scene of `run` / `attach`, then the others by name (the
@@ -2573,8 +2773,8 @@ class Game
     void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
     // API-34 : an inactive object : its sounds held (paused until it is active again), not an obstacle ; active : given back.
     void holdSoundsOf(Entity object, bool hold);
-    void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
-    void stopAllSounds();                           // change of scene
+    void updateAudio(float dt); // places, obstacles, destroyed objects ; without a device, time goes by
+    void stopAllSounds();       // change of scene
     // API-31 : the sounds over are forgotten and their `onEnd` called ; false when one of those detached the game.
     bool endSounds();
     void dropSoundCallbacks(); // reload of the scenes : no code of the old library is kept
@@ -2583,7 +2783,7 @@ class Game
     void dropAnimationCallbacks();
     // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
     bool runWaits(Scene &scene);
-    void closeAudio();                              // detach
+    void closeAudio(); // detach
     std::shared_ptr<detail::SoundState> sounds_;
     void initAudio();
     void releaseAudio(); // end of the game : device and thread stopped, the `Sound`s still held do nothing
@@ -2599,9 +2799,9 @@ class Game
     double soundClock() const noexcept;
     Sounds commonSounds_;
     std::set<std::string, std::less<>> unknownSounds_; // already logged
-    double stepClock_ = 0.0;   // seconds of the steps played
-    double frameAlpha_ = 0.0;  // of the last picture
-    double frameStep_ = 0.0;   // seconds of a step, at the last picture
+    double stepClock_ = 0.0;                           // seconds of the steps played
+    double frameAlpha_ = 0.0;                          // of the last picture
+    double frameStep_ = 0.0;                           // seconds of a step, at the last picture
 
     template <class S> static inline const char kType = 0;
     template <class S> static Actions declaredActions()
@@ -2693,7 +2893,7 @@ class Game
     // already there (prepared, read) : the caller makes it now.
     std::optional<std::size_t> collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key,
                                        std::filesystem::path path);
-    double desyncDue(); // when what is asked now arrives : the clock of `desyncStart`, plus the debug delay
+    double desyncDue();                     // when what is asked now arrives : the clock of `desyncStart`, plus the debug delay
     bool desyncMade(std::size_t job) const; // read and made
     // A sound file asked in `desyncStart`, not read yet : played when it arrives (true).
     bool collectSound(Scene &owner, const std::string &file, const std::string &path, const SoundOptions &options, const Position *where,
@@ -2702,7 +2902,7 @@ class Game
     bool desyncSkips(const Scene &owner, const std::string &path, const std::string &file);
     void hurryJob(std::size_t job);
     void forceJob(std::size_t job); // read and made now, on the main thread
-    void deliverPending(); // what the current scene waits for and that has arrived : made now
+    void deliverPending();          // what the current scene waits for and that has arrived : made now
     // The next object made goes into `graft_` (a placeholder) instead of a new one ; `grafted_` : the one just filled.
     orosmo::scene::Entity spawnHere(const orosmo::app::MeshRenderer &renderer, const orosmo::scene::Transform &transform);
     orosmo::scene::Entity spawnHere(const orosmo::app::AnimatedModelComponent &model, const orosmo::scene::Transform &transform);
@@ -2727,31 +2927,41 @@ class Game
     friend class detail::ComputeHub;
     std::shared_ptr<detail::ComputeHub> compute_;
     detail::ComputeHub *computeHub(const char *call); // made at the first use ; null (logged once) without compute on the device
-    void startCompute();                         // attach : the commands of the pictures run before the scene is drawn
-    void stopCompute();                          // detach : everything freed
-    void releaseCompute(std::uint64_t owner);    // a scene or a monitor is left : what it made is freed
-    void dropComputeCallbacks();                 // reload of the scenes : the `read` callbacks not called yet are dropped
-    bool deliverComputeReads();                  // start of a picture : false when one of them detached the game
-    void refreshComputeShapes();                 // after `update` : the shapes whose image was swapped
+    // M10 bis L20 : a shape that shows an image of the GPU got a new material (`setTransmission`...) : the swaps of the image
+    // rebuild the new one (simple_compute.cpp).
+    void followShownMaterial(const orosmo::renderer::PbrMaterial *before, const std::shared_ptr<orosmo::renderer::PbrMaterial> &after);
+    void startCompute();                      // attach : the commands of the pictures run before the scene is drawn
+    void stopCompute();                       // detach : everything freed
+    void releaseCompute(std::uint64_t owner); // a scene or a monitor is left : what it made is freed
+    void dropComputeCallbacks();              // reload of the scenes : the `read` callbacks not called yet are dropped
+    bool deliverComputeReads();               // start of a picture : false when one of them detached the game
+    void refreshComputeShapes();              // after `update` : the shapes whose image was swapped
     Entity spawnImageShape(Scene &owner, int kind, const Shape &shape);
     // A shape drawn with `texture` (a file's, or an image of the GPU), a material of its own (simple.cpp).
     Entity spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::shared_ptr<orosmo::renderer::Texture> texture);
+    // A shape drawn with a PBR material of its own (`material`) : what `spawnWithTexture` makes.
+    Entity spawnPbrShape(Scene &owner, int kind, const Shape &shape, const orosmo::renderer::PbrMaterialDesc &material);
+    // M10 bis L8 : a shape of an object file whose `material` has a clearcoat, a sheen or a parallax (with its height map) : drawn
+    // with a PBR material that has them (its texture, if any, as its base colour), not as a plain shape. `name` : the file's.
+    Entity spawnLayeredShape(Scene &owner, int kind, const Shape &shape, const orosmo::assets::LoadedObject &object,
+                             const std::string &name);
     // API-33 (simple_learn.cpp) : learning what the scenes load.
     std::shared_ptr<detail::Learning> learning_;
     detail::Learning &learning();
     void learnUse(const Scene &owner, Preload::Kind kind, const std::string &name); // a file asked by `owner`
-    void learnAttach(const std::string &firstScene); // the file read, the setting, the test
-    void learnBegin();                               // the scene just made
-    void learnStarted();                             // after `start` and `desyncStart` : nothing more is learned
-    void learnEnd();                                 // the scene is left : its pass merged and written
-    void learnFrame();                               // start of a picture : the automatic test goes on
+    void learnAttach(const std::string &firstScene);                                // the file read, the setting, the test
+    void learnBegin();                                                              // the scene just made
+    void learnStarted(); // after `start` and `desyncStart` : nothing more is learned
+    void learnEnd();     // the scene is left : its pass merged and written
+    void learnFrame();   // start of a picture : the automatic test goes on
     // API-36 : the items learned for `scene`, its `start` part (`desync` false) or its `desyncStart` part, whose file is there.
-    void addLearnedJobs(const std::string &scene, bool desync, const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
+    void addLearnedJobs(const std::string &scene, bool desync,
+                        const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
     bool hasLearnedStart(std::string_view scene) const;
     void readLearned(); // the files of the scenes, the old file converted, the files of no scene named (attach)
     // API-38 : the names of the scenes are those of their preload files : each a safe file name, no two equal but for case.
     orosmo::core::Result<> checkSceneNames() const;
-    int learnOptions(); // `run` : `--check-preload` (its exit code), `--test-scenes`, `--relearn` ; -1 : the game goes on
+    int learnOptions();         // `run` : `--check-preload` (its exit code), `--test-scenes`, `--relearn` ; -1 : the game goes on
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
     void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
@@ -2775,11 +2985,13 @@ class Game
     // M10 L7c-7 : a shape that contributes gets a mesh of its own with lightmap UVs (`setContributeGI`) ; false : refused.
     bool setShapeLightmapped(Scene &owner, Entity shape, bool lightmapped);
     orosmo::core::Handle<orosmo::renderer::Mesh> unitMesh(Scene &owner, int kind);
-    orosmo::core::Handle<orosmo::renderer::Mesh> singleMesh(Scene &owner, const std::tuple<int, float, float, float, float, float, float, float> &key);
+    orosmo::core::Handle<orosmo::renderer::Mesh> singleMesh(Scene &owner,
+                                                            const std::tuple<int, float, float, float, float, float, float, float> &key);
     bool setShapeInstanced(Scene &owner, Entity shape, bool instanced); // false : not a shape of `owner` without a texture
     Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;
+    std::string perfReport_; // M10 bis (A157 point 7) : the report path as given to `setPerfReport` (empty : none)
     std::filesystem::path assetDirectory_;
     AssetFiles assetFiles_ = AssetFiles::Auto;
     int argc_ = 0;
@@ -2816,9 +3028,9 @@ class Game
     std::unique_ptr<Scene> scene_;
     std::string sceneName_;
     std::string nextScene_;
-    SceneChange nextChange_{};   // API-28 : options of the request
-    bool nextPrepare_ = false;   // `changeSceneWhenReady`
-    std::string loadingTarget_;  // the scene a change waits for
+    SceneChange nextChange_{};  // API-28 : options of the request
+    bool nextPrepare_ = false;  // `changeSceneWhenReady`
+    std::string loadingTarget_; // the scene a change waits for
     WhileLoading waitMode_ = WhileLoading::Stay;
     std::string loadingScene_;
     WhileLoading whileLoading_ = WhileLoading::Default;
@@ -2863,18 +3075,55 @@ class Game
     // Debug tools (simple_debug.cpp) : made, opened and fed at each picture ; they take the mouse or the keyboard from the game.
     std::optional<bool> debugToolsWanted_; // empty : the default of the build
     bool warmUp_ = true;
-    Bloom bloom_ = Bloom::Auto; // API-40
-    std::uint8_t bloomBefore_ = 0; // API-40 : the application's own mode, given back at `detach`
-    bool reflectionsAsked_ = false;  // M10 L3 : `enableReflections`
+    Bloom bloom_ = Bloom::Auto;     // API-40
+    std::uint8_t bloomBefore_ = 0;  // API-40 : the application's own mode, given back at `detach`
+    bool reflectionsAsked_ = false; // M10 L3 : `enableReflections`
     bool reflectionsOn_ = true;
-    bool reflectionsAdded_ = false;  // added to the application by `attach` (removed at `detach`)
+    bool reflectionsAdded_ = false; // added to the application by `attach` (removed at `detach`)
     ReflectionQuality reflectionQuality_ = ReflectionQuality::Medium;
     float reflectionStrength_ = 1.0f;
     void applyReflections();
-    bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
-    bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
+    TransparencyMode transparencyMode_ = TransparencyMode::Sorted; // M10 bis L5 : `setTransparencyMode`
+    void applyTransparencyMode();
+    // REN-20 : camera effects and render scale ; `...Asked_` : set by the game (the application is left alone otherwise).
+    bool dofAsked_ = false;
+    bool dofOn_ = false;
+    float focusDistance_ = 10.0f;
+    float aperture_ = 2.8f;
+    float focalLength_ = 0.0f;
+    bool motionBlurAsked_ = false;
+    bool motionBlurOn_ = false;
+    float motionBlurIntensity_ = 0.5f;
+    bool dynamicAsked_ = false;
+    bool dynamicOn_ = false;
+    float targetFrameMs_ = 1000.0f / 60.0f;
+    float minRenderScale_ = 0.5f;
+    bool upscalerAsked_ = false;
+    Upscaler upscaler_ = Upscaler::Bilinear;
+    float renderScale_ = 1.0f;
+    // What the application had before `attach`, given back at `detach`.
+    // REN-20 : l'état de l'application avant `attach`, remis par `detach` : les réglages de chaque effet qui existe (allumé ou
+    // non ; nullopt : pas encore créé), puis son état allumé ou éteint.
+    struct CameraEffectsBefore
+    {
+        std::optional<orosmo::renderer::DepthOfFieldSettings> dof;
+        bool dofEnabled = false;
+        std::optional<orosmo::renderer::MotionBlurSettings> motionBlur;
+        bool motionBlurEnabled = false;
+        std::optional<orosmo::renderer::DynamicResolutionSettings> dynamic;
+        bool dynamicEnabled = false;
+        orosmo::app::Upscaler upscaler = orosmo::app::Upscaler::kBilinear;
+        float renderScale = 1.0f;
+    } cameraBefore_;
+    void applyDepthOfField();
+    void applyMotionBlur();
+    void applyDynamicResolution();
+    void applyUpscaler();
+    void restoreCameraEffects();
+    bool giAsked_ = false;                          // M10 L6 : `enableGlobalIllumination`
+    bool bakedAsked_ = false;                       // M10 L7 : `enableBakedLighting`
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
-    std::string giBakedFile_; // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
+    std::string giBakedFile_;                       // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
     bool giOn_ = true;
     bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
     GlobalIlluminationQuality giQuality_ = GlobalIlluminationQuality::Medium;
@@ -2888,7 +3137,7 @@ class Game
     bool listScenes_ = false;
     void readBakeOptions();
     void listScenes() const;
-    void checkBakeScene(); // each picture : the scene to bake declares no file : the run fails (`@@ors bake-none`)
+    void checkBakeScene();            // each picture : the scene to bake declares no file : the run fails (`@@ors bake-none`)
     bool shapesAlone() const;         // drawn one by one : auxiliary outputs (G692) or global illumination (its captures)
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 
@@ -2899,8 +3148,8 @@ class Game
     // API-32 : what `desyncStart` of the current scene asked, read and made while it plays ; stops with it.
     std::shared_ptr<Preparation> desync_;
     const Preparation *findPreparation(std::string_view scene) const;
-    Scene *collecting_ = nullptr; // in its `desyncStart`
-    double desyncClock_ = 0.0;    // seconds of the `update`s since `attach` (API-37 : no longer since `desyncStart`)
+    Scene *collecting_ = nullptr;   // in its `desyncStart`
+    double desyncClock_ = 0.0;      // seconds of the `update`s since `attach` (API-37 : no longer since `desyncStart`)
     std::uint64_t desyncFrame_ = 0; // the picture of `desyncStart`
     // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on, not a final build of the game,
     // API-35) : what `desyncStart` asked arrives `low` to `high` seconds after it, or never (`loadNow` only).
@@ -2919,7 +3168,7 @@ class Game
     void readDesyncOptions(); // at attach, from the launch options
     Entity graft_{};
     Entity grafted_{};
-    bool arriving_ = false; // what `desyncStart` asked is being made : its sound is played, not skipped
+    bool arriving_ = false;                                 // what `desyncStart` asked is being made : its sound is played, not skipped
     mutable std::set<std::string, std::less<>> desyncSaid_; // messages already logged for the current scene
     float prepareBudget_ = 4.0f;
     float prepareDesyncBudget_ = 1.0f; // API-36
@@ -2932,8 +3181,8 @@ class Game
                   std::deque<std::function<orosmo::core::Result<>()>> &steps);
     void desyncFailed(Preparation &p, std::string message, orosmo::assets::TextureCache &textures);
     bool queueDesync(Preparation &p, orosmo::assets::TextureCache &textures); // the next job of `desyncStart` read : its steps
-    bool waitingFor(std::string_view scene) const; // `changeScene` to it waits
-    void takePreparation(Scene &scene, const std::string &name); // at its start : what was made, or nothing
+    bool waitingFor(std::string_view scene) const;                            // `changeScene` to it waits
+    void takePreparation(Scene &scene, const std::string &name);              // at its start : what was made, or nothing
     // API-36 : what `desyncStart` will find on its way : the `desyncStart` part of a preparation not made yet (`from`), or the one
     // learned for the scene ; read from now on, before `start`.
     void seedDesync(Scene &scene, Preparation *from);
@@ -2944,23 +3193,25 @@ class Game
     void releasePrepared(detail::Prepared &prepared); // what the scene did not take
     void stopPreparation(Preparation &preparation, bool free, bool engine = true);
     // Models : the one made in advance for `data` if any, else made from it (no file read) ; a file : the one prepared, else read.
-    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromData(Scene &owner,
-                                                                                         const std::shared_ptr<const orosmo::assets::Model> &data);
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromData(
+        Scene &owner, const std::shared_ptr<const orosmo::assets::Model> &data);
     orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromFile(Scene &owner, const std::filesystem::path &file);
     // M10 L7c-8 : the same with lightmap UVs made for the meshes that have none (`ModelDesc::generateLightmapUvs`) ; `name` : for
     // the messages. An animated model, or a mesh that cannot be unwrapped : logged, the model is made as it is.
-    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(orosmo::assets::Model data, const std::string &name);
-    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(Scene &owner, const std::filesystem::path &file);
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(orosmo::assets::Model data,
+                                                                                                 const std::string &name);
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(Scene &owner,
+                                                                                                 const std::filesystem::path &file);
     std::shared_ptr<const orosmo::assets::LoadedObject> preparedObject(Scene &owner, const std::string &name);
     std::shared_ptr<const orosmo::assets::OpenedGroup> preparedGroup(Scene &owner, const std::string &name);
     std::filesystem::path soundPath(const std::string &file) const; // as `playSound` finds it (simple_audio.cpp)
     bool hasClip(const std::filesystem::path &path) const;
     void provideClip(const std::filesystem::path &path, std::shared_ptr<const orosmo::audio::Clip> clip);
     Key debugToolsKey_ = Key::F12;
-    bool debugToolsMade_ = false;   // this game made them (the application had none) : it takes them back at detach
-    bool debugToolsHooked_ = false; // names, lines and commands of this game installed on them
+    bool debugToolsMade_ = false;      // this game made them (the application had none) : it takes them back at detach
+    bool debugToolsHooked_ = false;    // names, lines and commands of this game installed on them
     bool debugToolsKeyLogged_ = false; // API-28 : their key pressed while they are off, said once
-    void updateDebugTools();      // start of a picture, after `sampleInput`
+    void updateDebugTools();           // start of a picture, after `sampleInput`
     void feedDebugTools(double dt);
     void closeDebugTools();
     bool debugToolsTake(bool keyboard) const; // the tools have the keyboard (true) or the mouse (false)
@@ -2974,10 +3225,7 @@ class Game
     std::map<detail::TypeKey, std::shared_ptr<void>, detail::TypeKeyLess> data_;
 };
 
-template <class T> T &Scene::data()
-{
-    return game_->data<T>();
-}
+template <class T> T &Scene::data() { return game_->data<T>(); }
 
 template <class View> void Scene::showView(View view)
 {
@@ -3006,7 +3254,8 @@ template <class W> Background<typename detail::WorkResult<W>::type> Scene::backg
 {
     using T = typename detail::WorkResult<W>::type;
     auto box = std::make_shared<detail::WorkBox<T>>();
-    std::function<std::string(Loader &)> run = [box, work = std::move(work)](Loader &load) mutable -> std::string {
+    std::function<std::string(Loader &)> run = [box, work = std::move(work)](Loader &load) mutable -> std::string
+    {
         if constexpr (std::is_void_v<T>)
         {
             if constexpr (detail::takesLoader<W>())
@@ -3027,19 +3276,14 @@ template <class W> Background<typename detail::WorkResult<W>::type> Scene::backg
     return Background<T>(startBackground(std::move(run), std::move(box)));
 }
 
-template <class T> void Scene::publish(T value)
-{
-    game_->board_.publish(std::move(value));
-}
+template <class T> void Scene::publish(T value) { game_->board_.publish(std::move(value)); }
 
-template <class T> T Scene::read() const
-{
-    return game_->board_.template read<T>();
-}
+template <class T> T Scene::read() const { return game_->board_.template read<T>(); }
 
 template <class S> S *Monitor::currentScene() const
 {
-    return game_->sceneType_ == &Game::kType<S> && game_->scene_ && game_->scene_->started_ ? static_cast<S *>(game_->scene_.get()) : nullptr;
+    return game_->sceneType_ == &Game::kType<S> && game_->scene_ && game_->scene_->started_ ? static_cast<S *>(game_->scene_.get())
+                                                                                            : nullptr;
 }
 
 } // namespace oro

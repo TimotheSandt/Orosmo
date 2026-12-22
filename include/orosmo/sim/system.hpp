@@ -65,11 +65,11 @@ struct StepContext
 {
     scene::World &world;
     core::Random &random;
-    std::uint64_t step;          // numéro du pas joué (0 pour le premier)
-    double dt;                   // durée d'un pas en secondes
-    ConstView<Input> inputs;     // entrées de ce pas, dans l'ordre d'ajout (type complet : sim/simulation.hpp)
+    std::uint64_t step;            // numéro du pas joué (0 pour le premier)
+    double dt;                     // durée d'un pas en secondes
+    ConstView<Input> inputs;       // entrées de ce pas, dans l'ordre d'ajout (type complet : sim/simulation.hpp)
     core::ArenaAllocator &scratch; // mémoire temporaire du pas (types trivialement destructibles), vidée au pas suivant
-    std::vector<Event> &events;  // événements émis par ce pas et les précédents non encore repris (type : sim/simulation.hpp)
+    std::vector<Event> &events;    // événements émis par ce pas et les précédents non encore repris (type : sim/simulation.hpp)
 
     // Ajoute un événement daté de ce pas. La forme avec charge demande `nlohmann/json` complet chez l'appelant
     // (sim/simulation.hpp). Définies dans le moteur (src/sim/simulation.cpp).

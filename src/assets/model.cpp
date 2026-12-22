@@ -1,5 +1,7 @@
 #include "orosmo/assets/model.hpp"
 
+#include "orosmo/core/hash.hpp"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cstdint>
@@ -11,6 +13,50 @@ namespace orosmo::assets
 
 using core::ErrorCode;
 using core::makeError;
+
+namespace
+{
+
+// -0 haché comme +0 ; tout NaN (signe, charge) est haché comme le NaN canonique par `Fnv1a::f32` (règle 9).
+void hashFloat(core::Fnv1a &hash, float value) noexcept { hash.f32(value == 0.0f ? 0.0f : value); }
+
+} // namespace
+
+GeometryFingerprint geometryFingerprint(const MeshPrimitive &primitive) noexcept
+{
+    core::Fnv1a hash;
+    hash.u64(primitive.positions.size());
+    for (const core::Vec3 &p : primitive.positions)
+    {
+        hashFloat(hash, p.x);
+        hashFloat(hash, p.y);
+        hashFloat(hash, p.z);
+    }
+    hash.u64(primitive.normals.size());
+    for (const core::Vec3 &n : primitive.normals)
+    {
+        hashFloat(hash, n.x);
+        hashFloat(hash, n.y);
+        hashFloat(hash, n.z);
+    }
+    hash.u64(primitive.uv1.size());
+    for (const core::Vec2 &uv : primitive.uv1)
+    {
+        hashFloat(hash, uv.x);
+        hashFloat(hash, uv.y);
+    }
+    hash.u64(primitive.indices.size());
+    for (const std::uint32_t index : primitive.indices)
+        hash.u64(index);
+    return {hash.value(), static_cast<std::uint32_t>(primitive.positions.size()), static_cast<std::uint32_t>(primitive.indices.size())};
+}
+
+void stampSourceFingerprints(Model &model) noexcept
+{
+    for (MeshData &mesh : model.meshes)
+        for (MeshPrimitive &primitive : mesh.primitives)
+            primitive.sourceFingerprint = geometryFingerprint(primitive);
+}
 
 core::Mat4 NodeData::localMatrix() const
 {
@@ -99,7 +145,28 @@ core::Result<> Model::validate() const
     }
     for (const auto &mat : materials)
     {
-        for (const TextureRef *ref : {&mat.baseColor, &mat.metallicRoughness, &mat.normal, &mat.occlusion, &mat.emissive})
+        std::vector<const TextureRef *> refs{&mat.baseColor, &mat.metallicRoughness, &mat.normal, &mat.occlusion, &mat.emissive};
+        if (mat.clearcoat)
+        {
+            refs.insert(refs.end(), {&mat.clearcoat->texture, &mat.clearcoat->roughnessTexture, &mat.clearcoat->normalTexture});
+        }
+        if (mat.sheen)
+        {
+            refs.insert(refs.end(), {&mat.sheen->colorTexture, &mat.sheen->roughnessTexture});
+        }
+        if (mat.transmission)
+        {
+            refs.push_back(&mat.transmission->texture);
+        }
+        if (mat.volume)
+        {
+            refs.push_back(&mat.volume->thicknessTexture);
+        }
+        if (mat.parallax)
+        {
+            refs.push_back(&mat.parallax->heightMap);
+        }
+        for (const TextureRef *ref : refs)
         {
             if (!inRange(ref->texture, textures.size()))
             {

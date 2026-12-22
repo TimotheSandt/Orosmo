@@ -134,9 +134,8 @@ LightmapIndirect lightmapIndirect(const LightmapScene &scene, const TriangleBvh 
     const SkyModel sky = skyModel(scene);
     const std::uint64_t seed = settings.seed;
     const std::uint32_t count = settings.indirectSamples;
-    const auto random = [&](std::uint32_t bounce, std::uint32_t path, std::uint32_t dimension) {
-        return hashedRandom(seed, pointIndex, bounce, path, dimension);
-    };
+    const auto random = [&](std::uint32_t bounce, std::uint32_t path, std::uint32_t dimension)
+    { return hashedRandom(seed, pointIndex, bounce, path, dimension); };
 
     glm::vec3 sum(0.0f);
     double luminanceSum = 0.0; // variance de la moyenne (L7c-5), en double : sans effet sur `sum`
@@ -213,8 +212,8 @@ LightmapIndirect lightmapIndirect(const LightmapScene &scene, const TriangleBvh 
             rayOrigin = receiver.origin;
         }
         sum += radiance;
-        const double luminance = 0.2126 * static_cast<double>(radiance.x) + 0.7152 * static_cast<double>(radiance.y) +
-                                 0.0722 * static_cast<double>(radiance.z);
+        const double luminance =
+            0.2126 * static_cast<double>(radiance.x) + 0.7152 * static_cast<double>(radiance.y) + 0.0722 * static_cast<double>(radiance.z);
         luminanceSum += luminance;
         luminanceSquares += luminance * luminance;
     }
@@ -223,8 +222,7 @@ LightmapIndirect lightmapIndirect(const LightmapScene &scene, const TriangleBvh 
     if (settings.bounces > 0)
     {
         const double n = static_cast<double>(count);
-        const double variance =
-            count > 1 ? (luminanceSquares - luminanceSum * luminanceSum / n) / (n * (n - 1.0)) : luminanceSquares;
+        const double variance = count > 1 ? (luminanceSquares - luminanceSum * luminanceSum / n) / (n * (n - 1.0)) : luminanceSquares;
         out.variance = static_cast<float>(std::max(variance, 0.0));
     }
     out.valid = hits == 0 || !(static_cast<float>(usableHits) < settings.backfaceTolerance * static_cast<float>(hits));

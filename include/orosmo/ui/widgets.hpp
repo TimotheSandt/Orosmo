@@ -36,7 +36,11 @@ class Label : public Widget
     // Texte relu à chaque image (interpolation du langage d'interface).
     Label &bindText(std::function<std::string()> text);
     std::string text() const;
-    Label &setTextAlign(Align align) { textAlign_ = align; return *this; }
+    Label &setTextAlign(Align align)
+    {
+        textAlign_ = align;
+        return *this;
+    }
 
   protected:
     Rect contentExtent(Ui &ui, const Style &style) const override;
@@ -53,8 +57,17 @@ class Button : public Widget
 {
   public:
     explicit Button(std::string text = {}, std::string styleName = "button");
-    Button &setText(std::string text) { text_ = std::move(text); source_ = nullptr; return *this; } // remplace un texte lié
-    Button &bindText(std::function<std::string()> text) { source_ = std::move(text); return *this; }
+    Button &setText(std::string text)
+    {
+        text_ = std::move(text);
+        source_ = nullptr;
+        return *this;
+    } // remplace un texte lié
+    Button &bindText(std::function<std::string()> text)
+    {
+        source_ = std::move(text);
+        return *this;
+    }
     std::string text() const { return source_ ? source_() : text_; }
     // Raccourci clavier qui clique le bouton (« Ctrl+R », « F5 » ; normalizeShortcut).
     Button &setShortcut(std::string shortcut);
@@ -96,7 +109,7 @@ class Checkbox : public Widget
     void toggle(Ui &ui);
     std::string text_;
     Binding<bool> value_;
-    bool pending_ = false;    // valeur programmée, pas encore écrite (fin de l'image)
+    bool pending_ = false; // valeur programmée, pas encore écrite (fin de l'image)
     bool hasPending_ = false;
 };
 
@@ -109,14 +122,22 @@ class Slider : public Widget
     // et la déplace de la distance parcourue (le point de départ du clic n'est pas imposé : réglage précis) ; Maj pendant le
     // glissement : dix fois plus fin. Clic droit : valeur par défaut (celle de la liaison à la construction, ou `setDefault`).
     Slider(Binding<double> value, double min, double max, double step = 0.0);
-    Slider &setDefault(double value) { default_ = value; return *this; }
+    Slider &setDefault(double value)
+    {
+        default_ = value;
+        return *this;
+    }
     double defaultValue() const noexcept { return default_; }
     double value() const;
     double min() const noexcept { return min_; }
     double max() const noexcept { return max_; }
     // Texte affiché ("12", "0.350") : décimales selon le pas, précédé du préfixe.
     std::string formatted() const;
-    Slider &setPrefix(std::string prefix) { prefix_ = std::move(prefix); return *this; }
+    Slider &setPrefix(std::string prefix)
+    {
+        prefix_ = std::move(prefix);
+        return *this;
+    }
 
     bool interactive() const override { return true; }
     bool focusable() const override { return true; }
@@ -145,8 +166,8 @@ class Slider : public Widget
     std::string prefix_;
     double default_ = 0.0;
     bool dragging_ = false;
-    float pressX_ = 0.0f;   // abscisse de l'appui
-    float lastX_ = 0.0f;    // abscisse de la dernière position prise en compte
+    float pressX_ = 0.0f;    // abscisse de l'appui
+    float lastX_ = 0.0f;     // abscisse de la dernière position prise en compte
     double dragValue_ = 0.0; // valeur non arrondie pendant le glissement (le pas ne bloque pas les petits déplacements)
     bool hasPending_ = false;
     double pending_ = 0.0; // valeur écrite pendant l'image (affichée avant que l'écriture différée soit appliquée)
@@ -264,7 +285,11 @@ class NumberField : public TextField
     NumberField(Binding<double> value, bool integer, double min = -kUnboundedNumber, double max = kUnboundedNumber);
     static constexpr double kUnboundedNumber = 1.0e300;
     // Affichage : écriture la plus courte qui relit la même valeur en float (défaut, paramètres float) ou en double.
-    NumberField &setDoublePrecision(bool on) noexcept { doublePrecision_ = on; return *this; }
+    NumberField &setDoublePrecision(bool on) noexcept
+    {
+        doublePrecision_ = on;
+        return *this;
+    }
 
   protected:
     bool commit(Ui &ui, const std::string &text) override;
@@ -283,7 +308,7 @@ class ColorPicker : public Widget
   public:
     ColorPicker(Binding<Color> value, bool alpha = false);
     Color color() const { return value_.value(); }
-    void clearChildren() override {} // curseurs internes : pas de contenu effaçable
+    void clearChildren() override {}                   // curseurs internes : pas de contenu effaçable
     bool interactive() const override { return true; } // le carré d'aperçu reçoit le clic (les curseurs sont des enfants)
     bool focusable() const override { return true; }   // Entrée et Espace ouvrent l'éditeur
     void onRelease(Ui &ui, glm::vec2 mouse, bool inside) override;
@@ -308,7 +333,13 @@ class Plot : public Widget
   public:
     // Valeurs lues à chaque image ; bornes automatiques (min et max de la série, 0 compris) sauf `setRange`.
     explicit Plot(std::function<std::vector<float>()> values);
-    Plot &setRange(float min, float max) { min_ = min; max_ = max; fixedRange_ = true; return *this; }
+    Plot &setRange(float min, float max)
+    {
+        min_ = min;
+        max_ = max;
+        fixedRange_ = true;
+        return *this;
+    }
 
   protected:
     glm::vec2 measureContent(Ui &ui, glm::vec2 available, const Style &style) override;

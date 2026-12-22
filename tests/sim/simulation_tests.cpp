@@ -48,17 +48,22 @@ void setup(Simulation &sim, int entities)
     auto type = *sim.world().registerComponent<Counter>("Counter");
     for (int i = 0; i < entities; ++i)
         sim.world().add(sim.world().create(), type, Counter{i, 0.0});
-    REQUIRE(sim.addSystem({"counter.add", Phase::kUpdate, 0, [type](StepContext &ctx) {
-                               ctx.world.view(type).each([&](scene::Entity, Counter &c) {
-                                   c.value += ctx.random.range(-3, 5);
-                                   c.sum = c.sum * 0.5 + ctx.random.nextDouble() * ctx.dt;
-                               });
+    REQUIRE(sim.addSystem({"counter.add", Phase::kUpdate, 0, [type](StepContext &ctx)
+                           {
+                               ctx.world.view(type).each(
+                                   [&](scene::Entity, Counter &c)
+                                   {
+                                       c.value += ctx.random.range(-3, 5);
+                                       c.sum = c.sum * 0.5 + ctx.random.nextDouble() * ctx.dt;
+                                   });
                            }}));
-    REQUIRE(sim.addSystem({"counter.input", Phase::kInput, 0, [type](StepContext &ctx) {
+    REQUIRE(sim.addSystem({"counter.input", Phase::kInput, 0, [type](StepContext &ctx)
+                           {
                                for (const Input &input : ctx.inputs)
                                {
                                    if (input.name == "bump")
-                                       ctx.world.view(type).each([&](scene::Entity, Counter &c) { c.value += input.data.get<std::int64_t>(); });
+                                       ctx.world.view(type).each([&](scene::Entity, Counter &c)
+                                                                 { c.value += input.data.get<std::int64_t>(); });
                                    else if (input.name == "spawn")
                                        ctx.world.add(ctx.world.create(), type, Counter{input.data.get<std::int64_t>(), 0.0});
                                    else if (input.name == "kill" && ctx.world.entityCount() > 0)
@@ -99,8 +104,8 @@ TEST_SUITE("sim/simulation")
         // Retard trop grand : au plus maxStepsPerFrame pas par image (le surplus est abandonné).
         Simulation slow({.step = 10ms, .maxStepsPerFrame = 4});
         CHECK(slow.advance(1s) == 4);
-        CHECK(slow.advance(1ms) == 0); // les 960 ms de retard ont été abandonnées, pas gardées
-        CHECK(slow.droppedSteps() == 96); // API-23 : comptées
+        CHECK(slow.advance(1ms) == 0);             // les 960 ms de retard ont été abandonnées, pas gardées
+        CHECK(slow.droppedSteps() == 96);          // API-23 : comptées
         REQUIRE(slow.setStep(5ms, 2).has_value()); // le compte survit à un changement de rythme
         CHECK(slow.advance(20ms) == 2);
         CHECK(slow.droppedSteps() == 98);
@@ -120,9 +125,8 @@ TEST_SUITE("sim/simulation")
     {
         Simulation sim({.step = 10ms, .maxStepsPerFrame = 100});
         bool refused = false;
-        REQUIRE(sim.addSystem({"try", orosmo::sim::Phase::kUpdate, 0, [&](orosmo::sim::StepContext &) {
-                                   refused = !sim.setStep(1ms, 10).has_value();
-                               }})
+        REQUIRE(sim.addSystem({"try", orosmo::sim::Phase::kUpdate, 0,
+                               [&](orosmo::sim::StepContext &) { refused = !sim.setStep(1ms, 10).has_value(); }})
                     .has_value());
         CHECK(sim.advance(40ms) == 4);
         CHECK(refused);
@@ -146,9 +150,8 @@ TEST_SUITE("sim/simulation")
     {
         Simulation sim;
         std::vector<std::string> calls;
-        const auto add = [&](std::string name, Phase phase, int order) {
-            return sim.addSystem({name, phase, order, [&calls, name](StepContext &) { calls.push_back(name); }});
-        };
+        const auto add = [&](std::string name, Phase phase, int order)
+        { return sim.addSystem({name, phase, order, [&calls, name](StepContext &) { calls.push_back(name); }}); };
         REQUIRE(add("z.late", Phase::kPostUpdate, -10));
         REQUIRE(add("b.update", Phase::kUpdate, 0));
         REQUIRE(add("a.update", Phase::kUpdate, 0));
@@ -165,7 +168,8 @@ TEST_SUITE("sim/simulation")
         CHECK(!sim.removeSystem("first"));
         CHECK(!sim.hasSystem("first"));
         // Pendant un pas : refusé.
-        REQUIRE(sim.addSystem({"nested", Phase::kUpdate, 5, [&sim](StepContext &) {
+        REQUIRE(sim.addSystem({"nested", Phase::kUpdate, 5, [&sim](StepContext &)
+                               {
                                    CHECK(!sim.addSystem({"x", Phase::kUpdate, 0, [](StepContext &) {}}));
                                    CHECK(!sim.removeSystem("a.update"));
                                }}));
@@ -178,7 +182,8 @@ TEST_SUITE("sim/simulation")
     {
         Simulation sim;
         std::vector<std::pair<std::uint64_t, std::string>> seen;
-        REQUIRE(sim.addSystem({"log", Phase::kInput, 0, [&seen](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"log", Phase::kInput, 0, [&seen](StepContext &ctx)
+                               {
                                    for (const Input &i : ctx.inputs)
                                    {
                                        CHECK(i.step == ctx.step);
@@ -197,7 +202,8 @@ TEST_SUITE("sim/simulation")
 
     TEST_CASE("Simulation: same seed and inputs give the same fingerprint; capture and restore resume identically")
     {
-        const auto play = [](std::uint64_t seed, std::uint64_t steps) {
+        const auto play = [](std::uint64_t seed, std::uint64_t steps)
+        {
             Simulation sim({.seed = seed});
             setup(sim, 50);
             for (const Input &i : someInputs())
@@ -295,7 +301,8 @@ TEST_SUITE("sim/simulation")
         Simulation sim;
         std::vector<std::pair<std::uint64_t, std::string>> seen;
         bool queued = false;
-        REQUIRE(sim.addSystem({"log", Phase::kInput, 0, [&](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"log", Phase::kInput, 0, [&](StepContext &ctx)
+                               {
                                    for (const Input &i : ctx.inputs)
                                        seen.emplace_back(ctx.step, i.name);
                                    if (ctx.step == 0 && !queued)
@@ -319,7 +326,8 @@ TEST_SUITE("sim/simulation")
         const Snapshot snapshot = sim.capture();
         const Replay empty{3, 0, 2, {}};
         int calls = 0;
-        REQUIRE(sim.addSystem({"nested", Phase::kPostUpdate, 0, [&](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"nested", Phase::kPostUpdate, 0, [&](StepContext &ctx)
+                               {
                                    ++calls;
                                    sim.step();
                                    sim.run(3);
@@ -338,14 +346,15 @@ TEST_SUITE("sim/simulation")
         CHECK(sim.stepIndex() == 2);
         CHECK(sim.fingerprint() == reference.fingerprint());
         CHECK(sim.removeSystem("nested")); // plus pendant un pas
-        CHECK(sim.advance(25ms) == 2);      // le temps n'avait pas été consommé par l'appel refusé
+        CHECK(sim.advance(25ms) == 2);     // le temps n'avait pas été consommé par l'appel refusé
     }
 
     TEST_CASE("Simulation: a system that throws does not leave the simulation stuck in a step")
     {
         Simulation sim;
         bool thrown = false;
-        REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&](StepContext &) {
+        REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&](StepContext &)
+                               {
                                    if (!thrown)
                                    {
                                        thrown = true;
@@ -396,8 +405,8 @@ TEST_SUITE("sim/simulation")
             wrong["data"]["step"] = bad;
             CHECK((errorOf(b.loadState(wrong)) == core::ErrorCode::kParse));
         }
-        auto replay = replayFromJson(core::Json{{"version", 1},
-                                                {"data", {{"seed", 7}, {"firstStep", 0}, {"lastStep", 3}, {"inputs", core::Json::array()}}}});
+        auto replay = replayFromJson(
+            core::Json{{"version", 1}, {"data", {{"seed", 7}, {"firstStep", 0}, {"lastStep", 3}, {"inputs", core::Json::array()}}}});
         REQUIRE(replay);
         CHECK(replay->lastStep == 3);
     }
@@ -533,7 +542,8 @@ TEST_SUITE("sim/simulation")
         setup(sim, 2);
         std::optional<Snapshot> during;
         core::Json duringState;
-        REQUIRE(sim.addSystem({"save", Phase::kInput, -1, [&](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"save", Phase::kInput, -1, [&](StepContext &ctx)
+                               {
                                    if (ctx.step == 0)
                                    {
                                        during = sim.capture();
@@ -586,12 +596,12 @@ TEST_SUITE("sim/simulation")
 
     TEST_CASE("Simulation: inputs queued by a system are not delivered twice by a replay; later ones stay pending")
     {
-        auto build = [](Simulation &sim) {
+        auto build = [](Simulation &sim)
+        {
             setup(sim, 3);
             // Chaque pas, le système prévoit un « bump » pour le pas suivant (entrée régénérée au rejeu).
-            REQUIRE(sim.addSystem({"plan", Phase::kPostUpdate, 0, [&sim](StepContext &ctx) {
-                                       CHECK(sim.queueInput({ctx.step + 1, "bump", static_cast<std::int64_t>(ctx.step)}));
-                                   }}));
+            REQUIRE(sim.addSystem({"plan", Phase::kPostUpdate, 0, [&sim](StepContext &ctx)
+                                   { CHECK(sim.queueInput({ctx.step + 1, "bump", static_cast<std::int64_t>(ctx.step)})); }}));
         };
         Simulation live({.seed = 12});
         build(live);
@@ -619,7 +629,8 @@ TEST_SUITE("sim/simulation")
         int seen = 0;
         bool thrown = false;
         REQUIRE(sim.addSystem({"read", Phase::kInput, 0, [&](StepContext &ctx) { seen += static_cast<int>(ctx.inputs.size()); }}));
-        REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&](StepContext &) {
+        REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&](StepContext &)
+                               {
                                    if (!thrown)
                                    {
                                        thrown = true;
@@ -652,7 +663,9 @@ TEST_SUITE("sim/simulation")
                core::ErrorCode::kInvalidArgument));
         CHECK(sim.pendingInputs().empty());
         CHECK(sim.fingerprint() != 0); // dump() ne lève pas : rien d'invalide en file
-        REQUIRE(sim.queueInput({0, "\xC3\xA9", core::Json{{"bytes", core::Json::array({1})}, {"subtype", nullptr}, {"cl\xC3\xA9", "\xE2\x82\xAC \xF0\x9F\x98\x80"}}}));
+        REQUIRE(sim.queueInput(
+            {0, "\xC3\xA9",
+             core::Json{{"bytes", core::Json::array({1})}, {"subtype", nullptr}, {"cl\xC3\xA9", "\xE2\x82\xAC \xF0\x9F\x98\x80"}}}));
         const core::Json state = sim.saveState();
         Simulation other;
         REQUIRE(other.loadState(core::parseJson(core::dumpJson(state)).value()));
@@ -665,7 +678,8 @@ TEST_CASE("sim : StepContext::inputs, vue des entrées du pas (type léger de si
     Simulation sim;
     std::size_t seen = 0;
     std::string names;
-    REQUIRE(sim.addSystem({"read", Phase::kInput, 0, [&](StepContext &ctx) {
+    REQUIRE(sim.addSystem({"read", Phase::kInput, 0, [&](StepContext &ctx)
+                           {
                                const std::span<const Input> span = ctx.inputs; // conversion vers std::span
                                seen = span.size();
                                for (std::size_t i = 0; i < ctx.inputs.size(); ++i)
@@ -684,7 +698,8 @@ TEST_CASE("Simulation: takeEvents is refused during a step")
 {
     Simulation sim;
     std::size_t taken = 99;
-    REQUIRE(sim.addSystem({"emit", Phase::kUpdate, 0, [&](StepContext &ctx) {
+    REQUIRE(sim.addSystem({"emit", Phase::kUpdate, 0, [&](StepContext &ctx)
+                           {
                                ctx.emit("one");
                                taken = sim.takeEvents().size();
                            }}));
@@ -696,7 +711,8 @@ TEST_CASE("Simulation: takeEvents is refused during a step")
 TEST_CASE("sim : StepContext::emit sans charge (forme de l'en-tête léger) et avec charge")
 {
     Simulation sim;
-    REQUIRE(sim.addSystem({"emit", Phase::kUpdate, 0, [](StepContext &ctx) {
+    REQUIRE(sim.addSystem({"emit", Phase::kUpdate, 0, [](StepContext &ctx)
+                           {
                                ctx.emit("bare");
                                ctx.emit("full", core::Json{{"v", 1}});
                            }}));
@@ -725,7 +741,8 @@ TEST_SUITE("sim/simulation")
     {
         Simulation sim;
         bool thrown = false;
-        REQUIRE(sim.addSystem({"fire", Phase::kInput, 0, [&](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"fire", Phase::kInput, 0, [&](StepContext &ctx)
+                               {
                                    for (const Input &input : ctx.inputs)
                                        if (input.name == "fire")
                                        {
@@ -733,7 +750,8 @@ TEST_SUITE("sim/simulation")
                                            ctx.emit("sound");
                                        }
                                }}));
-        REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&](StepContext &ctx)
+                               {
                                    if (ctx.step == 1 && !thrown)
                                    {
                                        thrown = true;
@@ -756,13 +774,16 @@ TEST_SUITE("sim/simulation")
 
     TEST_CASE("Simulation: a replay interrupted by an exception resumes with step() without duplicate inputs (revue PR #37)")
     {
-        const auto build = [](Simulation &sim, bool &armed) {
-            REQUIRE(sim.addSystem({"fire", Phase::kInput, 0, [&sim](StepContext &ctx) {
+        const auto build = [](Simulation &sim, bool &armed)
+        {
+            REQUIRE(sim.addSystem({"fire", Phase::kInput, 0, [&sim](StepContext &ctx)
+                                   {
                                        for (const Input &input : ctx.inputs)
                                            if (input.name == "fire")
                                                REQUIRE(sim.queueInput({ctx.step + 1, "hit", 1}));
                                    }}));
-            REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&armed](StepContext &ctx) {
+            REQUIRE(sim.addSystem({"throws", Phase::kUpdate, 0, [&armed](StepContext &ctx)
+                                   {
                                        if (armed && ctx.step == 1)
                                        {
                                            armed = false;

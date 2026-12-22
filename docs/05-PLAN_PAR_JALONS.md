@@ -178,7 +178,7 @@ Le cache par couche de l'interface (UI-13, reporté par A54) n'est pas dans ces 
 
 Le moteur reste générique : l'atmosphère, les effets et le « monde riche » ne sont pas du cœur. Le numéro M7 n'est **pas réattribué** (les références de `docs/` restent valables). Où vont ses éléments :
 
-- **Effets de rendu** (`REN-23` bruit en compute, `REN-24` atmosphère, `REN-25` brouillard, `REN-26` nuages, `REN-33` particules, `REN-14` occlusion ambiante, `REN-27` eau, `REN-38` réfraction et transmission) : modules **préinstallés** livrés avec le moteur, après le système de modules (voir **M13**).
+- **Effets de rendu** (`REN-23` bruit en compute, `REN-24` atmosphère, `REN-25` brouillard, `REN-26` nuages, `REN-33` particules, `REN-14` occlusion ambiante, `REN-27` eau) : modules **préinstallés** livrés avec le moteur, après le système de modules (voir **M13**). (`REN-38` réfraction et transmission, d'abord prévu ici puis en M13, est **fait en M10 bis L9**, A139 Q2.)
 - **Terrain et planètes** (`TER-05` érosion, `TER-06` biomes, `TER-08` végétation, `TER-09` planètes sphériques, `TER-10` eau et rivières) : hors du moteur. Ils reviendront, si l'auteur le veut, comme addons construits depuis `archive/procedural-world`, après M11.
 
 ## M8 · Interface avancée, scène, simulation et logique rechargeable
@@ -304,7 +304,7 @@ Objectif : un **service et une interface à part**, pas du moteur : héberger de
 
 Les effets de rendu retirés de M7 deviennent des **modules** au format de M11, **livrés avec le moteur et préinstallés** (mode `bundled`), activables ou non par le projet. Chacun s'ajoute comme plugin du renderer (`REN-01`), **sans modifier le cœur ni les backends** ; c'est aussi la preuve que le système de modules tient avec des modules « de la maison ». Dépend de M5 (graphe de passes, post-traitement, HDR) et de M11. Indépendant du registre de M12 : l'ordre des deux est libre.
 
-- Bruit en compute (`REN-23`), brouillard (`REN-25`), particules (`REN-33`), occlusion ambiante (`REN-14`), eau (`REN-27`), réfraction et transmission (`REN-38`) ; atmosphère (`REN-24`) et nuages (`REN-26`) si l'auteur les veut aussi (à confirmer au début du jalon).
+- Bruit en compute (`REN-23`), brouillard (`REN-25`), particules (`REN-33`), occlusion ambiante (`REN-14`), eau (`REN-27`) ; atmosphère (`REN-24`) et nuages (`REN-26`) si l'auteur les veut aussi (à confirmer au début du jalon). (`REN-38` réfraction et transmission : **fait en M10 bis L9**, A139 Q2, retiré de ce jalon.)
 - Un module = un manifeste, un plugin du renderer, ses shaders, ses paramètres réfléchis (réglables par l'interface), ses tests d'image par backend et sa mesure de coût GPU.
 
 **Démo** : la scène de la démo unique avec chaque effet activé puis désactivé depuis l'interface, sans recompiler le cœur.

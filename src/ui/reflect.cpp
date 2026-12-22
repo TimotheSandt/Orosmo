@@ -102,7 +102,8 @@ template <typename T> Binding<double> numberAt(FieldAccess a)
                     const double r = std::round(v);
                     const double lo = static_cast<double>(std::numeric_limits<T>::lowest());
                     const double above = std::ldexp(1.0, std::numeric_limits<T>::digits);
-                    a.write<T>(r < lo ? std::numeric_limits<T>::lowest() : (r >= above ? std::numeric_limits<T>::max() : static_cast<T>(r)));
+                    a.write<T>(r < lo ? std::numeric_limits<T>::lowest()
+                                      : (r >= above ? std::numeric_limits<T>::max() : static_cast<T>(r)));
                 }
                 else
                 {
@@ -121,7 +122,8 @@ template <typename T> std::unique_ptr<Widget> integerControl(FieldAccess a, cons
         const bool integral = f.range.min == std::floor(f.range.min) && f.range.max == std::floor(f.range.max);
         if (integral && f.range.min >= lowest && f.range.max <= below && f.range.min <= f.range.max)
             return std::make_unique<Slider>(numberAt<T>(a), f.range.min, f.range.max, 1.0);
-        LOG_ERROR(1, "reflectedPanel: invalid range [", f.range.min, ", ", f.range.max, "] for the integer field '", f.name, "': field refused");
+        LOG_ERROR(1, "reflectedPanel: invalid range [", f.range.min, ", ", f.range.max, "] for the integer field '", f.name,
+                  "': field refused");
         return std::make_unique<Label>("plage invalide");
     }
     return std::make_unique<NumberField>(numberAt<T>(a), true, lowest, below);
@@ -159,65 +161,81 @@ std::unique_ptr<Widget> runtimeControl(FieldAccess a, const core::FieldDesc &f)
     const auto mismatch = [&] { return readOnly("(" + std::to_string(f.size) + " bytes)"); };
     switch (f.type)
     {
-    case FieldType::kBool:
-        if (f.size != 1)
-            return mismatch();
-        return std::make_unique<Checkbox>(std::string(), Binding<bool>{[a] { return a.read<unsigned char>() != 0; },
-                                                                       [a](const bool &v) { a.write<unsigned char>(v ? 1 : 0); }});
-    case FieldType::kInt:
-    case FieldType::kEnum:
-        switch (f.size)
+        case FieldType::kBool:
+            if (f.size != 1)
+                return mismatch();
+            return std::make_unique<Checkbox>(std::string(), Binding<bool>{[a] { return a.read<unsigned char>() != 0; },
+                                                                           [a](const bool &v) { a.write<unsigned char>(v ? 1 : 0); }});
+        case FieldType::kInt:
+        case FieldType::kEnum:
+            switch (f.size)
+            {
+                case 1:
+                    return integerControl<std::int8_t>(a, f);
+                case 2:
+                    return integerControl<std::int16_t>(a, f);
+                case 4:
+                    return integerControl<std::int32_t>(a, f);
+                case 8:
+                    return integerControl<std::int64_t>(a, f);
+                default:
+                    return mismatch();
+            }
+        case FieldType::kUInt:
+            switch (f.size)
+            {
+                case 1:
+                    return integerControl<std::uint8_t>(a, f);
+                case 2:
+                    return integerControl<std::uint16_t>(a, f);
+                case 4:
+                    return integerControl<std::uint32_t>(a, f);
+                case 8:
+                    return integerControl<std::uint64_t>(a, f);
+                default:
+                    return mismatch();
+            }
+        case FieldType::kFloat:
+            return f.size == sizeof(float) ? floatControl<float>(a, f) : mismatch();
+        case FieldType::kDouble:
+            return f.size == sizeof(double) ? floatControl<double>(a, f) : mismatch();
+        case FieldType::kVec2:
+        case FieldType::kVec3:
+        case FieldType::kVec4:
+        case FieldType::kQuat:
         {
-        case 1: return integerControl<std::int8_t>(a, f);
-        case 2: return integerControl<std::int16_t>(a, f);
-        case 4: return integerControl<std::int32_t>(a, f);
-        case 8: return integerControl<std::int64_t>(a, f);
-        default: return mismatch();
+            const int count = f.type == FieldType::kVec2 ? 2 : (f.type == FieldType::kVec3 ? 3 : 4);
+            if (f.size != sizeof(float) * static_cast<std::size_t>(count))
+                return mismatch();
+            if ((f.type == FieldType::kVec3 || f.type == FieldType::kVec4) && detail::namesColor(f.name))
+            {
+                const bool alpha = f.type == FieldType::kVec4;
+                Binding<Color> b{[a, alpha]
+                                 {
+                                     if (alpha)
+                                         return a.read<glm::vec4>();
+                                     return Color(a.read<glm::vec3>(), 1.0f);
+                                 },
+                                 [a, alpha](const Color &c)
+                                 {
+                                     if (alpha)
+                                         a.write<glm::vec4>(c);
+                                     else
+                                         a.write<glm::vec3>(glm::vec3(c));
+                                 }};
+                return std::make_unique<ColorPicker>(std::move(b), alpha);
+            }
+            return componentsControl<float>(a, count);
         }
-    case FieldType::kUInt:
-        switch (f.size)
-        {
-        case 1: return integerControl<std::uint8_t>(a, f);
-        case 2: return integerControl<std::uint16_t>(a, f);
-        case 4: return integerControl<std::uint32_t>(a, f);
-        case 8: return integerControl<std::uint64_t>(a, f);
-        default: return mismatch();
-        }
-    case FieldType::kFloat: return f.size == sizeof(float) ? floatControl<float>(a, f) : mismatch();
-    case FieldType::kDouble: return f.size == sizeof(double) ? floatControl<double>(a, f) : mismatch();
-    case FieldType::kVec2:
-    case FieldType::kVec3:
-    case FieldType::kVec4:
-    case FieldType::kQuat:
-    {
-        const int count = f.type == FieldType::kVec2 ? 2 : (f.type == FieldType::kVec3 ? 3 : 4);
-        if (f.size != sizeof(float) * static_cast<std::size_t>(count))
-            return mismatch();
-        if ((f.type == FieldType::kVec3 || f.type == FieldType::kVec4) && detail::namesColor(f.name))
-        {
-            const bool alpha = f.type == FieldType::kVec4;
-            Binding<Color> b{[a, alpha]
-                             {
-                                 if (alpha)
-                                     return a.read<glm::vec4>();
-                                 return Color(a.read<glm::vec3>(), 1.0f);
-                             },
-                             [a, alpha](const Color &c)
-                             {
-                                 if (alpha)
-                                     a.write<glm::vec4>(c);
-                                 else
-                                     a.write<glm::vec3>(glm::vec3(c));
-                             }};
-            return std::make_unique<ColorPicker>(std::move(b), alpha);
-        }
-        return componentsControl<float>(a, count);
-    }
-    case FieldType::kDVec3: return f.size == sizeof(double) * 3 ? componentsControl<double>(a, 3) : mismatch();
-    case FieldType::kDQuat: return f.size == sizeof(double) * 4 ? componentsControl<double>(a, 4) : mismatch();
-    case FieldType::kString:
-    case FieldType::kArray: return readOnly("(not editable)");
-    case FieldType::kStruct: break;
+        case FieldType::kDVec3:
+            return f.size == sizeof(double) * 3 ? componentsControl<double>(a, 3) : mismatch();
+        case FieldType::kDQuat:
+            return f.size == sizeof(double) * 4 ? componentsControl<double>(a, 4) : mismatch();
+        case FieldType::kString:
+        case FieldType::kArray:
+            return readOnly("(not editable)");
+        case FieldType::kStruct:
+            break;
     }
     return mismatch();
 }

@@ -4,6 +4,7 @@
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/tasks.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
+#include <orosmo/renderer/lightmap_gpu_tracer.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
@@ -15,7 +16,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -39,7 +43,8 @@ glm::mat4 drawMatrixOf(const scene::Transform &t, const core::Vec3 &size)
 // autres en temps réel (`emissiveLighting`, M10 L5) : la compter aussi dans la lightmap l'ajouterait deux fois (G1025).
 // M10 L7c-8 : `pbr` est le matériau du maillage d'une forme, ou celui du dessin d'un modèle ; `glow` et `emissiveLighting` ceux
 // du composant.
-renderer::LightmapMaterial materialOf(const renderer::PbrMaterial *pbr, const core::Vec4 &glow, bool emissiveLighting, const glm::vec3 &vertexColor)
+renderer::LightmapMaterial materialOf(const renderer::PbrMaterial *pbr, const core::Vec4 &glow, bool emissiveLighting,
+                                      const glm::vec3 &vertexColor)
 {
     renderer::LightmapMaterial material;
     if (pbr != nullptr)
@@ -88,8 +93,8 @@ bool before(const renderer::LightmapObjectFingerprint &a, const renderer::Lightm
 
 bool unitSquare(const std::vector<core::Vec2> &uvs, std::size_t vertices)
 {
-    return uvs.size() == vertices && std::ranges::all_of(uvs, [](const core::Vec2 &uv)
-                                                         { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
+    return uvs.size() == vertices &&
+           std::ranges::all_of(uvs, [](const core::Vec2 &uv) { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
 }
 
 // Géométrie d'un maillage GPU d'un modèle : la primitive que `RenderModel` a envoyée (`flatShaded` sans normales). `receives` :
@@ -109,6 +114,7 @@ ModelGeometry modelGeometryOf(const assets::Model &model, const assets::RenderMo
     geometry->positions.assign(primitive.positions.begin(), primitive.positions.end());
     geometry->normals.assign(primitive.normals.begin(), primitive.normals.end());
     geometry->indices = primitive.indices;
+    geometry->source = written.sourceFingerprint; // M10 bis (G1090) : celle des sources, gardée par le `.asset`
     const bool receives = unitSquare(primitive.uv1, primitive.positions.size());
     if (receives)
         geometry->lightmapUvs.assign(primitive.uv1.begin(), primitive.uv1.end());
@@ -176,8 +182,9 @@ std::shared_ptr<const LightmapGeometry> LightmapGeometries::find(core::Handle<re
 
 void LightmapGeometries::prune(const SceneResources &resources)
 {
-    std::erase_if(byMesh_, [&resources](const auto &entry)
-                  { return !resources.meshes.contains({static_cast<std::uint32_t>(entry.first >> 32), static_cast<std::uint32_t>(entry.first)}); });
+    std::erase_if(
+        byMesh_, [&resources](const auto &entry)
+        { return !resources.meshes.contains({static_cast<std::uint32_t>(entry.first >> 32), static_cast<std::uint32_t>(entry.first)}); });
 }
 
 renderer::LightmapAtlasInstance LightmapContributor::instance() const
@@ -192,6 +199,34 @@ renderer::LightmapAtlasInstance LightmapContributor::instance() const
     out.resolution = resolution;
     return out;
 }
+
+renderer::LightmapObjectFingerprint LightmapContributor::fingerprint() const
+{
+    const renderer::LightmapAtlasInstance made = instance();
+    renderer::LightmapObjectFingerprint print = renderer::lightmapSceneFingerprint(std::span(&made, 1)).objects.front();
+    if (geometry->source)
+    {
+        print.geometry = geometry->source->hash;
+        print.vertexCount = geometry->source->vertexCount;
+        print.indexCount = geometry->source->indexCount;
+    }
+    return print;
+}
+
+namespace
+{
+
+// Empreinte « SCNH » des récepteurs (les `receivers` premiers objets), dans l'ordre canonique.
+renderer::LightmapSceneFingerprint receiverFingerprint(const LightmapContributors &contributors)
+{
+    renderer::LightmapSceneFingerprint print;
+    print.objects.reserve(contributors.receivers);
+    for (std::size_t i = 0; i < contributors.receivers; ++i)
+        print.objects.push_back(contributors.objects[i].fingerprint());
+    return print;
+}
+
+} // namespace
 
 LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, SceneResources &resources, const LightmapGeometries &geometries)
 {
@@ -277,10 +312,7 @@ LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, Scene
         std::vector<std::pair<renderer::LightmapObjectFingerprint, std::size_t>> keys;
         keys.reserve(objects.size());
         for (std::size_t i = 0; i < objects.size(); ++i)
-        {
-            const renderer::LightmapAtlasInstance instance = objects[i].instance();
-            keys.emplace_back(renderer::lightmapSceneFingerprint(std::span(&instance, 1)).objects.front(), i);
-        }
+            keys.emplace_back(objects[i].fingerprint(), i);
         std::stable_sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return before(a.first, b.first); });
         std::vector<LightmapContributor> ordered;
         ordered.reserve(objects.size());
@@ -297,9 +329,10 @@ LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, Scene
         LOG_WARNING("lightmaps: ", out.skipped,
                     " object(s) that contribute are not baked (drawn instanced, without a mesh kept with its lightmap UVs, or invalid)");
     if (out.skippedModels > 0)
-        LOG_WARNING("lightmaps: ", out.skippedModels,
-                    " model(s) that contribute are not baked (animated : a skin or an animation, drawn as a crowd, or not loaded) : lightmaps "
-                    "are for static objects");
+        LOG_WARNING(
+            "lightmaps: ", out.skippedModels,
+            " model(s) that contribute are not baked (animated : a skin or an animation, drawn as a crowd, or not loaded) : lightmaps "
+            "are for static objects");
     return out;
 }
 
@@ -320,7 +353,7 @@ std::unique_ptr<LightmapBakeJob> prepareLightmapBake(SceneRenderSystem &system, 
     return job;
 }
 
-core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job)
+core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job, renderer::RenderContext *context)
 {
     std::vector<renderer::LightmapAtlasInstance> instances;
     renderer::LightmapBakeInput input;
@@ -339,13 +372,40 @@ core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job)
     input.lightRoles = job.roles;
     input.settings = job.settings;
     core::TaskSystem tasks;
-    renderer::CpuLightmapTracer tracer(&tasks);
+    // M10 bis L14 : CPU par défaut, GPU sur demande (`LightmapSettings::lightmapper`), repli sur le CPU avec un message.
+    renderer::LightmapTracerChoice tracer = renderer::makeLightmapTracer(job.settings, context, &tasks);
     renderer::LightmapBakeReport report;
-    auto data = renderer::bakeLightmaps(std::move(input), tracer, &tasks, &report);
+    const auto start = std::chrono::steady_clock::now();
+    // Une cuisson GPU qui échoue en route (scène trop grande pour le traceur, périphérique perdu) est refaite sur le CPU : le
+    // GPU n'est qu'un accélérateur, il ne doit pas empêcher la cuisson (G1185). Copie de l'entrée gardée pour cela.
+    std::optional<renderer::LightmapBakeInput> retry;
+    if (tracer.used != renderer::Lightmapper::kCpu)
+        retry = input;
+    auto data = renderer::bakeLightmaps(std::move(input), *tracer.tracer, &tasks, &report);
+    if (!data && retry)
+    {
+        LOG_WARNING("lightmaps: the GPU bake failed (", data.error().message, "): baking on the CPU");
+        tracer = {std::make_unique<renderer::CpuLightmapTracer>(&tasks), renderer::Lightmapper::kCpu, data.error().message};
+        report = {};
+        data = renderer::bakeLightmaps(std::move(*retry), *tracer.tracer, &tasks, &report);
+    }
     if (!data)
         return core::makeError(data.error().code, "lightmaps: " + data.error().message);
+    // M10 bis (G1090) : l'empreinte écrite est celle des objets (empreinte des sources des modèles des fichiers d'objet), la même
+    // que celle que le chargement calcule, avec les sources ou les `.asset`.
+    data->fingerprint = receiverFingerprint(job.contributors);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::string detail;
+    if (const auto *gpu = dynamic_cast<const renderer::GpuLightmapTracer *>(tracer.tracer.get()))
+    {
+        // Part du GPU : scène et programme (compilé à la première cuisson), puis tracé des lots (G1187).
+        detail = " (GPU: scene and program " + std::to_string(static_cast<long long>(gpu->stats().buildMs)) + " ms, trace " +
+                 std::to_string(static_cast<long long>(gpu->stats().traceMs)) + " ms in " + std::to_string(gpu->stats().dispatches) +
+                 " batch(es))";
+    }
     LOG_INFO("Lightmaps baked: ", instances.size(), " object(s), ", report.pageCount, " page(s) of ", report.pageSize, " texels, ",
-             report.texels, " texels traced");
+             report.texels, " texels traced, lightmapper ", renderer::lightmapperName(tracer.used), ", ", static_cast<long long>(ms), " ms",
+             detail);
     return data;
 }
 
@@ -356,17 +416,14 @@ void clearLightmapIndices(SceneRenderSystem &system)
     system.clearModelLightmaps(); // M10 L7c-8
 }
 
-core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights, const renderer::LightmapData &data,
-                                       SceneRenderSystem &system, SceneResources &resources, const LightmapGeometries &geometries,
-                                       const renderer::SceneRenderer &scene, renderer::ShadowFeature *shadows)
+core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights,
+                                       const renderer::LightmapData &data, SceneRenderSystem &system, SceneResources &resources,
+                                       const LightmapGeometries &geometries, const renderer::SceneRenderer &scene,
+                                       renderer::ShadowFeature *shadows)
 {
     clearLightmapIndices(system);
     const LightmapContributors contributors = gatherLightmapContributors(system, resources, geometries);
-    std::vector<renderer::LightmapAtlasInstance> instances;
-    instances.reserve(contributors.receivers);
-    for (std::size_t i = 0; i < contributors.receivers; ++i)
-        instances.push_back(contributors.objects[i].instance());
-    auto applied = renderer::applyLightmaps(feature, lights, data, renderer::lightmapSceneFingerprint(instances));
+    auto applied = renderer::applyLightmaps(feature, lights, data, receiverFingerprint(contributors));
     if (!applied || !*applied)
         return applied;
     // Variante avec lightmap du programme récepteur d'ombres (programme imposé des formes de l'API simple) : la même, compilée
@@ -409,7 +466,8 @@ core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, rende
                 models.push_back({object.entity, object.model, std::vector<std::uint32_t>(model->renderModel().drawCount(), kNoLightmap)});
                 found = models.end() - 1;
                 if (model->renderModel().lightmapDefines() != feature.lightmapShaderDefines())
-                    if (auto set = model->renderModel().setLightmapDefines(model->loader().shaders(), feature.lightmapShaderDefines()); !set)
+                    if (auto set = model->renderModel().setLightmapDefines(model->loader().shaders(), feature.lightmapShaderDefines());
+                        !set)
                         LOG_WARNING("lightmaps: ", set.error().message, " (a model does not read its lightmaps)");
             }
             if (object.item < found->objects.size())

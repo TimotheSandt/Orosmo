@@ -41,7 +41,12 @@ struct Canvas
         canvas = std::move(*created);
         target = gpu.target(Format::kRGBA8Unorm, {size, size}, "canvas");
         // Le contenu initial d'une texture est indéfini : on l'efface en vert opaque avant les tests qui conservent le contenu.
-        gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(target, {0, 1, 0, 1})); e.endRenderPass(); });
+        gpu.run(
+            [&](CommandEncoder &e)
+            {
+                e.beginRenderPass(passOn(target, {0, 1, 0, 1}));
+                e.endRenderPass();
+            });
     }
     ~Canvas() { canvas.reset(); }
 
@@ -119,8 +124,8 @@ TEST_SUITE("renderer/canvas")
             Canvas c(backend);
             REQUIRE(c.gpu.device);
             rd::DrawList l = listOf();
-            l.rect({0, 0}, {4, 4}, {1, 0, 0, 1});     // coin haut gauche, rouge opaque
-            l.rect({8, 8}, {4, 4}, {1, 0, 0, 0.5f});  // rouge à moitié transparent sur le vert
+            l.rect({0, 0}, {4, 4}, {1, 0, 0, 1});    // coin haut gauche, rouge opaque
+            l.rect({8, 8}, {4, 4}, {1, 0, 0, 0.5f}); // rouge à moitié transparent sur le vert
             REQUIRE(c.render(l).has_value());
             CHECK(c.px(1, 1) == Px{255, 0, 0, 255});
             CHECK(c.px(1, 14) == Px{0, 255, 0, 255}); // le bas gauche n'est pas touché
@@ -164,19 +169,24 @@ TEST_SUITE("renderer/canvas")
             REQUIRE(c.gpu.device);
             rd::DrawList l = listOf(32.0f);
             // Rectangle 16x16 en (0,0), coins de rayon 5, bordure bleue de 2 px, intérieur rouge.
-            l.rect(rd::DrawRect{.position = {0, 0}, .size = {16, 16}, .color = {1, 0, 0, 1}, .radius = 5.0f, .borderWidth = 2.0f, .borderColor = {0, 0, 1, 1}});
+            l.rect(rd::DrawRect{.position = {0, 0},
+                                .size = {16, 16},
+                                .color = {1, 0, 0, 1},
+                                .radius = 5.0f,
+                                .borderWidth = 2.0f,
+                                .borderColor = {0, 0, 1, 1}});
             // Bord adouci sur 8 px (ombre) en (16,16) : plein au centre, transparent au bord.
             l.rect(rd::DrawRect{.position = {16, 16}, .size = {16, 16}, .color = {0, 0, 0, 1}, .softness = 8.0f});
             auto encoder = c.gpu->createCommandEncoder();
             REQUIRE(c.canvas->render(*encoder, l, c.canvasTarget(32), false).has_value());
             REQUIRE(c.gpu->submit(std::move(encoder)).has_value());
-            CHECK(c.px(0, 0, 32) == Px{0, 0, 0, 0});       // coin arrondi : hors de la forme
-            CHECK(c.px(8, 8, 32) == Px{255, 0, 0, 255});   // centre : intérieur
-            CHECK(c.px(8, 0, 32) == Px{0, 0, 255, 255});   // haut, au milieu : bordure
-            CHECK(c.px(0, 8, 32) == Px{0, 0, 255, 255});   // gauche, au milieu : bordure
-            CHECK(c.px(24, 24, 32)[3] > 245);              // centre de l'ombre : opaque (à l'arrondi de smoothstep près)
-            CHECK(c.px(16, 24, 32)[3] < 40);               // bord de l'ombre : presque transparent
-            const auto mid = c.px(20, 24, 32)[3];          // à mi-chemin : partiel
+            CHECK(c.px(0, 0, 32) == Px{0, 0, 0, 0});     // coin arrondi : hors de la forme
+            CHECK(c.px(8, 8, 32) == Px{255, 0, 0, 255}); // centre : intérieur
+            CHECK(c.px(8, 0, 32) == Px{0, 0, 255, 255}); // haut, au milieu : bordure
+            CHECK(c.px(0, 8, 32) == Px{0, 0, 255, 255}); // gauche, au milieu : bordure
+            CHECK(c.px(24, 24, 32)[3] > 245);            // centre de l'ombre : opaque (à l'arrondi de smoothstep près)
+            CHECK(c.px(16, 24, 32)[3] < 40);             // bord de l'ombre : presque transparent
+            const auto mid = c.px(20, 24, 32)[3];        // à mi-chemin : partiel
             CHECK(mid > 40);
             CHECK(mid < 255);
             c.gpu.expectNoValidationErrors();
@@ -191,7 +201,8 @@ TEST_SUITE("renderer/canvas")
             REQUIRE(c.gpu.device);
             rd::DrawList l = listOf(32.0f);
             // Intérieur transparent, bordure blanche opaque de 1,5 px : le pixel x = 1 est à moitié dans la bordure.
-            l.rect(rd::DrawRect{.position = {0, 0}, .size = {16, 16}, .color = {0, 0, 0, 0}, .borderWidth = 1.5f, .borderColor = {1, 1, 1, 1}});
+            l.rect(rd::DrawRect{
+                .position = {0, 0}, .size = {16, 16}, .color = {0, 0, 0, 0}, .borderWidth = 1.5f, .borderColor = {1, 1, 1, 1}});
             auto encoder = c.gpu->createCommandEncoder();
             REQUIRE(c.canvas->render(*encoder, l, c.canvasTarget(32), false).has_value());
             REQUIRE(c.gpu->submit(std::move(encoder)).has_value());
@@ -221,8 +232,9 @@ TEST_SUITE("renderer/canvas")
             cmd.image = image;
             cmd.tint = {1, 1, 1, 1};
             // Deux quadrilatères : la moitié gauche de l'image (rouge) en (0,0), la moitié droite (bleu) en (8,8), au centre des texels.
-            const float q[] = {0, 0, 0.25f, 0.5f, 0, 8, 0.25f, 0.5f, 8, 8, 0.25f, 0.5f, 0, 0, 0.25f, 0.5f, 8, 8, 0.25f, 0.5f, 8, 0, 0.25f, 0.5f,
-                               8, 8, 0.75f, 0.5f, 8, 16, 0.75f, 0.5f, 16, 16, 0.75f, 0.5f, 8, 8, 0.75f, 0.5f, 16, 16, 0.75f, 0.5f, 16, 8, 0.75f, 0.5f};
+            const float q[] = {0,  0,  0.25f, 0.5f, 0, 8, 0.25f, 0.5f, 8,  8,  0.25f, 0.5f, 0,  0,  0.25f, 0.5f,
+                               8,  8,  0.25f, 0.5f, 8, 0, 0.25f, 0.5f, 8,  8,  0.75f, 0.5f, 8,  16, 0.75f, 0.5f,
+                               16, 16, 0.75f, 0.5f, 8, 8, 0.75f, 0.5f, 16, 16, 0.75f, 0.5f, 16, 8,  0.75f, 0.5f};
             cmd.vertices.assign(std::begin(q), std::end(q));
             rd::DrawList l = listOf();
             l.image(cmd);
@@ -274,11 +286,11 @@ TEST_SUITE("renderer/canvas")
             l.popClip();
             REQUIRE(c.render(l).has_value());
             CHECK(c.px(5, 3) == Px{255, 0, 0, 255});
-            CHECK(c.px(2, 3) == Px{0, 255, 0, 255});  // hors du second clip
-            CHECK(c.px(9, 3) == Px{0, 255, 0, 255});  // hors du premier clip
+            CHECK(c.px(2, 3) == Px{0, 255, 0, 255}); // hors du second clip
+            CHECK(c.px(9, 3) == Px{0, 255, 0, 255}); // hors du premier clip
             CHECK(c.px(5, 12) == Px{0, 0, 255, 255});
             CHECK(c.px(12, 12) == Px{0, 255, 0, 255}); // le bleu s'arrête au clip de gauche
-            CHECK(c.px(1, 1) == Px{0, 255, 0, 255});  // le clip vide a tout rejeté
+            CHECK(c.px(1, 1) == Px{0, 255, 0, 255});   // le clip vide a tout rejeté
             c.gpu.expectNoValidationErrors();
         }
     }
@@ -364,7 +376,8 @@ TEST_SUITE("renderer/canvas")
             {
                 l.rect({float(i * 2), 0}, {2, 2}, {1, 0, 0, 1});
             }
-            l.rect(rd::DrawRect{.position = {0, 4}, .size = {16, 2}, .color = {0, 0, 1, 1}, .radius = 0.5f}); // couleur et forme différentes : même lot
+            l.rect(rd::DrawRect{
+                .position = {0, 4}, .size = {16, 2}, .color = {0, 0, 1, 1}, .radius = 0.5f}); // couleur et forme différentes : même lot
             REQUIRE(c.render(l).has_value());
             CHECK(c.canvas->stats().drawCommands == 9);
             CHECK(c.canvas->stats().batchedCommands == 9);
@@ -403,7 +416,7 @@ TEST_SUITE("renderer/canvas")
             rd::DrawList other = listOf();
             other.glyphs(squareRun(a, 0, 8, 4, 12, {1, 0, 0}));
             other.glyphs(squareRun(b, 8, 8, 12, 12, {0, 0, 1})); // autre atlas : nouveau lot
-            REQUIRE(c.render(other, false).has_value()); // cible remise à zéro : aucun pixel résiduel ne masque une erreur
+            REQUIRE(c.render(other, false).has_value());         // cible remise à zéro : aucun pixel résiduel ne masque une erreur
             CHECK(c.canvas->stats().drawCalls == 2);
             CHECK(c.px(2, 10) == Px{255, 0, 0, 255});
             CHECK(c.px(10, 10) == Px{0, 0, 255, 255});
@@ -454,8 +467,8 @@ TEST_SUITE("renderer/canvas")
             REQUIRE(c.gpu.device);
             rd::DrawList l = listOf();
             l.beginLayer(7, {8, 8});
-            l.rect({0, 0}, {4, 8}, {0, 1, 0, 1});  // moitié gauche verte
-            l.rect({4, 0}, {4, 8}, {1, 0, 0, 1});  // moitié droite rouge
+            l.rect({0, 0}, {4, 8}, {0, 1, 0, 1}); // moitié gauche verte
+            l.rect({4, 0}, {4, 8}, {1, 0, 0, 1}); // moitié droite rouge
             l.endLayer();
             rd::DrawLayerImage image;
             image.layerId = 7;
@@ -469,10 +482,10 @@ TEST_SUITE("renderer/canvas")
             l.layerImage(image);
             REQUIRE(c.render(l, false).has_value());
             CHECK(c.canvas->layerCount() == 1);
-            CHECK(c.px(1, 1) == Px{0, 255, 0, 255});  // contenu complet : gauche verte
-            CHECK(c.px(6, 1) == Px{255, 0, 0, 255});  // ... droite rouge
-            CHECK(c.px(9, 9) == Px{255, 0, 0, 255});  // défilement : on ne voit que le rouge
-            CHECK(c.px(1, 12) == Px{0, 0, 0, 0});     // rien en dehors
+            CHECK(c.px(1, 1) == Px{0, 255, 0, 255}); // contenu complet : gauche verte
+            CHECK(c.px(6, 1) == Px{255, 0, 0, 255}); // ... droite rouge
+            CHECK(c.px(9, 9) == Px{255, 0, 0, 255}); // défilement : on ne voit que le rouge
+            CHECK(c.px(1, 12) == Px{0, 0, 0, 0});    // rien en dehors
 
             // Liste suivante sans BeginLayer : la couche est conservée et réaffichée.
             rd::DrawList again = listOf();
@@ -487,8 +500,8 @@ TEST_SUITE("renderer/canvas")
             partial.endLayer();
             partial.layerImage({.layerId = 7, .position = {0, 0}, .size = {8, 8}, .contentSize = {8, 8}});
             REQUIRE(c.render(partial, false).has_value());
-            CHECK(c.px(1, 1) == Px{0, 0, 0, 0});      // zone effacée (transparent)
-            CHECK(c.px(1, 6) == Px{0, 255, 0, 255});  // reste conservé
+            CHECK(c.px(1, 1) == Px{0, 0, 0, 0});     // zone effacée (transparent)
+            CHECK(c.px(1, 6) == Px{0, 255, 0, 255}); // reste conservé
             CHECK(c.px(6, 1) == Px{255, 0, 0, 255});
 
             // Une taille différente recrée la couche (contenu perdu, effacée).
@@ -621,7 +634,7 @@ TEST_SUITE("renderer/canvas")
             quiet.layerImage({.layerId = 1, .position = {0, 0}, .size = {8, 8}, .contentSize = {8, 8}});
             REQUIRE(c.render(quiet, false).has_value());
             CHECK(c.canvas->layerCount() == 2); // la couche 2 vit dans le contenu de la 1 : gardée
-            rd::DrawList partial = listOf(); // la 1 se redessine en partie et réaffiche la 2 sans la redessiner
+            rd::DrawList partial = listOf();    // la 1 se redessine en partie et réaffiche la 2 sans la redessiner
             partial.beginLayer(1, {8, 8}, false);
             partial.clearRect({0, 0}, {4, 4});
             partial.layerImage({.layerId = 2, .position = {0, 0}, .size = {4, 4}, .contentSize = {4, 4}, .color = {0, 0, 1, 1}});

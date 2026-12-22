@@ -285,7 +285,8 @@ TEST_SUITE("anim/animated-model")
             CHECK((*arm)->currentTime() == doctest::Approx(0.5f));
             CHECK((*arm)->clips().size() == 2);
             CHECK((*arm)->skinnedVertexCount() == 8);
-            CHECK((*arm)->skinningPath() == (an::SkinnedModel::supportedBy(s.gpu->capabilities()) ? an::SkinningPath::kGpu : an::SkinningPath::kCpu));
+            CHECK((*arm)->skinningPath() ==
+                  (an::SkinnedModel::supportedBy(s.gpu->capabilities()) ? an::SkinningPath::kGpu : an::SkinningPath::kCpu));
             CHECK_FALSE(((*arm)->pose().nodes[2].rotation == an::restPose((*arm)->model()).nodes[2].rotation));
             CHECK(litPixels(image) > 0);
             CHECK((errorOf((*arm)->play("absent")) == ErrorCode::kNotFound));
@@ -447,7 +448,8 @@ TEST_SUITE("anim/animated-model")
             auto reference = an::CrowdRenderer::create(*s.context, (*arm)->model(), *render);
             REQUIRE(reference.has_value());
 
-            const std::vector<glm::mat4> worlds{glm::translate(glm::mat4(1.0f), Vec3(-1.2f, 0.0f, 0.0f)), glm::translate(glm::mat4(1.0f), Vec3(1.2f, 0.0f, 0.0f)),
+            const std::vector<glm::mat4> worlds{glm::translate(glm::mat4(1.0f), Vec3(-1.2f, 0.0f, 0.0f)),
+                                                glm::translate(glm::mat4(1.0f), Vec3(1.2f, 0.0f, 0.0f)),
                                                 glm::translate(glm::mat4(1.0f), Vec3(0.0f, -1.0f, -2.0f))};
             const std::vector<std::uint32_t> clips{0, 1, 0};
             const std::vector<float> times{0.25f, 0.6f, 1.75f}; // 1,75 s bouclé sur un clip d'1 s : 0,75 s
@@ -492,8 +494,16 @@ TEST_SUITE("anim/animated-model")
             REQUIRE(b.has_value());
             CHECK_FALSE((*a)->texturesStale());
             CHECK_FALSE((*b)->texturesStale());
-            auto drawB = [&] { return s.frame([&](CommandEncoder &e) { REQUIRE((*b)->dispatch(e).has_value()); }, [&] { REQUIRE((*b)->draw(*s.renderer, s.camera).has_value()); }); };
-            auto drawA = [&] { return s.frame([&](CommandEncoder &e) { REQUIRE((*a)->dispatch(e).has_value()); }, [&] { REQUIRE((*a)->draw(*s.renderer, s.camera).has_value()); }); };
+            auto drawB = [&]
+            {
+                return s.frame([&](CommandEncoder &e) { REQUIRE((*b)->dispatch(e).has_value()); },
+                               [&] { REQUIRE((*b)->draw(*s.renderer, s.camera).has_value()); });
+            };
+            auto drawA = [&]
+            {
+                return s.frame([&](CommandEncoder &e) { REQUIRE((*a)->dispatch(e).has_value()); },
+                               [&] { REQUIRE((*a)->draw(*s.renderer, s.camera).has_value()); });
+            };
             CHECK(litPixels(drawB()) > 0);
             CHECK(litPixels(drawA()) > 0);
 
@@ -514,6 +524,96 @@ TEST_SUITE("anim/animated-model")
             CHECK(*reloadedB == 0); // rien à relire, mais B se reconstruit quand même
             CHECK_FALSE((*b)->texturesStale());
             CHECK(litPixels(drawB()) > 0);
+            CHECK(s.gpu->validationErrorCount() == 0);
+        }
+    }
+
+    // M10 bis L20, revue de la PR #156 : `setMaterial` et ses deux temps (`prepareMaterial`, `applyMaterial`).
+    TEST_CASE("M10bis-L20 AnimatedModel::setMaterial (review of #156): indices below -1 refused; prepareMaterial changes nothing; "
+              "only the material set is marked up to date; addTexture gives the same texture for the same file")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            tests::TempDir dir("animated_model");
+            const fs::path texture = dir.path / "arm_albedo.png";
+            const fs::path other = dir.path / "other.png";
+            writeTexture(texture, 4);
+            writeTexture(other, 4);
+            // Deux matériaux : le 0 (sans texture) dessine le bras, le 1 prend sa couleur d'une image du disque.
+            as::Model m = makeArm();
+            m.images.push_back({.name = "arm_albedo", .path = texture, .encoded = {}, .mimeType = "image/png"});
+            m.textures.push_back({.image = 0, .sampler = -1});
+            m.materials.push_back(m.materials[0]);
+            m.materials[1].baseColor.texture = 0;
+            Stage s(backend);
+            auto loader = as::ModelLoader::create(*s.context);
+            REQUIRE(loader.has_value());
+            auto made = an::AnimatedModel::create(*s.context, *loader, m);
+            REQUIRE(made.has_value());
+            an::AnimatedModel &model = **made;
+            REQUIRE(model.model().materials.size() == 2);
+            CHECK_FALSE(model.texturesStale());
+
+            // (a) Un indice de texture sous -1 est refusé avant tout changement ; le modèle se reconstruit encore.
+            as::MaterialData bad = model.model().materials[0];
+            bad.baseColor.texture = -5;
+            CHECK((errorOf(model.setMaterial(0, bad)) == ErrorCode::kInvalidArgument));
+            CHECK(model.model().materials[0].baseColor.texture == -1);
+            CHECK(model.rebuild().has_value());
+
+            // `prepareMaterial` seul ne change rien ; `applyMaterial` pose le matériau préparé.
+            const auto before = model.renderModel().materials()[0];
+            as::MaterialData red = model.model().materials[0];
+            red.baseColorFactor = {1.0f, 0.0f, 0.0f, 1.0f};
+            auto change = model.prepareMaterial(0, red);
+            REQUIRE(change.has_value());
+            CHECK(model.renderModel().materials()[0] == before);
+            CHECK(model.model().materials[0].baseColorFactor.y == doctest::Approx(1.0f));
+            model.applyMaterial(std::move(*change));
+            CHECK(model.renderModel().materials()[0] != before);
+            CHECK(model.model().materials[0].baseColorFactor.y == doctest::Approx(0.0f));
+
+            // (b) La texture du matériau 1 recréée par le cache (taille changée) : changer le matériau 0 ne la note pas à jour ;
+            // `reloadChanged` refait donc le modèle.
+            writeTexture(texture, 8);
+            fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(2));
+            CHECK(loader->reloadChanged() == 1);
+            CHECK(model.texturesStale());
+            REQUIRE(model.setMaterial(0, model.model().materials[0]).has_value());
+            CHECK(model.texturesStale()); // avant la revue : faux, et le matériau 1 gardait l'ancienne texture
+            auto reloaded = model.reloadChanged();
+            REQUIRE(reloaded.has_value());
+            CHECK_FALSE(model.texturesStale());
+
+            // (b2) Une texture recréée (taille changée : nouveau handle) entre `prepareMaterial` et `applyMaterial` : le groupe
+            // préparé lie celle de la préparation, les poignées notées sont donc celles de la préparation et le modèle reste à
+            // refaire (revue de #156 : avant, les poignées relues à l'application cachaient la reconstruction).
+            auto prepared = model.prepareMaterial(1, model.model().materials[1]);
+            REQUIRE(prepared.has_value());
+            writeTexture(texture, 16);
+            fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(2));
+            CHECK(loader->reloadChanged() == 1);
+            model.applyMaterial(std::move(*prepared));
+            CHECK(model.texturesStale());
+            REQUIRE(model.reloadChanged().has_value());
+            CHECK_FALSE(model.texturesStale());
+            // Le matériau 1 lui-même changé : ses textures sont à jour.
+            writeTexture(texture, 4);
+            fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(4));
+            CHECK(loader->reloadChanged() == 1);
+            CHECK(model.texturesStale());
+            REQUIRE(model.setMaterial(1, model.model().materials[1]).has_value());
+            CHECK_FALSE(model.texturesStale());
+
+            // (c) `addTexture` : le même fichier rend sa texture d'avant (et la texture du fichier du modèle) ; un autre en ajoute une.
+            const std::size_t textures = model.model().textures.size();
+            const int first = model.addTexture({.name = "mask", .path = other, .encoded = {}, .mimeType = {}});
+            CHECK(model.model().textures.size() == textures + 1);
+            CHECK(model.addTexture({.name = "mask again", .path = other, .encoded = {}, .mimeType = {}}) == first);
+            CHECK(model.addTexture({.name = "albedo", .path = texture, .encoded = {}, .mimeType = {}}) == 0);
+            CHECK(model.model().textures.size() == textures + 1);
+            CHECK(model.model().images.size() == textures + 1);
+            CHECK(model.rebuild().has_value());
             CHECK(s.gpu->validationErrorCount() == 0);
         }
     }
@@ -628,7 +728,7 @@ TEST_SUITE("anim/animated-model")
         CHECK_FALSE((*arm)->finished());
         REQUIRE((*arm)->play("bend").has_value());
         REQUIRE((*arm)->update(3.0f).has_value());
-        CHECK_FALSE((*arm)->finished()); // loops
+        CHECK_FALSE((*arm)->finished());      // loops
         (*arm)->setLoop(an::LoopMode::kOnce); // in place : time kept
         CHECK((*arm)->playOptions().loop == an::LoopMode::kOnce);
         REQUIRE((*arm)->update(0.5f).has_value());
@@ -709,12 +809,14 @@ TEST_SUITE("anim/animated-model")
         REQUIRE(other.has_value());
         const an::Pose rest = an::restPose((*arm)->model());
         const auto &clips = (*arm)->clips();
-        const auto sampled = [&](std::size_t clip, float time) {
+        const auto sampled = [&](std::size_t clip, float time)
+        {
             an::Pose pose = rest;
             REQUIRE(clips[clip].sample(time, pose).has_value());
             return pose;
         };
-        const auto same = [](const an::Pose &a, const an::Pose &b) {
+        const auto same = [](const an::Pose &a, const an::Pose &b)
+        {
             REQUIRE(a.nodes.size() == b.nodes.size());
             for (std::size_t n = 0; n < a.nodes.size(); ++n)
             {
@@ -775,7 +877,8 @@ TEST_SUITE("anim/animated-model")
         CHECK((*arm)->playback().from.empty());
     }
 
-    TEST_CASE("API-39 layers on the player: layer 0 is crossFade, layers over the base, stop(seconds) fades them, setPose and stop() clear them")
+    TEST_CASE(
+        "API-39 layers on the player: layer 0 is crossFade, layers over the base, stop(seconds) fades them, setPose and stop() clear them")
     {
         tests::TempDir dir("animated_model");
         const std::vector<Backend> backends = tests::backendsToRun();
@@ -793,13 +896,15 @@ TEST_SUITE("anim/animated-model")
         REQUIRE(other.has_value());
         const an::Pose rest = an::restPose((*arm)->model());
         const auto &clips = (*arm)->clips();
-        const auto sampled = [&](std::size_t clip, float time) {
+        const auto sampled = [&](std::size_t clip, float time)
+        {
             an::Pose pose = rest;
             REQUIRE(clips[clip].sample(time, pose).has_value());
             return pose;
         };
         // Une couche pose son clip par `blend` (slerp normalisé) : égal à 1e-5 près, pas au bit.
-        const auto close = [](const glm::quat &a, const glm::quat &b) {
+        const auto close = [](const glm::quat &a, const glm::quat &b)
+        {
             return std::abs(a.x - b.x) < 1e-5f && std::abs(a.y - b.y) < 1e-5f && std::abs(a.z - b.z) < 1e-5f && std::abs(a.w - b.w) < 1e-5f;
         };
 

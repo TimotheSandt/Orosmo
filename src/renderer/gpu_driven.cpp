@@ -27,8 +27,11 @@ struct GpuCullParams
     glm::vec4 hiz;
     glm::vec4 forward;
     std::uint32_t counts[4];
+    glm::vec4 previousOrigin; // M10 bis L10 : origine de l'image précédente (historique des instances)
+    std::uint32_t motion[4];  // numéro d'image, suivi du mouvement, capacité de l'historique, réservé
 };
-static_assert(sizeof(GpuCullParams) == 256, "CullBlock std140 : 6 vec4, un mat4, 6 vec4");
+static_assert(sizeof(GpuCullParams) == 288, "CullBlock std140 : 6 vec4, un mat4, 8 vec4");
+constexpr std::uint32_t kHistoryCullBinding = 7; // liaison de l'historique dans le groupe du culling (gpu_cull.comp)
 
 constexpr std::uint32_t kStatsWords = 16; // en-tête du tampon des compteurs (stats[16] de gpu_cull.comp)
 constexpr std::uint32_t kCounterCount = 12;
@@ -56,7 +59,8 @@ bool sameLayout(const Mesh &a, const Mesh &b)
     }
     for (std::size_t i = 0; i < aa.size(); ++i)
     {
-        if (aa[i].location != ab[i].location || aa[i].binding != ab[i].binding || aa[i].format != ab[i].format || aa[i].offset != ab[i].offset)
+        if (aa[i].location != ab[i].location || aa[i].binding != ab[i].binding || aa[i].format != ab[i].format ||
+            aa[i].offset != ab[i].offset)
         {
             return false;
         }
@@ -79,19 +83,22 @@ GpuDrivenView GpuDrivenView::fromMatrices(const glm::mat4 &view, const glm::mat4
 bool GpuDrivenFeature::supportedBy(const rhi::Capabilities &caps) noexcept
 {
     // firstInstance : chaque commande lit sa plage du tampon d'instances (commandes indirectes à firstInstance non nul).
-    return caps.compute && caps.indirectDraw && caps.drawIndirectFirstInstance && caps.maxStorageBufferBindings >= kGpuCullStorageBindings &&
-           caps.maxComputeWorkGroupSize[0] >= kGpuCullWorkgroupSize && caps.maxComputeInvocations >= kGpuCullWorkgroupSize;
+    return caps.compute && caps.indirectDraw && caps.drawIndirectFirstInstance &&
+           caps.maxStorageBufferBindings >= kGpuCullStorageBindings && caps.maxComputeWorkGroupSize[0] >= kGpuCullWorkgroupSize &&
+           caps.maxComputeInvocations >= kGpuCullWorkgroupSize;
 }
 
-core::Result<std::unique_ptr<GpuDrivenFeature>> GpuDrivenFeature::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
-                                                                         const std::filesystem::path &shaderDirectory, const InstanceRenderer &meshes)
+core::Result<std::unique_ptr<GpuDrivenFeature>> GpuDrivenFeature::create(rhi::Device &device, ShaderLibrary &library,
+                                                                         PipelineCache &pipelines,
+                                                                         const std::filesystem::path &shaderDirectory,
+                                                                         const InstanceRenderer &meshes)
 {
     if (!supportedBy(device.capabilities()))
     {
-        return makeError(ErrorCode::kUnsupported, "GpuDrivenFeature: compute shaders, indirect draws and " + std::to_string(kGpuCullStorageBindings) +
-                                                      " storage buffer bindings are required");
+        return makeError(ErrorCode::kUnsupported, "GpuDrivenFeature: compute shaders, indirect draws and " +
+                                                      std::to_string(kGpuCullStorageBindings) + " storage buffer bindings are required");
     }
-    std::unique_ptr<GpuDrivenFeature> feature(new GpuDrivenFeature(device, pipelines, meshes));
+    std::unique_ptr<GpuDrivenFeature> feature(new GpuDrivenFeature(device, library, pipelines, shaderDirectory, meshes));
     auto cull = library.loadCompute(shaderDirectory / "gpu_cull.comp");
     if (!cull)
     {
@@ -125,6 +132,10 @@ GpuDrivenFeature::~GpuDrivenFeature()
     if (!cullGroup_.isNull())
     {
         device_.destroy(cullGroup_);
+    }
+    if (!historyGroup_.isNull())
+    {
+        device_.destroy(historyGroup_);
     }
     if (!nearest_.isNull())
     {
@@ -168,7 +179,8 @@ core::Result<> GpuDrivenFeature::ensurePools()
     for (std::uint32_t id = 0; id < meshCount && !rebuild; ++id)
     {
         const Mesh *mesh = meshes_.mesh(id);
-        rebuild = mesh == nullptr || mesh->vertexBuffer() != meshSlots_[id].vertexBuffer || mesh->indexBuffer() != meshSlots_[id].indexBuffer;
+        rebuild =
+            mesh == nullptr || mesh->vertexBuffer() != meshSlots_[id].vertexBuffer || mesh->indexBuffer() != meshSlots_[id].indexBuffer;
     }
     if (!rebuild)
     {
@@ -184,7 +196,8 @@ core::Result<> GpuDrivenFeature::ensurePools()
         const Mesh *mesh = meshes_.mesh(id);
         if (mesh == nullptr || !mesh->valid() || mesh->vertexBuffers().empty())
         {
-            return makeError(ErrorCode::kNotFound, "GpuDrivenFeature: mesh " + std::to_string(id) + " of the InstanceRenderer was released");
+            return makeError(ErrorCode::kNotFound,
+                             "GpuDrivenFeature: mesh " + std::to_string(id) + " of the InstanceRenderer was released");
         }
         auto pool = std::ranges::find_if(pools, [&](const Pool &p) { return sameLayout(*p.layout, *mesh); });
         if (pool == pools.end())
@@ -242,10 +255,13 @@ core::Result<> GpuDrivenFeature::ensurePools()
         {
             const Mesh &mesh = *meshes_.mesh(meshId);
             const MeshSlot &slot = slots[meshId];
-            copies.push_back({mesh.vertexBuffer(), pool.vertices.handle(),
+            copies.push_back({mesh.vertexBuffer(),
+                              pool.vertices.handle(),
                               {.srcOffset = 0, .dstOffset = std::uint64_t(slot.vertexOffset) * stride, .size = mesh.vertexBufferSize()}});
-            copies.push_back({mesh.indexBuffer(), pool.indices.handle(),
-                              {.srcOffset = 0, .dstOffset = std::uint64_t{slot.firstIndex} * sizeof(std::uint32_t),
+            copies.push_back({mesh.indexBuffer(),
+                              pool.indices.handle(),
+                              {.srcOffset = 0,
+                               .dstOffset = std::uint64_t{slot.firstIndex} * sizeof(std::uint32_t),
                                .size = std::uint64_t{mesh.indexCount()} * sizeof(std::uint32_t)}});
         }
     }
@@ -270,7 +286,8 @@ core::Result<> GpuDrivenFeature::ensureTables()
     const std::uint64_t commandCount = std::uint64_t{materialCount} * meshCount_;
     if (commandCount > 0xFFFFFFFFull - meshCount_ || commandCount > 0xFFFFFFFFull / kCommandStride)
     {
-        return makeError(ErrorCode::kOutOfRange, "GpuDrivenFeature: too many (mesh, material) commands (" + std::to_string(commandCount) + ")");
+        return makeError(ErrorCode::kOutOfRange,
+                         "GpuDrivenFeature: too many (mesh, material) commands (" + std::to_string(commandCount) + ")");
     }
     materialCount_ = materialCount;
     commandCount_ = static_cast<std::uint32_t>(commandCount);
@@ -318,9 +335,10 @@ core::Result<> GpuDrivenFeature::ensureTables()
     {
         return r;
     }
-    if (auto r = ensureBuffer(args_, commandBytes,
-                              rhi::BufferUsage::kIndirect | rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst | rhi::BufferUsage::kCopySrc,
-                              "gpudriven.args");
+    if (auto r =
+            ensureBuffer(args_, commandBytes,
+                         rhi::BufferUsage::kIndirect | rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst | rhi::BufferUsage::kCopySrc,
+                         "gpudriven.args");
         !r)
     {
         return r;
@@ -352,8 +370,12 @@ core::Result<> GpuDrivenFeature::ensureTables()
 
 core::Result<> GpuDrivenFeature::ensureCullGroup()
 {
-    const std::vector<rhi::BufferHandle> buffers{params_.handle(), scene_.objectBuffer(), scene_.lodBuffer(), tables_.handle(),
-                                                 args_.handle(),   instances_.handle(),   stats_.handle()};
+    std::vector<rhi::BufferHandle> buffers{params_.handle(), scene_.objectBuffer(), scene_.lodBuffer(), tables_.handle(),
+                                           args_.handle(),   instances_.handle(),   stats_.handle()};
+    if (historyThisFrame_)
+    {
+        buffers.push_back(history_.handle()); // liaison 7 de la variante OROSMO_INSTANCE_HISTORY
+    }
     if (!cullGroup_.isNull() && buffers == cullGroupBuffers_)
     {
         return {};
@@ -377,6 +399,61 @@ core::Result<> GpuDrivenFeature::ensureCullGroup()
     }
     cullGroup_ = *group;
     cullGroupBuffers_ = buffers;
+    return {};
+}
+
+core::Result<> GpuDrivenFeature::ensureHistory(std::uint32_t slots)
+{
+    // Capacité par puissances de deux : la seconde moitié (suivi) commence à la capacité ; une croissance oublie le suivi (une image
+    // sans mouvement) et remet le tampon à zéro (aucune entrée « valide » au hasard).
+    const std::uint32_t capacity = std::bit_ceil(std::max<std::uint32_t>(slots, 64));
+    if (!history_.valid() || historySlots_ != capacity)
+    {
+        const std::vector<GpuInstanceHistory> zeros(std::size_t{capacity} * 2, GpuInstanceHistory{glm::mat4(0.0f), {}});
+        rhi::BufferDesc desc;
+        desc.size = std::uint64_t{capacity} * 2 * sizeof(GpuInstanceHistory);
+        desc.usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst;
+        desc.debugName = "gpudriven.history";
+        auto created = GpuBuffer::create(device_, desc, std::as_bytes(std::span(zeros)));
+        if (!created)
+        {
+            return std::unexpected(created.error());
+        }
+        history_ = std::move(*created);
+        historySlots_ = capacity;
+    }
+    if (historyGroup_.isNull() || historyGroupBuffer_ != history_.handle())
+    {
+        rhi::BindGroupDesc desc;
+        desc.entries.push_back({.binding = kInstanceHistoryBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = history_.handle()});
+        desc.debugName = "gpudriven.history";
+        auto group = device_.createBindGroup(desc);
+        if (!group)
+        {
+            return std::unexpected(group.error());
+        }
+        if (!historyGroup_.isNull())
+        {
+            device_.destroy(historyGroup_);
+        }
+        historyGroup_ = *group;
+        historyGroupBuffer_ = history_.handle();
+    }
+    if (!cullHistoryProgram_)
+    {
+        auto plain = library_.loadCompute(shaderDirectory_ / "gpu_cull.comp", {{"OROSMO_INSTANCE_HISTORY", "1"}});
+        if (!plain)
+        {
+            return std::unexpected(plain.error());
+        }
+        auto hiz = library_.loadCompute(shaderDirectory_ / "gpu_cull.comp", {{"OROSMO_HIZ", "1"}, {"OROSMO_INSTANCE_HISTORY", "1"}});
+        if (!hiz)
+        {
+            return std::unexpected(hiz.error());
+        }
+        cullHistoryProgram_ = *plain;
+        cullHizHistoryProgram_ = *hiz;
+    }
     return {};
 }
 
@@ -534,7 +611,8 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
     }
     if (pending_ && lastDrawFrame_ == scene.frameSerial())
     {
-        return makeError(ErrorCode::kInvalidArgument, "GpuDrivenFeature::draw: already called for this frame (the command buffers are reused)");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "GpuDrivenFeature::draw: already called for this frame (the command buffers are reused)");
     }
     GpuDrawStats stats;
     auto synced = scene_.sync(device_, objects);
@@ -554,7 +632,8 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
     const std::uint32_t slots = scene_.slotCount();
     if (groupsFor(slots, kGpuCullWorkgroupSize) > std::min(kMaxWorkgroups, device_.capabilities().maxComputeWorkGroupCount[0]))
     {
-        return makeError(ErrorCode::kOutOfRange, "GpuDrivenFeature::draw: too many object slots for one dispatch (" + std::to_string(slots) + ")");
+        return makeError(ErrorCode::kOutOfRange,
+                         "GpuDrivenFeature::draw: too many object slots for one dispatch (" + std::to_string(slots) + ")");
     }
     if (auto r = ensureBuffer(stats_, (std::uint64_t{kStatsWords} + std::max<std::uint32_t>(slots, 1)) * sizeof(std::uint32_t),
                               rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst | rhi::BufferUsage::kCopySrc, "gpudriven.stats");
@@ -576,10 +655,41 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
         }
         zeros_ = std::move(*created);
     }
-    if (auto r = ensureBuffer(params_, sizeof(GpuCullParams), rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst, "gpudriven.params", true); !r)
+    if (auto r =
+            ensureBuffer(params_, sizeof(GpuCullParams), rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst, "gpudriven.params", true);
+        !r)
     {
         return std::unexpected(r.error());
     }
+
+    // M10 bis L10 : programmes des matériaux résolus comme InstanceRenderer::draw (définitions de l'image, mode de debug) ; l'historique
+    // des instances n'est tenu que si l'un d'eux le lit.
+    std::vector<std::shared_ptr<ShaderProgram>> programs(materialCount_);
+    bool history = false;
+    for (std::uint32_t material = 0; material < materialCount_; ++material)
+    {
+        auto resolved = meshes_.resolveProgram(*meshes_.material(material), *info);
+        if (!resolved)
+        {
+            return std::unexpected(resolved.error());
+        }
+        programs[material] = *resolved;
+        history = history || readsInstanceHistory(**resolved);
+    }
+    if (history &&
+        (!instanceHistorySupported(device_.capabilities()) || device_.capabilities().maxStorageBufferBindings <= kHistoryCullBinding))
+    {
+        return makeError(ErrorCode::kUnsupported, "GpuDrivenFeature::draw: a program reads the instance history and the device has too few "
+                                                  "storage buffer bindings (Capabilities::maxStorageBufferBindings)");
+    }
+    if (history)
+    {
+        if (auto r = ensureHistory(slots); !r)
+        {
+            return std::unexpected(r.error());
+        }
+    }
+    historyThisFrame_ = history;
 
     // Sans culling (frustumCulling faux : tout est visible), pas d'occlusion non plus.
     cullWithHiz_ = occlusion_ && options.frustumCulling && hizValid_ && !hiz_.isNull();
@@ -599,6 +709,13 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
     params.counts[1] = meshCount_;
     params.counts[2] = materialCount_;
     params.counts[3] = (view.cull.orthographic ? 1u : 0u) | (options.frustumCulling ? 2u : 0u) | (options.lod ? 4u : 0u);
+    // Historique : même numéro d'image et même origine précédente que les maillages (SceneRenderer::motionHistory) ; sans suivi,
+    // l'origine courante (modèle courant relatif à la caméra : aucun mouvement).
+    const bool tracked = info->history.frame != 0;
+    params.previousOrigin = glm::vec4(tracked ? info->history.previousOrigin : info->cameraOrigin, 0.0f);
+    params.motion[0] = static_cast<std::uint32_t>(info->history.frame);
+    params.motion[1] = tracked ? 1u : 0u;
+    params.motion[2] = historySlots_;
     if (auto r = params_.update(0, std::as_bytes(std::span(&params, 1))); !r)
     {
         return std::unexpected(r.error());
@@ -614,6 +731,7 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
     {
         rhi::PipelineHandle pipeline;
         rhi::BindGroupHandle textures;
+        rhi::BindGroupHandle history; // M10 bis L10 : groupe 2 si le programme lit l'historique
         std::vector<std::byte> pushConstants;
         rhi::BufferHandle vertices;
         rhi::BufferHandle indices;
@@ -621,13 +739,14 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
         std::uint32_t count = 0;
     };
     std::vector<Draw> draws;
-    for (int pass = 0; pass < (options.wireframe ? 2 : 1); ++pass)
+    const bool wireframe = options.wireframe || info->debugView == DebugView::kWireframe; // REN-35 : comme les maillages
+    for (int pass = 0; pass < (wireframe ? 2 : 1); ++pass)
     {
         const bool lines = pass == 1;
         for (std::uint32_t material = 0; material < materialCount_; ++material)
         {
             const InstanceMaterial &mat = *meshes_.material(material);
-            const ShaderProgram &program = mat.program ? *mat.program : *meshes_.defaultProgram();
+            const ShaderProgram &program = *programs[material];
             for (const Pool &pool : pools_)
             {
                 const std::uint32_t firstCommand = material * meshCount_ + meshSlots_[pool.meshes.front()].rank;
@@ -641,15 +760,16 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
                 {
                     continue;
                 }
-                GraphicsState state = instancedGraphicsState(*pool.layout, mat.cull, *info, lines);
+                GraphicsState state = instancedGraphicsState(*pool.layout, mat.cull, *info, lines, program);
                 state.debugName = program.name() + ".gpudriven" + (lines ? ".lines" : "");
                 auto pipeline = pipelines_.graphics(program, state);
                 if (!pipeline)
                 {
                     return std::unexpected(pipeline.error());
                 }
-                draws.push_back({*pipeline, mat.textures, instancedPushConstants(pipelines_, *pipeline, mat, lines), pool.vertices.handle(),
-                                 pool.indices.handle(), firstCommand, count});
+                draws.push_back({*pipeline, mat.textures, readsInstanceHistory(program) ? historyGroup_ : rhi::BindGroupHandle{},
+                                 instancedPushConstants(pipelines_, *pipeline, mat, lines), pool.vertices.handle(), pool.indices.handle(),
+                                 firstCommand, count});
             }
         }
     }
@@ -659,8 +779,8 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
     if (!draws.empty())
     {
         auto recorded = scene.drawCustom(
-            [draws = std::move(draws), args = args_.handle(), instances = instances_.handle()](rhi::CommandEncoder &e,
-                                                                                               rhi::BindGroupHandle frameGroup) -> core::Result<>
+            [draws = std::move(draws), args = args_.handle(),
+             instances = instances_.handle()](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
             {
                 for (const Draw &d : draws)
                 {
@@ -669,6 +789,10 @@ core::Result<GpuDrawStats> GpuDrivenFeature::draw(SceneRenderer &scene, const Ob
                     if (!d.textures.isNull())
                     {
                         e.setBindGroup(1, d.textures);
+                    }
+                    if (!d.history.isNull())
+                    {
+                        e.setBindGroup(kInstanceHistoryGroup, d.history);
                     }
                     if (!d.pushConstants.empty())
                     {
@@ -714,54 +838,66 @@ core::Result<> GpuDrivenFeature::declarePasses(RenderGraphBuilder &builder)
     const bool useHiz = cullWithHiz_ && !hizSampleGroup_.isNull();
 
     const RgBuffer args = graph.importBuffer("gpudriven.args", args_.handle(), {.size = args_.size(), .usage = args_.desc().usage});
-    const RgBuffer instances = graph.importBuffer("gpudriven.instances", instances_.handle(), {.size = instances_.size(), .usage = instances_.desc().usage});
+    const RgBuffer instances =
+        graph.importBuffer("gpudriven.instances", instances_.handle(), {.size = instances_.size(), .usage = instances_.desc().usage});
     const RgBuffer stats = graph.importBuffer("gpudriven.stats", stats_.handle(), {.size = stats_.size(), .usage = stats_.desc().usage});
-    graph
-        .addPass("gpudriven.cull", PassType::kGeneric,
-                 [this, useHiz, slots = slotCount_, commands = commandCount_,
-                  hizGroup = hizSampleGroup_](RenderPassContext &ctx) -> core::Result<>
-                 {
-                     rhi::CommandEncoder &e = ctx.encoder();
-                     // Copies des pools gardées jusqu'à leur enregistrement (une image avortée avant cette passe les rejoue).
-                     for (const PendingCopy &copy : pendingCopies_)
-                     {
-                         if (copy.region.size > 0)
-                         {
-                             e.copyBuffer(copy.source, copy.destination, copy.region);
-                         }
-                     }
-                     pendingCopies_.clear();
-                     e.copyBuffer(zeros_.handle(), stats_.handle(), {.srcOffset = 0, .dstOffset = 0, .size = kStatsWords * sizeof(std::uint32_t)});
-                     if (commands > 0)
-                     {
-                         e.copyBuffer(template_.handle(), args_.handle(), {.srcOffset = 0, .dstOffset = 0, .size = std::uint64_t{commands} * kCommandStride});
-                     }
-                     // Sans commande (aucun maillage ou matériau), le culling tourne quand même : il écrit les drapeaux de visibilité
-                     // lus par readVisibility ; emit vérifie la clé avant tout accès aux tables (instance comptée invalide).
-                     if (slots == 0)
-                     {
-                         return {};
-                     }
-                     auto pipeline = pipelines_.compute(useHiz ? *cullHizProgram_ : *cullProgram_);
-                     if (!pipeline)
-                     {
-                         return std::unexpected(pipeline.error());
-                     }
-                     e.bindComputePipeline(*pipeline);
-                     e.setBindGroup(0, cullGroup_);
-                     if (useHiz)
-                     {
-                         e.setBindGroup(1, hizGroup);
-                     }
-                     e.dispatch(groupsFor(slots, kGpuCullWorkgroupSize), 1, 1);
-                     return {};
-                 })
-        .write(args)
-        .write(instances)
-        .write(stats);
+    const bool history = historyThisFrame_;
+    const RgBuffer historyBuffer =
+        history ? graph.importBuffer("gpudriven.history", history_.handle(), {.size = history_.size(), .usage = history_.desc().usage})
+                : RgBuffer{};
+    auto cull = graph.addPass("gpudriven.cull", PassType::kGeneric,
+                              [this, useHiz, history, slots = slotCount_, commands = commandCount_,
+                               hizGroup = hizSampleGroup_](RenderPassContext &ctx) -> core::Result<>
+                              {
+                                  rhi::CommandEncoder &e = ctx.encoder();
+                                  // Copies des pools gardées jusqu'à leur enregistrement (une image avortée avant cette passe les rejoue).
+                                  for (const PendingCopy &copy : pendingCopies_)
+                                  {
+                                      if (copy.region.size > 0)
+                                      {
+                                          e.copyBuffer(copy.source, copy.destination, copy.region);
+                                      }
+                                  }
+                                  pendingCopies_.clear();
+                                  e.copyBuffer(zeros_.handle(), stats_.handle(),
+                                               {.srcOffset = 0, .dstOffset = 0, .size = kStatsWords * sizeof(std::uint32_t)});
+                                  if (commands > 0)
+                                  {
+                                      e.copyBuffer(template_.handle(), args_.handle(),
+                                                   {.srcOffset = 0, .dstOffset = 0, .size = std::uint64_t{commands} * kCommandStride});
+                                  }
+                                  // Sans commande (aucun maillage ou matériau), le culling tourne quand même : il écrit les drapeaux de
+                                  // visibilité lus par readVisibility ; emit vérifie la clé avant tout accès aux tables (instance comptée
+                                  // invalide).
+                                  if (slots == 0)
+                                  {
+                                      return {};
+                                  }
+                                  const ShaderProgram &program = history ? (useHiz ? *cullHizHistoryProgram_ : *cullHistoryProgram_)
+                                                                         : (useHiz ? *cullHizProgram_ : *cullProgram_);
+                                  auto pipeline = pipelines_.compute(program);
+                                  if (!pipeline)
+                                  {
+                                      return std::unexpected(pipeline.error());
+                                  }
+                                  e.bindComputePipeline(*pipeline);
+                                  e.setBindGroup(0, cullGroup_);
+                                  if (useHiz)
+                                  {
+                                      e.setBindGroup(1, hizGroup);
+                                  }
+                                  e.dispatch(groupsFor(slots, kGpuCullWorkgroupSize), 1, 1);
+                                  return {};
+                              });
+    cull.write(args).write(instances).write(stats);
     // Les dessins indirects de la passe de scène lisent les commandes et les instances : le culling s'exécute avant elle.
     builder.addSceneInput(args);
     builder.addSceneInput(instances);
+    if (history)
+    {
+        cull.write(historyBuffer); // lu (image précédente) et écrit par le culling, lu par les vertex shaders de la scène
+        builder.addSceneInput(historyBuffer);
+    }
 
     if (buildHizThisFrame)
     {
@@ -777,7 +913,9 @@ core::Result<> GpuDrivenFeature::declarePasses(RenderGraphBuilder &builder)
         const RgTexture depth = known.sceneDepth;
         // Lit la profondeur laissée par la passe de scène (déclarée avant les plugins) : la pyramide sert au culling de l'image
         // suivante (le culling de cette image, avant la scène, ne déclare pas la Hi-Z : il lit celle de l'image précédente).
-        graph.addPass("gpudriven.hiz", PassType::kGeneric, [this, depth](RenderPassContext &ctx) { return buildHiz(ctx, ctx.texture(depth)); })
+        graph
+            .addPass("gpudriven.hiz", PassType::kGeneric,
+                     [this, depth](RenderPassContext &ctx) { return buildHiz(ctx, ctx.texture(depth)); })
             .read(depth)
             .write(hiz);
     }
@@ -875,8 +1013,9 @@ core::Result<std::vector<float>> GpuDrivenFeature::readHiz(std::uint32_t level) 
     return texels;
 }
 
-core::Result<GpuDrivenFeature *> enableGpuDriven(SceneRenderer &renderer, rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
-                                                 const std::filesystem::path &shaderDirectory, const InstanceRenderer &meshes)
+core::Result<GpuDrivenFeature *> enableGpuDriven(SceneRenderer &renderer, rhi::Device &device, ShaderLibrary &library,
+                                                 PipelineCache &pipelines, const std::filesystem::path &shaderDirectory,
+                                                 const InstanceRenderer &meshes)
 {
     auto feature = GpuDrivenFeature::create(device, library, pipelines, shaderDirectory, meshes);
     if (!feature)

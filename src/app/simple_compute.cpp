@@ -107,11 +107,16 @@ rhi::Format rhiFormat(GpuFormat format) noexcept
 {
     switch (format)
     {
-        case GpuFormat::R32F: return rhi::Format::kR32Float;
-        case GpuFormat::RG32F: return rhi::Format::kRG32Float;
-        case GpuFormat::RGBA16F: return rhi::Format::kRGBA16Float;
-        case GpuFormat::RGBA8: return rhi::Format::kRGBA8Unorm;
-        case GpuFormat::R32UI: return rhi::Format::kR32Uint;
+        case GpuFormat::R32F:
+            return rhi::Format::kR32Float;
+        case GpuFormat::RG32F:
+            return rhi::Format::kRG32Float;
+        case GpuFormat::RGBA16F:
+            return rhi::Format::kRGBA16Float;
+        case GpuFormat::RGBA8:
+            return rhi::Format::kRGBA8Unorm;
+        case GpuFormat::R32UI:
+            return rhi::Format::kR32Uint;
     }
     return rhi::Format::kRGBA8Unorm;
 }
@@ -120,11 +125,16 @@ const char *formatName(GpuFormat format) noexcept
 {
     switch (format)
     {
-        case GpuFormat::R32F: return "R32F";
-        case GpuFormat::RG32F: return "RG32F";
-        case GpuFormat::RGBA16F: return "RGBA16F";
-        case GpuFormat::RGBA8: return "RGBA8";
-        case GpuFormat::R32UI: return "R32UI";
+        case GpuFormat::R32F:
+            return "R32F";
+        case GpuFormat::RG32F:
+            return "RG32F";
+        case GpuFormat::RGBA16F:
+            return "RGBA16F";
+        case GpuFormat::RGBA8:
+            return "RGBA8";
+        case GpuFormat::R32UI:
+            return "R32UI";
     }
     return "?";
 }
@@ -179,7 +189,8 @@ void putScalar(std::byte *at, rhi::ScalarKind kind, double value)
             std::memcpy(at, &v, 4);
             break;
         }
-        case rhi::ScalarKind::kOther: break;
+        case rhi::ScalarKind::kOther:
+            break;
     }
 }
 
@@ -253,7 +264,8 @@ class ComputeHub
     }
 
     // ── Making ──
-    std::shared_ptr<ComputeState> makeCompute(std::uint64_t owner, const std::string &path, const std::vector<rd::Define> &defines, bool effect)
+    std::shared_ptr<ComputeState> makeCompute(std::uint64_t owner, const std::string &path, const std::vector<rd::Define> &defines,
+                                              bool effect)
     {
         auto state = std::make_shared<ComputeState>();
         state->hub = this;
@@ -283,7 +295,8 @@ class ComputeHub
     {
         if (elementSize == 0 || count == 0 || count > std::numeric_limits<std::uint64_t>::max() / elementSize)
         {
-            LOG_ERROR(1, "gpuBuffer: " + std::to_string(count) + " elements of " + std::to_string(elementSize) + " bytes : refused (none, or too many)");
+            LOG_ERROR(1, "gpuBuffer: " + std::to_string(count) + " elements of " + std::to_string(elementSize) +
+                             " bytes : refused (none, or too many)");
             return nullptr;
         }
         const std::uint64_t bytes = static_cast<std::uint64_t>(elementSize) * count;
@@ -313,7 +326,8 @@ class ComputeHub
         const std::uint32_t most = device_.capabilities().maxTextureSize;
         if (width == 0 || height == 0 || width > most || height > most)
         {
-            LOG_ERROR(1, "gpuImage: " + std::to_string(width) + " x " + std::to_string(height) + " refused (1 to " + std::to_string(most) + " a side)");
+            LOG_ERROR(1, "gpuImage: " + std::to_string(width) + " x " + std::to_string(height) + " refused (1 to " + std::to_string(most) +
+                             " a side)");
             return nullptr;
         }
         rd::TextureInfo info;
@@ -349,8 +363,9 @@ class ComputeHub
     {
         if (!state.program)
         {
-            say(&state.said, "not compiled", std::string(call) + " " + state.path + ": not compiled, nothing is run" +
-                                                  (state.error.empty() ? std::string() : " (" + state.error + ")"));
+            say(&state.said, "not compiled",
+                std::string(call) + " " + state.path + ": not compiled, nothing is run" +
+                    (state.error.empty() ? std::string() : " (" + state.error + ")"));
             return;
         }
         const rhi::Capabilities &caps = device_.capabilities();
@@ -360,8 +375,9 @@ class ComputeHub
                 return; // nothing to do
             if (caps.maxComputeWorkGroupCount[i] != 0 && groups[i] > caps.maxComputeWorkGroupCount[i])
             {
-                say(&state.said, "groups", std::string(call) + " " + state.path + ": " + std::to_string(groups[i]) + " groups on axis " +
-                                               std::to_string(i) + ", the device runs at most " + std::to_string(caps.maxComputeWorkGroupCount[i]));
+                say(&state.said, "groups",
+                    std::string(call) + " " + state.path + ": " + std::to_string(groups[i]) + " groups on axis " + std::to_string(i) +
+                        ", the device runs at most " + std::to_string(caps.maxComputeWorkGroupCount[i]));
                 return;
             }
         }
@@ -385,22 +401,25 @@ class ComputeHub
         {
             if (b.set != 0)
             {
-                say(&state.said, "set", std::string(call) + " " + state.path + ": '" + b.name + "' is in set " + std::to_string(b.set) +
-                                            " ; the programs of the simple API use set 0 only (slots 0 to 7)");
+                say(&state.said, "set",
+                    std::string(call) + " " + state.path + ": '" + b.name + "' is in set " + std::to_string(b.set) +
+                        " ; the programs of the simple API use set 0 only (slots 0 to 7)");
                 return false;
             }
             if (b.binding < first)
                 continue; // given by the engine (effects)
             if (b.count != 1)
             {
-                say(&state.said, "array", std::string(call) + " " + state.path + ": '" + b.name + "' is an array of resources : not supported here");
+                say(&state.said, "array",
+                    std::string(call) + " " + state.path + ": '" + b.name + "' is an array of resources : not supported here");
                 return false;
             }
             const auto found = state.bindings.find(b.binding);
             if (found == state.bindings.end())
             {
                 say(&state.said, "missing " + std::to_string(b.binding),
-                    std::string(call) + " " + state.path + ": nothing bound to slot " + std::to_string(b.binding) + " ('" + b.name + "') : bind it first");
+                    std::string(call) + " " + state.path + ": nothing bound to slot " + std::to_string(b.binding) + " ('" + b.name +
+                        "') : bind it first");
                 return false;
             }
             const Bound &bound = found->second;
@@ -420,7 +439,8 @@ class ComputeHub
                 if (bound.buffer->hub == nullptr)
                 {
                     say(&state.said, "freed " + std::to_string(b.binding),
-                        std::string(call) + " " + state.path + ": the buffer of slot " + std::to_string(b.binding) + " was freed (its scene was left)");
+                        std::string(call) + " " + state.path + ": the buffer of slot " + std::to_string(b.binding) +
+                            " was freed (its scene was left)");
                     return false;
                 }
                 entry.buffer = bound.buffer->buffer.handle();
@@ -430,7 +450,8 @@ class ComputeHub
                 if (bound.image->hub == nullptr)
                 {
                     say(&state.said, "freed " + std::to_string(b.binding),
-                        std::string(call) + " " + state.path + ": the image of slot " + std::to_string(b.binding) + " was freed (its scene was left)");
+                        std::string(call) + " " + state.path + ": the image of slot " + std::to_string(b.binding) +
+                            " was freed (its scene was left)");
                     return false;
                 }
                 entry.texture = bound.image->texture->handle();
@@ -450,8 +471,9 @@ class ComputeHub
         if (!state.raw.empty())
         {
             if (state.raw.size() > bytes.size())
-                say(&state.said, "params size", std::string(call) + " " + state.path + ": params of " + std::to_string(state.raw.size()) +
-                                                    " bytes, the push_constant block has " + std::to_string(bytes.size()) + " : the rest is dropped");
+                say(&state.said, "params size",
+                    std::string(call) + " " + state.path + ": params of " + std::to_string(state.raw.size()) +
+                        " bytes, the push_constant block has " + std::to_string(bytes.size()) + " : the rest is dropped");
             std::memcpy(bytes.data(), state.raw.data(), std::min(bytes.size(), state.raw.size()));
         }
         for (const ParamValue &value : state.named)
@@ -472,8 +494,8 @@ class ComputeHub
             if (member->components != value.count)
             {
                 say(&state.said, "count " + value.name,
-                    std::string(call) + " " + state.path + ": '" + value.name + "' has " + std::to_string(member->components) + " component(s), " +
-                        std::to_string(value.count) + " given (set ignored)");
+                    std::string(call) + " " + state.path + ": '" + value.name + "' has " + std::to_string(member->components) +
+                        " component(s), " + std::to_string(value.count) + " given (set ignored)");
                 continue;
             }
             if (member->offset + 4 * member->components > bytes.size())
@@ -540,14 +562,21 @@ class ComputeHub
 
     // ── Effects ──
     std::size_t effectCount() const noexcept { return effects_.size(); }
-    core::Result<> runEffect(std::size_t index, rhi::CommandEncoder &encoder, rhi::TextureHandle scene, rhi::TextureHandle result, rhi::Format format,
-                             rhi::Extent2D size);
+    core::Result<> runEffect(std::size_t index, rhi::CommandEncoder &encoder, rhi::TextureHandle scene, rhi::TextureHandle result,
+                             rhi::Format format, rhi::Extent2D size);
 
     // ── Pictures ──
     core::Result<> render(app::RenderFrame &frame);
     void flushLeftovers(); // the commands of a picture that was not drawn (window reduced) : their own submission
     bool deliver();        // start of a picture : due reads, hot reload
     void refreshShapes();
+    // M10 bis L20 : the shape that showed an image with `before` shows it with `after` (its glass, `setTransmission`...).
+    void followMaterial(const rd::PbrMaterial *before, const std::shared_ptr<rd::PbrMaterial> &after)
+    {
+        for (Shown &s : shown_)
+            if (const std::shared_ptr<rd::PbrMaterial> material = s.material.lock(); material != nullptr && material.get() == before)
+                s.material = after;
+    }
     void dropCallbacks();
     void release(std::uint64_t owner);
     void releaseAll();
@@ -623,9 +652,12 @@ class ComputeHub
     {
         switch (format)
         {
-            case rhi::Format::kRGBA16Float: return "rgba16f";
-            case rhi::Format::kRGBA32Float: return "rgba32f";
-            default: return "rgba8";
+            case rhi::Format::kRGBA16Float:
+                return "rgba16f";
+            case rhi::Format::kRGBA32Float:
+                return "rgba32f";
+            default:
+                return "rgba8";
         }
     }
 
@@ -725,11 +757,14 @@ class EffectFeature final : public rd::RenderFeature
         {
             const rd::RgTexture result = builder.graph().createTexture(
                 "oro.effect.result." + std::to_string(i),
-                {.format = format, .size = size, .usage = rhi::TextureUsage::kStorage | rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget});
+                {.format = format,
+                 .size = size,
+                 .usage = rhi::TextureUsage::kStorage | rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget});
             ComputeHub *hub = &hub_;
             builder.graph()
                 .addPass("oro.effect." + std::to_string(i), rd::PassType::kGeneric,
-                         [hub, i, scene, result](rd::RenderPassContext &ctx) -> core::Result<> {
+                         [hub, i, scene, result](rd::RenderPassContext &ctx) -> core::Result<>
+                         {
                              const rd::RgTextureDesc &desc = ctx.desc(scene);
                              return hub->runEffect(i, ctx.encoder(), ctx.texture(scene), ctx.texture(result), desc.format, desc.size);
                          })
@@ -776,12 +811,15 @@ core::Result<> ComputeHub::runEffect(std::size_t index, rhi::CommandEncoder &enc
             entries.push_back({.binding = 1, .type = b.type, .texture = result});
         else if (b.set == 0 && b.binding < 2)
         {
-            say(&state.said, "effect slots", "addEffect " + state.path + ": slot 0 is `uniform sampler2D` (the scene), slot 1 `writeonly uniform image2D` "
-                                                                         "(the result)");
+            say(&state.said, "effect slots",
+                "addEffect " + state.path +
+                    ": slot 0 is `uniform sampler2D` (the scene), slot 1 `writeonly uniform image2D` "
+                    "(the result)");
             return {};
         }
     }
-    const bool writes = std::ranges::any_of(program->reflection().bindings, [](const rhi::ReflectedBinding &b) { return b.set == 0 && b.binding == 1; });
+    const bool writes =
+        std::ranges::any_of(program->reflection().bindings, [](const rhi::ReflectedBinding &b) { return b.set == 0 && b.binding == 1; });
     if (!writes)
     {
         say(&state.said, "effect result", "addEffect " + state.path + ": it writes nothing (slot 1, the result, is not declared)");
@@ -885,7 +923,10 @@ void ComputeHub::execute(Command &command, rhi::CommandEncoder &encoder, std::ui
                 encoder.copyBuffer(command.buffer, command.staging, {.srcOffset = 0, .dstOffset = 0, .size = command.size});
             else
                 encoder.copyTextureToBuffer(command.texture, command.staging, {.size = {command.width, command.height, 1}});
-            pending_.push_back({.owner = command.owner, .readback = std::exchange(command.staging, {}), .size = command.size, .frame = frame,
+            pending_.push_back({.owner = command.owner,
+                                .readback = std::exchange(command.staging, {}),
+                                .size = command.size,
+                                .frame = frame,
                                 .callback = std::move(command.callback)});
             return;
     }
@@ -949,12 +990,14 @@ bool ComputeHub::deliver()
     const std::uint64_t now = app_.frameIndex();
     const std::uint64_t inFlight = device_.framesInFlight();
     std::vector<PendingRead> due;
-    std::erase_if(pending_, [&](PendingRead &read) {
-        if (now < read.frame + inFlight + 1)
-            return false;
-        due.push_back(std::move(read));
-        return true;
-    });
+    std::erase_if(pending_,
+                  [&](PendingRead &read)
+                  {
+                      if (now < read.frame + inFlight + 1)
+                          return false;
+                      due.push_back(std::move(read));
+                      return true;
+                  });
     for (PendingRead &read : due)
     {
         auto bytes = device_.readBuffer(read.readback, 0, read.size);
@@ -1002,45 +1045,55 @@ void ComputeHub::dropCallbacks()
 void ComputeHub::release(std::uint64_t owner)
 {
     const auto mine = [owner](std::uint64_t o) { return owner == 0 || o == owner; };
-    std::erase_if(commands_, [&](Command &command) {
-        if (!mine(command.owner))
-            return false;
-        dropCommand(command);
-        return true;
-    });
-    std::erase_if(pending_, [&](PendingRead &read) {
-        if (!mine(read.owner))
-            return false;
-        device_.destroy(read.readback);
-        return true;
-    });
+    std::erase_if(commands_,
+                  [&](Command &command)
+                  {
+                      if (!mine(command.owner))
+                          return false;
+                      dropCommand(command);
+                      return true;
+                  });
+    std::erase_if(pending_,
+                  [&](PendingRead &read)
+                  {
+                      if (!mine(read.owner))
+                          return false;
+                      device_.destroy(read.readback);
+                      return true;
+                  });
     std::erase_if(planes_, [&](const Plane &p) { return mine(p.owner); });
     std::erase_if(shown_, [&](const Shown &s) { return mine(s.owner); });
     std::erase_if(effects_, [&](const std::shared_ptr<ComputeState> &s) { return mine(s->owner); });
-    std::erase_if(computes_, [&](const std::shared_ptr<ComputeState> &s) {
-        if (!mine(s->owner))
-            return false;
-        s->hub = nullptr;
-        s->bindings.clear();
-        s->program.reset();
-        s->variants.clear();
-        return true;
-    });
-    std::erase_if(buffers_, [&](const std::shared_ptr<GpuBufferState> &s) {
-        if (!mine(s->owner))
-            return false;
-        s->hub = nullptr;
-        s->buffer.reset();
-        return true;
-    });
-    std::erase_if(images_, [&](const std::shared_ptr<GpuImageState> &s) {
-        if (!mine(s->owner))
-            return false;
-        s->hub = nullptr;
-        if (s->texture)
-            s->texture->reset(); // a material that still holds it shows nothing more of it
-        return true;
-    });
+    std::erase_if(computes_,
+                  [&](const std::shared_ptr<ComputeState> &s)
+                  {
+                      if (!mine(s->owner))
+                          return false;
+                      s->hub = nullptr;
+                      s->bindings.clear();
+                      s->program.reset();
+                      s->variants.clear();
+                      return true;
+                  });
+    std::erase_if(buffers_,
+                  [&](const std::shared_ptr<GpuBufferState> &s)
+                  {
+                      if (!mine(s->owner))
+                          return false;
+                      s->hub = nullptr;
+                      s->buffer.reset();
+                      return true;
+                  });
+    std::erase_if(images_,
+                  [&](const std::shared_ptr<GpuImageState> &s)
+                  {
+                      if (!mine(s->owner))
+                          return false;
+                      s->hub = nullptr;
+                      if (s->texture)
+                          s->texture->reset(); // a material that still holds it shows nothing more of it
+                      return true;
+                  });
     clearGroups(); // they name what was just freed
 }
 
@@ -1064,7 +1117,7 @@ namespace
 struct HeightPush
 {
     glm::mat4 model;
-    glm::vec4 size;  // x, height of 1, z, vertices per side
+    glm::vec4 size; // x, height of 1, z, vertices per side
     glm::vec4 color;
     glm::ivec4 flags; // x : a colour image
 };
@@ -1143,14 +1196,16 @@ void ComputeHub::drawPlanes(app::RenderFrame &frame)
         push.flags = {colored ? 1 : 0, 0, 0, 0};
         const std::uint32_t vertices = (n - 1) * (n - 1) * 6;
         const rhi::PipelineHandle handle = *pipeline;
-        auto recorded = frame.scene.drawCustom([handle, group, push, vertices](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<> {
-            e.setPipeline(handle);
-            e.setBindGroup(0, frameGroup);
-            e.setBindGroup(1, group);
-            e.setPushConstants(std::as_bytes(std::span(&push, 1)));
-            e.draw(vertices);
-            return {};
-        });
+        auto recorded = frame.scene.drawCustom(
+            [handle, group, push, vertices](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
+            {
+                e.setPipeline(handle);
+                e.setBindGroup(0, frameGroup);
+                e.setBindGroup(1, group);
+                e.setPushConstants(std::as_bytes(std::span(&push, 1)));
+                e.draw(vertices);
+                return {};
+            });
         if (!recorded)
             LOG_ERROR(1, "heightPlane: " + recorded.error().message);
     }
@@ -1227,7 +1282,8 @@ void setNamed(const std::shared_ptr<detail::ComputeState> &state, std::string_vi
         return;
     if (!std::all_of(values.begin(), values.begin() + count, [](double v) { return std::isfinite(v); }))
     {
-        detail::ComputeHub::say(&s->said, "finite " + std::string(name), std::string(call) + " " + s->path + ": '" + std::string(name) + "' is not a finite number");
+        detail::ComputeHub::say(&s->said, "finite " + std::string(name),
+                                std::string(call) + " " + s->path + ": '" + std::string(name) + "' is not a finite number");
         return;
     }
     const auto found = std::ranges::find(s->named, name, &detail::ParamValue::name);
@@ -1262,8 +1318,8 @@ void GpuBuffer::writeBytes(std::span<const std::byte> bytes, std::size_t first, 
     const std::uint64_t offset = std::uint64_t{first} * s->elementSize;
     if (first > s->count || bytes.size() > total - offset)
     {
-        LOG_ERROR(1, std::string(call) + ": " + std::to_string(bytes.size()) + " bytes from element " + std::to_string(first) + " do not fit in " +
-                         std::to_string(total) + " bytes : refused");
+        LOG_ERROR(1, std::string(call) + ": " + std::to_string(bytes.size()) + " bytes from element " + std::to_string(first) +
+                         " do not fit in " + std::to_string(total) + " bytes : refused");
         return;
     }
     s->hub->queueWriteBuffer(*s, offset, bytes);
@@ -1283,8 +1339,8 @@ void swap(GpuBuffer &a, GpuBuffer &b)
         return;
     if (x->elementSize != y->elementSize || x->count != y->count)
     {
-        LOG_ERROR(1, "swap: two buffers of different sizes (" + std::to_string(x->count) + " x " + std::to_string(x->elementSize) + " and " +
-                         std::to_string(y->count) + " x " + std::to_string(y->elementSize) + " bytes) : refused");
+        LOG_ERROR(1, "swap: two buffers of different sizes (" + std::to_string(x->count) + " x " + std::to_string(x->elementSize) +
+                         " and " + std::to_string(y->count) + " x " + std::to_string(y->elementSize) + " bytes) : refused");
         return;
     }
     std::swap(x->buffer, y->buffer);
@@ -1304,7 +1360,8 @@ void GpuImage::writeBytes(std::span<const std::byte> bytes, const char *call) co
     if (bytes.size() != wanted)
     {
         LOG_ERROR(1, std::string(call) + ": " + std::to_string(bytes.size()) + " bytes, the image has " + std::to_string(wanted) + " (" +
-                         std::to_string(s->width) + " x " + std::to_string(s->height) + " " + detail::formatName(s->format) + ") : refused");
+                         std::to_string(s->width) + " x " + std::to_string(s->height) + " " + detail::formatName(s->format) +
+                         ") : refused");
         return;
     }
     s->hub->queueWriteImage(*s, bytes);
@@ -1325,8 +1382,8 @@ void swap(GpuImage &a, GpuImage &b)
         return;
     if (x->width != y->width || x->height != y->height || x->format != y->format)
     {
-        LOG_ERROR(1, "swap: two images of different sizes or formats (" + std::to_string(x->width) + " x " + std::to_string(x->height) + " " +
-                         detail::formatName(x->format) + ", " + std::to_string(y->width) + " x " + std::to_string(y->height) + " " +
+        LOG_ERROR(1, "swap: two images of different sizes or formats (" + std::to_string(x->width) + " x " + std::to_string(x->height) +
+                         " " + detail::formatName(x->format) + ", " + std::to_string(y->width) + " x " + std::to_string(y->height) + " " +
                          detail::formatName(y->format) + ") : refused");
         return;
     }
@@ -1476,7 +1533,8 @@ Entity Scene::heightPlane(const GpuImage &heights, const HeightPlane &plane)
     }
     if (image->format == GpuFormat::R32UI || (plane.colors && plane.colors.format() == GpuFormat::R32UI))
     {
-        LOG_ERROR(1, "heightPlane: an R32UI image is read as integers : give heights and colours as R32F, RG32F, RGBA16F or RGBA8 (refused)");
+        LOG_ERROR(1,
+                  "heightPlane: an R32UI image is read as integers : give heights and colours as R32F, RG32F, RGBA16F or RGBA8 (refused)");
         return {};
     }
     const Entity made = placeholder(Position(plane.position), Vec3{1.0f});
@@ -1494,6 +1552,12 @@ Entity Scene::heightPlane(const GpuImage &heights, const HeightPlane &plane)
 
 // ── Game ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+void Game::followShownMaterial(const rd::PbrMaterial *before, const std::shared_ptr<rd::PbrMaterial> &after)
+{
+    if (compute_)
+        compute_->followMaterial(before, after);
+}
+
 detail::ComputeHub *Game::computeHub(const char *call)
 {
     if (compute_)
@@ -1506,8 +1570,8 @@ detail::ComputeHub *Game::computeHub(const char *call)
     const rhi::Capabilities &caps = app_->device().capabilities();
     if (!caps.compute || caps.maxStorageBufferBindings == 0)
     {
-        LOG_ERROR(1, std::string(call) + ": this device runs no compute programs on storage buffers (" + rhi::toString(caps.backend) + ", " +
-                         caps.deviceName + ") : refused");
+        LOG_ERROR(1, std::string(call) + ": this device runs no compute programs on storage buffers (" + rhi::toString(caps.backend) +
+                         ", " + caps.deviceName + ") : refused");
         return nullptr;
     }
     compute_ = std::make_shared<detail::ComputeHub>(*this, *app_);
@@ -1516,11 +1580,13 @@ detail::ComputeHub *Game::computeHub(const char *call)
 
 void Game::startCompute()
 {
-    app_->onRender([this](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<> {
-        if (compute_)
-            return compute_->render(frame);
-        return {};
-    });
+    app_->onRender(
+        [this](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+        {
+            if (compute_)
+                return compute_->render(frame);
+            return {};
+        });
 }
 
 void Game::stopCompute()
@@ -1571,7 +1637,8 @@ Entity Game::spawnImageShape(Scene &owner, int kind, const Shape &shape)
         return entity;
     if (const app::MeshRenderer *renderer = app_->world().get(entity, app_->components().mesh))
         if (rd::Mesh *mesh = app_->mesh(renderer->mesh))
-            image->hub->shown_.push_back({.owner = owner.serial_, .material = mesh->material(), .image = shape.image.state_, .version = image->version});
+            image->hub->shown_.push_back(
+                {.owner = owner.serial_, .material = mesh->material(), .image = shape.image.state_, .version = image->version});
     return entity;
 }
 

@@ -58,7 +58,8 @@ struct LightmapShape
             {
                 continue;
             }
-            return glm::vec2(glm::dvec2(uv2[indices[t]]) * wa + glm::dvec2(uv2[indices[t + 1]]) * wb + glm::dvec2(uv2[indices[t + 2]]) * wc);
+            return glm::vec2(glm::dvec2(uv2[indices[t]]) * wa + glm::dvec2(uv2[indices[t + 1]]) * wb +
+                             glm::dvec2(uv2[indices[t + 2]]) * wc);
         }
         FAIL("no triangle of the shape contains the point");
         return glm::vec2(0.0f);

@@ -3,7 +3,8 @@
 // Convention des programmes de maillage : le premier entier du bloc push_constant est le drapeau « fil de fer » (1), ou 2 dans la
 // pré-passe de profondeur de SceneRenderer (couleur masquée : le programme peut sauter son éclairage).
 // Variantes : OROSMO_FORWARD_PLUS (REN-04) lit les lumières du cluster du fragment (clusters.glsl, ForwardPlusLighting) au lieu de
-// toutes les lumières ; OROSMO_CLUSTER_DEBUG (avec OROSMO_FORWARD_PLUS) affiche le nombre de lumières par cluster.
+// toutes les lumières ; OROSMO_CLUSTER_DEBUG (avec OROSMO_FORWARD_PLUS) affiche le nombre de lumières par cluster ;
+// OROSMO_CASCADE_DEBUG (avec OROSMO_SHADOWS, M10 bis G1043) teinte chaque pixel par la cascade d'ombre qui l'ombre.
 
 // Boîte à outils partagée (REN-22) : chemin relatif à ce fichier, sans racine d'inclusion à configurer.
 #include "../include/orosmo/math.glsl"
@@ -51,6 +52,14 @@ layout(location = 6) flat in uint objectId;
 #endif
 
 layout(location = 0) out vec4 FragColor;
+#ifdef OROSMO_OIT
+// REN-40 (M10 bis L5) : accumulation de l'OIT pondéré (avec OROSMO_TRANSPARENT, TransparentFeature). OROSMO_OIT vaut 1 :
+// accumulation en 0 et révélation en 1 (une passe, independentBlend) ; 2 : accumulation seule ; 3 : révélation seule (en 0).
+#include "oit.glsl"
+#if OROSMO_OIT == 1
+layout(location = 1) out vec4 OitRevealage;
+#endif
+#endif
 
 #ifdef OROSMO_TRANSPARENT
 // REN-32 / REN-37 : matériau à mode de fusion. `mode` suit BlendMode (blend_mode.hpp) : 0 opaque, 1 mask, 2 mask_a2c, 3 dithered,
@@ -107,7 +116,9 @@ vec4 wireframeRender()
     return vec4(0.0f);
 }
 
-// Apport de la lumière i (même fonction en forward et en forward+ : même image).
+// Apport de la lumière i (même fonction en forward et en forward+ : même image). Un seul appel à orosmoLightShadow, à la fin : le
+// compilateur du pilote copie la fonction (grande avec les ombres douces, ponctuelles et dédiées) à chaque appel, et un programme
+// récepteur se compilait trois fois plus longtemps (G1155).
 vec4 lightContribution(int i)
 {
     LightStruct lght = lights.lights[i];
@@ -115,43 +126,52 @@ vec4 lightContribution(int i)
     {
         return vec4(lght.color * lght.strength, 1.0f);
     }
+    vec4 radiance;
+    vec3 toLight = vec3(0.0f); // directionnelle seulement
+    vec3 n = normalize(normal);
     if (lght.type == 2)
     {
-        return directLight(lght.direction, lght.color, lght.strength) *
-               orosmoLightShadow(i, crntPos, normalize(normal), normalize(lght.direction), camera.position);
+        radiance = directLight(lght.direction, lght.color, lght.strength);
+        toLight = normalize(lght.direction);
     }
-    if (lght.type == 3 || lght.type == 4)
+    else if (lght.type == 3 || lght.type == 4)
     {
         // Positions des lumières en coordonnées monde, ramenées dans l'espace des shaders (rendu relatif à la caméra, REN-02).
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         const bool spot = lght.type == 4;
         // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
-        const float shadow = orosmoLightShadow(i, crntPos, normalize(normal), vec3(0.0f), camera.position);
-        return vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal, camera.position,
-                                       spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot) *
-                        shadow,
-                    0.0f);
+        radiance = vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal, camera.position,
+                                           spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot),
+                        0.0f);
     }
-    if (isAreaLight(lght.type))
+    else if (isAreaLight(lght.type))
     {
         // REN-42 : diffus exact (facteur de forme) + spéculaire de Phong 0,5 cos^16 intégré sur la surface, approché par le lobe GGX
         // de même largeur (rugosité 0,58) : 1 / 17 de l'intégrale LTC normalisée. Ombre : projecteur au centre (ShadowFeature).
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         vec3 center = lght.position - offset;
         float window = areaLightWindow(lght, center, crntPos);
-        if (window <= 0.0f)
+        if (window <= 0.0f || areaLightFacesAway(lght, center, crntPos))
         {
             return vec4(0.0f);
         }
-        vec3 n = normalize(normal);
         float formFactor;
         float specular;
         vec2 magnitude;
         areaLightIntegrals(lght, center, crntPos, n, normalize(camera.position - crntPos), 0.58f, formFactor, specular, magnitude);
-        const float shadow = orosmoLightShadow(i, crntPos, n, vec3(0.0f), camera.position);
-        return vec4(lght.color * lght.strength * window * (formFactor + specular / 17.0f) * shadow, 0.0f);
+        radiance = vec4(lght.color * lght.strength * window * (formFactor + specular / 17.0f), 0.0f);
     }
-    return vec4(0.0f);
+    else
+    {
+        return vec4(0.0f);
+    }
+#ifndef OROSMO_CASCADE_DEBUG // la vue « cascades » lit la cascade trouvée par orosmoLightShadow : toujours appelée
+    if (radiance.rgb == vec3(0.0f))
+    {
+        return vec4(0.0f); // rien à ombrer : ni recherche ni filtre (G1306)
+    }
+#endif
+    return radiance * orosmoLightShadow(i, crntPos, n, toLight, camera.position);
 }
 
 #ifdef OROSMO_GI
@@ -297,6 +317,14 @@ void main()
     {
         FragColor = fillRender();
         FragColor.rgb += drawGlow.rgb; // API-40 : lueur du dessin (Mesh::setGlow ; nulle : couleur inchangée)
+#if defined(OROSMO_CASCADE_DEBUG) && defined(OROSMO_SHADOWS)
+        // REN-35 (M10 bis, G1043) : vue « cascades » — chaque pixel est teinté par la couleur fixe de la cascade d'ombre qui
+        // l'ombre, par-dessus l'image normale (mélange 50 %) ; -1 (aucune cascade, au-delà du fondu...) : image normale.
+        if (orosmoDebugCascade >= 0)
+        {
+            FragColor.rgb = mix(FragColor.rgb, orosmoCascadeDebugColor(orosmoDebugCascade), 0.5);
+        }
+#endif
     }
 #ifdef OROSMO_TRANSPARENT
     float alpha = pc.alpha;
@@ -329,6 +357,19 @@ void main()
         FragColor.rgb *= alpha; // prémultiplié
     }
     FragColor.a = alpha;
+#ifdef OROSMO_OIT
+    // Couleur prémultipliée (kPremultiplied l'est déjà) × poids ; la révélation reçoit l'opacité (mélange ZERO, 1 − src).
+    const vec3 premultiplied = pc.mode == 6 ? FragColor.rgb : FragColor.rgb * alpha;
+    const float weight = oitWeight((frame.view * vec4(crntPos, 1.0f)).z, alpha);
+#if OROSMO_OIT == 3
+    FragColor = vec4(alpha);
+#else
+    FragColor = vec4(premultiplied, alpha) * weight;
+#endif
+#if OROSMO_OIT == 1
+    OitRevealage = vec4(alpha);
+#endif
+#endif
 #endif
     writeAovs();
 }

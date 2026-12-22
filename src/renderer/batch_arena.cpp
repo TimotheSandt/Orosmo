@@ -5,7 +5,8 @@
 namespace orosmo::renderer
 {
 
-core::Result<BatchArena::Range> BatchArena::upload(rhi::Device &device, std::uint64_t encoderId, std::span<const std::byte> data, const char *debugName)
+core::Result<BatchArena::Range> BatchArena::upload(rhi::Device &device, std::uint64_t encoderId, std::span<const std::byte> data,
+                                                   const char *debugName)
 {
     constexpr std::uint64_t kAlign = 256;
     // Un encodeur garde sa zone (et son curseur) tant qu'aucun autre ne la reprend : E1 -> E2 -> E1 continue dans la zone de E1.
@@ -18,7 +19,8 @@ core::Result<BatchArena::Range> BatchArena::upload(rhi::Device &device, std::uin
     {
         // Encodeur dont la zone a été reprise : ses données ont pu être réécrites. Un encodeur jamais vu, même d'identifiant plus
         // petit qu'un autre déjà servi, reçoit au contraire une zone (l'ordre des premiers envois est libre).
-        return core::makeError(core::ErrorCode::kBusy, "BatchArena: zone of this encoder already reused (more than framesInFlight encoders in flight)");
+        return core::makeError(core::ErrorCode::kBusy,
+                               "BatchArena: zone of this encoder already reused (more than framesInFlight encoders in flight)");
     }
     else
     {

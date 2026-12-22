@@ -35,6 +35,33 @@ float ssrEdgeFade(vec2 uv, float border)
 
 float ssrDistanceFade(float fraction) { return clamp((1.0 - fraction) * 4.0, 0.0, 1.0); }
 
+// Confiance selon la profondeur du rayon derrière la surface touchée : 1 jusqu'à la moitié de l'épaisseur, 0 à l'épaisseur.
+float ssrThicknessFade(float penetration, float thickness)
+{
+    if (!(thickness > 0.0))
+    {
+        return penetration <= 0.0 ? 1.0 : 0.0;
+    }
+    float halfThickness = 0.5 * thickness;
+    float x = clamp((penetration - halfThickness) / halfThickness, 0.0, 1.0);
+    return 1.0 - x * x * (3.0 - 2.0 * x);
+}
+
+// Rayon qui revient vers la caméra (z de vue de sa direction) : 1 jusqu'à 0,25, 0 à partir de 0,75.
+float ssrTowardCameraFade(float directionZ)
+{
+    float x = clamp((directionZ - 0.25) / 0.5, 0.0, 1.0);
+    return 1.0 - x * x * (3.0 - 2.0 * x);
+}
+
+// Rayon du cône du reflet en pixels : rugosité² × longueur du rayon à l'écran, borné.
+const float kSsrMaxConeRadius = 8.0;
+float ssrConeRadius(float roughness, float rayPixels)
+{
+    float r = clamp(roughness, 0.0, 1.0);
+    return clamp(r * r * max(rayPixels, 0.0), 0.0, kSsrMaxConeRadius);
+}
+
 vec3 ssrEnvBrdfApprox(vec3 f0, float roughness, float nDotV)
 {
     const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);

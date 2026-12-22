@@ -101,10 +101,11 @@ template <> struct orosmo::core::Reflect<Everything>
     static constexpr auto fields()
     {
         using E = Everything;
-        return std::make_tuple(field("enabled", &E::enabled), field("mode", &E::mode), field("raw", &E::raw), field("count", &E::count, range(1, 8)),
-                               field("big", &E::big), field("ratio", &E::ratio, range(0.0, 1.0), "rapport"), field("free", &E::free),
-                               field("name", &E::name), field("tintColor", &E::tintColor), field("baseColor", &E::baseColor),
-                               field("offset", &E::offset), field("size", &E::size), field("list", &E::list), field("inner", &E::inner));
+        return std::make_tuple(field("enabled", &E::enabled), field("mode", &E::mode), field("raw", &E::raw),
+                               field("count", &E::count, range(1, 8)), field("big", &E::big),
+                               field("ratio", &E::ratio, range(0.0, 1.0), "rapport"), field("free", &E::free), field("name", &E::name),
+                               field("tintColor", &E::tintColor), field("baseColor", &E::baseColor), field("offset", &E::offset),
+                               field("size", &E::size), field("list", &E::list), field("inner", &E::inner));
     }
 };
 

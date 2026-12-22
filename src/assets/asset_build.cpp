@@ -59,11 +59,12 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
     if (!fs::is_directory(o.root, ec))
         return core::makeError(ErrorCode::kNotFound, "assets folder not found: " + o.root.string());
     std::vector<std::string> sources;
-    std::vector<std::string> shaders; // API-42 : copiés tels quels (M10 L7b : et `*.oglight`)
+    std::vector<std::string> shaders;  // API-42 : copiés tels quels (M10 L7b : et `*.oglight`)
     std::vector<std::string> preloads; // API-36 : `preload/<scène>.preload.json`
     std::vector<std::string> strayPreloads;
     const std::string preloadSuffix(kPreloadSourceSuffix);
-    for (fs::recursive_directory_iterator it(o.root, fs::directory_options::skip_permission_denied, ec), end; it != end && !ec; it.increment(ec))
+    for (fs::recursive_directory_iterator it(o.root, fs::directory_options::skip_permission_denied, ec), end; it != end && !ec;
+         it.increment(ec))
     {
         if (!it->is_regular_file(ec))
             continue;
@@ -89,16 +90,16 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
 
     BuildReport report;
     const ReadText read = fileReader(o.root.generic_string());
-    const auto storeAt = [&](const fs::path &path, const std::string &rel, const std::vector<std::byte> &bytes, const std::string &source) {
+    const auto storeAt = [&](const fs::path &path, const std::string &rel, const std::vector<std::byte> &bytes, const std::string &source)
+    {
         auto changed = writeIfChanged(path, bytes);
         if (!changed)
             report.failures.push_back({source, changed.error()});
         else
             (*changed ? report.written : report.unchanged).push_back(rel);
     };
-    const auto store = [&](const std::string &rel, const std::vector<std::byte> &bytes, const std::string &source) {
-        storeAt(o.out / fs::path(rel), rel, bytes, source);
-    };
+    const auto store = [&](const std::string &rel, const std::vector<std::byte> &bytes, const std::string &source)
+    { storeAt(o.out / fs::path(rel), rel, bytes, source); };
     for (const std::string &src : sources)
     {
         if (endsWith(src, ".object.json"))
@@ -166,11 +167,15 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
         {
             const bool newThere = std::ranges::find(preloads, preloadPrefix + *old + preloadSuffix) != preloads.end();
             if (newThere)
-                report.warnings.push_back(src + ": the old name (%XX, before API-38) of scene " + *old + ", whose file " + *old + preloadSuffix +
-                                          " is there too : ignored (delete it)");
+                report.warnings.push_back(src + ": the old name (%XX, before API-38) of scene " + *old + ", whose file " + *old +
+                                          preloadSuffix + " is there too : ignored (delete it)");
             else if (auto checked = checkSceneName(*old); !checked)
-                report.failures.push_back({src, core::makeError(ErrorCode::kInvalidArgument, src + ": the old name (%XX) of a scene whose name is "
-                                                                                               "refused now : " + checked.error().message).error()});
+                report.failures.push_back(
+                    {src, core::makeError(ErrorCode::kInvalidArgument, src +
+                                                                           ": the old name (%XX) of a scene whose name is "
+                                                                           "refused now : " +
+                                                                           checked.error().message)
+                              .error()});
             else
             {
                 report.warnings.push_back(src + ": the old name (%XX, before API-38) of scene " + *old + " : compiled as " + *old +
@@ -182,8 +187,11 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
         }
         if (auto checked = checkSceneName(stem); !checked)
         {
-            report.failures.push_back({src, core::makeError(ErrorCode::kInvalidArgument, src + ": not the file of a scene (the file is named "
-                                                                                           "after its scene) : " + checked.error().message).error()});
+            report.failures.push_back({src, core::makeError(ErrorCode::kInvalidArgument, src +
+                                                                                             ": not the file of a scene (the file is named "
+                                                                                             "after its scene) : " +
+                                                                                             checked.error().message)
+                                                .error()});
             continue;
         }
         scenes.push_back({src, stem});
@@ -192,16 +200,21 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
         std::vector<std::string> names;
         for (const PreloadSource &one : scenes)
             names.push_back(one.scene);
-        std::erase_if(scenes, [&](const PreloadSource &one) {
-            const auto same = std::ranges::count_if(names, [&](const std::string &other) { return sceneNameKey(other) == sceneNameKey(one.scene); });
-            if (same < 2)
-                return false;
-            report.failures.push_back({one.src, core::makeError(ErrorCode::kInvalidArgument, one.src + ": scene " + one.scene +
-                                                                                               " : another preload file differs from it only by case "
-                                                                                               "(one file on Windows and macOS) : rename one of the scenes")
-                                                     .error()});
-            return true;
-        });
+        std::erase_if(
+            scenes,
+            [&](const PreloadSource &one)
+            {
+                const auto same =
+                    std::ranges::count_if(names, [&](const std::string &other) { return sceneNameKey(other) == sceneNameKey(one.scene); });
+                if (same < 2)
+                    return false;
+                report.failures.push_back(
+                    {one.src, core::makeError(ErrorCode::kInvalidArgument, one.src + ": scene " + one.scene +
+                                                                               " : another preload file differs from it only by case "
+                                                                               "(one file on Windows and macOS) : rename one of the scenes")
+                                  .error()});
+                return true;
+            });
     }
     std::vector<std::string> compiledPreloads;
     for (const PreloadSource &one : scenes)
@@ -235,7 +248,8 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
             const std::string rel = preloadPrefix + utf8Name(entry.path());
             if (entry.is_regular_file(ec) && endsWith(rel, std::string(kPreloadAssetSuffix).c_str()) &&
                 std::ranges::find(compiledPreloads, rel) == compiledPreloads.end() &&
-                std::ranges::none_of(report.failures, [&](const BuildFailure &f) { return f.file == rel.substr(0, rel.size() - kPreloadAssetSuffix.size()) + preloadSuffix; }))
+                std::ranges::none_of(report.failures, [&](const BuildFailure &f)
+                                     { return f.file == rel.substr(0, rel.size() - kPreloadAssetSuffix.size()) + preloadSuffix; }))
                 stale.push_back(rel);
         }
         std::sort(stale.begin(), stale.end());
@@ -244,16 +258,18 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
                 report.removed.push_back(rel);
     }
     if (fs::is_regular_file(o.root / kLegacyPreloadFile, ec))
-        report.warnings.push_back(std::string(kLegacyPreloadFile) + ": the old preload file (one for all scenes) is no longer used : run the "
-                                  "debug build once, it converts it into " + std::string(kPreloadFolder) + "/<scene>" + preloadSuffix +
-                                  " (A121)");
+        report.warnings.push_back(std::string(kLegacyPreloadFile) +
+                                  ": the old preload file (one for all scenes) is no longer used : run the "
+                                  "debug build once, it converts it into " +
+                                  std::string(kPreloadFolder) + "/<scene>" + preloadSuffix + " (A121)");
     // Un même fichier peut être écrit par un objet et par un groupe : une seule ligne dans le rapport.
     for (auto *list : {&report.written, &report.unchanged})
     {
         std::sort(list->begin(), list->end());
         list->erase(std::unique(list->begin(), list->end()), list->end());
     }
-    std::erase_if(report.unchanged, [&](const std::string &f) { return std::binary_search(report.written.begin(), report.written.end(), f); });
+    std::erase_if(report.unchanged,
+                  [&](const std::string &f) { return std::binary_search(report.written.begin(), report.written.end(), f); });
     return report;
 }
 

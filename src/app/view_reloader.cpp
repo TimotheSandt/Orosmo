@@ -59,15 +59,16 @@ core::Result<> buildFromLibrary(ViewHost::Impl &impl)
     const std::string symbol = std::string(ui::kCuiViewSymbolPrefix) + impl.name;
     auto address = game.findSymbol(symbol);
     if (!address)
-        return core::makeError(address.error().code, "view " + impl.name + ": " + address.error().message +
-                                                         " (is the .cui compiled into the game library?)");
+        return core::makeError(address.error().code,
+                               "view " + impl.name + ": " + address.error().message + " (is the .cui compiled into the game library?)");
     const ui::CuiViewEntry *entry = std::bit_cast<const ui::CuiViewEntry *(*)()>(*address)();
     if (entry == nullptr || entry->abi != ui::kCuiViewAbi || entry->build == nullptr)
         return core::makeError(ErrorCode::kVersionMismatch, "view " + impl.name + ": entry point of another cui version");
     if (entry->bindings != impl.bindings || entry->size != impl.size)
         return core::makeError(ErrorCode::kVersionMismatch,
-                               "view " + impl.name + ": its fields changed (@Mutable, @Snapshot or @cui-cpp) since the program was "
-                                                     "built: previous view kept, rebuild and restart the program");
+                               "view " + impl.name +
+                                   ": its fields changed (@Mutable, @Snapshot or @cui-cpp) since the program was "
+                                   "built: previous view kept, rebuild and restart the program");
     std::shared_ptr<const void> code = game.retainCode(); // retenu avant de construire : l'arbre garde de son code
     std::unique_ptr<ui::Widget> root(entry->build(impl.view.get(), *impl.ui));
     auto installed = impl.install(std::move(root), code);
@@ -84,19 +85,18 @@ class DevReloader final : public ViewHost::Reloader
           startBuild_(settings.startBuild)
     {
         if (!startBuild_)
-            startBuild_ = [](const std::string &command, const std::filesystem::path &directory) {
-                return std::async(std::launch::async, [command, directory] { return platform::runCommand(command, directory); });
-            };
+            startBuild_ = [](const std::string &command, const std::filesystem::path &directory)
+            { return std::async(std::launch::async, [command, directory] { return platform::runCommand(command, directory); }); };
         if (!settings.sources.empty() && !command_.empty())
         {
             watcher_.setPollInterval(settings.pollInterval);
-            watcher_.watch(
-                settings.sources,
-                [this](const core::FileEvent &) {
-                    pending_ = true;
-                    changedAt_ = std::chrono::steady_clock::now();
-                },
-                {".cui"});
+            watcher_.watch(settings.sources,
+                           [this](const core::FileEvent &)
+                           {
+                               pending_ = true;
+                               changedAt_ = std::chrono::steady_clock::now();
+                           },
+                           {".cui"});
         }
     }
 
@@ -142,7 +142,8 @@ class DevReloader final : public ViewHost::Reloader
             return;
         core::Result<platform::CommandResult> result = build_.get();
         // Échec : la version du jeu chargée pendant la construction ne remplace pas la vue.
-        const auto rejectLoadedVersion = [&impl] {
+        const auto rejectLoadedVersion = [&impl]
+        {
             if (const GameModule *game = impl.settings.game; game != nullptr && game->running())
                 impl.builtVersion = game->version();
         };
@@ -185,8 +186,8 @@ core::Result<> ViewHost::mountFromLibrary(const char *name, std::uint64_t bindin
     if (impl.ui->updating())
         return core::makeError(ErrorCode::kBusy, "ViewHost::setRoot during Ui::update");
     if (impl.settings.game == nullptr || !impl.settings.game->running())
-        return core::makeError(ErrorCode::kInvalidArgument, std::string("view ") + name +
-                                                                ": compiled into the game library, but no game module is running");
+        return core::makeError(ErrorCode::kInvalidArgument,
+                               std::string("view ") + name + ": compiled into the game library, but no game module is running");
     // Vue précédente gardée jusqu'au nouvel arbre, et remise si la nouvelle ne se construit pas. Sans vue précédente, la vue
     // demandée reste retenue : une version suivante de la bibliothèque la montera.
     const std::uint32_t previousBuiltVersion = impl.builtVersion;

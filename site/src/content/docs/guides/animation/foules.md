@@ -11,7 +11,7 @@ Les noms des variables (`device`, `renderer`…) et les chemins de ressources de
 
 ## Exemple minimal
 
-Adapté de `apps/demo/src/Scene/anim_scene.cpp` (`buildModels`, `updateCrowd`, `render`). Il suppose un `model` (glTF avec une peau et des clips, voir [Importer un modèle glTF](/guides/contenus/gltf/)) et les objets décrits dans les commentaires de l'extrait, avec les noms de [Lire la boucle d'une application](/demarrer/premiere-application/) (`device`, `shaders`, `pipelines`, `renderer`, `shaderDir`).
+Adapté de `apps/demo/src/scene/anim_scene.cpp` (`buildModels`, `updateCrowd`, `render`). Il suppose un `model` (glTF avec une peau et des clips, voir [Importer un modèle glTF](/guides/contenus/gltf/)) et les objets décrits dans les commentaires de l'extrait, avec les noms de [Lire la boucle d'une application](/demarrer/premiere-application/) (`device`, `shaders`, `pipelines`, `renderer`, `shaderDir`).
 
 ```cpp
 #include <orosmo/anim/clip.hpp>
@@ -140,6 +140,24 @@ image pour chaque agent qui projette ; les instances d'ombre sont réécrites po
 projet](/projet/etat/).
 
 La démo `--scene anim` dessine 1000 agents avec 2 primitives skinnées : 2 draw calls, 2000 instances. Pour la voir : `make all-debug` puis `apps/demo/bin/debug/main --scene anim`.
+
+## Niveaux de détail
+
+Avec la scène à entités, les membres d'une foule (`DrawMode::kCrowd`) loin de la caméra peuvent être dessinés par un modèle plus
+léger (ANIM-07) :
+
+```cpp
+auto modele = app.addAnimatedModel(std::move(personnage));      // clips « marche », « court »
+auto loin = app.addAnimatedModel(std::move(personnageReduit));  // mêmes noms d'os sans clip, ou ses propres « marche », « court »
+if (auto ok = app.sceneSystem().setCrowdLod(*modele, {{*loin, 30.0f}}); !ok) {
+    LOG_WARNING(ok.error().message);   // distances, poignée périmée, ou niveau qui ne peut pas jouer les clips
+}
+```
+
+Au `draw`, un membre à 30 m ou plus est dessiné par la foule du niveau (son `CrowdRenderer`, son ombre), avec le clip de même nom
+et le même temps (les clips du niveau ont la durée de ceux du modèle : `AnimatedModel::useClipsOf`). Un membre revient au modèle
+5 % en deçà de la distance. `SceneRenderStats::crowdLodAgents` compte les membres dessinés par un niveau réduit. `{}` retire les
+niveaux.
 
 ## Coût
 

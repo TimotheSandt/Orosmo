@@ -94,7 +94,17 @@ l'encadré « Pour voir » d'un schéma interactif (filet bleu `--cote`, `compon
 
 ### Images
 Captures réelles du moteur uniquement (`src/assets/captures/`, format WebP), avec texte alternatif et légende. Le logo de
-l'en-tête est le seul dessin de la doc ; pas d'illustration ni d'image décorative.
+l'en-tête et les schémas sont les seuls dessins de la doc ; pas d'illustration ni d'image décorative.
+
+### Schémas
+SVG faits à la main, sans Mermaid (A139 Q23), dans `src/assets/schemas/<nom>.svg`, insérés par
+`components/doc/Schema.astro` (`<Schema nom="couches">légende</Schema>`, page en `.mdx`) : le SVG est mis dans la page, ses
+couleurs suivent le thème choisi. Chaque fichier garde ses couleurs (jetons de la charte, `prefers-color-scheme`) pour rester
+lisible seul, par exemple sur GitHub depuis `docs/`. Règles : classe `sch` sur la racine ; couleurs seulement par les
+variables `--k-*` (fond `--card`, boîtes `--surface`, traits `--border`, texte `--text` et `--muted`, repères de couleur
+`--accent`, `--second`, `--partiel`, `--cote`) ; Atkinson pour le texte, JetBrains Mono pour les noms de code ; un `title` et
+un `desc` (texte alternatif complet) ; identifiants préfixés par le nom du schéma (`sch-<nom>-…`) ; le texte reste en noir sur
+fond clair ou en clair sur fond sombre, la couleur ne sert qu'aux repères (bordures, barres).
 
 ### Rédaction
 - Titres courts (quelques mots), un seul `h1` par page, pas de niveau sauté.

@@ -132,14 +132,14 @@ const char *toString(Tonemapper tonemapper) noexcept
 {
     switch (tonemapper)
     {
-    case Tonemapper::kClamp:
-        return "clamp";
-    case Tonemapper::kAces:
-        return "aces";
-    case Tonemapper::kAgx:
-        return "agx";
-    case Tonemapper::kReinhardExtended:
-        return "reinhard";
+        case Tonemapper::kClamp:
+            return "clamp";
+        case Tonemapper::kAces:
+            return "aces";
+        case Tonemapper::kAgx:
+            return "agx";
+        case Tonemapper::kReinhardExtended:
+            return "reinhard";
     }
     return "unknown";
 }
@@ -163,14 +163,14 @@ glm::vec3 tonemap(Tonemapper tonemapper, const glm::vec3 &color, float whitePoin
     const glm::vec3 c = glm::max(color, glm::vec3(0.0f));
     switch (tonemapper)
     {
-    case Tonemapper::kAces:
-        return aces(c);
-    case Tonemapper::kAgx:
-        return agx(c);
-    case Tonemapper::kReinhardExtended:
-        return reinhardExtended(c, whitePoint);
-    case Tonemapper::kClamp:
-        break;
+        case Tonemapper::kAces:
+            return aces(c);
+        case Tonemapper::kAgx:
+            return agx(c);
+        case Tonemapper::kReinhardExtended:
+            return reinhardExtended(c, whitePoint);
+        case Tonemapper::kClamp:
+            break;
     }
     return saturate(c);
 }
@@ -346,7 +346,8 @@ core::Result<ColorLut> parseCubeLut(std::string_view text)
     }
     if (!lut.valid())
     {
-        return makeError(ErrorCode::kInvalidArgument, "parseCubeLut: expected " + std::to_string(static_cast<std::size_t>(lut.size) * lut.size * lut.size) +
+        return makeError(ErrorCode::kInvalidArgument, "parseCubeLut: expected " +
+                                                          std::to_string(static_cast<std::size_t>(lut.size) * lut.size * lut.size) +
                                                           " colors, got " + std::to_string(lut.values.size()));
     }
     return lut;

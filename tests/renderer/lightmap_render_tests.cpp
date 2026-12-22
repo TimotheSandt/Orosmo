@@ -22,10 +22,12 @@
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/lightmap.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
+#include <orosmo/renderer/lightmap_gpu_tracer.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
+#include <orosmo/renderer/render_context.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 
 #include <algorithm>
@@ -72,7 +74,8 @@ struct Room
     rd::LightmapFeature *lightmaps = nullptr;
     rd::Camera camera;
 
-    explicit Room(Backend backend, rd::MeshLayout layout = rd::MeshLayout::kColored, std::uint32_t side = 96) : gpu(backend, {side, side}), size(side)
+    explicit Room(Backend backend, rd::MeshLayout layout = rd::MeshLayout::kColored, std::uint32_t side = 96)
+        : gpu(backend, {side, side}), size(side)
     {
         if (!gpu.device)
         {
@@ -129,7 +132,8 @@ struct Room
     // Lumière ponctuelle de la pièce, dans le mode donné (Baked : Static + kBaked ; Mixed : Static + kNone ; Realtime : Dynamic).
     void setLight(rd::LightBakeRole role)
     {
-        rd::Light light = rd::pointLight({.position = kLightPosition, .color = glm::vec3(1.0f), .intensity = kLightIntensity, .range = kLightRange});
+        rd::Light light =
+            rd::pointLight({.position = kLightPosition, .color = glm::vec3(1.0f), .intensity = kLightIntensity, .range = kLightRange});
         light.mobility = role == rd::LightBakeRole::kNone ? rd::LightMobility::kDynamic : rd::LightMobility::kStatic;
         light.shadowMode = role == rd::LightBakeRole::kFull ? rd::ShadowMode::kBaked : rd::ShadowMode::kNone;
         REQUIRE((rd::lightBakeRole(light.mobility, light.shadowMode) == role));
@@ -147,8 +151,9 @@ struct Room
     std::vector<rd::LightmapAtlasInstance> instances() const { return {shapes[0].instance(), shapes[1].instance()}; }
 
     // Cuisson des lightmaps du sol et du mur ; `ambient` : ciel uniforme.
+    // M10 bis L14 : `tracer` non nul : ce traceur (GPU) à la place du traceur CPU.
     rd::LightmapData bake(rd::LightBakeRole role, const glm::vec3 &ambient = glm::vec3(0.0f), float texelsPerUnit = 8.0f,
-                          std::uint32_t samples = 32) const
+                          std::uint32_t samples = 32, rd::LightmapTracer *tracer = nullptr) const
     {
         const std::vector<rd::LightmapAtlasInstance> baked = instances();
         rd::LightmapBakeInput input;
@@ -159,7 +164,9 @@ struct Room
         }
         input.scene.materials = {{.baseColor = kFloorColor}, {.baseColor = kWallColor}, {.baseColor = kBlockColor}};
         input.scene.lights.push_back(
-            {.light = rd::pointLight({.position = kLightPosition, .color = glm::vec3(1.0f), .intensity = kLightIntensity, .range = kLightRange}), .sourceRadius = 0.0f});
+            {.light =
+                 rd::pointLight({.position = kLightPosition, .color = glm::vec3(1.0f), .intensity = kLightIntensity, .range = kLightRange}),
+             .sourceRadius = 0.0f});
         input.scene.sky.ambient = ambient;
         input.lightRoles.assign(1, role); // pas `= {role}` : faux positif -Warray-bounds de GCC 13 sous ASan -O3
         input.settings.texelsPerUnit = texelsPerUnit;
@@ -167,8 +174,8 @@ struct Room
         input.settings.indirectSamples = samples;
         input.settings.bounces = 2;
         core::TaskSystem tasks(8);
-        rd::CpuLightmapTracer tracer(&tasks);
-        return tests::valueOf(rd::bakeLightmaps(std::move(input), tracer, &tasks));
+        rd::CpuLightmapTracer cpu(&tasks);
+        return tests::valueOf(rd::bakeLightmaps(std::move(input), tracer != nullptr ? *tracer : cpu, &tasks));
     }
 
     rd::LightmapFeature &addLightmaps()
@@ -222,7 +229,8 @@ struct Room
     {
         const glm::vec4 clip = camera.matrix() * glm::vec4(world, 1.0f);
         const glm::vec2 ndc = glm::vec2(clip) / clip.w;
-        return {static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(size)), static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(size))};
+        return {static_cast<int>((ndc.x * 0.5f + 0.5f) * static_cast<float>(size)),
+                static_cast<int>((0.5f - ndc.y * 0.5f) * static_cast<float>(size))};
     }
 
     // Point du monde vu au CENTRE du pixel, sur le plan `axis` = `value` (le pixel de `pixelOf` n'est centré sur son point qu'à
@@ -326,7 +334,8 @@ TEST_SUITE("renderer/lightmap/gpu")
                     largest = std::max(largest, diff(got, want));
                 }
                 MESSAGE(std::string(tests::backendName(backend)), std::string(layout == rd::MeshLayout::kPbr ? " PBR" : " default"),
-                        " meshes, Baked light: largest difference to albedo x sampleLightmap ", largest, " / 255 on ", kProbes.size(), " points");
+                        " meshes, Baked light: largest difference to albedo x sampleLightmap ", largest, " / 255 on ", kProbes.size(),
+                        " points");
                 // La lumière et l'ombre viennent bien de la lightmap : éclairé sous la lumière, sombre derrière le bloc.
                 const auto lit = room.at(image, room.pixelOf(kProbes[0].world));
                 const auto shadow = room.at(image, room.pixelOf(kProbes[2].world));
@@ -371,8 +380,8 @@ TEST_SUITE("renderer/lightmap/gpu")
                 CHECK(diff(got, want) <= 3);
                 largest = std::max(largest, diff(got, want));
             }
-            MESSAGE(std::string(tests::backendName(backend)), " Mixed light: largest difference to direct + albedo x sampleLightmap ", largest,
-                    " / 255");
+            MESSAGE(std::string(tests::backendName(backend)), " Mixed light: largest difference to direct + albedo x sampleLightmap ",
+                    largest, " / 255");
             // Sous la lumière le direct domine et reste là (lumière Mixed allumée) ; la lightmap n'y ajoute que les rebonds.
             const auto pixel = room.pixelOf(kProbes[0].world);
             CHECK(room.at(direct, pixel)[0] > 60);
@@ -421,8 +430,8 @@ TEST_SUITE("renderer/lightmap/gpu")
             settings.dynamicUpdates = false;
             auto feature = tests::valueOf(rd::GiFeature::create(*room.gpu.device, *room.library, *room.pipelines, shaderDir(), settings));
             auto *gi = static_cast<rd::GiFeature *>(tests::valueOf(room.renderer->addFeature(std::move(feature))));
-            const rd::IrradianceVolumeLayout layout =
-                tests::valueOf(rd::IrradianceVolumeLayout::create({.boxMin = {-3.0f, -1.0f, -3.0f}, .boxMax = {3.0f, 3.0f, 3.0f}, .spacing = 1.5f}));
+            const rd::IrradianceVolumeLayout layout = tests::valueOf(
+                rd::IrradianceVolumeLayout::create({.boxMin = {-3.0f, -1.0f, -3.0f}, .boxMax = {3.0f, 3.0f, 3.0f}, .spacing = 1.5f}));
             rd::IrradianceVolumeData volume = rd::IrradianceVolumeData::empty(layout);
             std::ranges::fill(volume.irradiance, rd::ShIrradiance::uniform(glm::vec3(0.5f)));
             std::ranges::fill(volume.state, rd::kProbeValid);
@@ -431,15 +440,15 @@ TEST_SUITE("renderer/lightmap/gpu")
             const auto floorGot = room.at(withVolume, floorPixel);
             const auto blockGot = room.at(withVolume, blockPixel);
             INFO("floor ", floorGot[0], " (lightmap alone ", lightmapOnly[0], "), block ", blockGot[0], " ", blockGot[1], " ", blockGot[2]);
-            CHECK(diff(floorGot, lightmapOnly) <= 2);                      // la grille ne s'ajoute pas à la lightmap
-            CHECK(diff(blockGot, expected8(kBlockColor * 0.5f)) <= 3);      // l'objet sans lightmap lit la grille
+            CHECK(diff(floorGot, lightmapOnly) <= 2);                  // la grille ne s'ajoute pas à la lightmap
+            CHECK(diff(blockGot, expected8(kBlockColor * 0.5f)) <= 3); // l'objet sans lightmap lit la grille
             // Sans lightmap, le même sol lit la grille (albédo × 0,5) : c'est bien elle qui est écartée par la lightmap.
             room.lightmaps->clear();
             const TextureHandle volumeOnly = room.render("lightmap.volume-only");
             CHECK(diff(room.at(volumeOnly, floorPixel), expected8(kFloorColor * 0.5f)) <= 3);
             CHECK(diff(room.at(volumeOnly, floorPixel), lightmapOnly) > 30); // les deux valeurs se distinguent
-            MESSAGE(std::string(tests::backendName(backend)), " floor: lightmap ", lightmapOnly[0], ", with volume and lightmap ", floorGot[0],
-                    ", volume alone ", room.at(volumeOnly, floorPixel)[0], " (/ 255)");
+            MESSAGE(std::string(tests::backendName(backend)), " floor: lightmap ", lightmapOnly[0], ", with volume and lightmap ",
+                    floorGot[0], ", volume alone ", room.at(volumeOnly, floorPixel)[0], " (/ 255)");
             CHECK(room.gpu.device->validationErrorCount() == 0);
         }
     }
@@ -574,8 +583,8 @@ TEST_SUITE("renderer/lightmap/gpu")
             room.load(*loaded.lightmaps);
             const TextureHandle after = room.render("lightmap.file");
             CHECK(room.pixels(after) == direct);
-            MESSAGE(tag, ": ", baked.lightmaps->pageCount, " page(s) of ", baked.lightmaps->pageSize, " texels, file ", fileSize, " bytes, bake ",
-                    bakeMs, " ms (8 threads, loaded machine: indicative)");
+            MESSAGE(tag, ": ", baked.lightmaps->pageCount, " page(s) of ", baked.lightmaps->pageSize, " texels, file ", fileSize,
+                    " bytes, bake ", bakeMs, " ms (8 threads, loaded machine: indicative)");
             if (folder != nullptr)
             {
                 const fs::path dir(folder);
@@ -604,6 +613,81 @@ TEST_SUITE("renderer/lightmap/gpu")
                         " ms with the same light in real time and no lightmap");
             }
             CHECK(room.gpu.device->validationErrorCount() == 0);
+        }
+    }
+    TEST_CASE("M10bis-L14 lightmaps baked on the GPU (GpuLightmapTracer) render like the CPU bake: same atlas, texels and image within a "
+              "measured gap; Baked and Mixed lights")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            CAPTURE(std::string(tests::backendName(backend)));
+            Room room(backend);
+            REQUIRE(room.gpu.device);
+            // Règle 11 (revue de la PR #152) : le traceur GPU n'est attendu que si `Capabilities` le permet.
+            if (!rd::gpuLightmapperSupported(room.gpu.device->capabilities()))
+            {
+                CHECK(rd::chooseLightmapper(rd::Lightmapper::kGpu, &room.gpu.device->capabilities()) == rd::Lightmapper::kCpu);
+                MESSAGE("GPU lightmapper not supported by this device: GPU bake not compared");
+                continue;
+            }
+            rd::RenderContext context(*room.gpu.device, *room.library, *room.pipelines, shaderDir());
+            auto created = rd::GpuLightmapTracer::create(context);
+            REQUIRE(created.has_value());
+            rd::GpuLightmapTracer &tracer = **created;
+            for (const rd::LightBakeRole role : {rd::LightBakeRole::kFull, rd::LightBakeRole::kIndirect})
+            {
+                CAPTURE(static_cast<int>(role));
+                room.setLight(role);
+                const rd::LightmapData cpu = room.bake(role, glm::vec3(0.05f), 8.0f, 64);
+                const rd::LightmapData gpuData = room.bake(role, glm::vec3(0.05f), 8.0f, 64, &tracer);
+                // Même atlas (le traceur ne le change pas) ; texels à un écart près (demi-flottants, après débruitage et dilatation).
+                REQUIRE(gpuData.pageSize == cpu.pageSize);
+                REQUIRE(gpuData.pageCount == cpu.pageCount);
+                REQUIRE(gpuData.texels.size() == cpu.texels.size());
+                CHECK(gpuData.objects.size() == cpu.objects.size());
+                double sumCpu = 0.0, sumGpu = 0.0, sumDiff = 0.0;
+                std::size_t lit = 0, far = 0;
+                for (std::size_t i = 0; i < cpu.texels.size(); ++i)
+                {
+                    const double a = rd::lightmapHalfValue(cpu.texels[i]);
+                    const double b = rd::lightmapHalfValue(gpuData.texels[i]);
+                    sumCpu += a;
+                    sumGpu += b;
+                    sumDiff += std::abs(a - b);
+                    if (a > 0.01)
+                    {
+                        ++lit;
+                        far += std::abs(a - b) > 0.02 * a + 0.002 ? 1u : 0u;
+                    }
+                }
+                MESSAGE(std::string(tests::backendName(backend)), role == rd::LightBakeRole::kFull ? " Baked" : " Mixed",
+                        " light: texel sum CPU ", sumCpu, ", GPU ", sumGpu, ", mean |difference| ",
+                        sumDiff / static_cast<double>(cpu.texels.size()), ", ", far, " / ", lit, " lit channels off by more than 2 %");
+                // Mesuré (Intel Arc, Mesa 26.1.6 ; OpenGL et Vulkan) : mêmes texels à 2e-9 près en moyenne, aucun canal à plus de
+                // 2 %, images identiques. Seuils : un chemin qui diverge sur un autre GPU (G1180) touche quelques texels.
+                CHECK(sumGpu == doctest::Approx(sumCpu).epsilon(1e-3));
+                CHECK(static_cast<double>(far) <= 0.005 * static_cast<double>(lit));
+                // Images : la même pièce, cuite par l'un puis par l'autre.
+                room.load(cpu);
+                const auto cpuImage = room.pixels(room.render("lightmap.cpu"));
+                room.load(gpuData);
+                const auto gpuImage = room.pixels(room.render("lightmap.gpu"));
+                REQUIRE(cpuImage.size() == gpuImage.size());
+                int largest = 0;
+                std::size_t off = 0;
+                for (std::size_t i = 0; i < cpuImage.size(); ++i)
+                {
+                    const int d = std::abs(static_cast<int>(cpuImage[i]) - static_cast<int>(gpuImage[i]));
+                    largest = std::max(largest, d);
+                    off += d > 2 ? 1u : 0u;
+                }
+                MESSAGE(std::string(tests::backendName(backend)), " image CPU bake vs GPU bake: largest difference ", largest, " / 255, ",
+                        off, " channels above 2");
+                CHECK(largest <= 4);
+                CHECK(off <= cpuImage.size() / 500);
+            }
+            room.gpu->waitIdle();
+            room.gpu.expectNoValidationErrors();
         }
     }
 }

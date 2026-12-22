@@ -24,9 +24,9 @@ inline constexpr const char *kCuiViewSymbolPrefix = "orosmoCuiView_";
 
 struct CuiViewEntry
 {
-    std::uint32_t abi = 0;       // kCuiViewAbi de la bibliothèque
-    std::uint64_t bindings = 0;  // empreinte de la structure de la vue (`<Vue>::cui_bindings`)
-    std::size_t size = 0;        // sizeof(<Vue>)
+    std::uint32_t abi = 0;      // kCuiViewAbi de la bibliothèque
+    std::uint64_t bindings = 0; // empreinte de la structure de la vue (`<Vue>::cui_bindings`)
+    std::size_t size = 0;       // sizeof(<Vue>)
     // Arbre neuf, possédé par l'appelant (`std::unique_ptr<Widget>`), construit depuis `view` (une `<Vue>` de l'hôte).
     Widget *(*build)(const void *view, Ui &ui) = nullptr;
 };

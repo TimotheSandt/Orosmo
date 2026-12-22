@@ -99,11 +99,11 @@ struct Plays
     // Ends that are not natural (`Stopped`) of plays already gone, said at the next delivery, by `order`.
     std::vector<std::tuple<std::uint64_t, std::function<void(AnimationEnd)>, AnimationEnd>> stoppedEnds;
     // API-41
-    std::map<std::uint64_t, Default> defaults;            // by model
-    std::map<std::uint64_t, AnimationEndPose> endPoses;   // by model ; absent : `HoldLastPose`
-    std::vector<Rule> rules;                              // in the order of declaration
+    std::map<std::uint64_t, Default> defaults;          // by model
+    std::map<std::uint64_t, AnimationEndPose> endPoses; // by model ; absent : `HoldLastPose`
+    std::vector<Rule> rules;                            // in the order of declaration
     std::uint64_t nextRule = 0;
-    std::vector<std::uint64_t> ended;                     // plays of layer 1 that ended in this picture, settled after the rules
+    std::vector<std::uint64_t> ended; // plays of layer 1 that ended in this picture, settled after the rules
 
     Rule *rule(std::uint64_t id)
     {

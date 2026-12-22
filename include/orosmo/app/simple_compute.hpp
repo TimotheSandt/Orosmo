@@ -92,7 +92,7 @@ enum class GpuFormat : std::uint8_t
 
 namespace detail
 {
-struct GpuBufferState;  // simple_compute.cpp
+struct GpuBufferState; // simple_compute.cpp
 struct GpuImageState;
 struct ComputeState;
 class ComputeHub;
@@ -129,7 +129,8 @@ template <class F> std::function<void(std::span<const std::byte>)> typedReader(F
     static_assert(SpanElement<Argument>::kValid, "read: the callback takes a std::span<const T>, T the type of an element");
     using T = typename SpanElement<Argument>::type;
     static_assert(std::is_trivially_copyable_v<T>, "read: T must be trivially copyable");
-    return [callback = std::move(callback)](std::span<const std::byte> bytes) mutable {
+    return [callback = std::move(callback)](std::span<const std::byte> bytes) mutable
+    {
         std::vector<T> values(bytes.size() / sizeof(T));
         if (!values.empty())
             std::memcpy(values.data(), bytes.data(), values.size() * sizeof(T));
@@ -233,8 +234,8 @@ class Compute
     // Compiled (now or by a reload) and its scene still there.
     bool ok() const noexcept;
     explicit operator bool() const noexcept { return ok(); }
-    const std::string &error() const noexcept; // the last compilation error ; empty : none
-    const std::string &path() const noexcept;  // as given to `compute`
+    const std::string &error() const noexcept;               // the last compilation error ; empty : none
+    const std::string &path() const noexcept;                // as given to `compute`
     std::array<std::uint32_t, 3> localSize() const noexcept; // `layout(local_size_x...)` ; zeros when not compiled
 
     const Compute &bind(std::uint32_t slot, const GpuBuffer &buffer) const;

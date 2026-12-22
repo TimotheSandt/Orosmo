@@ -47,9 +47,9 @@ core::Result<scene::ComponentId> GameContext::registerComponent(scene::Component
         auto migrated = world.migrateComponent(std::move(desc));
         if (!migrated)
             return std::unexpected(std::move(migrated.error()));
-        std::string message = "game module: component '" + name + "' migrated (" + scene::migrationKindName(migrated->kind) +
-                              ", version " + std::to_string(migrated->fromVersion) + " -> " +
-                              std::to_string(migrated->toVersion) + ", " + std::to_string(migrated->values) + " values)";
+        std::string message = "game module: component '" + name + "' migrated (" + scene::migrationKindName(migrated->kind) + ", version " +
+                              std::to_string(migrated->fromVersion) + " -> " + std::to_string(migrated->toVersion) + ", " +
+                              std::to_string(migrated->values) + " values)";
         if (migrated->warnings.empty())
             LOG_INFO(message);
         else
@@ -162,7 +162,8 @@ void attach(const GameTargets &targets, const GameRegistrations &regs)
     if (targets.simulation != nullptr)
         for (const sim::SystemDesc &system : regs.systems)
             if (auto added = targets.simulation->addSystem(system); !added)
-                LOG_ERROR(static_cast<int>(added.error().code), "game module: cannot restore system '" + system.name + "': " + added.error().describe());
+                LOG_ERROR(static_cast<int>(added.error().code),
+                          "game module: cannot restore system '" + system.name + "': " + added.error().describe());
     if (targets.actions != nullptr)
         for (const auto &action : regs.actions)
             targets.actions->add(action.first, action.second);
@@ -254,7 +255,8 @@ core::Result<> GameModule::Impl::switchTo(const OrosmoGameApi *next)
             // repris et temps accumulé par `advance` inchangés. La file sauvegardée venait de la simulation : refus impossible
             // (hors pas, même pas courant : `init` n'en joue aucun, mêmes charges), journalisé par prudence.
             if (auto restored = targets.simulation->restorePending(std::move(savedPending)); !restored)
-                LOG_ERROR(static_cast<int>(restored.error().code), "game module: cannot restore the pending inputs: " + restored.error().describe());
+                LOG_ERROR(static_cast<int>(restored.error().code),
+                          "game module: cannot restore the pending inputs: " + restored.error().describe());
         }
         // Retour à l'ancienne version : ses noms reprennent leur place ; les fonctions de la nouvelle sont détruites ici, avant que
         // l'appelant ne décharge sa bibliothèque.
@@ -264,8 +266,7 @@ core::Result<> GameModule::Impl::switchTo(const OrosmoGameApi *next)
         Access::recording(context) = replacing ? &active : nullptr;
         Access::version(context) = previousVersion;
         Access::reloading(context) = false;
-        return core::makeError(ErrorCode::kCancelled, apiName(next) + ": init failed" +
-                                                          (replacing ? ", previous version kept" : ""));
+        return core::makeError(ErrorCode::kCancelled, apiName(next) + ": init failed" + (replacing ? ", previous version kept" : ""));
     }
 
     if (replacing && next->onReload != nullptr)
@@ -274,16 +275,14 @@ core::Result<> GameModule::Impl::switchTo(const OrosmoGameApi *next)
 
     if (replacing)
         for (std::string &name : previous.components)
-            if (std::ranges::find(active.components, name) == active.components.end() &&
-                std::ranges::find(orphans, name) == orphans.end())
+            if (std::ranges::find(active.components, name) == active.components.end() && std::ranges::find(orphans, name) == orphans.end())
             {
                 LOG_WARNING("game module: component type '" + name + "' is no longer registered by " + apiName(next) +
                             "; kept in the world with its data");
                 orphans.push_back(std::move(name));
             }
     // Un type de nouveau enregistré n'est plus orphelin.
-    std::erase_if(orphans, [&](const std::string &name) { return std::ranges::find(active.components, name) !=
-                                                                 active.components.end(); });
+    std::erase_if(orphans, [&](const std::string &name) { return std::ranges::find(active.components, name) != active.components.end(); });
 
     api = next;
     ++version;
@@ -428,10 +427,7 @@ std::shared_ptr<const void> GameModule::retainCode() const
     return impl_ && impl_->api != nullptr && impl_->reloader ? impl_->reloader->retain() : nullptr;
 }
 
-std::vector<std::string> GameModule::components() const
-{
-    return impl_ ? impl_->active.components : std::vector<std::string>{};
-}
+std::vector<std::string> GameModule::components() const { return impl_ ? impl_->active.components : std::vector<std::string>{}; }
 
 std::vector<std::string> GameModule::systems() const
 {

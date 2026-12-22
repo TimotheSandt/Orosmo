@@ -49,6 +49,7 @@ l'application, appelle la fonction de préparation, puis tourne jusqu'à la ferm
 | `backend`, `backendFallback` | Vulkan, oui | backend demandé, repli sur OpenGL s'il ne démarre pas |
 | `headless` | non | sans fenêtre (rendu hors écran, pas fixe) |
 | `validation`, `vsync` | oui, non | couches de validation (Vulkan, `GL_KHR_debug`), synchronisation verticale |
+| `syncValidation` | oui | avec `validation`, sous Vulkan : validation de synchronisation en plus (*synchronization validation*) ; la mettre à faux rend un build debug bien plus rapide |
 | `windowed` | non | vrai : toujours en fenêtre ; faux : état par défaut de `platform::Window` (fenêtre en debug, plein écran sinon) |
 | `shadows`, `hdr` | non, non | plugin d'ombres (`castShadows` des composants), scène HDR et tonemapping |
 | `ui`, `font`, `fontSize`, `theme` | oui, Roboto 48, `themes/dark.json` | interface |
@@ -57,9 +58,29 @@ l'application, appelle la fonction de préparation, puis tourne jusqu'à la ferm
 | `logFile` | vide | journal de `main` ; vide : fichier horodaté du dossier de données de l'application |
 | `maxFrameDelta`, `clock` | 250 ms, horloge système | borne du delta d'image ; horloge (`ManualClock` dans un test) |
 | `frames`, `captureDirectory`, `captureFrames` | 0, vide, 3 | arrêt après N images ; capture de `scene.png` et `ui.png` puis arrêt |
+| `gpuTimings` | non | temps GPU de chaque passe du graphe dans le profileur, sous `RenderGraph/<passe>` ([Mesurer](/guides/noyau/profilage/#minuteries-gpu)) ; `gpuTimingsActive()` dit s'il est installé |
+| `depthOfField`, `motionBlur`, `dynamicResolution`, `upscaler`, `renderScale` | vides | effets de caméra et mise à l'échelle donnés par la ligne de commande (REN-20) : appliqués par `create`, ils l'emportent sur les réglages du programme (voir plus bas) |
 
 Options lues par `main` (`usage()`) : `--api vulkan|opengl`, `--strict-backend`, `--headless`, `--size WxH`, `--frames N`,
-`--capture <dossier>`, `--capture-frames N`, `--help`.
+`--capture <dossier>`, `--capture-frames N`, `--dof D,N[,F]`, `--motion-blur S`, `--dynamic-resolution MS`,
+`--upscale bilinear|fsr1|taau`, `--render-scale S`, `--help`.
+
+## Effets de caméra et mise à l'échelle
+
+Éteints par défaut (rien ne change sans appel), réglables hors d'une image (REN-20, A162 point 10) :
+
+| Méthode | Effet |
+| --- | --- |
+| `setDepthOfField(optional<renderer::DepthOfFieldSettings>)` | Profondeur de champ (*depth of field*), créée au premier allumage ; `std::nullopt` l'éteint. `depthOfField()` rend le plugin (nul avant). |
+| `setMotionBlur(optional<renderer::MotionBlurSettings>)` | Flou de mouvement (*motion blur*) ; tant qu'il est enregistré, la scène écrit ses vecteurs de mouvement. `motionBlur()` rend le plugin. |
+| `setUpscaler(Upscaler, renderScale)` | Mise à l'échelle : `Upscaler::kBilinear` (défaut), `kFsr1`, `kTaau` ; échelle de rendu de 0,25 à 1. `upscaler()`, `renderScale()`. |
+| `setDynamicResolution(optional<renderer::DynamicResolutionSettings>)` | Résolution dynamique : l'échelle suit le temps GPU de l'image (sans horodatages : le temps de l'image). Éteinte, l'échelle de `setUpscaler` revient. `dynamicResolution()` rend le contrôleur. |
+
+Les deux effets sont placés après l'éclairage global et les réflexions, avant le bloom et le tonemapping (refaits après eux).
+Les bornes sont celles de `app::depthOfFieldSettings`, `motionBlurSettings`, `dynamicResolutionSettings` et `checkRenderScale`
+(hors bornes : `kInvalidArgument`). Une option de la ligne de commande donnée l'emporte sur l'appel du programme, même pour
+éteindre. Détail des effets : [Profondeur de champ et flou de mouvement](/guides/rendu-3d/post-traitement/#profondeur-de-champ-et-flou-de-mouvement),
+[Mise à l'échelle](/guides/rendu-3d/anticrenelage/).
 
 `app::defaultSettings(titre)` (`default_game.hpp`, à inclure par **un seul** fichier du programme) donne les réglages d'un
 projet `orosmo init` : bibliothèque de jeu `game` rechargée en debug, liée avec `OROSMO_GAME_STATIC` en version finale ;
@@ -68,8 +89,9 @@ vues `.cui` de `src/` reconstruites par `make game` ; validation et `logs/log.lo
 ## Une image
 
 Ordre : événements, temps (delta borné, ou pas fixe sans fenêtre), jeu (`GameModule::update`), simulation (`advance`),
-`onUpdate`, interface, `onUi`, système de rendu (transformations, lecteurs d'animation, lumières, caméra active), dessins
-des composants, `onRender`, interface, présentation.
+`onUpdate`, interface, `onUi`, système de rendu (transformations, lecteurs d'animation, lumières, caméra active), programmes
+des maillages suivis remis sur les définitions de la scène (`followSceneDefines`), dessins des composants, `onRender`,
+interface, présentation.
 
 | Rappel | Signature | Usage |
 | --- | --- | --- |

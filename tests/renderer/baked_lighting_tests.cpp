@@ -56,7 +56,10 @@ rd::ReflectionProbeData reflection(std::uint32_t size, std::uint32_t levels, flo
     return probe;
 }
 
-template <typename R> core::ErrorCode codeOf(const R &result) { return result.has_value() ? core::ErrorCode::kUnknown : result.error().code; }
+template <typename R> core::ErrorCode codeOf(const R &result)
+{
+    return result.has_value() ? core::ErrorCode::kUnknown : result.error().code;
+}
 
 } // namespace
 
@@ -140,8 +143,8 @@ TEST_SUITE("renderer/baked-lighting")
         {
             point.visibility[std::size_t{3} * rd::kGiVisibilityTexels * rd::kGiVisibilityTexels + t] = glm::vec2(0.3f, 0.09f);
         }
-        rd::Light lamp = rd::pointLight({.position = {0, 2, 0}, .color = glm::vec3(1.0f), .intensity = 1.5f,
-                                         .range = std::numeric_limits<float>::infinity()});
+        rd::Light lamp = rd::pointLight(
+            {.position = {0, 2, 0}, .color = glm::vec3(1.0f), .intensity = 1.5f, .range = std::numeric_limits<float>::infinity()});
         rd::addDirectLight(point, lamp);
         CHECK(point.irradiance[0].evaluate({0, 1, 0}).r == doctest::Approx(1.5f).epsilon(0.07));
         CHECK(point.irradiance[1].evaluate({0, 1, 0}).r == 0.0f);
@@ -154,16 +157,24 @@ TEST_SUITE("renderer/baked-lighting")
 
         // Projecteur vers le bas, cône de 30° : la sonde sous lui est éclairée, une sonde hors du cône non.
         rd::IrradianceVolumeData spot = validVolume({.boxMin = {0, 0, 0}, .boxMax = {4, 1, 1}, .spacing = 4.0f});
-        rd::addDirectLight(spot, rd::spotLight({.position = {0, 3, 0}, .direction = {0, -1, 0}, .intensity = 1.0f,
-                                                .range = std::numeric_limits<float>::infinity(), .outerAngleDegrees = 30.0f,
+        rd::addDirectLight(spot, rd::spotLight({.position = {0, 3, 0},
+                                                .direction = {0, -1, 0},
+                                                .intensity = 1.0f,
+                                                .range = std::numeric_limits<float>::infinity(),
+                                                .outerAngleDegrees = 30.0f,
                                                 .innerAngleDegrees = 25.0f}));
         CHECK(spot.irradiance[spot.layout.probeIndex({0, 0, 0})].evaluate({0, 1, 0}).r == doctest::Approx(1.0f).epsilon(0.07));
         CHECK(spot.irradiance[spot.layout.probeIndex({1, 0, 0})].evaluate({0, 1, 0}).r == 0.0f); // à 53° de l'axe
 
         // Rectangle de 1 × 1 m à 2 m au-dessus, tourné vers le bas : facteur de forme au centre de la sonde.
         rd::IrradianceVolumeData rect = validVolume({.boxMin = {0, 0, 0}, .boxMax = {1, 1, 1}, .spacing = 1.0f});
-        const rd::Light panel = rd::rectLight({.position = {0, 2, 0}, .direction = {0, -1, 0}, .widthAxis = {1, 0, 0}, .width = 1.0f,
-                                               .height = 1.0f, .intensity = 3.0f, .range = std::numeric_limits<float>::infinity()});
+        const rd::Light panel = rd::rectLight({.position = {0, 2, 0},
+                                               .direction = {0, -1, 0},
+                                               .widthAxis = {1, 0, 0},
+                                               .width = 1.0f,
+                                               .height = 1.0f,
+                                               .intensity = 3.0f,
+                                               .range = std::numeric_limits<float>::infinity()});
         rd::addDirectLight(rect, panel);
         const float expected = 3.0f * rd::areaLightWindow(panel, {0, 0, 0}) * rd::areaLightFormFactor(panel, {0, 0, 0}, {0, 1, 0});
         CHECK(expected > 0.0f);
@@ -405,44 +416,51 @@ TEST_SUITE("renderer/baked-lighting")
             CHECK((codeOf(rd::decodeBakedLighting(without)) == core::ErrorCode::kParse));
         }
         // Sans aucune des trois : un fichier de sondes, valable.
-        auto probesOnly = rd::decodeBakedLighting(rebuild([](std::uint32_t t, std::vector<std::byte> &) {
-            return t == core::fourcc("OGIV") || t == core::fourcc("OGIR");
-        }));
+        auto probesOnly = rd::decodeBakedLighting(
+            rebuild([](std::uint32_t t, std::vector<std::byte> &) { return t == core::fourcc("OGIV") || t == core::fourcc("OGIR"); }));
         REQUIRE(probesOnly.has_value());
         CHECK_FALSE(probesOnly->lightmaps.has_value());
         // Objet sur une page qui n'existe pas ; empreinte d'un autre nombre d'objets ; format de page inconnu ; page d'une autre taille.
-        CHECK((codeOf(rd::decodeBakedLighting(rebuild([](std::uint32_t t, std::vector<std::byte> &content) {
-                   if (t == core::fourcc("LMOB"))
+        CHECK((codeOf(rd::decodeBakedLighting(rebuild(
+                   [](std::uint32_t t, std::vector<std::byte> &content)
                    {
-                       content[4] = std::byte{3}; // page du premier objet
-                   }
-                   return true;
-               }))) == core::ErrorCode::kParse));
-        CHECK((codeOf(rd::decodeBakedLighting(rebuild([](std::uint32_t t, std::vector<std::byte> &content) {
-                   if (t == core::fourcc("SCNH"))
+                       if (t == core::fourcc("LMOB"))
+                       {
+                           content[4] = std::byte{3}; // page du premier objet
+                       }
+                       return true;
+                   }))) == core::ErrorCode::kParse));
+        CHECK((codeOf(rd::decodeBakedLighting(rebuild(
+                   [](std::uint32_t t, std::vector<std::byte> &content)
                    {
-                       content[0] = std::byte{2};
-                       content.resize(4 + 2 * 88);
-                   }
-                   return true;
-               }))) == core::ErrorCode::kParse));
-        CHECK((codeOf(rd::decodeBakedLighting(rebuild([](std::uint32_t t, std::vector<std::byte> &content) {
-                   if (t == core::fourcc("LMPG"))
+                       if (t == core::fourcc("SCNH"))
+                       {
+                           content[0] = std::byte{2};
+                           content.resize(4 + 2 * 88);
+                       }
+                       return true;
+                   }))) == core::ErrorCode::kParse));
+        CHECK((codeOf(rd::decodeBakedLighting(rebuild(
+                   [](std::uint32_t t, std::vector<std::byte> &content)
                    {
-                       content[4] = std::byte{7}; // format
-                   }
-                   return true;
-               }))) == core::ErrorCode::kUnsupported));
+                       if (t == core::fourcc("LMPG"))
+                       {
+                           content[4] = std::byte{7}; // format
+                       }
+                       return true;
+                   }))) == core::ErrorCode::kUnsupported));
         bool first = true;
-        CHECK((codeOf(rd::decodeBakedLighting(rebuild([&first](std::uint32_t t, std::vector<std::byte> &content) {
-                   if (t == core::fourcc("LMPG") && !first)
+        CHECK((codeOf(rd::decodeBakedLighting(rebuild(
+                   [&first](std::uint32_t t, std::vector<std::byte> &content)
                    {
-                       content[0] = std::byte{2};
-                       content.resize(8 + 2 * 2 * 4 * 2);
-                   }
-                   first = first && t != core::fourcc("LMPG");
-                   return true;
-               }))) == core::ErrorCode::kParse));
+                       if (t == core::fourcc("LMPG") && !first)
+                       {
+                           content[0] = std::byte{2};
+                           content.resize(8 + 2 * 2 * 4 * 2);
+                       }
+                       first = first && t != core::fourcc("LMPG");
+                       return true;
+                   }))) == core::ErrorCode::kParse));
 
         // Fichier : écrit, relu, mêmes octets ; des lightmaps incohérentes ne s'écrivent pas.
         const std::filesystem::path dir = std::filesystem::temp_directory_path() / "orosmo_baked_lighting_v2_tests";
@@ -490,9 +508,9 @@ TEST_SUITE("renderer/baked-lighting")
     TEST_CASE("M10-L7d blend of two keyframes: exact keyframe at 0 and 1, the mean at 0.5, geometry of the nearest; other scenes "
               "refused; keyframe files loaded together, a missing one named")
     {
-        rd::BakedLighting a, b;
+        rd::BakedLighting a;
         a.volume = validVolume({.boxMin = {-1, 0, -1}, .boxMax = {1, 2, 1}, .spacing = 1.0f});
-        b.volume = a.volume;
+        rd::BakedLighting b = a; // copie entière (GCC 13 voyait un faux « maybe-uninitialized » sur b.volume = a.volume)
         for (std::size_t p = 0; p < a.volume->irradiance.size(); ++p)
         {
             a.volume->irradiance[p].coefficients[0] = glm::vec3(0.2f, 0.4f, 0.6f) * static_cast<float>(p + 1);

@@ -1,0 +1,66 @@
+---
+title: "M10 bis · L3 : matériaux glTF avancés (en données)"
+description: "Lot L3 du jalon M10 bis : import, export et compilation des extensions de matériau glTF (vernis, tissu, transmission, volume, IOR), carte de hauteur et éclairage émissif dans les fichiers d'objet."
+jalon: M10 bis
+lot: L3
+libelle: "L3 · Matériaux glTF (données)"
+ordre: 3
+etat: fusionné
+maj: 2026-12-11
+---
+
+Lot fusionné dans `milestone/M10bis` le 2026-12-10 (PR #97). Ce lot prépare toutes les données de matériaux avancés sans encore modifier les shaders.
+
+## Ce qui change
+
+Orosmo sait maintenant lire, valider, réécrire et compiler cinq extensions de matériau du standard **glTF 2.0** (Khronos, les mêmes que l'on exporte depuis Blender) :
+
+- le **vernis** (*clearcoat*, `KHR_materials_clearcoat`) : une couche brillante par-dessus la surface, comme une carrosserie de voiture ou du bois laqué ;
+- le **reflet de tissu** (*sheen*, `KHR_materials_sheen`) : l'éclat rasant du velours ou des étoffes ;
+- la **transmission** (*transmission*, `KHR_materials_transmission`) : la lumière qui traverse un matériau comme le verre ;
+- le **volume** (*volume*, `KHR_materials_volume`) : l'épaisseur et l'absorption colorée à l'intérieur d'un objet translucide ;
+- l'**indice de réfraction** (*IOR*, `KHR_materials_ior`, 1,5 par défaut).
+
+Toutes ces propriétés survivent sans perte à un aller-retour `.gltf` ou `.glb`, ainsi qu'à la compilation en fichier `.asset` (métadonnées version 2 ; les anciens `.asset` version 1 restent lisibles).
+
+Les fichiers de description d'objet (`*.object.json`) peuvent aussi régler ces propriétés avec les mêmes noms que la spécification glTF, et gagnent deux clés supplémentaires :
+
+- `material.parallax`, pour indiquer une carte de hauteur (*height map*) servant à simuler du relief (*parallax occlusion mapping*) ;
+- `material.glow.emissiveLighting`, pour demander qu'un objet lumineux éclaire les surfaces autour de lui (déjà relié à l'API simple).
+
+## Comment s'en servir
+
+À l'import d'un modèle glTF, les nouvelles extensions sont lues automatiquement sans appel supplémentaire :
+
+```cpp
+auto model = as::loadGltf("voiture.glb");
+```
+
+Dans un fichier d'objet (`*.object.json`), les nouvelles clés s'ajoutent directement sous `material` :
+
+```json
+{
+  "material": {
+    "clearcoat": { "factor": 1.0, "roughnessFactor": 0.1 },
+    "parallax": { "heightMap": "briques_hauteur.png", "heightScale": 0.02 },
+    "glow": { "emissiveLighting": true }
+  }
+}
+```
+
+Guides : [Importer un modèle glTF](/guides/contenus/gltf/) et [Objets et groupes](/guides/contenus/objets-et-groupes/).
+
+## Avant et après
+
+Rien ne change encore à l'écran pour les nouvelles extensions de matériau : aucun shader n'est touché dans ce lot, donc un modèle en verre ou verni s'affiche comme avant. Le rendu viendra dans les lots **L8** (vernis, reflet de tissu, parallaxe) et **L9** (transmission, volume).
+
+Seule la clé `material.glow.emissiveLighting` a un effet immédiat à l'écran via l'API simple, en activant l'éclairage émissif introduit dans M10.
+
+## Limites
+
+- **Données seules (G1020)** : les shaders ne lisent pas encore le vernis, le tissu, la transmission, le volume, l'IOR ni la parallaxe (lots L8 et L9).
+- **Facteurs seuls en JSON (G1022)** : dans un fichier `*.object.json`, les réglages portent sur les facteurs numériques et s'appliquent à tous les matériaux du modèle ; les textures associées viennent du fichier glTF.
+- **Autres extensions glTF (G1021, G1023)** : `KHR_texture_transform`, l'iridescence, l'anisotropie ou la dispersion restent ignorées (et refusées proprement si le fichier les déclare requises).
+- **Version des `.asset` (G1024)** : un fichier compilé avec ce moteur (META version 2) est refusé par un moteur plus ancien qui invite à recompiler ; l'inverse fonctionne.
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

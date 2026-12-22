@@ -23,6 +23,7 @@
 #include "orosmo/rhi/device.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -96,8 +97,8 @@ enum class PassType : std::uint8_t
 // Ressources par image communes aux passes (REN-03), fournies par le propriétaire du graphe (SceneRenderer).
 struct FrameResources
 {
-    rhi::BindGroupHandle group;  // groupe 0 : caméra (0), lumières (1), FrameData (2)
-    rhi::BufferHandle buffer;    // tampon uniforme de FrameData
+    rhi::BindGroupHandle group; // groupe 0 : caméra (0), lumières (1), FrameData (2)
+    rhi::BufferHandle buffer;   // tampon uniforme de FrameData
     const FrameData *data = nullptr;
     // Groupe 2 des tranches de modèle de l'image (SceneRenderer::recordModelSlice) : un bloc ModelBlock par dessin, choisi par
     // décalage dynamique à `setBindGroup(2, modelGroup, {décalage})`. Nul tant qu'aucune tranche n'a été enregistrée.
@@ -147,14 +148,15 @@ class RenderGraph
     class PassBuilder
     {
       public:
-        PassBuilder &read(RgTexture texture);  // version courante (voir les règles en tête du fichier)
+        PassBuilder &read(RgTexture texture); // version courante (voir les règles en tête du fichier)
         PassBuilder &read(RgBuffer buffer);
         PassBuilder &readFinal(RgTexture texture); // contenu final, après tous les écrivains de l'image
         PassBuilder &readFinal(RgBuffer buffer);
         PassBuilder &write(RgTexture texture); // écriture hors attachement (passe générique : sa propre passe, stockage, copie)
         PassBuilder &write(RgBuffer buffer);
         // Attachements d'une passe kRaster (même taille pour tous). `kLoad` lit l'ancien contenu (la passe suit l'écrivain précédent).
-        PassBuilder &writeColor(RgTexture texture, rhi::LoadOp load = rhi::LoadOp::kClear, std::array<float, 4> clearColor = {0.0f, 0.0f, 0.0f, 1.0f});
+        PassBuilder &writeColor(RgTexture texture, rhi::LoadOp load = rhi::LoadOp::kClear,
+                                std::array<float, 4> clearColor = {0.0f, 0.0f, 0.0f, 1.0f});
         PassBuilder &writeDepth(RgTexture texture, rhi::LoadOp load = rhi::LoadOp::kClear, float clearDepth = 0.0f);
         PassBuilder &sideEffect(); // jamais écartée (sortie hors du graphe : lecture CPU, image générée...)
         std::uint32_t index() const noexcept { return pass_; }
@@ -202,6 +204,15 @@ class RenderGraph
         passKeys_.clear();
     }
     const std::string &profilePrefix() const noexcept { return profilePrefix_; }
+    // M10 bis L15 : passes exécutées par le dernier `execute`, dans l'ordre, avec leur clé du Profiler (nom complet, préfixe
+    // compris : `key.name()`) et le temps du processeur passé à enregistrer leurs commandes (rappel de la passe, ouverture et
+    // fermeture de sa passe de rendu). Lu par `PerfRecorder` ; valable jusqu'au prochain `execute`.
+    struct PassTiming
+    {
+        core::Profiler::Key key;
+        std::chrono::nanoseconds cpu{0};
+    };
+    const std::vector<PassTiming> &lastPassTimings() const noexcept { return passTimings_; }
 
     // ── Compilation et exécution ───────────────────────────────────────────────────────────────────────────────────
     // Vérifie les déclarations (noms en double, handles invalides, attachements de tailles différentes, passe raster sans
@@ -311,6 +322,7 @@ class RenderGraph
         core::Profiler::Key key;
     };
     std::vector<PassKey> passKeys_;
+    std::vector<PassTiming> passTimings_; // M10 bis L15 : dernier `execute` (capacité gardée : rien n'est alloué par image)
 
     bool compiled_ = false;
     std::uint64_t compileCount_ = 0;

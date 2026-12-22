@@ -21,8 +21,8 @@
     do                                                                                                                                     \
     {                                                                                                                                      \
         const char *glfwErrorDescription = nullptr;                                                                                        \
-        if (const int glfwErrorCode = glfwGetError(&glfwErrorDescription); glfwErrorCode != GLFW_NO_ERROR)                                \
-            LOG_ERROR(glfwErrorCode, context, ": ", glfwErrorDescription != nullptr ? glfwErrorDescription : "");                         \
+        if (const int glfwErrorCode = glfwGetError(&glfwErrorDescription); glfwErrorCode != GLFW_NO_ERROR)                                 \
+            LOG_ERROR(glfwErrorCode, context, ": ", glfwErrorDescription != nullptr ? glfwErrorDescription : "");                          \
     } while (false)
 #else
 #define WINDOW_CHECK_ERRORS(context) ((void)0)
@@ -291,7 +291,9 @@ void Window::setCursorMode(CursorMode mode)
     {
         return;
     }
-    const int value = mode == CursorMode::kHidden ? GLFW_CURSOR_HIDDEN : mode == CursorMode::kDisabled ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL;
+    const int value = mode == CursorMode::kHidden     ? GLFW_CURSOR_HIDDEN
+                      : mode == CursorMode::kDisabled ? GLFW_CURSOR_DISABLED
+                                                      : GLFW_CURSOR_NORMAL;
     if (value == this->cursorModeValue)
     {
         return; // appelé à chaque image par les contrôleurs : rien à faire

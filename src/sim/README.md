@@ -123,7 +123,7 @@ thread->stop();                                    // la simulation revient au t
 ## Démo et tests
 
 - `apps/demo/bin/debug/main --sim-agents 500 --seed 42 --sim-steps 1000` : 500 agents sans fenêtre ni GPU
-  (`apps/demo/src/Sim/agent_simulation.cpp`), affiche l'empreinte. `tests/demo/agent_simulation_tests.cpp` la compare à une
+  (`apps/demo/src/sim/agent_simulation.cpp`), affiche l'empreinte. `tests/demo/agent_simulation_tests.cpp` la compare à une
   valeur figée (`make demo-test-unit`, donc chaque job de CI).
 - `tests/sim/simulation_tests.cpp` (pas fixe, ordre des systèmes, entrées, capture et restauration, état JSON, rejeu),
   `tests/sim/simulation_thread_tests.cpp` (lot L4 : même empreinte et mêmes événements qu'en mono-thread, 20 / 50 / 120 Hz

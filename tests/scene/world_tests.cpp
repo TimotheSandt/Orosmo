@@ -83,7 +83,7 @@ TEST_SUITE("scene/world")
         CHECK_FALSE(world.alive(a));
         CHECK_FALSE(world.destroy(a)); // deuxième destruction refusée
         const Entity c = world.create();
-        CHECK(c.index == a.index); // indice réutilisé...
+        CHECK(c.index == a.index);           // indice réutilisé...
         CHECK(c.generation != a.generation); // ...génération différente
         CHECK_FALSE(world.alive(a));
         CHECK(world.alive(c));
@@ -192,7 +192,7 @@ TEST_SUITE("scene/world")
         d.size = 0;
         CHECK(refused(d));
         d = ok;
-        d.size = ok.size + 1; // pas un multiple de l'alignement
+        d.size = ok.size + 1;          // pas un multiple de l'alignement
         d.defaultValue.resize(d.size); // seul l'alignement est fautif dans ce cas
         CHECK(refused(d));
         d = ok;
@@ -221,7 +221,8 @@ TEST_SUITE("scene/world")
     TEST_CASE("World: the same field name is allowed in two distinct structures")
     {
         World world;
-        auto leaf = [](std::size_t offset) {
+        auto leaf = [](std::size_t offset)
+        {
             core::FieldDesc f;
             f.name = "s";
             f.type = core::FieldType::kStruct;
@@ -287,11 +288,13 @@ TEST_SUITE("scene/world")
             CHECK(world.remove(es[static_cast<std::size_t>(i)], *wide));
         std::size_t n = 0;
         std::uint64_t sum = 0;
-        world.view(*wide).each([&](Entity e, Wide &w) {
-            CHECK(w.a == e.index);
-            sum += w.a;
-            ++n;
-        });
+        world.view(*wide).each(
+            [&](Entity e, Wide &w)
+            {
+                CHECK(w.a == e.index);
+                sum += w.a;
+                ++n;
+            });
         CHECK(n == 66u);
         std::uint64_t expected = 0;
         for (std::uint64_t i = 0; i < 100; ++i)
@@ -317,12 +320,14 @@ TEST_SUITE("scene/world")
         }
         const ComponentId ids[] = {vel->id, pos->id};
         int n = 0;
-        world.forEach(ids, [&](Entity e, std::span<void *const> data) {
-            REQUIRE(data.size() == 2u);
-            CHECK(static_cast<Velocity *>(data[0])->drag == 0.5f);
-            CHECK(static_cast<Position *>(data[1])->value.x == static_cast<float>(e.index));
-            ++n;
-        });
+        world.forEach(ids,
+                      [&](Entity e, std::span<void *const> data)
+                      {
+                          REQUIRE(data.size() == 2u);
+                          CHECK(static_cast<Velocity *>(data[0])->drag == 0.5f);
+                          CHECK(static_cast<Position *>(data[1])->value.x == static_cast<float>(e.index));
+                          ++n;
+                      });
         CHECK(n == 4);
         std::vector<std::string> names;
         world.forEachComponent(Entity{0, 0}, [&](ComponentId id, void *) { names.push_back(world.componentDesc(id)->name); });
@@ -362,15 +367,20 @@ TEST_SUITE("scene/world")
         }
         CHECK(world.entityCount() == static_cast<std::size_t>(kCount));
         std::size_t n = 0;
-        world.view(*pos).each([&](Entity, Position &p) {
-            p.value.x += 1.f;
-            ++n;
-        });
+        world.view(*pos).each(
+            [&](Entity, Position &p)
+            {
+                p.value.x += 1.f;
+                ++n;
+            });
         std::size_t moved = 0;
-        world.view(*pos, *vel).each([&](Entity, Position &p, const Velocity &v) {
-            p.value += v.value * 0.5f;
-            ++moved;
-        });
+        world.view(*pos, *vel)
+            .each(
+                [&](Entity, Position &p, const Velocity &v)
+                {
+                    p.value += v.value * 0.5f;
+                    ++moved;
+                });
         CHECK(n == static_cast<std::size_t>(kCount));
         CHECK(moved == static_cast<std::size_t>(kCount / 2));
         CHECK(world.get(Entity{0, 0}, *pos)->value.x == 1.5f);
@@ -425,14 +435,16 @@ TEST_SUITE("scene/world")
         REQUIRE(pos);
         world.add(world.create(), *pos);
         int calls = 0;
-        world.view(*pos).each([&](Entity, Position &) {
-            ++calls;
-            auto refused = world.registerComponent<Velocity>("Velocity");
-            REQUIRE_FALSE(refused);
-            CHECK((refused.error().code == core::ErrorCode::kBusy));
-            CHECK(world.registerComponent<Position>("Position")); // même type, même disposition : permis
-            CHECK_FALSE(world.unregisterComponent("Position"));
-        });
+        world.view(*pos).each(
+            [&](Entity, Position &)
+            {
+                ++calls;
+                auto refused = world.registerComponent<Velocity>("Velocity");
+                REQUIRE_FALSE(refused);
+                CHECK((refused.error().code == core::ErrorCode::kBusy));
+                CHECK(world.registerComponent<Position>("Position")); // même type, même disposition : permis
+                CHECK_FALSE(world.unregisterComponent("Position"));
+            });
         CHECK(calls == 1);
         CHECK(world.registerComponent<Velocity>("Velocity")); // parcours terminé
         const ComponentId ids[] = {pos->id};
@@ -551,10 +563,7 @@ TEST_SUITE("scene/world")
         CHECK(view.count() == 1);
     }
 
-    TEST_CASE("World: a view needs at least one component type")
-    {
-        CHECK_FALSE(CanViewNothing<World>);
-    }
+    TEST_CASE("World: a view needs at least one component type") { CHECK_FALSE(CanViewNothing<World>); }
 
     TEST_CASE("API-05 editTransform from several threads loses no object; copies keep what is queued")
     {
@@ -570,10 +579,12 @@ TEST_SUITE("scene/world")
         orosmo::core::TaskSystem tasks(4);
         for (int round = 1; round <= 5; ++round)
         {
-            tasks.parallelFor(entities.size(), 16, [&](std::size_t i) {
-                world.editTransform(entities[i])->position.x = static_cast<double>(round) + static_cast<double>(i);
-                world.editTransform(entities[i])->position.y = 1.0; // twice : listed once
-            });
+            tasks.parallelFor(entities.size(), 16,
+                              [&](std::size_t i)
+                              {
+                                  world.editTransform(entities[i])->position.x = static_cast<double>(round) + static_cast<double>(i);
+                                  world.editTransform(entities[i])->position.y = 1.0; // twice : listed once
+                              });
             CHECK(world.dirtyTransformCount() == entities.size());
             if (round == 3)
             {

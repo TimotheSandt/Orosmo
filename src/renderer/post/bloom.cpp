@@ -19,7 +19,10 @@ namespace
 {
 template <typename T> std::span<const std::byte> asBytes(const T &value) { return std::as_bytes(std::span(&value, 1)); }
 
-glm::vec2 texelSize(rhi::Extent2D size) { return {1.0f / static_cast<float>(std::max(size.width, 1u)), 1.0f / static_cast<float>(std::max(size.height, 1u))}; }
+glm::vec2 texelSize(rhi::Extent2D size)
+{
+    return {1.0f / static_cast<float>(std::max(size.width, 1u)), 1.0f / static_cast<float>(std::max(size.height, 1u))};
+}
 
 // Fonction (et non constante locale) : évite une capture de lambda que clang juge inutile (-Wunused-lambda-capture) et que GCC exigerait.
 rhi::ColorWriteMask rgbMask() { return rhi::ColorWriteMask::kR | rhi::ColorWriteMask::kG | rhi::ColorWriteMask::kB; }
@@ -73,12 +76,17 @@ core::Result<> BloomFeature::declare(RenderGraphBuilder &builder)
         levels.push_back(graph.createTexture("post.bloom." + std::to_string(i), {.format = rhi::Format::kRGBA16Float, .size = sizes[i]}));
     }
 
-    const rhi::BlendState additive{true, rhi::BlendFactor::kOne, rhi::BlendFactor::kOne, rhi::BlendOp::kAdd,
-                                   rhi::BlendFactor::kZero, rhi::BlendFactor::kOne, rhi::BlendOp::kAdd};
+    const rhi::BlendState additive{true,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendOp::kAdd,
+                                   rhi::BlendFactor::kZero,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendOp::kAdd};
 
     // Passe plein écran : `program` lit `source` (échantillonneur linéaire) et écrit l'attachement de la passe.
-    auto draw = [this](RenderPassContext &ctx, const ShaderProgram &program, RgTexture source, rhi::Format format, const rhi::BlendState &blend,
-                       rhi::ColorWriteMask mask, std::span<const std::byte> push) -> core::Result<>
+    auto draw = [this](RenderPassContext &ctx, const ShaderProgram &program, RgTexture source, rhi::Format format,
+                       const rhi::BlendState &blend, rhi::ColorWriteMask mask, std::span<const std::byte> push) -> core::Result<>
     {
         auto pipeline = fullscreenPipeline(program, format, blend, mask);
         if (!pipeline)
@@ -86,8 +94,10 @@ core::Result<> BloomFeature::declare(RenderGraphBuilder &builder)
             return std::unexpected(pipeline.error());
         }
         rhi::BindGroupDesc desc;
-        desc.entries.push_back(
-            {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(source), .sampler = context_->linearSampler()});
+        desc.entries.push_back({.binding = 0,
+                                .type = rhi::BindingType::kSampledTexture,
+                                .texture = ctx.texture(source),
+                                .sampler = context_->linearSampler()});
         desc.debugName = "post.bloom";
         auto group = frameGroup(desc);
         if (!group)
@@ -110,10 +120,10 @@ core::Result<> BloomFeature::declare(RenderGraphBuilder &builder)
         {
             glm::vec4 params;
             glm::vec4 options;
-        } push{{texelSize(sourceSize), s.threshold, std::max(s.knee, 0.0f)}, {i == 0 ? 1.0f : 0.0f, std::max(s.maxLuminance, 0.0f), 0.0f, 0.0f}};
+        } push{{texelSize(sourceSize), s.threshold, std::max(s.knee, 0.0f)},
+               {i == 0 ? 1.0f : 0.0f, std::max(s.maxLuminance, 0.0f), 0.0f, 0.0f}};
         graph
-            .addPass("post.bloom.down" + std::to_string(i), PassType::kRaster,
-                     [this, draw, source, push](RenderPassContext &ctx)
+            .addPass("post.bloom.down" + std::to_string(i), PassType::kRaster, [this, draw, source, push](RenderPassContext &ctx)
                      { return draw(ctx, *down_, source, rhi::Format::kRGBA16Float, {}, rhi::ColorWriteMask::kAll, asBytes(push)); })
             .read(source)
             .writeColor(levels[i], rhi::LoadOp::kDontCare);
@@ -124,8 +134,7 @@ core::Result<> BloomFeature::declare(RenderGraphBuilder &builder)
         const RgTexture source = levels[i + 1];
         const glm::vec4 push(texelSize(sizes[i + 1]), s.radius, 1.0f);
         graph
-            .addPass("post.bloom.up" + std::to_string(i), PassType::kRaster,
-                     [this, draw, source, push, additive](RenderPassContext &ctx)
+            .addPass("post.bloom.up" + std::to_string(i), PassType::kRaster, [this, draw, source, push, additive](RenderPassContext &ctx)
                      { return draw(ctx, *up_, source, rhi::Format::kRGBA16Float, additive, rgbMask(), asBytes(push)); })
             .read(source)
             .writeColor(levels[i], rhi::LoadOp::kLoad);
@@ -133,8 +142,7 @@ core::Result<> BloomFeature::declare(RenderGraphBuilder &builder)
     // Ajout à la scène.
     const glm::vec4 push(texelSize(sizes[0]), s.radius, std::max(s.intensity, 0.0f));
     graph
-        .addPass("post.bloom.composite", PassType::kRaster,
-                 [this, draw, scene, source = levels[0], push, additive](RenderPassContext &ctx)
+        .addPass("post.bloom.composite", PassType::kRaster, [this, draw, scene, source = levels[0], push, additive](RenderPassContext &ctx)
                  { return draw(ctx, *up_, source, ctx.desc(scene).format, additive, rgbMask(), asBytes(push)); })
         .read(levels[0])
         .writeColor(scene, rhi::LoadOp::kLoad);

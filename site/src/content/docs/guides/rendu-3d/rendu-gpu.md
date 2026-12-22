@@ -17,7 +17,7 @@ Pour choisir entre les deux, voir le tableau de [Instancing et culling](/guides/
 ## Exemple minimal
 
 Code adapté de
-[`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp)
+[`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp)
 (`enableGpuDriven`, `renderInstances`). `instances` est un `rd::InstanceRenderer &` obtenu comme dans [Instancing et culling](/guides/rendu-3d/instancing-culling/), et `objects` l'`ObjectSet` du même guide. Dans les extraits, `device`, `shaders`, `pipelines`, `renderer` et `shaderDir` sont ceux de [Lire la boucle d'une application](/demarrer/premiere-application/) (section « Conventions des exemples ») : `device` est un `rhi::Device &`, et `shaderDir` vaut `GET_RESOURCE_PATH("shader/rhi")`.
 
 ```cpp
@@ -110,7 +110,8 @@ Les lectures `read*` sont synchrones : un chemin lent pour les outils, les tests
 - Les pools de géométrie sont copiés à l'enregistrement des maillages : un `Mesh::updateVertices` ultérieur n'est pas vu.
 - Les ombres gardent le culling CPU (`ShadowFeature::addObjectCasters`).
 - `--debug-view lod` repasse la démo sur le culling CPU, seul à produire les couleurs de LOD.
-- Comme `InstanceRenderer`, les dessins GPU n'écrivent pas l'AOV de mouvement : le TAA suppose des objets fixes.
+- Comme `InstanceRenderer`, les dessins GPU écrivent les AOV demandés (mouvement compris, depuis M10 bis L10) : le culling suit
+  chaque emplacement pour connaître sa matrice de l'image précédente.
 
 ## Limites
 
@@ -118,7 +119,8 @@ Les lectures `read*` sont synchrones : un chemin lent pour les outils, les tests
 - Pas de dessin indirect à compte lu sur le GPU : toutes les commandes, même vides, sont jouées.
 - 8 niveaux de LOD au plus par objet ; un seul dessin GPU par image.
 - Si une soumission échoue, les copies de géométrie des pools ne sont rejouées qu'au prochain changement du registre de maillages.
-- Les objets GPU n'écrivent pas d'AOV (sorties auxiliaires).
+- Le suivi du mouvement met à jour chaque emplacement vivant à chaque image quand l'AOV `motion` ou `object-id` est actif ; un
+  agrandissement des tampons remet ce suivi à zéro pendant une image (G1144).
 - Détail : [État du moteur](/projet/etat/).
 
 ## Voir aussi

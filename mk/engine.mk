@@ -24,6 +24,7 @@
 #       tools/      — CUI precompiler
 #       VERSION     — engine version (x.y.z)
 #       LICENSE     — Apache-2.0 (the engine's licence; third-party licences are in deps/licenses/)
+#       THIRD_PARTY_NOTICES.md — notices of third-party code ported into the engine (AMD FSR1, MIT)
 #
 # ── orosmo tool (make engine-tool) ───────────────────────────────────────────
 #   dist/orosmo-<platform>[.exe]  — scaffolding tool (orosmo init/update)
@@ -180,7 +181,7 @@ Scene_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/scene      -type f \( -name
 Sim_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/sim        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 App_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/app        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 Audio_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/audio      -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
-ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/ThirdParty -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
+ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/third_party -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 
 obj_from_src = \
     $(patsubst $(LIBRARIES_SRC_DIR)/%.cpp,$(OBJ_DIR_TYPE)/Libraries/%.o,$(filter %.cpp,$(1))) \
@@ -374,10 +375,12 @@ $(LIB_AUDIO): $(Audio_OBJS) mk/engine.mk
 	$(ORS_Q)$(AR) rcs $@ $(Audio_OBJS)
 	$(ors_end)
 
-$(LIB_THIRDPARTY): $(ThirdParty_OBJS)
+# Archive recréée (rm) : `ar rcs` garderait les objets renommés (Cgltf.o, StbImage.o avant src/third_party/).
+$(LIB_THIRDPARTY): $(ThirdParty_OBJS) mk/engine.mk
 	@mkdir -p "$(dir $@)"
+	$(ORS_Q)rm -f $@
 	$(call ors_link,AR [$(BUILD_TYPE)])
-	$(ORS_Q)$(AR) rcs $@ $^
+	$(ORS_Q)$(AR) rcs $@ $(ThirdParty_OBJS)
 	$(ors_end)
 
 # ── Compilation rules ─────────────────────────────────────────────────────────
@@ -474,6 +477,7 @@ endif
 	@sh tools/package-deps.sh "$(VCPKG_INSTALLED_DIR)" "$(DIST_PKG_DIR)/deps"
 	@printf '%s\n' "$(ENGINE_VERSION)" > "$(DIST_PKG_DIR)/VERSION"
 	@cp LICENSE "$(DIST_PKG_DIR)/LICENSE"   # Apache-2.0 du moteur, à la racine du paquet
+	@cp THIRD_PARTY_NOTICES.md "$(DIST_PKG_DIR)/THIRD_PARTY_NOTICES.md"   # code tiers porté dans le moteur (FSR1, MIT)
 	@echo "Engine package ready: $(DIST_PKG_DIR)/"
 
 # ── zip helper ────────────────────────────────────────────────────────────────

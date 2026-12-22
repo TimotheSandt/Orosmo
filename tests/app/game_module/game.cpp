@@ -15,7 +15,7 @@
 #include "app/game_module/test_game.hpp"
 
 #include <orosmo/core/log.hpp>
-#include <orosmo/game.hpp> // GAME-06 : l'en-tête léger suffit à écrire un jeu
+#include <orosmo/game.hpp>           // GAME-06 : l'en-tête léger suffit à écrire un jeu
 #include <orosmo/sim/simulation.hpp> // seulement pour context->simulation()->random() (hors de l'en-tête léger)
 #include <orosmo/ui/ui.hpp>
 
@@ -68,23 +68,20 @@ bool init(app::GameContext *context)
     if (!tuning)
         return false;
     const app::Params<test_game::Tuning> params = *tuning; // poignée : le fichier est tenu par le moteur
-    if (!context->addSystem({"count", sim::Phase::kUpdate, 0, [type, params](sim::StepContext &step) {
-                                 step.world.view(type).each([&](scene::Entity, Counter &c) { c.value += params->step; });
-                             }}))
+    if (!context->addSystem({"count", sim::Phase::kUpdate, 0, [type, params](sim::StepContext &step)
+                             { step.world.view(type).each([&](scene::Entity, Counter &c) { c.value += params->step; }); }}))
         return false;
 #else
-    if (!context->addSystem({"count", sim::Phase::kUpdate, 0, [type](sim::StepContext &step) {
-                                 step.world.view(type).each([](scene::Entity, Counter &c) { c.value += kIncrement; });
-                             }}))
+    if (!context->addSystem({"count", sim::Phase::kUpdate, 0, [type](sim::StepContext &step)
+                             { step.world.view(type).each([](scene::Entity, Counter &c) { c.value += kIncrement; }); }}))
         return false;
 #endif
     if (!context->addSystem({kOnlySystem, sim::Phase::kPostUpdate, 0, [](sim::StepContext &) {}}))
         return false;
     if (!context->addAction(kOwnAction, [](const ui::Event &) {}))
         return false;
-    if (!context->addAction("game.version", [world = &world, type](const ui::Event &) {
-            world->view(type).each([](scene::Entity, Counter &c) { c.clicked = TEST_GAME_VERSION; });
-        }))
+    if (!context->addAction("game.version", [world = &world, type](const ui::Event &)
+                            { world->view(type).each([](scene::Entity, Counter &c) { c.clicked = TEST_GAME_VERSION; }); }))
         return false;
 
 #if defined(OROSMO_TEST_GAME_VARIANT_failinit)
@@ -113,10 +110,12 @@ void onReload(app::GameContext *context)
 {
     auto type = context->world().componentType<Counter>("Counter");
     if (type)
-        context->world().view(*type).each([&](scene::Entity, Counter &c) {
-            ++c.reloads;
-            c.loadedVersion = static_cast<std::int64_t>(context->version());
-        });
+        context->world().view(*type).each(
+            [&](scene::Entity, Counter &c)
+            {
+                ++c.reloads;
+                c.loadedVersion = static_cast<std::int64_t>(context->version());
+            });
 }
 
 void shutdown(app::GameContext *context)

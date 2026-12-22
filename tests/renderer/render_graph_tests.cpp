@@ -36,7 +36,10 @@ namespace
 
 fs::path shaderDir() { return tests::repoRoot(__FILE__) / "shaders" / "rhi"; }
 
-bool contains(const std::vector<std::string> &names, const std::string &name) { return std::find(names.begin(), names.end(), name) != names.end(); }
+bool contains(const std::vector<std::string> &names, const std::string &name)
+{
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
 
 std::ptrdiff_t position(const std::vector<std::string> &names, const std::string &name)
 {
@@ -57,7 +60,8 @@ struct GraphGpu
         {
             return;
         }
-        library = std::make_unique<rd::ShaderLibrary>(*gpu.device, rd::ShaderLibraryConfig{.cacheDirectory = {}, .includeRoots = {shaderDir()}});
+        library =
+            std::make_unique<rd::ShaderLibrary>(*gpu.device, rd::ShaderLibraryConfig{.cacheDirectory = {}, .includeRoots = {shaderDir()}});
         pipelines = std::make_unique<rd::PipelineCache>(*gpu.device);
         auto created = rd::FullscreenBlit::create(*gpu.device, *library, *pipelines, shaderDir());
         INFO((created ? std::string() : created.error().message));
@@ -151,7 +155,7 @@ TEST_SUITE("renderer/render_graph")
             CHECK(graph.culledPasses() == std::vector<std::string>{"orphan"});
             g.gpu.run([&](CommandEncoder &e) { REQUIRE(graph.execute(e).has_value()); });
             CHECK(log == std::vector<std::string>{"make-a", "make-b", "present"}); // la passe écartée n'est pas exécutée
-            CHECK(graph.physicalTexture(unused).isNull());                          // ni sa ressource allouée
+            CHECK(graph.physicalTexture(unused).isNull());                         // ni sa ressource allouée
             CHECK_FALSE(graph.physicalTexture(a).isNull());
 
             // Plusieurs écrivains d'une ressource : ordre de déclaration ; un lecteur voit le contenu final (après le dernier).
@@ -210,7 +214,8 @@ TEST_SUITE("renderer/render_graph")
         }
     }
 
-    TEST_CASE("RenderGraph (REN-01): a cycle is refused with a clear error; invalid declarations are refused; a failing pass stops the frame")
+    TEST_CASE(
+        "RenderGraph (REN-01): a cycle is refused with a clear error; invalid declarations are refused; a failing pass stops the frame")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -255,7 +260,9 @@ TEST_SUITE("renderer/render_graph")
             log.clear();
             const TextureHandle out = g.gpu.target(Format::kRGBA8Unorm, {4, 4}, "out");
             const rd::RgTexture output = graph.importTexture("output", out, {.size = {4, 4}});
-            graph.addPass("fails", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return core::makeError(ErrorCode::kUnknown, "boom"); })
+            graph
+                .addPass("fails", rd::PassType::kRaster,
+                         [](rd::RenderPassContext &) -> core::Result<> { return core::makeError(ErrorCode::kUnknown, "boom"); })
                 .writeColor(output);
             graph.addPass("after", rd::PassType::kGeneric, note(log, "after")).read(output).sideEffect();
             g.gpu.run(
@@ -270,7 +277,8 @@ TEST_SUITE("renderer/render_graph")
         }
     }
 
-    TEST_CASE("RenderGraph (REN-01): a writer that clears does not keep the pass it overwrites; a transient read without producer is refused")
+    TEST_CASE(
+        "RenderGraph (REN-01): a writer that clears does not keep the pass it overwrites; a transient read without producer is refused")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -348,7 +356,7 @@ TEST_SUITE("renderer/render_graph")
             REQUIRE_FALSE(result.has_value());
             INFO(result.error().message);
             CHECK(result.error().message.find("pass 'bad-command'") != std::string::npos);
-            CHECK(log.empty()); // l'image s'est arrêtée
+            CHECK(log.empty());                                         // l'image s'est arrêtée
             CHECK_FALSE(g.gpu->submit(std::move(encoder)).has_value()); // l'encodeur garde son erreur
             g.gpu.expectNoValidationErrors();
         }
@@ -385,7 +393,9 @@ TEST_SUITE("renderer/render_graph")
             const std::string prefix = std::string("test.cpu.") + tests::backendName(backend) + "/";
             graph.setProfilePrefix(prefix);
             const rd::RgTexture output = graph.importTexture("output", out, {.size = {4, 4}});
-            graph.addPass("timed", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).writeColor(output);
+            graph
+                .addPass("timed", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                .writeColor(output);
             g.gpu.run([&](CommandEncoder &e) { REQUIRE(graph.execute(e).has_value()); });
             CHECK(core::Profiler::GetLastTime(prefix + "timed").count() > 0); // une mesure, pas seulement un nom
             g.gpu.expectNoValidationErrors();
@@ -411,20 +421,28 @@ TEST_SUITE("renderer/render_graph")
                 first = graph.createTexture("first", {.size = {4, 4}});
                 second = graph.createTexture("second", {.size = {4, 4}});
                 // Deux chaînes indépendantes : `first` ne sert plus quand `second` naît (même description) : une seule texture.
-                graph.addPass("clear-first", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                graph
+                    .addPass("clear-first", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
                     .writeColor(first, LoadOp::kClear, {1, 0, 0, 1});
                 graph
                     .addPass("copy-first", rd::PassType::kGeneric,
                              [&, first = first, red](rd::RenderPassContext &ctx)
-                             { return g.blit->copy(ctx.encoder(), ctx.texture(first), g.blit->nearestSampler(), ctx.texture(red), Format::kRGBA8Unorm); })
+                             {
+                                 return g.blit->copy(ctx.encoder(), ctx.texture(first), g.blit->nearestSampler(), ctx.texture(red),
+                                                     Format::kRGBA8Unorm);
+                             })
                     .read(first)
                     .write(red);
-                graph.addPass("clear-second", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                graph
+                    .addPass("clear-second", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
                     .writeColor(second, LoadOp::kClear, {0, 1, 0, 1});
                 graph
                     .addPass("copy-second", rd::PassType::kGeneric,
                              [&, second = second, green](rd::RenderPassContext &ctx)
-                             { return g.blit->copy(ctx.encoder(), ctx.texture(second), g.blit->nearestSampler(), ctx.texture(green), Format::kRGBA8Unorm); })
+                             {
+                                 return g.blit->copy(ctx.encoder(), ctx.texture(second), g.blit->nearestSampler(), ctx.texture(green),
+                                                     Format::kRGBA8Unorm);
+                             })
                     .read(second)
                     .write(green);
             };
@@ -448,8 +466,13 @@ TEST_SUITE("renderer/render_graph")
                 graph.reset();
                 const rd::RgTexture red = graph.importTexture("out.red", outRed, {.size = {4, 4}});
                 const rd::RgTexture other = graph.createTexture("other", {.size = {2, 2}});
-                graph.addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).writeColor(other);
-                graph.addPass("use", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).read(other).write(red);
+                graph
+                    .addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    .writeColor(other);
+                graph
+                    .addPass("use", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    .read(other)
+                    .write(red);
                 g.gpu.run([&](CommandEncoder &e) { REQUIRE(graph.execute(e).has_value()); });
             }
             CHECK(graph.transientTexturesCreated() == 2);
@@ -458,8 +481,13 @@ TEST_SUITE("renderer/render_graph")
             // Tampons transitoires : même réserve.
             graph.reset();
             const rd::RgBuffer scratch = graph.createBuffer("scratch", {.size = 256, .usage = BufferUsage::kStorage});
-            graph.addPass("fill", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).write(scratch);
-            graph.addPass("consume", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).read(scratch).sideEffect();
+            graph
+                .addPass("fill", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                .write(scratch);
+            graph
+                .addPass("consume", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                .read(scratch)
+                .sideEffect();
             g.gpu.run([&](CommandEncoder &e) { REQUIRE(graph.execute(e).has_value()); });
             CHECK(graph.transientBuffersCreated() == 1);
             CHECK_FALSE(graph.physicalBuffer(scratch).isNull());
@@ -485,14 +513,16 @@ TEST_SUITE("renderer/render_graph")
             const rd::RgTexture scratch = graph.createTexture("scratch", {.size = {4, 4}});
             TextureHandle seen;
             std::vector<std::string> log;
-            graph.addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+            graph
+                .addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
                 .writeColor(scratch, LoadOp::kClear, {0, 0, 1, 1});
             graph
                 .addPass("copy", rd::PassType::kGeneric,
                          [&](rd::RenderPassContext &ctx)
                          {
                              seen = ctx.texture(out);
-                             return g.blit->copy(ctx.encoder(), ctx.texture(scratch), g.blit->nearestSampler(), ctx.texture(out), Format::kRGBA8Unorm);
+                             return g.blit->copy(ctx.encoder(), ctx.texture(scratch), g.blit->nearestSampler(), ctx.texture(out),
+                                                 Format::kRGBA8Unorm);
                          })
                 .read(scratch)
                 .read(data)
@@ -583,9 +613,12 @@ TEST_SUITE("renderer/render_graph")
                 graph.reset();
                 const rd::RgTexture output = graph.importTexture("output", out, {.size = {16, 16}});
                 const rd::RgTexture dead = graph.createTexture("dead", {.size = {16, 16}});
-                graph.addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                graph
+                    .addPass("clear", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
                     .writeColor(output, LoadOp::kClear, {0, 0, 1, 1});
-                graph.addPass("dead", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).writeColor(dead);
+                graph
+                    .addPass("dead", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    .writeColor(dead);
                 auto encoder = g.gpu->createCommandEncoder();
                 timers.setEncoder(encoder.get());
                 REQUIRE(graph.execute(*encoder).has_value());
@@ -624,10 +657,11 @@ TEST_SUITE("renderer/render_graph")
             REQUIRE(at == floats.size());
             rd::FrameData data;
             std::memcpy(static_cast<void *>(&data), floats.data(), sizeof data); // trivialement copiable : même disposition, sans aliasing
-            CHECK(data.time.x == 1200.0f);                  // champ 12, première composante : la disposition C++ suit le GLSL
+            CHECK(data.time.x == 1200.0f); // champ 12, première composante : la disposition C++ suit le GLSL
             const BufferHandle buffer = g.gpu.buffer(BufferUsage::kUniform, bytesOf(data), 0, "frame");
             BindGroupDesc groupDesc;
-            groupDesc.entries.push_back({.binding = rd::kFrameDataBinding, .type = BindingType::kUniformBuffer, .buffer = buffer, .size = sizeof(rd::FrameData)});
+            groupDesc.entries.push_back(
+                {.binding = rd::kFrameDataBinding, .type = BindingType::kUniformBuffer, .buffer = buffer, .size = sizeof(rd::FrameData)});
             auto group = g.gpu->createBindGroup(groupDesc);
             REQUIRE(group.has_value());
             rd::FrameResources resources{.group = *group, .buffer = buffer, .data = &data, .modelGroup = {}};
@@ -710,18 +744,24 @@ TEST_SUITE("renderer/render_graph")
                 {
                     rd::RenderGraph &graph = builder.graph();
                     const rd::RgTexture shadow = graph.createTexture("shadow", {.format = Format::kRGBA8Unorm, .size = {8, 8}});
-                    graph.addPass("shadow", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).writeColor(shadow);
+                    graph
+                        .addPass("shadow", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                        .writeColor(shadow);
                     builder.addSceneInput(shadow);
                     const rd::RgTexture orphan = graph.createTexture("orphan", {.size = {8, 8}});
-                    graph.addPass("orphan", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).writeColor(orphan);
+                    graph
+                        .addPass("orphan", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                        .writeColor(orphan);
                     // Post-traitement de la scène (REN-17/18) : lit la couleur, écrit une transitoire, la réécrit dans la scène ;
                     // déclaré après la mise à l'échelle, il s'exécute avant elle (elle lit le contenu final de la scène).
                     const rd::RgTexture scene = builder.resources().sceneColor;
                     const rd::RgTexture blurred = graph.createTexture("post.tmp", {.size = builder.resources().renderSize});
-                    graph.addPass("post.extract", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    graph
+                        .addPass("post.extract", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
                         .read(scene)
                         .writeColor(blurred);
-                    graph.addPass("post.apply", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    graph
+                        .addPass("post.apply", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
                         .read(blurred)
                         .write(scene);
                     graph

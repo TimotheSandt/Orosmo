@@ -22,6 +22,9 @@
 // API-39 (lot 2) : des couches par-dessus le clip du corps entier (couche 0) : `playLayer(n, clip, fondu, options)` (n >= 1 :
 // remplacement ou additif, poids, masque d'os ; `LayerStack`), `stopLayer`, lectures par couche ; `stop` les arrête toutes et
 // `playback` / `setPlayback` les portent (une couche dont ce modèle n'a pas le clip reste inerte, gardée par son nom).
+// ANIM-07 : niveaux de détail d'un modèle animé. `useClipsOf(base)` donne à un niveau réduit chaque clip de `base` par son nom et
+// à la même durée (ses propres clips étirés, ou ceux de `base` sur un squelette aux mêmes noms d'os) ; le changement de niveau passe
+// alors l'état entier par `playback` / `setPlayback`, au même temps (qui est aussi le même temps normalisé).
 #pragma once
 
 #include "orosmo/anim/clip.hpp"
@@ -43,6 +46,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace orosmo::anim
@@ -58,16 +62,24 @@ struct AnimatedModelOptions
 // API-39 : l'état entier du lecteur, par noms de clips (un autre modèle aux mêmes noms le reprend : niveaux de détail).
 struct Playback
 {
-    std::string clip;      // clip joué ; vide : aucun (pose de repos, ou fondu vers elle si `from` est donné)
-    float time = 0.0f;     // temps local du clip
+    std::string clip;  // clip joué ; vide : aucun (pose de repos, ou fondu vers elle si `from` est donné)
+    float time = 0.0f; // temps local du clip
     PlayOptions options{};
-    std::string from;      // pendant un fondu : le clip quitté (vide : pas de fondu)
+    std::string from; // pendant un fondu : le clip quitté (vide : pas de fondu)
     float fromTime = 0.0f;
     PlayOptions fromOptions{};
     float fadeElapsed = 0.0f;
     float fadeDuration = 0.0f;
     bool paused = false;
     std::vector<LayerPlayback> layers; // API-39 (lot 2) : les couches >= 1, dans l'ordre
+};
+
+// ANIM-07 : ce que `AnimatedModel::useClipsOf` a fait des clips d'un niveau de détail.
+struct LevelClips
+{
+    std::size_t own = 0;       // clips du niveau aux noms de ceux du modèle (cas b : ses propres animations)
+    std::size_t stretched = 0; // parmi eux, ceux d'une autre durée, étirés à celle du clip du modèle
+    std::size_t shared = 0;    // clips du modèle repris par noms d'os (cas a : même animation, squelette compatible)
 };
 
 enum class SkinningPath : std::uint8_t
@@ -86,8 +98,8 @@ class AnimatedModel
     static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader,
                                                                const std::filesystem::path &path, const AnimatedModelOptions &options = {});
     // Depuis un modèle déjà en mémoire (chargeur partagé).
-    static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader, assets::Model model,
-                                                               const AnimatedModelOptions &options = {});
+    static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader,
+                                                               assets::Model model, const AnimatedModelOptions &options = {});
 
     AnimatedModel(const AnimatedModel &) = delete;
     AnimatedModel &operator=(const AnimatedModel &) = delete;
@@ -100,6 +112,26 @@ class AnimatedModel
     // Avance le lecteur de `dt` secondes (temps fourni : déterministe) et envoie la pose. Sans clip joué : pose de repos.
     // kInvalidArgument pour un `dt` non fini (comme une vitesse ou une durée de fondu non finie dans `play` / `crossFade`).
     core::Result<> update(float dt);
+    // ANIM-07 : fait de ce modèle un niveau de détail de `base` : il pourra jouer chaque clip de `base`, par son nom, au même temps.
+    // Pour chaque clip de `base` : ce modèle a un clip de ce nom (cas b, ses propres animations) : il le garde, étiré à la durée de
+    // celui de `base` s'il dure autrement (même temps normalisé, même fin) ; sinon (cas a, même animation) le clip de `base` est
+    // repris, ses pistes posées sur les nœuds de mêmes noms (`Clip::remapped`). Le cas (a) demande un squelette compatible : chaque
+    // os (articulation d'une peau) de ce modèle existe dans `base` sous le même nom et pend au même parent (par nom) ; il peut en
+    // avoir moins (pistes des os absents retirées) ; au moins un nœud animé est commun. kInvalidArgument sinon, avec les clips et les
+    // os en cause ; rien ne change alors. À appeler avant de jouer (un clip en cours garde son temps). `base` sans clip : rien.
+    core::Result<LevelClips> useClipsOf(const AnimatedModel &base);
+    // `useClipsOf` en deux temps (plusieurs niveaux changés ensemble ou pas du tout, `app::SceneRenderSystem::setCrowdLod`) :
+    // `prepareClipsOf` vérifie et prépare sans rien changer (mêmes erreurs ; aussi une durée de clip non finie) ; `applyClips`
+    // pose ce qui est préparé et ne peut pas échouer. Un `ClipsChange` sert une fois, sur ce modèle, sans autre changement de clips
+    // entre les deux.
+    struct ClipsChange
+    {
+        LevelClips summary;
+        std::vector<std::pair<std::size_t, Clip>> replaced; // ses clips étirés, par indice
+        std::vector<Clip> added;                            // clips de `base` repris
+    };
+    core::Result<ClipsChange> prepareClipsOf(const AnimatedModel &base) const;
+    void applyClips(ClipsChange change);
     // Reprend le clip, le temps et la vitesse de `other` (même noms de clips : niveaux de détail d'un même objet), sans fondu.
     // Rien si `other` ne joue rien ou si ce modèle n'a pas ce clip.
     core::Result<> followPlayer(const AnimatedModel &other);
@@ -122,7 +154,7 @@ class AnimatedModel
     bool layerInTransition(int layer) const;
     core::Result<> setLayerSpeed(int layer, float speed);
     void setLayerLoop(int layer, LoopMode loop) noexcept;
-    std::vector<int> layers() const { return layers_.playing(); } // couches >= 1 qui jouent un clip
+    std::vector<int> layers() const { return layers_.playing(); }         // couches >= 1 qui jouent un clip
     int freeLayer(int from = 1) const { return layers_.freeLayer(from); } // la plus petite >= from (>= 1) sans rien
     const LayerStack &layerStack() const noexcept { return layers_; }
     // API-39 : vitesse et mode du clip joué, changés sans le relancer (temps et fondu gardés). Sans clip : rien. Une vitesse non
@@ -162,6 +194,32 @@ class AnimatedModel
     bool texturesStale() const;
     // Recrée le modèle dessinable et le skinning (même pose, même lecteur), ex. après un changement de textures ou d'ombres.
     core::Result<> rebuild();
+    // M10 bis L20 : matériaux changés sur un modèle déjà fait (verre de l'API simple, `oro::Entity::setTransmission`). `setMaterial`
+    // remplace le matériau `index` du fichier (`model().materials`) : le modèle dessinable reçoit tout de suite le nouveau
+    // (`RenderModel::setMaterial` : mêmes maillages, casters et lightmaps gardés) et une reconstruction (`rebuild`,
+    // `reloadChanged`) le garde, puisqu'il est dans `model()`. Erreurs : indice hors bornes, texture citée inconnue, texture
+    // illisible, variante non compilée ; rien n'a changé. Les maillages sans matériau gardent celui par défaut ; une foule
+    // (`CrowdRenderer`) faite avant garde les anciens (G402).
+    core::Result<> setMaterial(std::size_t index, assets::MaterialData material);
+    // `setMaterial` en deux temps (plusieurs matériaux, ou plusieurs modèles, changés ensemble ou pas du tout) : `prepareMaterial`
+    // vérifie, lit les textures, crée le matériau et compile ses variantes sans rien changer (mêmes erreurs) ; `applyMaterial`
+    // pose ce qui est préparé et ne peut pas échouer. Un `MaterialChange` sert une fois, sur ce modèle, avant un autre
+    // `rebuild`, `reloadChanged` ou `addTexture`. Seules les textures du matériau posé sont notées à jour : une texture rechargée
+    // d'un autre matériau laisse `texturesStale()` vrai.
+    struct MaterialChange
+    {
+        assets::MaterialData data;
+        assets::RenderModel::MaterialChange render;
+        // Les textures liées par le groupe préparé, relues à `prepareMaterial` (revue de #156) : `applyMaterial` les note telles
+        // quelles, une texture rechargée entre les deux laisse donc `texturesStale()` vrai.
+        std::vector<rhi::TextureHandle> textures;
+    };
+    core::Result<MaterialChange> prepareMaterial(std::size_t index, assets::MaterialData material) const;
+    void applyMaterial(MaterialChange change);
+    // Ajoute une image (fichier ou octets encodés) et sa texture au modèle, pour un `TextureRef` d'un matériau donné ensuite à
+    // `setMaterial` ; rend l'indice de la texture. Un fichier déjà ajouté ainsi (même chemin, sans octets) rend sa texture
+    // d'avant : changer de masque plusieurs fois ne fait pas grandir le modèle. Rien n'est lu avant `setMaterial`.
+    int addTexture(assets::ImageData image);
 
     SkinningPath skinningPath() const noexcept { return skinned_ ? SkinningPath::kGpu : SkinningPath::kCpu; }
     const assets::Model &model() const noexcept { return model_; }
@@ -243,7 +301,7 @@ class AnimatedModel
     std::unique_ptr<assets::RenderModel> render_;
     std::optional<SkinnedModel> skinned_;
     std::vector<CpuEntry> cpu_;
-    std::vector<rhi::TextureHandle> installedTextures_; // textures liées par le modèle dessinable installé
+    std::vector<rhi::TextureHandle> installedTextures_;      // textures liées par le modèle dessinable installé
     std::optional<std::vector<PoseBoundsPart>> boundsParts_; // poseBounds, calculées à la première demande
 };
 

@@ -62,7 +62,8 @@ core::Result<> checkPrimitive(const MeshPrimitive &p)
     {
         return makeError(ErrorCode::kInvalidArgument, "generateLightmapUvs: index out of the vertices");
     }
-    if (std::ranges::any_of(p.positions, [](const core::Vec3 &v) { return !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z); }))
+    if (std::ranges::any_of(p.positions,
+                            [](const core::Vec3 &v) { return !std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z); }))
     {
         return makeError(ErrorCode::kInvalidArgument, "generateLightmapUvs: a position is not finite");
     }
@@ -71,11 +72,13 @@ core::Result<> checkPrimitive(const MeshPrimitive &p)
 
 core::Result<> checkOptions(const LightmapUvOptions &o)
 {
-    if (!(o.hardAngle > 0.0f && o.hardAngle <= 180.0f) || !(o.angleError >= 0.0f) || !(o.areaError >= 0.0f) || !std::isfinite(o.angleError) ||
-        !std::isfinite(o.areaError) || o.resolution < 16 || o.resolution > 16384 || o.packMargin > o.resolution / 4)
+    if (!(o.hardAngle > 0.0f && o.hardAngle <= 180.0f) || !(o.angleError >= 0.0f) || !(o.areaError >= 0.0f) ||
+        !std::isfinite(o.angleError) || !std::isfinite(o.areaError) || o.resolution < 16 || o.resolution > 16384 ||
+        o.packMargin > o.resolution / 4)
     {
-        return makeError(ErrorCode::kInvalidArgument, "generateLightmapUvs: hardAngle must be in ]0, 180], angleError and areaError finite and >= 0, "
-                                                       "resolution in [16, 16384] and packMargin at most resolution / 4");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "generateLightmapUvs: hardAngle must be in ]0, 180], angleError and areaError finite and >= 0, "
+                         "resolution in [16, 16384] and packMargin at most resolution / 4");
     }
     return {};
 }
@@ -116,7 +119,8 @@ std::vector<core::Vec3> cornerNormals(const MeshPrimitive &p, float hardAngle)
         // +0.0 pour que -0 et 0 soient la même position.
         const std::array<std::uint32_t, 3> bits{std::bit_cast<std::uint32_t>(q.x + 0.0f), std::bit_cast<std::uint32_t>(q.y + 0.0f),
                                                 std::bit_cast<std::uint32_t>(q.z + 0.0f)};
-        const std::uint64_t key = (static_cast<std::uint64_t>(bits[0]) * 0x9E3779B97F4A7C15ull) ^ (static_cast<std::uint64_t>(bits[1]) << 21) ^
+        const std::uint64_t key = (static_cast<std::uint64_t>(bits[0]) * 0x9E3779B97F4A7C15ull) ^
+                                  (static_cast<std::uint64_t>(bits[1]) << 21) ^
                                   (static_cast<std::uint64_t>(bits[2]) * 0xC2B2AE3D27D4EB4Full);
         auto &bucket = buckets[key];
         const auto same = std::ranges::find_if(bucket, [&](std::uint32_t w) { return p.positions[firstOf[w]] == q; });
@@ -190,7 +194,9 @@ std::vector<core::Vec3> cornerNormals(const MeshPrimitive &p, float hardAngle)
     {
         const core::Vec3 &s = sum[findRoot(parent, c)];
         const float len2 = glm::dot(s, s);
-        out[c] = len2 > 0.0f && std::isfinite(len2) ? s / std::sqrt(len2) : (faceUnit[c / 3] == core::Vec3(0.0f) ? core::Vec3(0.0f, 1.0f, 0.0f) : faceUnit[c / 3]);
+        out[c] = len2 > 0.0f && std::isfinite(len2)
+                     ? s / std::sqrt(len2)
+                     : (faceUnit[c / 3] == core::Vec3(0.0f) ? core::Vec3(0.0f, 1.0f, 0.0f) : faceUnit[c / 3]);
     }
     return out;
 }
@@ -203,8 +209,8 @@ struct AtlasDeleter
 struct Unwrap
 {
     std::vector<std::uint32_t> source;  // sommet d'origine de chaque nouveau sommet
-    std::vector<core::Vec2> uv;          // UV2 de chaque nouveau sommet
-    std::vector<std::uint32_t> indices;  // nouveaux triangles (même ordre)
+    std::vector<core::Vec2> uv;         // UV2 de chaque nouveau sommet
+    std::vector<std::uint32_t> indices; // nouveaux triangles (même ordre)
     std::uint32_t chartCount = 0;
     std::uint32_t atlasSize = 0;
 };
@@ -232,7 +238,8 @@ core::Result<Unwrap> unwrap(const MeshPrimitive &p, const std::vector<core::Vec3
     decl.indexFormat = xatlas::IndexFormat::UInt32;
     if (const xatlas::AddMeshError added = xatlas::AddMesh(atlas.get(), decl, 1); added != xatlas::AddMeshError::Success)
     {
-        return makeError(ErrorCode::kUnknown, std::string("generateLightmapUvs: xatlas refused the mesh (") + xatlas::StringForEnum(added) + ")");
+        return makeError(ErrorCode::kUnknown,
+                         std::string("generateLightmapUvs: xatlas refused the mesh (") + xatlas::StringForEnum(added) + ")");
     }
     xatlas::ChartOptions chart;
     chart.maxCost = maxCost;
@@ -266,8 +273,9 @@ core::Result<Unwrap> unwrap(const MeshPrimitive &p, const std::vector<core::Vec3
             return makeError(ErrorCode::kUnknown, "generateLightmapUvs: xatlas returned an unknown vertex");
         }
         const std::uint32_t source = p.indices[v.xref];
-        const core::Vec2 uv = v.atlasIndex < 0 ? core::Vec2(0.0f)
-                                               : glm::clamp(core::Vec2(v.uv[0] * scale, v.uv[1] * scale), core::Vec2(0.0f), core::Vec2(1.0f));
+        const core::Vec2 uv = v.atlasIndex < 0
+                                  ? core::Vec2(0.0f)
+                                  : glm::clamp(core::Vec2(v.uv[0] * scale, v.uv[1] * scale), core::Vec2(0.0f), core::Vec2(1.0f));
         const auto key = std::make_tuple(source, std::bit_cast<std::uint32_t>(uv.x), std::bit_cast<std::uint32_t>(uv.y));
         const auto [it, added] = made.try_emplace(key, static_cast<std::uint32_t>(out.source.size()));
         if (added)
@@ -297,7 +305,8 @@ template <typename T> std::vector<T> remap(const std::vector<T> &from, const std
 
 } // namespace
 
-UvDistortion measureUvDistortion(std::span<const core::Vec3> positions, std::span<const core::Vec2> uvs, std::span<const std::uint32_t> indices)
+UvDistortion measureUvDistortion(std::span<const core::Vec3> positions, std::span<const core::Vec2> uvs,
+                                 std::span<const std::uint32_t> indices)
 {
     UvDistortion out;
     if (positions.size() != uvs.size())
@@ -469,8 +478,9 @@ core::Result<ModelLightmapUvReport> generateModelLightmapUvs(Model &model, const
             }
             list += ": " + r.reason;
         }
-        LOG_WARNING(who.empty() ? std::string("model") : std::string(who), ": generateLightmapUvs: ", report.refused.size(), " primitive(s) left without lightmap UVs ",
-                    "(they hide and bounce the light of the bake but get no place, G1094), ", report.generated, " unwrapped: ", list);
+        LOG_WARNING(who.empty() ? std::string("model") : std::string(who), ": generateLightmapUvs: ", report.refused.size(),
+                    " primitive(s) left without lightmap UVs ", "(they hide and bounce the light of the bake but get no place, G1094), ",
+                    report.generated, " unwrapped: ", list);
     }
     return report;
 }

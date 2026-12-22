@@ -17,7 +17,8 @@ namespace
 class DebugViewFeature final : public RenderFeature
 {
   public:
-    DebugViewFeature(rhi::Device &device, PipelineCache &pipelines, std::shared_ptr<ShaderProgram> program, Aov aov, rhi::SamplerHandle sampler)
+    DebugViewFeature(rhi::Device &device, PipelineCache &pipelines, std::shared_ptr<ShaderProgram> program, Aov aov,
+                     rhi::SamplerHandle sampler)
         : device_(device), pipelines_(pipelines), program_(std::move(program)), aov_(aov), sampler_(sampler)
     {
     }
@@ -44,14 +45,15 @@ class DebugViewFeature final : public RenderFeature
             .addPass("debug.view", PassType::kRaster,
                      [this, source, sceneColor](RenderPassContext &ctx) -> core::Result<>
                      {
-                         // Le groupe vit jusqu'à ce que la texture change (redimensionnement) ou que le plugin disparaisse : le détruire ici
-                         // le libérerait pendant l'enregistrement, avant le submit de l'encodeur (une soumission synchrone entre-temps le
-                         // verrait libéré : VUID-vkFreeDescriptorSets-pDescriptorSets-00309). Destruction retardée par le RHI ensuite.
+                         // Le groupe vit jusqu'à ce que la texture change (redimensionnement) ou que le plugin disparaisse : le détruire
+                         // ici le libérerait pendant l'enregistrement, avant le submit de l'encodeur (une soumission synchrone entre-temps
+                         // le verrait libéré : VUID-vkFreeDescriptorSets-pDescriptorSets-00309). Destruction retardée par le RHI ensuite.
                          const rhi::TextureHandle texture = ctx.texture(source);
                          if (group_.isNull() || texture != groupTexture_)
                          {
                              rhi::BindGroupDesc desc;
-                             desc.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = texture, .sampler = sampler_});
+                             desc.entries.push_back(
+                                 {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = texture, .sampler = sampler_});
                              desc.debugName = "debug.view.source";
                              auto created = ctx.device().createBindGroup(desc);
                              if (!created)
@@ -134,7 +136,8 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
     if (frameOpen_ || executing_)
     {
         // Revue PR #37 : l'ancien plugin `debug.view` resterait (retrait différé) et le nouveau serait refusé ; rien n'est changé.
-        return makeError(ErrorCode::kBusy, "SceneRenderer::setDebugView: refused during a frame (between beginFrame and the end of endFrame)");
+        return makeError(ErrorCode::kBusy,
+                         "SceneRenderer::setDebugView: refused during a frame (between beginFrame and the end of endFrame)");
     }
     std::shared_ptr<ShaderProgram> program;
     std::shared_ptr<ShaderProgram> texturedProgram;
@@ -143,83 +146,89 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
     std::unique_ptr<RenderFeature> feature;
     switch (view)
     {
-    case DebugView::kNormals:
-    case DebugView::kMotion:
-    {
-        const bool normals = view == DebugView::kNormals;
-        auto loaded = library_.loadGraphics(shaderDirectory_ / "blit.vert", shaderDirectory_ / "debug_view_aov.frag", {{"OROSMO_VIEW", normals ? "1" : "2"}});
-        if (!loaded)
+        case DebugView::kNormals:
+        case DebugView::kMotion:
         {
-            return std::unexpected(loaded.error());
-        }
-        rhi::SamplerDesc sd;
-        sd.minFilter = rhi::Filter::kNearest;
-        sd.magFilter = rhi::Filter::kNearest;
-        sd.mipFilter = std::nullopt;
-        sd.addressU = rhi::AddressMode::kClampToEdge;
-        sd.addressV = rhi::AddressMode::kClampToEdge;
-        sd.debugName = "debug.view";
-        auto sampler = device_.createSampler(sd);
-        if (!sampler)
-        {
-            return std::unexpected(sampler.error());
-        }
-        feature = std::make_unique<DebugViewFeature>(device_, pipelines_, *loaded, normals ? Aov::kNormals : Aov::kMotion, *sampler);
-        break;
-    }
-    case DebugView::kAlbedo:
-    case DebugView::kOverdraw:
-    case DebugView::kWireframe:
-    {
-        const char *mode = view == DebugView::kAlbedo ? "1" : (view == DebugView::kOverdraw ? "2" : "3");
-        auto loaded = library_.loadGraphics(shaderDirectory_ / "mesh.vert", shaderDirectory_ / "debug_view.frag", {{"OROSMO_DEBUG_VIEW", mode}});
-        if (!loaded)
-        {
-            return std::unexpected(loaded.error());
-        }
-        program = *loaded;
-        // Variante des maillages texturés (mesh_textured.vert : uv à l'emplacement 2) : l'albédo est le texel, pas les uv.
-        auto textured = library_.loadGraphics(shaderDirectory_ / "mesh_textured.vert", shaderDirectory_ / "debug_view.frag",
-                                              {{"OROSMO_DEBUG_VIEW", mode}, {"OROSMO_TEXTURED", "1"}});
-        if (!textured)
-        {
-            return std::unexpected(textured.error());
-        }
-        texturedProgram = *textured;
-        break;
-    }
-    case DebugView::kLightmapUv:
-    {
-        // M10 L7c-1 : quatre variantes, avec ou sans UV2 (OROSMO_LIGHTMAP : second flux à l'emplacement 11), texturée ou non.
-        const auto load = [&](const char *vertex, bool textured, bool lightmap) -> core::Result<std::shared_ptr<ShaderProgram>>
-        {
-            std::vector<Define> defines{{"OROSMO_DEBUG_VIEW", "4"}};
-            if (textured)
-                defines.emplace_back("OROSMO_TEXTURED", "1");
-            if (lightmap)
-                defines.emplace_back("OROSMO_LIGHTMAP", "1");
-            return library_.loadGraphics(shaderDirectory_ / vertex, shaderDirectory_ / "debug_view.frag", defines);
-        };
-        auto plain = load("mesh.vert", false, false);
-        auto plainTextured = load("mesh_textured.vert", true, false);
-        auto lightmap = load("mesh.vert", false, true);
-        auto lightmapTextured = load("mesh_textured.vert", true, true);
-        for (const auto *loaded : {&plain, &plainTextured, &lightmap, &lightmapTextured})
-        {
-            if (!*loaded)
+            const bool normals = view == DebugView::kNormals;
+            auto loaded = library_.loadGraphics(shaderDirectory_ / "blit.vert", shaderDirectory_ / "debug_view_aov.frag",
+                                                {{"OROSMO_VIEW", normals ? "1" : "2"}});
+            if (!loaded)
             {
-                return std::unexpected(loaded->error());
+                return std::unexpected(loaded.error());
             }
+            rhi::SamplerDesc sd;
+            sd.minFilter = rhi::Filter::kNearest;
+            sd.magFilter = rhi::Filter::kNearest;
+            sd.mipFilter = std::nullopt;
+            sd.addressU = rhi::AddressMode::kClampToEdge;
+            sd.addressV = rhi::AddressMode::kClampToEdge;
+            sd.debugName = "debug.view";
+            auto sampler = device_.createSampler(sd);
+            if (!sampler)
+            {
+                return std::unexpected(sampler.error());
+            }
+            feature = std::make_unique<DebugViewFeature>(device_, pipelines_, *loaded, normals ? Aov::kNormals : Aov::kMotion, *sampler);
+            break;
         }
-        program = *plain;
-        texturedProgram = *plainTextured;
-        lightmapProgram = *lightmap;
-        lightmapTexturedProgram = *lightmapTextured;
-        break;
-    }
-    case DebugView::kNone:
-    case DebugView::kLod:
-        break;
+        case DebugView::kAlbedo:
+        case DebugView::kOverdraw:
+        case DebugView::kWireframe:
+        {
+            const char *mode = view == DebugView::kAlbedo ? "1" : (view == DebugView::kOverdraw ? "2" : "3");
+            auto loaded =
+                library_.loadGraphics(shaderDirectory_ / "mesh.vert", shaderDirectory_ / "debug_view.frag", {{"OROSMO_DEBUG_VIEW", mode}});
+            if (!loaded)
+            {
+                return std::unexpected(loaded.error());
+            }
+            program = *loaded;
+            // Variante des maillages texturés (mesh_textured.vert : uv à l'emplacement 2) : l'albédo est le texel, pas les uv.
+            auto textured = library_.loadGraphics(shaderDirectory_ / "mesh_textured.vert", shaderDirectory_ / "debug_view.frag",
+                                                  {{"OROSMO_DEBUG_VIEW", mode}, {"OROSMO_TEXTURED", "1"}});
+            if (!textured)
+            {
+                return std::unexpected(textured.error());
+            }
+            texturedProgram = *textured;
+            break;
+        }
+        case DebugView::kLightmapUv:
+        {
+            // M10 L7c-1 : quatre variantes, avec ou sans UV2 (OROSMO_LIGHTMAP : second flux à l'emplacement 11), texturée ou non.
+            const auto load = [&](const char *vertex, bool textured, bool lightmap) -> core::Result<std::shared_ptr<ShaderProgram>>
+            {
+                std::vector<Define> defines{{"OROSMO_DEBUG_VIEW", "4"}};
+                if (textured)
+                    defines.emplace_back("OROSMO_TEXTURED", "1");
+                if (lightmap)
+                    defines.emplace_back("OROSMO_LIGHTMAP", "1");
+                return library_.loadGraphics(shaderDirectory_ / vertex, shaderDirectory_ / "debug_view.frag", defines);
+            };
+            auto plain = load("mesh.vert", false, false);
+            auto plainTextured = load("mesh_textured.vert", true, false);
+            auto lightmap = load("mesh.vert", false, true);
+            auto lightmapTextured = load("mesh_textured.vert", true, true);
+            for (const auto *loaded : {&plain, &plainTextured, &lightmap, &lightmapTextured})
+            {
+                if (!*loaded)
+                {
+                    return std::unexpected(loaded->error());
+                }
+            }
+            program = *plain;
+            texturedProgram = *plainTextured;
+            lightmapProgram = *lightmap;
+            lightmapTexturedProgram = *lightmapTextured;
+            break;
+        }
+        case DebugView::kNone:
+        case DebugView::kLod:
+        case DebugView::kCascades:
+        case DebugView::kClusters:
+            // Cascades et clusters (M10 bis, G1043) : pas de programme ni de passe en plus ; ils passent par les macros
+            // OROSMO_CASCADE_DEBUG et OROSMO_CLUSTER_DEBUG que `shaderDefines()` ajoute (révision de programmes relancée).
+            break;
     }
     removeFeature("debug.view");
     debugViewProgram_ = std::move(program);
@@ -238,19 +247,28 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
     return {};
 }
 
+bool applyDebugViewState(GraphicsState &state, DebugView view, bool lines)
+{
+    if (view != DebugView::kOverdraw || lines)
+    {
+        return false;
+    }
+    // Chaque fragment s'additionne, sans test de profondeur : ce qu'on compte, c'est ce qui serait dessiné.
+    state.depth = {false, false, rhi::CompareOp::kAlways};
+    state.colorTargets[0].blend = {true,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendOp::kAdd,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendOp::kAdd};
+    return true;
+}
+
 void SceneRenderer::configureMaterialState(GraphicsState &state, BlendMode blend, bool lines) const
 {
-    if (debugView_ == DebugView::kOverdraw && !lines)
+    if (applyDebugViewState(state, debugView_, lines))
     {
-        // Chaque fragment s'additionne, sans test de profondeur : ce qu'on compte, c'est ce qui serait dessiné.
-        state.depth = {false, false, rhi::CompareOp::kAlways};
-        state.colorTargets[0].blend = {true,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendOp::kAdd,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendOp::kAdd};
         return;
     }
     if (blend != BlendMode::kOpaque)
@@ -265,22 +283,35 @@ std::string_view debugViewName(DebugView view) noexcept
 {
     switch (view)
     {
-    case DebugView::kNone: return "none";
-    case DebugView::kNormals: return "normals";
-    case DebugView::kAlbedo: return "albedo";
-    case DebugView::kOverdraw: return "overdraw";
-    case DebugView::kLod: return "lod";
-    case DebugView::kWireframe: return "wireframe";
-    case DebugView::kMotion: return "motion";
-    case DebugView::kLightmapUv: return "uv2";
+        case DebugView::kNone:
+            return "none";
+        case DebugView::kNormals:
+            return "normals";
+        case DebugView::kAlbedo:
+            return "albedo";
+        case DebugView::kOverdraw:
+            return "overdraw";
+        case DebugView::kLod:
+            return "lod";
+        case DebugView::kWireframe:
+            return "wireframe";
+        case DebugView::kMotion:
+            return "motion";
+        case DebugView::kLightmapUv:
+            return "uv2";
+        case DebugView::kCascades:
+            return "cascades";
+        case DebugView::kClusters:
+            return "clusters";
     }
     return "none";
 }
 
 std::optional<DebugView> debugViewFromName(std::string_view name) noexcept
 {
-    for (const DebugView view : {DebugView::kNone, DebugView::kNormals, DebugView::kAlbedo, DebugView::kOverdraw, DebugView::kLod,
-                                 DebugView::kWireframe, DebugView::kMotion, DebugView::kLightmapUv})
+    for (const DebugView view :
+         {DebugView::kNone, DebugView::kNormals, DebugView::kAlbedo, DebugView::kOverdraw, DebugView::kLod, DebugView::kWireframe,
+          DebugView::kMotion, DebugView::kLightmapUv, DebugView::kCascades, DebugView::kClusters})
     {
         if (debugViewName(view) == name)
         {

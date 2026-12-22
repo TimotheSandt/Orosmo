@@ -64,10 +64,14 @@ const char *lineStyle(ConsoleLineKind kind)
 {
     switch (kind)
     {
-    case ConsoleLineKind::kInput: return "debugInputLine";
-    case ConsoleLineKind::kWarning: return "debugWarning";
-    case ConsoleLineKind::kError: return "debugError";
-    case ConsoleLineKind::kOutput: break;
+        case ConsoleLineKind::kInput:
+            return "debugInputLine";
+        case ConsoleLineKind::kWarning:
+            return "debugWarning";
+        case ConsoleLineKind::kError:
+            return "debugError";
+        case ConsoleLineKind::kOutput:
+            break;
     }
     return "debugText";
 }
@@ -205,8 +209,10 @@ std::unique_ptr<Widget> entityPanel(scene::World &world, scene::Entity entity)
 
 bool debugTabFromName(std::string_view name, DebugTab &out)
 {
-    static constexpr std::pair<std::string_view, DebugTab> kNames[] = {
-        {"console", DebugTab::kConsole}, {"widgets", DebugTab::kWidgets}, {"entities", DebugTab::kEntities}, {"profiler", DebugTab::kProfiler}};
+    static constexpr std::pair<std::string_view, DebugTab> kNames[] = {{"console", DebugTab::kConsole},
+                                                                       {"widgets", DebugTab::kWidgets},
+                                                                       {"entities", DebugTab::kEntities},
+                                                                       {"profiler", DebugTab::kProfiler}};
     for (const auto &[n, tab] : kNames)
     {
         if (n == name)
@@ -281,7 +287,10 @@ void DebugTools::build()
         auto page = std::make_unique<VBox>();
         page->setHeight(SizeSpec::fill());
         page->emplace<Label>(std::string(), "debugText").bindText([this] { return frameText_; });
-        page->emplace<Plot>([this] { return frames_.cpu(); }).setWidth(SizeSpec::fill()).setHeight(SizeSpec::fixed(70.0f)).setId("debugFramePlot");
+        page->emplace<Plot>([this] { return frames_.cpu(); })
+            .setWidth(SizeSpec::fill())
+            .setHeight(SizeSpec::fixed(70.0f))
+            .setId("debugFramePlot");
         auto &scroll = page->emplace<ScrollView>();
         scroll.setHeight(SizeSpec::fill()).setWidth(SizeSpec::fill());
         profilerList_ = &scroll.emplace<VBox>();
@@ -341,10 +350,18 @@ void DebugTools::update(const InputFrame &input, glm::vec2 viewport)
     (void)console_.pollLog();
     switch (tab())
     {
-    case DebugTab::kConsole: refreshConsole(); break;
-    case DebugTab::kWidgets: refreshWidgets(); break;
-    case DebugTab::kEntities: refreshEntities(); break;
-    case DebugTab::kProfiler: refreshProfiler(input.deltaTime); break;
+        case DebugTab::kConsole:
+            refreshConsole();
+            break;
+        case DebugTab::kWidgets:
+            refreshWidgets();
+            break;
+        case DebugTab::kEntities:
+            refreshEntities();
+            break;
+        case DebugTab::kProfiler:
+            refreshProfiler(input.deltaTime);
+            break;
     }
     InputFrame own = input;
     // F12 bascule les outils : il n'est pas proposé à leurs widgets.
@@ -484,9 +501,8 @@ void DebugTools::refreshEntities()
         if (world_ != nullptr && !selected.isNull())
         {
             if (entityLabel_) // API-25 : le nom donné par l'application, relu à chaque image
-                entityBody_->emplace<Label>(std::string(), "debugText").bindText([this, selected] {
-                    return entityLabel_ ? entityLabel_(selected) : std::string();
-                });
+                entityBody_->emplace<Label>(std::string(), "debugText")
+                    .bindText([this, selected] { return entityLabel_ ? entityLabel_(selected) : std::string(); });
             entityBody_->add(entityPanel(*world_, selected));
         }
     }
@@ -513,7 +529,8 @@ void DebugTools::refreshProfiler(float deltaTime)
     {
         profilerList_->clearChildren();
         for (std::size_t i = 0; i < profilerText_.size(); ++i)
-            profilerList_->emplace<Label>(std::string(), "debugText").bindText([this, i] { return i < profilerText_.size() ? profilerText_[i] : std::string(); });
+            profilerList_->emplace<Label>(std::string(), "debugText")
+                .bindText([this, i] { return i < profilerText_.size() ? profilerText_[i] : std::string(); });
     }
 }
 

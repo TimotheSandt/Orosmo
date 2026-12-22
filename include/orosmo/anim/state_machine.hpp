@@ -32,9 +32,9 @@ struct AnimTransition
 {
     std::string from; // vide : depuis n'importe quel état (sauf `to`)
     std::string to;
-    float duration = 0.2f; // fondu, secondes (0 : coupe nette)
+    float duration = 0.2f;   // fondu, secondes (0 : coupe nette)
     std::string condition{}; // booléen vrai ou déclencheur posé ; vide : aucune condition
-    bool atEnd = false;    // seulement quand le clip de l'état d'origine a fini (kOnce) ou fait un tour (kLoop)
+    bool atEnd = false;      // seulement quand le clip de l'état d'origine a fini (kOnce) ou fait un tour (kLoop)
 };
 
 struct FiredEvent
@@ -90,7 +90,7 @@ class StateMachine
     std::set<std::string> triggers_;
     std::string current_;
     float currentTime_ = 0.0f;
-    bool currentEnded_ = false; // le clip courant a fini ou bouclé pendant ce `update`
+    bool currentEnded_ = false;       // le clip courant a fini ou bouclé pendant ce `update`
     std::optional<Playing> previous_; // état quitté pendant un fondu
     float fadeElapsed_ = 0.0f;
     float fadeDuration_ = 0.0f;

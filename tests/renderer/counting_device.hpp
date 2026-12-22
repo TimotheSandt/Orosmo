@@ -45,7 +45,8 @@ class CountingDevice final : public orosmo::rhi::Device
         return capabilitiesOverride ? *capabilitiesOverride : inner_.capabilities();
     }
     std::uint32_t framesInFlight() const noexcept override { return inner_.framesInFlight(); }
-    orosmo::rhi::Result<orosmo::rhi::BufferHandle> createBuffer(const orosmo::rhi::BufferDesc &desc, std::span<const std::byte> initial) override
+    orosmo::rhi::Result<orosmo::rhi::BufferHandle> createBuffer(const orosmo::rhi::BufferDesc &desc,
+                                                                std::span<const std::byte> initial) override
     {
         auto r = inner_.createBuffer(desc, initial);
         if (r)
@@ -54,7 +55,10 @@ class CountingDevice final : public orosmo::rhi::Device
         }
         return r;
     }
-    orosmo::rhi::Result<orosmo::rhi::TextureHandle> createTexture(const orosmo::rhi::TextureDesc &d) override { return inner_.createTexture(d); }
+    orosmo::rhi::Result<orosmo::rhi::TextureHandle> createTexture(const orosmo::rhi::TextureDesc &d) override
+    {
+        return inner_.createTexture(d);
+    }
     // Échantillonneurs : `failSamplerAt` = rang (0, 1…) de la création qui échoue (-1 : aucune) ; `liveSamplers` = créés - détruits.
     int failSamplerAt = -1;
     int samplersRequested = 0;
@@ -69,7 +73,10 @@ class CountingDevice final : public orosmo::rhi::Device
         liveSamplers += r ? 1 : 0;
         return r;
     }
-    orosmo::rhi::Result<orosmo::rhi::ShaderHandle> createShader(const orosmo::rhi::ShaderDesc &d) override { return inner_.createShader(d); }
+    orosmo::rhi::Result<orosmo::rhi::ShaderHandle> createShader(const orosmo::rhi::ShaderDesc &d) override
+    {
+        return inner_.createShader(d);
+    }
     orosmo::rhi::Result<orosmo::rhi::PipelineHandle> createGraphicsPipeline(const orosmo::rhi::GraphicsPipelineDesc &d) override
     {
         return inner_.createGraphicsPipeline(d);
@@ -78,7 +85,10 @@ class CountingDevice final : public orosmo::rhi::Device
     {
         return inner_.createComputePipeline(d);
     }
-    orosmo::rhi::Result<orosmo::rhi::BindGroupHandle> createBindGroup(const orosmo::rhi::BindGroupDesc &d) override { return inner_.createBindGroup(d); }
+    orosmo::rhi::Result<orosmo::rhi::BindGroupHandle> createBindGroup(const orosmo::rhi::BindGroupDesc &d) override
+    {
+        return inner_.createBindGroup(d);
+    }
     orosmo::rhi::Result<orosmo::rhi::QueryPoolHandle> createQueryPool(std::uint32_t count, const char *name) override
     {
         return inner_.createQueryPool(count, name);
@@ -94,6 +104,18 @@ class CountingDevice final : public orosmo::rhi::Device
     void destroy(orosmo::rhi::PipelineHandle h) override { inner_.destroy(h); }
     void destroy(orosmo::rhi::BindGroupHandle h) override { inner_.destroy(h); }
     void destroy(orosmo::rhi::QueryPoolHandle h) override { inner_.destroy(h); }
+    // EXT-03 : structures d'accélération déléguées (le vrai périphérique décide, comme ses capacités).
+    orosmo::rhi::Result<orosmo::rhi::AccelerationStructureHandle> createAccelerationStructure(
+        const orosmo::rhi::AccelerationStructureDesc &d) override
+    {
+        return inner_.createAccelerationStructure(d);
+    }
+    void destroy(orosmo::rhi::AccelerationStructureHandle h) override { inner_.destroy(h); }
+    Result0 setTopLevelInstances(orosmo::rhi::AccelerationStructureHandle h,
+                                 std::span<const orosmo::rhi::AccelerationStructureInstance> instances) override
+    {
+        return inner_.setTopLevelInstances(h, instances);
+    }
     orosmo::rhi::Result<orosmo::rhi::TextureDesc> textureDesc(orosmo::rhi::TextureHandle t) const override { return inner_.textureDesc(t); }
     Result0 updateBuffer(orosmo::rhi::BufferHandle b, std::uint64_t offset, std::span<const std::byte> data) override
     {
@@ -116,7 +138,8 @@ class CountingDevice final : public orosmo::rhi::Device
     {
         return inner_.timestampsReady(p, first, count);
     }
-    orosmo::rhi::Result<std::vector<std::uint64_t>> readTimestamps(orosmo::rhi::QueryPoolHandle p, std::uint32_t first, std::uint32_t count) override
+    orosmo::rhi::Result<std::vector<std::uint64_t>> readTimestamps(orosmo::rhi::QueryPoolHandle p, std::uint32_t first,
+                                                                   std::uint32_t count) override
     {
         return inner_.readTimestamps(p, first, count);
     }
@@ -145,6 +168,7 @@ class CountingDevice final : public orosmo::rhi::Device
     void waitIdle() override { inner_.waitIdle(); }
     std::uint64_t validationErrorCount() const noexcept override { return inner_.validationErrorCount(); }
     orosmo::rhi::DeviceStats stats() const noexcept override { return inner_.stats(); }
+    orosmo::rhi::MemoryStats memoryStats() const override { return inner_.memoryStats(); }
 
   private:
     std::unique_ptr<orosmo::rhi::Device> owned_; // avant inner_ : construit en premier

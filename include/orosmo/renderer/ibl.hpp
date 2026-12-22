@@ -116,10 +116,10 @@ class ProbeSet
 
 struct IblSettings
 {
-    std::uint32_t cubeSize = 128;     // côté du niveau 0 du cube préfiltré
-    std::uint32_t mipLevels = 6;      // niveaux de rugosité (bornés par la chaîne complète du cube)
-    std::uint32_t samples = 64;       // échantillons GGX par texel du préfiltrage
-    std::uint32_t brdfLutSize = 64;   // côté de la table BRDF
+    std::uint32_t cubeSize = 128;   // côté du niveau 0 du cube préfiltré
+    std::uint32_t mipLevels = 6;    // niveaux de rugosité (bornés par la chaîne complète du cube)
+    std::uint32_t samples = 64;     // échantillons GGX par texel du préfiltrage
+    std::uint32_t brdfLutSize = 64; // côté de la table BRDF
     float diffuseIntensity = 1.0f;
     float specularIntensity = 1.0f;
 };
@@ -183,7 +183,10 @@ class IblFeature final : public RenderFeature
 
   private:
     core::Result<> uploadParams();
-    IblFeature(rhi::Device &device, PipelineCache &pipelines, IblSettings settings) : device_(device), pipelines_(pipelines), settings_(settings) {}
+    IblFeature(rhi::Device &device, PipelineCache &pipelines, IblSettings settings)
+        : device_(device), pipelines_(pipelines), settings_(settings)
+    {
+    }
     core::Result<> createStaticResources(ShaderLibrary &library, const std::filesystem::path &shaderDirectory);
     core::Result<> prefilter(rhi::TextureHandle equirect);
     void release() noexcept;

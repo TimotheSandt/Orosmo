@@ -64,10 +64,12 @@ struct Level29 : oro::Scene
 
     void readCells()
     {
-        cells.read([this](std::span<const float> values) {
-            ++data<ReloadProbe29>().cellReads;
-            data<ReloadProbe29>().cellValue = values.empty() ? -1.0f : values[0];
-        });
+        cells.read(
+            [this](std::span<const float> values)
+            {
+                ++data<ReloadProbe29>().cellReads;
+                data<ReloadProbe29>().cellValue = values.empty() ? -1.0f : values[0];
+            });
     }
 
     void start() override
@@ -86,14 +88,19 @@ struct Level29 : oro::Scene
         data<ReloadProbe29>().repeatTimer = repeat(0.1f, [this] { ++data<ReloadProbe29>().repeats; }); // API-35 : the same
         // API-37 : a work of this version (`backgroundWorkMs`, 0.3 s by default ; it stops when cancelled) and its `then` :
         // cancelled by a reload.
-        background([steps = data<ReloadProbe29>().backgroundWorkMs / 10](oro::Loader &load) {
-            for (int i = 0; i < steps && !load.stopRequested(); ++i)
-                std::this_thread::sleep_for(std::chrono::milliseconds(10));
-            return kVersion;
-        }).then([this](int version) {
-            ++data<ReloadProbe29>().backgroundThens;
-            data<ReloadProbe29>().backgroundVersion = version;
-        });
+        background(
+            [steps = data<ReloadProbe29>().backgroundWorkMs / 10](oro::Loader &load)
+            {
+                for (int i = 0; i < steps && !load.stopRequested(); ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                return kVersion;
+            })
+            .then(
+                [this](int version)
+                {
+                    ++data<ReloadProbe29>().backgroundThens;
+                    data<ReloadProbe29>().backgroundVersion = version;
+                });
         if (!data<ReloadProbe29>().tone.empty())
             playSound(data<ReloadProbe29>().tone).onEnd([this] { ++data<ReloadProbe29>().soundEnds; });
         if (!data<ReloadProbe29>().arm.empty())
@@ -131,7 +138,7 @@ struct Level29 : oro::Scene
     void reloaded() override
     {
         ++data<ReloadProbe29>().reloaded;
-        readCells(); // API-42 : the kept buffer, read by the new code
+        readCells();                                              // API-42 : the kept buffer, read by the new code
         after(0.0f, [this] { ++data<ReloadProbe29>().rearmed; }); // API-31 : set again by the new code
         background([] { return kVersion; }).then([this](int version) { data<ReloadProbe29>().backgroundRearmed = version; }); // API-37
     }

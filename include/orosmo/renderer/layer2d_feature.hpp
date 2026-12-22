@@ -49,8 +49,9 @@ enum class Layer2DMode : std::uint8_t
 class Layer2DFeature final : public RenderFeature
 {
   public:
-    static core::Result<std::unique_ptr<Layer2DFeature>> create(std::string name, Layer2DMode mode, rhi::Device &device, ShaderLibrary &library,
-                                                                PipelineCache &pipelines, const std::filesystem::path &shaderDirectory);
+    static core::Result<std::unique_ptr<Layer2DFeature>> create(std::string name, Layer2DMode mode, rhi::Device &device,
+                                                                ShaderLibrary &library, PipelineCache &pipelines,
+                                                                const std::filesystem::path &shaderDirectory);
     // A75.4 : même fabrique depuis un `RenderContext`.
     static core::Result<std::unique_ptr<Layer2DFeature>> create(std::string name, Layer2DMode mode, const RenderContext &context)
     {

@@ -1,7 +1,7 @@
 // REN-15 (M10 L3) : réflexions écran. Références CPU (même formules et mêmes parcours que shaders/rhi/post/ssr_common.glsl :
-// toute modification se reporte dans les deux, tests/renderer/ssr_tests.cpp les compare) et effet `SsrFeature` : pyramide de
-// profondeur en compute (marche Hi-Z), puis une passe plein écran qui suit les rayons et compose la réflexion dans une copie de la
-// scène, recopiée dans la scène.
+// toute modification se reporte dans les deux, tests/renderer/ssr_tests.cpp les compare) et effet `SsrFeature` : pyramides de
+// profondeur (la plus proche et la plus lointaine) en compute (marche Hi-Z), puis une passe plein écran qui suit les rayons et
+// compose la réflexion dans une copie de la scène, recopiée dans la scène.
 #include "orosmo/renderer/ssr.hpp"
 
 #include "orosmo/renderer/gi_feature.hpp"
@@ -100,6 +100,33 @@ float ssrEdgeFade(const glm::vec2 &uv, float border) noexcept
 
 float ssrDistanceFade(float fraction) noexcept { return std::clamp((1.0f - fraction) * 4.0f, 0.0f, 1.0f); }
 
+namespace
+{
+float smoothstep01(float x) noexcept
+{
+    const float c = std::clamp(x, 0.0f, 1.0f);
+    return c * c * (3.0f - 2.0f * c);
+}
+} // namespace
+
+float ssrThicknessFade(float penetration, float thickness) noexcept
+{
+    if (!(thickness > 0.0f))
+    {
+        return penetration <= 0.0f ? 1.0f : 0.0f;
+    }
+    const float half = 0.5f * thickness;
+    return 1.0f - smoothstep01((penetration - half) / half);
+}
+
+float ssrTowardCameraFade(float directionZ) noexcept { return 1.0f - smoothstep01((directionZ - 0.25f) / 0.5f); }
+
+float ssrConeRadius(float roughness, float rayPixels) noexcept
+{
+    const float r = std::clamp(roughness, 0.0f, 1.0f);
+    return std::clamp(r * r * std::max(rayPixels, 0.0f), 0.0f, kSsrMaxConeRadius);
+}
+
 glm::vec3 ssrEnvBrdfApprox(const glm::vec3 &f0, float roughness, float nDotV) noexcept
 {
     const glm::vec4 c0(-1.0f, -0.0275f, -0.572f, 0.022f);
@@ -188,7 +215,12 @@ float ssrRayTAtDepth(const SsrRay &ray, float depth, float fallback) noexcept
     return -(ray.q0 + depth * ray.k0) / denominator;
 }
 
-std::vector<SsrDepthImage> ssrBuildPyramid(const SsrDepthImage &linearDepth)
+namespace
+{
+// Pyramide de réduction : niveau 0 = l'image (0 remplacé par `empty`), niveau i = `reduce` des cases 2x..2x+1 du niveau i - 1, la
+// dernière case d'un bord impair prenant aussi le reste (même règle que shaders/rhi/post/ssr_hiz.comp).
+template <typename Reduce>
+std::vector<SsrDepthImage> buildPyramid(const SsrDepthImage &linearDepth, float empty, float start, Reduce reduce)
 {
     std::vector<SsrDepthImage> levels;
     if (linearDepth.width == 0 || linearDepth.height == 0)
@@ -198,7 +230,7 @@ std::vector<SsrDepthImage> ssrBuildPyramid(const SsrDepthImage &linearDepth)
     SsrDepthImage first = linearDepth;
     for (float &d : first.depth)
     {
-        d = d > 0.0f ? d : kSsrFar;
+        d = d > 0.0f ? d : empty;
     }
     levels.push_back(std::move(first));
     while (levels.back().width > 1 || levels.back().height > 1)
@@ -207,7 +239,7 @@ std::vector<SsrDepthImage> ssrBuildPyramid(const SsrDepthImage &linearDepth)
         SsrDepthImage next;
         next.width = std::max(source.width / 2, 1u);
         next.height = std::max(source.height / 2, 1u);
-        next.depth.assign(std::size_t{next.width} * next.height, kSsrFar);
+        next.depth.assign(std::size_t{next.width} * next.height, start);
         for (std::uint32_t y = 0; y < next.height; ++y)
         {
             for (std::uint32_t x = 0; x < next.width; ++x)
@@ -216,20 +248,31 @@ std::vector<SsrDepthImage> ssrBuildPyramid(const SsrDepthImage &linearDepth)
                 const std::uint32_t y0 = std::min(y * 2, source.height - 1);
                 const std::uint32_t x1 = x == next.width - 1 ? source.width - 1 : std::min(x * 2 + 1, source.width - 1);
                 const std::uint32_t y1 = y == next.height - 1 ? source.height - 1 : std::min(y * 2 + 1, source.height - 1);
-                float closest = kSsrFar;
+                float value = start;
                 for (std::uint32_t sy = y0; sy <= y1; ++sy)
                 {
                     for (std::uint32_t sx = x0; sx <= x1; ++sx)
                     {
-                        closest = std::min(closest, source.at(sx, sy));
+                        value = reduce(value, source.at(sx, sy));
                     }
                 }
-                next.depth[std::size_t{y} * next.width + x] = closest;
+                next.depth[std::size_t{y} * next.width + x] = value;
             }
         }
         levels.push_back(std::move(next));
     }
     return levels;
+}
+} // namespace
+
+std::vector<SsrDepthImage> ssrBuildPyramid(const SsrDepthImage &linearDepth)
+{
+    return buildPyramid(linearDepth, kSsrFar, kSsrFar, [](float a, float b) { return std::min(a, b); });
+}
+
+std::vector<SsrDepthImage> ssrBuildFarthestPyramid(const SsrDepthImage &linearDepth)
+{
+    return buildPyramid(linearDepth, 0.0f, 0.0f, [](float a, float b) { return std::max(a, b); });
 }
 
 namespace
@@ -291,10 +334,17 @@ SsrHit ssrTraceLinear(const SsrRay &ray, const SsrDepthImage &linearDepth, std::
                         lo = mid;
                     }
                 }
-                result.hit = true;
-                result.t = hi;
-                result.uv = ray.s0 + (ray.s1 - ray.s0) * hi;
-                return result;
+                // Profondeur derrière la surface au point trouvé : au-delà de l'épaisseur (le pas a sauté derrière un bord),
+                // le rayon continue.
+                const float penetration = std::max(ssrRayDepth(ray, hi) - sceneAt(hi), 0.0f);
+                if (penetration <= thickness)
+                {
+                    result.hit = true;
+                    result.t = hi;
+                    result.uv = ray.s0 + (ray.s1 - ray.s0) * hi;
+                    result.penetration = penetration;
+                    return result;
+                }
             }
         }
         previous = t;
@@ -306,14 +356,17 @@ SsrHit ssrTraceLinear(const SsrRay &ray, const SsrDepthImage &linearDepth, std::
     return result;
 }
 
-SsrHit ssrTraceHiZ(const SsrRay &ray, std::span<const SsrDepthImage> pyramid, std::uint32_t steps, float thickness) noexcept
+SsrHit ssrTraceHiZ(const SsrRay &ray, std::span<const SsrDepthImage> pyramid, std::span<const SsrDepthImage> farthest, std::uint32_t steps,
+                   float thickness) noexcept
 {
     SsrHit result;
-    if (!ray.valid || pyramid.empty() || pyramid[0].width == 0 || !(ray.tMax > 0.0f))
+    if (!ray.valid || pyramid.empty() || pyramid[0].width == 0 || !(ray.tMax > 0.0f) ||
+        (!farthest.empty() && farthest.size() != pyramid.size()))
     {
         return result;
     }
-    const std::uint32_t count = clampSteps(steps);
+    // Deux itérations par pas : longer une silhouette coûte une descente et un saut par texel (M10 bis).
+    const std::uint32_t count = ssrHiZIterations(steps);
     const glm::vec2 size0(static_cast<float>(pyramid[0].width), static_cast<float>(pyramid[0].height));
     const glm::vec2 d0 = (ray.s1 - ray.s0) * size0; // texels du niveau 0 par unité de t
     const float onePixel = 1.0f / pixelLength(ray, pyramid[0].width, pyramid[0].height);
@@ -349,10 +402,19 @@ SsrHit ssrTraceHiZ(const SsrRay &ray, std::span<const SsrDepthImage> pyramid, st
         const float closest = image.at(cell.x, cell.y);
         const float r0 = ssrRayDepth(ray, t);
         const float r1 = ssrRayDepth(ray, tEnd);
-        if (std::max(r0, r1) < closest) // le rayon passe devant tout ce que couvre la case
+        // Devant tout ce que couvre la case, ou derrière tout, au-delà de l'épaisseur (pyramide la plus lointaine ; au niveau 0,
+        // le texel lui-même) : la case est sautée et le rayon remonte d'un niveau.
+        const float farthestDepth =
+            !farthest.empty() ? farthest[static_cast<std::size_t>(level)].at(cell.x, cell.y) : (level == 0 ? closest : kSsrFar);
+        const bool inFront = std::max(r0, r1) < closest;
+        const bool behind = std::min(r0, r1) - farthestDepth > thickness;
+        if (inFront || behind)
         {
             t = tExit + nudge;
-            level = std::min(level + 1, maxLevel);
+            if (inFront || !farthest.empty()) // sans pyramide lointaine, derrière : le texel suivant au même niveau
+            {
+                level = std::min(level + 1, maxLevel);
+            }
             continue;
         }
         if (level > 0)
@@ -360,19 +422,17 @@ SsrHit ssrTraceHiZ(const SsrRay &ray, std::span<const SsrDepthImage> pyramid, st
             --level;
             continue;
         }
-        if (std::min(r0, r1) - closest > thickness) // tout le segment est derrière la surface, au-delà de son épaisseur
-        {
-            t = tExit + nudge;
-            continue;
-        }
         const float hitT = std::clamp(ssrRayTAtDepth(ray, closest, t), t, tEnd);
         result.hit = true;
         result.t = hitT;
         result.uv = ray.s0 + (ray.s1 - ray.s0) * hitT;
+        result.penetration = std::max(std::min(r0, r1) - closest, 0.0f);
         return result;
     }
     return result;
 }
+
+std::uint32_t ssrHiZIterations(std::uint32_t steps) noexcept { return 2 * clampSteps(steps); }
 
 SsrTrace ssrTraceFor(const rhi::Capabilities &capabilities, const SsrSettings &settings) noexcept
 {
@@ -472,15 +532,18 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
 
     const std::uint32_t levels = pyramidLevels(size);
     RgTexture pyramid;
+    RgTexture farthest;
     if (trace == SsrTrace::kHiZ)
     {
-        pyramid = graph.createTexture(kPyramidTexture, {.format = rhi::Format::kR32Float,
-                                                        .size = size,
-                                                        .mipLevels = levels,
-                                                        .usage = rhi::TextureUsage::kStorage | rhi::TextureUsage::kSampled});
+        const RgTextureDesc pyramidDesc{.format = rhi::Format::kR32Float,
+                                        .size = size,
+                                        .mipLevels = levels,
+                                        .usage = rhi::TextureUsage::kStorage | rhi::TextureUsage::kSampled};
+        pyramid = graph.createTexture(kPyramidTexture, pyramidDesc);
+        farthest = graph.createTexture(kFarthestPyramidTexture, pyramidDesc);
         graph
             .addPass("post.ssr.hiz", PassType::kGeneric,
-                     [this, depth, pyramid, size, levels](RenderPassContext &ctx) -> core::Result<>
+                     [this, depth, pyramid, farthest, size, levels](RenderPassContext &ctx) -> core::Result<>
                      {
                          auto fromDepth = context_->pipelines().compute(*pyramidFromDepth_);
                          if (!fromDepth)
@@ -493,6 +556,7 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
                              return std::unexpected(reduce.error());
                          }
                          const rhi::TextureHandle texture = ctx.texture(pyramid);
+                         const rhi::TextureHandle textureFar = ctx.texture(farthest);
                          rhi::CommandEncoder &e = ctx.encoder();
                          for (std::uint32_t level = 0; level < levels; ++level)
                          {
@@ -509,9 +573,13 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
                              {
                                  desc.entries.push_back(
                                      {.binding = 0, .type = rhi::BindingType::kStorageImage, .texture = texture, .mipLevel = level - 1});
+                                 desc.entries.push_back(
+                                     {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = textureFar, .mipLevel = level - 1});
                              }
                              desc.entries.push_back(
                                  {.binding = 1, .type = rhi::BindingType::kStorageImage, .texture = texture, .mipLevel = level});
+                             desc.entries.push_back(
+                                 {.binding = 3, .type = rhi::BindingType::kStorageImage, .texture = textureFar, .mipLevel = level});
                              auto group = frameGroup(desc);
                              if (!group)
                              {
@@ -526,7 +594,8 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
                          return {};
                      })
             .read(depth)
-            .write(pyramid);
+            .write(pyramid)
+            .write(farthest);
     }
 
     const SsrSettings s = settings_;
@@ -536,7 +605,8 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
     const RgTexture out = graph.createTexture("post.ssr.out", {.format = rhi::Format::kRGBA16Float, .size = size});
     auto pass = graph.addPass(
         "post.ssr.trace", PassType::kRaster,
-        [this, scene, normals, material, depth, albedo, pyramid, push, shader = *program](RenderPassContext &ctx) -> core::Result<>
+        [this, scene, normals, material, depth, albedo, pyramid, farthest, push,
+         shader = *program](RenderPassContext &ctx) -> core::Result<>
         {
             if (ctx.frame() == nullptr || ctx.frame()->group.isNull())
             {
@@ -562,6 +632,7 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
             if (pyramid.valid())
             {
                 sampled(5, pyramid, context_->nearestSampler());
+                sampled(6, farthest, context_->nearestSampler());
             }
             auto group = frameGroup(desc);
             if (!group)
@@ -579,7 +650,7 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
     pass.read(scene).read(normals).read(material).read(depth).read(albedo).writeColor(out, rhi::LoadOp::kDontCare);
     if (pyramid.valid())
     {
-        pass.read(pyramid);
+        pass.read(pyramid).read(farthest);
     }
     declareCopyToScene(builder, "post.ssr.copy", out);
     return {};

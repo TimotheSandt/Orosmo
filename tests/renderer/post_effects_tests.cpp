@@ -33,7 +33,8 @@ namespace
 
 fs::path shaderDir() { return tests::repoRoot(__FILE__) / "shaders" / "rhi"; }
 
-const rd::Tonemapper kOperators[] = {rd::Tonemapper::kClamp, rd::Tonemapper::kAces, rd::Tonemapper::kAgx, rd::Tonemapper::kReinhardExtended};
+const rd::Tonemapper kOperators[] = {rd::Tonemapper::kClamp, rd::Tonemapper::kAces, rd::Tonemapper::kAgx,
+                                     rd::Tonemapper::kReinhardExtended};
 
 // ── Aides GPU ───────────────────────────────────────────────────────────────────────────────────────────────────
 struct PostGpu
@@ -77,7 +78,10 @@ std::vector<std::uint16_t> toHalves(const std::vector<glm::vec4> &pixels)
     return out;
 }
 
-glm::vec4 halfToVec(const std::uint16_t *h) { return {glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]), glm::unpackHalf1x16(h[2]), glm::unpackHalf1x16(h[3])}; }
+glm::vec4 halfToVec(const std::uint16_t *h)
+{
+    return {glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]), glm::unpackHalf1x16(h[2]), glm::unpackHalf1x16(h[3])};
+}
 
 // Valeur effectivement stockée par une texture RGBA16F.
 glm::vec4 roundHalf(const glm::vec4 &v)
@@ -124,8 +128,8 @@ std::vector<glm::vec4> readHdr(Gpu &gpu, TextureHandle t)
 }
 
 // Exécute les effets dans un graphe dont la « scène » est `texture` (comme le fait SceneRenderer après sa passe de scène).
-std::vector<std::string> runEffects(PostGpu &g, std::initializer_list<rd::PostEffect *> effects, TextureHandle texture, Format format, Extent2D size,
-                                    const rd::FrameData &frame = {})
+std::vector<std::string> runEffects(PostGpu &g, std::initializer_list<rd::PostEffect *> effects, TextureHandle texture, Format format,
+                                    Extent2D size, const rd::FrameData &frame = {})
 {
     rd::RenderGraph graph(*g.gpu.device);
     rd::RenderGraphBuilder::Resources res;
@@ -133,7 +137,9 @@ std::vector<std::string> runEffects(PostGpu &g, std::initializer_list<rd::PostEf
     res.renderSize = size;
     res.outputSize = size;
     // Comme la passe « scene » de SceneRenderer : un écrivain de la scène déclaré avant les effets (ici, contenu déjà envoyé).
-    graph.addPass("scene", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; }).write(res.sceneColor);
+    graph
+        .addPass("scene", rd::PassType::kGeneric, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+        .write(res.sceneColor);
     rd::RenderGraphBuilder builder(graph, res, g.gpu->capabilities(), "scene");
     for (rd::PostEffect *e : effects)
     {
@@ -157,7 +163,10 @@ std::ptrdiff_t position(const std::vector<std::string> &names, const std::string
     return std::distance(names.begin(), std::find(names.begin(), names.end(), name));
 }
 
-bool contains(const std::vector<std::string> &names, const std::string &name) { return std::find(names.begin(), names.end(), name) != names.end(); }
+bool contains(const std::vector<std::string> &names, const std::string &name)
+{
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
 
 } // namespace
 
@@ -224,7 +233,8 @@ TEST_SUITE("post/math")
         bins[rd::histogramBin(0.25f, -10.0f, 6.0f)] = 50;
         const float average = rd::histogramAverageLuminance(bins, -10.0f, 6.0f);
         CHECK(average == doctest::Approx(0.5f).epsilon(0.05)); // moyenne géométrique de 1 et 0,25, à une demi-case près
-        CHECK(rd::histogramAverageLuminance(std::vector<std::uint32_t>(rd::kHistogramBins, 0), -10.0f, 6.0f) == doctest::Approx(std::exp2(-10.0f)));
+        CHECK(rd::histogramAverageLuminance(std::vector<std::uint32_t>(rd::kHistogramBins, 0), -10.0f, 6.0f) ==
+              doctest::Approx(std::exp2(-10.0f)));
         CHECK(rd::targetExposure(0.36f, 0.18f, -6.0f, 6.0f) == doctest::Approx(0.5f));
         CHECK(rd::targetExposure(1e-9f, 0.18f, -6.0f, 6.0f) == doctest::Approx(64.0f)); // borné
         CHECK(rd::adaptationFactor(0.0f, 2.0f) == 1.0f);
@@ -276,7 +286,8 @@ TEST_SUITE("post/math")
         auto plus = rd::parseCubeLut(header + "+0.5 +0 +1e-1\n" + tail);
         REQUIRE(plus.has_value());
         CHECK(plus->values[0] == glm::vec3(0.5f, 0.0f, 0.1f));
-        for (const char *bad : {"+ 0 0", "++0.5 0 0", "+-0.5 0 0", "0.1,0.2,0.3", "0.1 0.2 0.3x", "0.1 0.2x 0.3", "inf 0 0", "0 nan 0", "0 0", "0 0 0 0"})
+        for (const char *bad :
+             {"+ 0 0", "++0.5 0 0", "+-0.5 0 0", "0.1,0.2,0.3", "0.1 0.2 0.3x", "0.1 0.2x 0.3", "inf 0 0", "0 nan 0", "0 0", "0 0 0 0"})
         {
             INFO(bad);
             CHECK((tests::errorOf(rd::parseCubeLut(header + bad + "\n" + tail)) == ErrorCode::kInvalidArgument));
@@ -297,9 +308,10 @@ TEST_SUITE("renderer/post")
     TEST_CASE("GLSL post functions match the CPU references (tonemap operators, sRGB, histogram bins, vignette)")
     {
         // Entrées : couleurs HDR variées ; sorties : 4 opérateurs + sRGB du résultat ACES + case + vignettage.
-        const std::vector<glm::vec4> colors = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f, 0.0f}, {0.18f, 0.18f, 0.18f, 0.0f}, {0.5f, 0.3f, 0.1f, 0.0f},
-                                               {1.0f, 1.0f, 1.0f, 0.0f},  {2.0f, 0.5f, 0.1f, 0.0f},    {4.0f, 4.0f, 4.0f, 0.0f},    {16.0f, 2.0f, 30.0f, 0.0f},
-                                               {100.0f, 100.0f, 100.0f, 0.0f}, {0.05f, 3.0f, 0.7f, 0.0f}};
+        const std::vector<glm::vec4> colors = {{0.0f, 0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f, 0.0f}, {0.18f, 0.18f, 0.18f, 0.0f},
+                                               {0.5f, 0.3f, 0.1f, 0.0f}, {1.0f, 1.0f, 1.0f, 0.0f},    {2.0f, 0.5f, 0.1f, 0.0f},
+                                               {4.0f, 4.0f, 4.0f, 0.0f}, {16.0f, 2.0f, 30.0f, 0.0f},  {100.0f, 100.0f, 100.0f, 0.0f},
+                                               {0.05f, 3.0f, 0.7f, 0.0f}};
         constexpr int kOut = 6 * 4; // par couleur : 4 opérateurs (vec4), sRGB (vec4), case + vignettage (vec4)
         const char *cs = R"(#version 450
 #include "post/post_common.glsl"
@@ -333,7 +345,8 @@ void main()
             const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, outBytes);
             const BufferHandle in = gpu.buffer(BufferUsage::kStorage, bytesOf(colors));
             BindGroupDesc g;
-            g.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out}, {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = in}};
+            g.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out},
+                         {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = in}};
             auto group = gpu->createBindGroup(g);
             REQUIRE(group.has_value());
             gpu.run(
@@ -494,10 +507,12 @@ void main()
             runEffects(g, {&ae}, b, Format::kRGBA16Float, size, frame);
             state = ae.readExposure();
             REQUIRE(state.has_value());
-            const float targetB = rd::targetExposure(rd::histogramAverageLuminance(cpuHistogram(second, s), s.minLog2, s.maxLog2), s.key, s.minEv, s.maxEv);
+            const float targetB =
+                rd::targetExposure(rd::histogramAverageLuminance(cpuHistogram(second, s), s.minLog2, s.maxLog2), s.key, s.minEv, s.maxEv);
             CHECK(targetB > targetA);
             CHECK(state->target == doctest::Approx(targetB).epsilon(1e-4));
-            CHECK(state->exposure == doctest::Approx(targetA + (targetB - targetA) * rd::adaptationFactor(0.5f, s.adaptationSpeed)).epsilon(1e-4));
+            CHECK(state->exposure ==
+                  doctest::Approx(targetA + (targetB - targetA) * rd::adaptationFactor(0.5f, s.adaptationSpeed)).epsilon(1e-4));
 
             // Remise à zéro : la visée est reprise telle quelle.
             REQUIRE(ae.resetAdaptation().has_value());
@@ -532,7 +547,8 @@ void main()
         {
             for (std::uint32_t x = 0; x < size.width; ++x)
             {
-                bytes.insert(bytes.end(), {static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(255 - x), static_cast<std::uint8_t>((x * 7 + y * 31) % 256), 255});
+                bytes.insert(bytes.end(), {static_cast<std::uint8_t>(x), static_cast<std::uint8_t>(255 - x),
+                                           static_cast<std::uint8_t>((x * 7 + y * 31) % 256), 255});
             }
         }
         FOR_EACH_BACKEND(backend)
@@ -617,7 +633,8 @@ void main()
             {
                 for (std::uint32_t x = 0; x < size.width; ++x)
                 {
-                    const glm::vec2 uv((static_cast<float>(x) + 0.5f) / static_cast<float>(size.width), (static_cast<float>(y) + 0.5f) / static_cast<float>(size.height));
+                    const glm::vec2 uv((static_cast<float>(x) + 0.5f) / static_cast<float>(size.width),
+                                       (static_cast<float>(y) + 0.5f) / static_cast<float>(size.height));
                     const float f = rd::vignetteFactor(uv, aspect, vignette.settings());
                     const glm::vec4 &p = result[y * size.width + x];
                     CHECK(p.r == doctest::Approx(2.0f * f).epsilon(2e-3));
@@ -669,8 +686,8 @@ void main()
             runEffects(g, {&bloom}, b, Format::kRGBA16Float, size);
             const auto r = readHdr(g.gpu, b);
             auto at = [&](std::uint32_t x, std::uint32_t y) { return r[y * size.width + x]; };
-            CHECK(at(31, 31).r > 50.0f);   // le point reçoit son propre halo
-            CHECK(at(36, 31).r > 0.01f);   // voisin éclairé
+            CHECK(at(31, 31).r > 50.0f);        // le point reçoit son propre halo
+            CHECK(at(36, 31).r > 0.01f);        // voisin éclairé
             CHECK(at(36, 31).r > at(44, 31).r); // décroissance
             CHECK(at(44, 31).r >= 0.0f);
             CHECK(at(27, 32).r == doctest::Approx(at(36, 31).r).epsilon(0.05)); // symétrie gauche / droite
@@ -748,8 +765,15 @@ void main()
             }
             frame();
             const auto order = renderer.renderGraph().executionOrder();
-            std::vector<const char *> chain = {"scene", "post.bloom.down0", "post.bloom.composite", "post.tonemap", "post.tonemap.copy",
-                                               "post.color-grading", "post.color-grading.copy", "post.vignette", "upscale"};
+            std::vector<const char *> chain = {"scene",
+                                               "post.bloom.down0",
+                                               "post.bloom.composite",
+                                               "post.tonemap",
+                                               "post.tonemap.copy",
+                                               "post.color-grading",
+                                               "post.color-grading.copy",
+                                               "post.vignette",
+                                               "upscale"};
             if (hasAutoExposure)
             {
                 chain.insert(chain.begin() + 1, "post.auto-exposure");

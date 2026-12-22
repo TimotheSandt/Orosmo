@@ -59,6 +59,7 @@ struct Jukebox : Scene
 struct Open : Room
 {
     using Scene::app;
+    using Scene::changeScene;
     using Scene::createSoundCategory;
     using Scene::destroy;
     using Scene::listenWithCamera;
@@ -83,7 +84,6 @@ struct Open : Room
     using Scene::stopSounds;
     using Scene::stopSoundsOf;
     using Scene::volumeOf;
-    using Scene::changeScene;
 };
 
 app::ApplicationSettings soundSettings(rhi::Backend backend, const orosmo::core::IClock *clock)
@@ -408,11 +408,13 @@ TEST_SUITE("app/simple/gpu")
                 std::atomic<bool> refused{false};
             };
             const auto seen = std::make_shared<Seen>();
-            room.startThread([seen, &room, tone, music](const StopSignal &) mutable {
-                seen->refused = !room.playSound(tone).playing();
-                music.stop(); // refused too
-                seen->done = true;
-            });
+            room.startThread(
+                [seen, &room, tone, music](const StopSignal &) mutable
+                {
+                    seen->refused = !room.playSound(tone).playing();
+                    music.stop(); // refused too
+                    seen->done = true;
+                });
             for (int i = 0; i < 5000 && !seen->done; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             REQUIRE(seen->done);

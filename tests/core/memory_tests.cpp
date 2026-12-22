@@ -105,7 +105,11 @@ TEST_SUITE("core/memory")
     {
         struct Thrower
         {
-            explicit Thrower(bool fail) { if (fail) throw std::runtime_error("ctor"); }
+            explicit Thrower(bool fail)
+            {
+                if (fail)
+                    throw std::runtime_error("ctor");
+            }
         };
         ObjectPool<Thrower> pool(2);
         Thrower *ok = pool.create(false);

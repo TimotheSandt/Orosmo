@@ -72,13 +72,13 @@ struct Probe26 : Scene
     using Scene::ambientLight;
     using Scene::cube;
     using Scene::destroy;
+    using Scene::frameStats;
+    using Scene::instancedOf;
     using Scene::model;
     using Scene::placeCamera;
     using Scene::plane;
-    using Scene::sphere;
-    using Scene::frameStats;
-    using Scene::instancedOf;
     using Scene::setPosition;
+    using Scene::sphere;
     using Scene::sunLight;
 };
 
@@ -153,15 +153,18 @@ orosmo::assets::Model boxModel()
 orosmo::renderer::Image shapesPicture(rhi::Backend backend, bool alone, bool shadows)
 {
     Driven26 d(backend);
-    d.game.data<Steps26>().start = [alone](Scene &scene) {
+    d.game.data<Steps26>().start = [alone](Scene &scene)
+    {
         auto &s = static_cast<Probe26 &>(scene);
         std::vector<Entity> made;
         made.push_back(s.plane({.size = {12.0f, 1.0f, 9.0f}, .color = Color::green}));
         made.push_back(s.cube({.position = {-2.0f, 0.75f, 0.0f}, .size = {1.0f, 1.5f, 0.6f}, .color = Color::blue}));
         made.push_back(s.sphere({.position = {1.0f, 1.2f, 0.5f}, .size = {1.6f, 0.9f, 1.2f}, .color = Color::orange}));
         made.push_back(s.cube({.position = {2.5f, 0.5f, -1.5f}, .color = Color::red}).setShadow(Shadow::Static));
-        made.push_back(s.sphere({.position = {-0.5f, 2.5f, -1.0f}, .size = Vec3{0.7f}, .color = Color::purple}).setShadow(Shadow::Dedicated));
-        made.push_back(s.plane({.position = {0.0f, 0.01f, 3.0f}, .size = {2.0f, 1.0f, 2.0f}, .color = Color::yellow}).setShadow(Shadow::NoReceive));
+        made.push_back(
+            s.sphere({.position = {-0.5f, 2.5f, -1.0f}, .size = Vec3{0.7f}, .color = Color::purple}).setShadow(Shadow::Dedicated));
+        made.push_back(
+            s.plane({.position = {0.0f, 0.01f, 3.0f}, .size = {2.0f, 1.0f, 2.0f}, .color = Color::yellow}).setShadow(Shadow::NoReceive));
         for (const Entity &e : made)
             if (alone)
                 e.setInstanced(false);
@@ -205,12 +208,14 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven26 d(backend);
             int wanted = 0; // balls to add in the next update
-            d.game.data<Steps26>().start = [](Scene &scene) {
+            d.game.data<Steps26>().start = [](Scene &scene)
+            {
                 auto &s = static_cast<Probe26 &>(scene);
                 lightScene(s);
                 s.sphere({.position = {0.0f, 4.0f, 0.0f}, .color = Color::orange}).setShadow(Shadow::Dynamic);
             };
-            d.game.data<Steps26>().update = [&](Scene &scene) {
+            d.game.data<Steps26>().update = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe26 &>(scene);
                 for (; wanted > 0; --wanted)
                 {
@@ -232,9 +237,10 @@ TEST_SUITE("app/simple/gpu")
                 added.push_back(d.frame());
             }
             const double worst = *std::max_element(added.begin(), added.end());
-            std::printf("API-26 [%s] picture adding ball 2: %.2f ms, ball 3: %.2f ms, ball 51: %.2f ms, worst: %.2f ms; programs %zu -> %zu, "
-                        "pipelines %zu -> %zu\n",
-                        rhi::toString(backend), added[0], added[1], added[49], worst, programs, d.programs(), pipelines, d.pipelines());
+            std::printf(
+                "API-26 [%s] picture adding ball 2: %.2f ms, ball 3: %.2f ms, ball 51: %.2f ms, worst: %.2f ms; programs %zu -> %zu, "
+                "pipelines %zu -> %zu\n",
+                rhi::toString(backend), added[0], added[1], added[49], worst, programs, d.programs(), pipelines, d.pipelines());
             CHECK(d.programs() == programs);
             CHECK(d.pipelines() == pipelines);
             CHECK(d.application->device().validationErrorCount() == 0);
@@ -248,7 +254,8 @@ TEST_SUITE("app/simple/gpu")
         {
             CAPTURE(rhi::toString(backend));
             Driven26 d(backend);
-            d.game.data<Steps26>().start = [](Scene &scene) {
+            d.game.data<Steps26>().start = [](Scene &scene)
+            {
                 auto &s = static_cast<Probe26 &>(scene);
                 lightScene(s, false); // every cascade redrawn when due : the draw calls of the shadows are counted
                 for (int i = 0; i < 100; ++i)
@@ -271,9 +278,10 @@ TEST_SUITE("app/simple/gpu")
                 casterInstances = std::max(casterInstances, shadows->stats().casterInstances);
             }
             const app::SceneRenderStats &stats = d.application->sceneSystem().stats();
-            std::printf("API-26 [%s] 100 balls and a ground: %u single draws, %u instanced draws (%u instances), %u shadow draws (%u caster "
-                        "instances)\n",
-                        rhi::toString(backend), stats.meshDraws, stats.instancedBatches, stats.instances, shadowDraws, casterInstances);
+            std::printf(
+                "API-26 [%s] 100 balls and a ground: %u single draws, %u instanced draws (%u instances), %u shadow draws (%u caster "
+                "instances)\n",
+                rhi::toString(backend), stats.meshDraws, stats.instancedBatches, stats.instances, shadowDraws, casterInstances);
             // One call for the balls, one for the ground ; their shadows : one call per view (4 cascades at most in a picture).
             CHECK(stats.meshDraws == 0);
             CHECK(stats.instancedBatches == 2);
@@ -302,12 +310,14 @@ TEST_SUITE("app/simple/gpu")
                 CAPTURE(warm);
                 Driven26 d(backend);
                 int step = 0;
-                d.game.data<Steps26>().start = [](Scene &scene) {
+                d.game.data<Steps26>().start = [](Scene &scene)
+                {
                     auto &s = static_cast<Probe26 &>(scene);
                     s.sunLight({-0.5f, -0.8f, -0.4f});
                     s.placeCamera({0.0f, 4.0f, 8.0f}, {0.0f, 0.5f, 0.0f});
                 };
-                d.game.data<Steps26>().update = [&](Scene &scene) {
+                d.game.data<Steps26>().update = [&](Scene &scene)
+                {
                     auto &s = static_cast<Probe26 &>(scene);
                     if (step == 1)
                         s.cube({.position = {-1.5f, 0.5f, 0.0f}});
@@ -375,7 +385,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven26 d(backend);
             Entity ball, crate, statue;
-            d.game.data<Steps26>().start = [&](Scene &scene) {
+            d.game.data<Steps26>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe26 &>(scene);
                 lightScene(s);
                 ball = s.sphere({.position = {0.0f, 1.0f, 0.0f}});
@@ -426,7 +437,8 @@ TEST_SUITE("app/simple/gpu")
             Driven26 d(backend);
             Entity ball;
             float y = 4.0f;
-            d.game.data<Steps26>().start = [&](Scene &scene) {
+            d.game.data<Steps26>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe26 &>(scene);
                 lightScene(s); // a cached sun
                 for (int i = 0; i < 30; ++i)
@@ -434,7 +446,8 @@ TEST_SUITE("app/simple/gpu")
                         .setShadow(Shadow::Static);
                 ball = s.sphere({.position = {0.0f, y, 0.0f}});
             };
-            d.game.data<Steps26>().update = [&](Scene &scene) {
+            d.game.data<Steps26>().update = [&](Scene &scene)
+            {
                 y -= 0.02f;
                 static_cast<Probe26 &>(scene).setPosition(ball, {0.0, y, 0.0});
             };

@@ -59,7 +59,9 @@ TEST_SUITE("core/trace")
         ManualClock clock;
         TraceRecorder rec(clock, 2);
         rec.setEnabled(false);
-        { ENGINE_TRACE_SCOPE(rec, "off"); }
+        {
+            ENGINE_TRACE_SCOPE(rec, "off");
+        }
         CHECK(rec.samples().empty());
         rec.setEnabled(true);
         for (int i = 0; i < 5; ++i)

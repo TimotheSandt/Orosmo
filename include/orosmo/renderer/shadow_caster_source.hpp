@@ -41,8 +41,8 @@ class ShadowCasterSource
     // Dans une passe d'ombre ouverte (fenêtre = la tuile de la vue) : dessine les éléments [first, first + count) de la liste donnée
     // à `prepareShadowDraws`, avec `viewProjection` (monde -> clip de la vue, profondeur [0, 1]). Lie son propre pipeline (base :
     // `shadowCasterState()`). Rend le nombre d'appels de dessin enregistrés.
-    virtual core::Result<std::uint32_t> recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection, std::uint32_t first,
-                                                          std::uint32_t count) = 0;
+    virtual core::Result<std::uint32_t> recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection,
+                                                          std::uint32_t first, std::uint32_t count) = 0;
 };
 
 // État graphique des casters dans une vue d'ombre (profondeur seule D32, test « moins », écrite, aucune cible de couleur, pas de

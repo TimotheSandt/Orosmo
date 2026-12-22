@@ -78,7 +78,8 @@ void setupMovers(Simulation &sim, int count)
 {
     scene::World &world = sim.world();
     auto mover = *world.registerComponent<Mover>("Mover");
-    auto spawn = [mover](scene::World &w, core::Random &random) {
+    auto spawn = [mover](scene::World &w, core::Random &random)
+    {
         const scene::Entity e = w.create();
         // Appelé aussi sur le thread de simulation : pas de REQUIRE (une exception y terminerait le programme).
         CHECK(w.setTransform(e, {.position = {random.range(-5.0f, 5.0f), random.range(-5.0f, 5.0f), 0.0}}));
@@ -86,7 +87,8 @@ void setupMovers(Simulation &sim, int count)
     };
     for (int i = 0; i < count; ++i)
         spawn(world, sim.random());
-    REQUIRE(sim.addSystem({"movers.input", Phase::kInput, 0, [mover, spawn](StepContext &ctx) {
+    REQUIRE(sim.addSystem({"movers.input", Phase::kInput, 0, [mover, spawn](StepContext &ctx)
+                           {
                                for (const Input &input : ctx.inputs)
                                {
                                    if (input.name == "spawn")
@@ -101,19 +103,23 @@ void setupMovers(Simulation &sim, int count)
                                        ctx.world.view(mover).each([&](scene::Entity, Mover &m) { m.vx += input.data.get<double>(); });
                                }
                            }}));
-    REQUIRE(sim.addSystem({"movers.move", Phase::kUpdate, 0, [mover](StepContext &ctx) {
-                               ctx.world.view(ctx.world.transformType(), mover).each([&](scene::Entity e, scene::Transform &t, Mover &m) {
-                                   m.vx += (ctx.random.nextDouble() - 0.5) * 0.1;
-                                   t.position.x += m.vx * ctx.dt;
-                                   t.position.y += m.vy * ctx.dt;
-                                   if (t.position.x > 10.0 || t.position.x < -10.0)
-                                   {
-                                       m.vx = -m.vx;
-                                       ++m.bounces;
-                                       ctx.emit("bounce", core::Json{{"entity", e.index}, {"bounces", m.bounces}});
-                                   }
-                                   ctx.world.markTransformDirty(e);
-                               });
+    REQUIRE(sim.addSystem({"movers.move", Phase::kUpdate, 0, [mover](StepContext &ctx)
+                           {
+                               ctx.world.view(ctx.world.transformType(), mover)
+                                   .each(
+                                       [&](scene::Entity e, scene::Transform &t, Mover &m)
+                                       {
+                                           m.vx += (ctx.random.nextDouble() - 0.5) * 0.1;
+                                           t.position.x += m.vx * ctx.dt;
+                                           t.position.y += m.vy * ctx.dt;
+                                           if (t.position.x > 10.0 || t.position.x < -10.0)
+                                           {
+                                               m.vx = -m.vx;
+                                               ++m.bounces;
+                                               ctx.emit("bounce", core::Json{{"entity", e.index}, {"bounces", m.bounces}});
+                                           }
+                                           ctx.world.markTransformDirty(e);
+                                       });
                            }}));
 }
 
@@ -270,7 +276,8 @@ TEST_SUITE("sim/thread")
     {
         Simulation sim({.step = 10ms, .seed = 3, .scratchBytes = 4096});
         std::vector<std::size_t> usedAtStart;
-        REQUIRE(sim.addSystem({"scratch", Phase::kUpdate, 0, [&usedAtStart](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"scratch", Phase::kUpdate, 0, [&usedAtStart](StepContext &ctx)
+                               {
                                    usedAtStart.push_back(ctx.scratch.used());
                                    REQUIRE(ctx.scratch.allocate(1000) != nullptr);
                                    ctx.emit("tick", static_cast<std::int64_t>(ctx.step));
@@ -389,8 +396,8 @@ TEST_SUITE("sim/thread")
                 CHECK(snapshot.timed);
                 CHECK(snapshot.stepDuration == step);
                 // Le rendu est entre l'état d'avant et l'état courant, à la fraction du FixedStepper.
-                const double fraction = static_cast<double>((elapsed - step * static_cast<std::int64_t>(expected)).count()) /
-                                        static_cast<double>(step.count());
+                const double fraction =
+                    static_cast<double>((elapsed - step * static_cast<std::int64_t>(expected)).count()) / static_cast<double>(step.count());
                 if (expected > 0)
                     CHECK(std::abs(snapshot.alpha(clock.now()) - fraction) < 1e-9);
             }
@@ -436,18 +443,22 @@ TEST_SUITE("sim/thread")
         REQUIRE(sim.world().setTransform(b, {.position = {0.0, 2.0, 0.0}, .scale = {3.0, 3.0, 3.0}}));
         sim.world().add(a, tint, Tint{1.f, 0.5f, 0.25f, 1.f});
         // Pas d'updateTransforms ici : start() met le cache monde à jour avant le premier instantané.
-        REQUIRE(sim.addSystem({"slide", Phase::kUpdate, 0, [](StepContext &ctx) {
-                                   ctx.world.view(ctx.world.transformType()).each([&](scene::Entity e, scene::Transform &t) {
-                                       t.position.x += 1.0;
-                                       ctx.world.markTransformDirty(e);
-                                   });
+        REQUIRE(sim.addSystem({"slide", Phase::kUpdate, 0, [](StepContext &ctx)
+                               {
+                                   ctx.world.view(ctx.world.transformType())
+                                       .each(
+                                           [&](scene::Entity e, scene::Transform &t)
+                                           {
+                                               t.position.x += 1.0;
+                                               ctx.world.markTransformDirty(e);
+                                           });
                                    for (const Input &input : ctx.inputs)
                                        if (input.name == "spawn")
                                            CHECK(ctx.world.setTransform(ctx.world.create(), {.position = {-7.0, 0.0, 0.0}}));
                                }}));
         core::ManualClock clock;
-        auto thread = SimulationThread::start(sim, clock,
-                                              {.cadence = Cadence::kStepsPerFrame, .stepsPerFrame = 2, .renderComponents = {"Tint", "Missing"}});
+        auto thread = SimulationThread::start(
+            sim, clock, {.cadence = Cadence::kStepsPerFrame, .stepsPerFrame = 2, .renderComponents = {"Tint", "Missing"}});
         REQUIRE(thread);
         const RenderSnapshot &initial = (*thread)->acquire();
         CHECK(initial.step == 0);
@@ -526,7 +537,8 @@ TEST_SUITE("sim/thread")
     TEST_CASE("SimulationThread: no event is lost when the event queue is full")
     {
         Simulation sim({.step = 1ms, .seed = 9});
-        REQUIRE(sim.addSystem({"burst", Phase::kUpdate, 0, [](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"burst", Phase::kUpdate, 0, [](StepContext &ctx)
+                               {
                                    for (int i = 0; i < 5; ++i)
                                        ctx.emit("e", static_cast<std::int64_t>(ctx.step * 5 + static_cast<std::uint64_t>(i)));
                                }}));
@@ -556,7 +568,8 @@ TEST_SUITE("sim/thread")
     TEST_CASE("SimulationThread: after stop the events still in the backlog are read, inputs are refused")
     {
         Simulation sim({.step = 1ms, .seed = 9});
-        REQUIRE(sim.addSystem({"burst", Phase::kUpdate, 0, [](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"burst", Phase::kUpdate, 0, [](StepContext &ctx)
+                               {
                                    for (int i = 0; i < 5; ++i)
                                        ctx.emit("e", static_cast<std::int64_t>(ctx.step * 5 + static_cast<std::uint64_t>(i)));
                                }}));
@@ -603,7 +616,8 @@ TEST_SUITE("sim/thread")
     TEST_CASE("SimulationThread: a system that throws stops the thread with an error instead of terminating")
     {
         Simulation sim({.step = 1ms, .seed = 2});
-        REQUIRE(sim.addSystem({"explode", Phase::kUpdate, 0, [](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"explode", Phase::kUpdate, 0, [](StepContext &ctx)
+                               {
                                    if (ctx.step == 2)
                                        throw std::runtime_error("boom");
                                }}));
@@ -622,14 +636,15 @@ TEST_SUITE("sim/thread")
         CHECK_FALSE((*thread)->pushInput({10, "late", 1}));
         (*thread)->stop();
         CHECK_FALSE((*thread)->running());
-        CHECK(sim.stepIndex() == 2); // le pas 2 a levé : non compté, non rejoué
+        CHECK(sim.stepIndex() == 2);                     // le pas 2 a levé : non compté, non rejoué
         CHECK_THROWS_AS(sim.step(), std::runtime_error); // le propriétaire a repris la simulation : même pas, même erreur
     }
 
     TEST_CASE("SimulationThread: once status() reports the error, the worker is stopped and inputs are refused (revue PR #37)")
     {
         Simulation sim({.step = 1ms, .seed = 3});
-        REQUIRE(sim.addSystem({"explode", Phase::kUpdate, 0, [](StepContext &ctx) {
+        REQUIRE(sim.addSystem({"explode", Phase::kUpdate, 0, [](StepContext &ctx)
+                               {
                                    if (ctx.step == 1)
                                        throw std::runtime_error("boom");
                                }}));
@@ -651,9 +666,9 @@ TEST_SUITE("sim/thread")
         (*thread)->stop();
     }
 
-    // Test concurrent : la simulation tourne à 1000 Hz (ManualClock avancée par ce thread) ou en N pas par image pendant que ce thread joue le
-    // rôle du rendu (lit les instantanés, vide les événements, pousse des entrées) ; aucun GPU (Mesa sous TSan donnerait des
-    // faux positifs). Un instantané déchiré, un événement perdu ou une course (TSan) font échouer le test.
+    // Test concurrent : la simulation tourne à 1000 Hz (ManualClock avancée par ce thread) ou en N pas par image pendant que ce thread joue
+    // le rôle du rendu (lit les instantanés, vide les événements, pousse des entrées) ; aucun GPU (Mesa sous TSan donnerait des faux
+    // positifs). Un instantané déchiré, un événement perdu ou une course (TSan) font échouer le test.
     TEST_CASE("SimulationThread: concurrent simulation and snapshot reader (TSan)")
     {
         for (Cadence cadence : {Cadence::kFixedRate, Cadence::kStepsPerFrame})
@@ -665,20 +680,26 @@ TEST_SUITE("sim/thread")
                 REQUIRE(sim.world().setTransform(sim.world().create(), {.position = {0.0, static_cast<double>(i), 0.0}}));
             sim.world().updateTransforms();
             std::uint64_t applied = 0; // touché seulement par le thread de simulation, lu après stop
-            REQUIRE(sim.addSystem({"stamp", Phase::kUpdate, 0, [&applied](StepContext &ctx) {
+            REQUIRE(sim.addSystem({"stamp", Phase::kUpdate, 0, [&applied](StepContext &ctx)
+                                   {
                                        applied += ctx.inputs.size();
-                                       auto *scratch = static_cast<double *>(ctx.scratch.allocate(sizeof(double) * kEntities, alignof(double)));
+                                       auto *scratch =
+                                           static_cast<double *>(ctx.scratch.allocate(sizeof(double) * kEntities, alignof(double)));
                                        if (scratch == nullptr)
                                            return;
-                                       ctx.world.view(ctx.world.transformType()).each([&](scene::Entity e, scene::Transform &t) {
-                                           t.position.x = static_cast<double>(ctx.step + 1); // état = fonction du pas
-                                           scratch[e.index % kEntities] = t.position.x;
-                                           ctx.world.markTransformDirty(e);
-                                       });
+                                       ctx.world.view(ctx.world.transformType())
+                                           .each(
+                                               [&](scene::Entity e, scene::Transform &t)
+                                               {
+                                                   t.position.x = static_cast<double>(ctx.step + 1); // état = fonction du pas
+                                                   scratch[e.index % kEntities] = t.position.x;
+                                                   ctx.world.markTransformDirty(e);
+                                               });
                                        ctx.emit("tick", ctx.step);
                                    }}));
             core::ManualClock clock; // horloge pilotée par ce thread (« rendu ») : test sans horloge murale
-            auto started = SimulationThread::start(sim, clock, {.cadence = cadence, .stepsPerFrame = 3, .inputCapacity = 64, .eventCapacity = 256});
+            auto started =
+                SimulationThread::start(sim, clock, {.cadence = cadence, .stepsPerFrame = 3, .inputCapacity = 64, .eventCapacity = 256});
             REQUIRE(started);
             SimulationThread &thread = **started;
 

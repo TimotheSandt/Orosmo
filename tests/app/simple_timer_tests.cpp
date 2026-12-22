@@ -93,10 +93,12 @@ struct Timed : Scene
         after(0.5f, [this] { record(data<Seen>(), "half"); });
         after(0.0f, [this] { record(data<Seen>(), "zero"); });
         after(-3.0f, [this] { record(data<Seen>(), "negative"); }); // as 0, after "zero" : the order of the calls
-        after(0.25f, [this] {
-            record(data<Seen>(), "quarter");
-            after(0.25f, [this] { record(data<Seen>(), "chained"); }); // from the code of a wait
-        });
+        after(0.25f,
+              [this]
+              {
+                  record(data<Seen>(), "quarter");
+                  after(0.25f, [this] { record(data<Seen>(), "chained"); }); // from the code of a wait
+              });
     }
     void fixedUpdate(float) override
     {
@@ -136,7 +138,10 @@ struct LeavingRepeat : Scene
         every(0.001f, [this] { repeat(0.0f, [this] { record(data<Seen>(), "from a thread"); }); }); // refused there
     }
     void fixedUpdate(float) override { ++data<Seen>().steps; }
-    void stop() override { repeat(0.0f, [this] { record(data<Seen>(), "from stop"); }); }
+    void stop() override
+    {
+        repeat(0.0f, [this] { record(data<Seen>(), "from stop"); });
+    }
 };
 
 struct Ticker : Monitor
@@ -157,7 +162,10 @@ struct Leaving : Scene
         every(0.001f, [this] { after(0.0f, [this] { record(data<Seen>(), "from a thread"); }); }); // refused there
     }
     void fixedUpdate(float) override { ++data<Seen>().steps; }
-    void stop() override { after(0.0f, [this] { record(data<Seen>(), "from stop"); }); }
+    void stop() override
+    {
+        after(0.0f, [this] { record(data<Seen>(), "from stop"); });
+    }
 };
 
 // API-38 : the `Timer` of `after`, `repeat` and `every` : stopped from outside, from its own code, after its end, from a thread.
@@ -183,30 +191,38 @@ struct Stopping : Scene
         endedAfter = after(0.25f, [this] { record(data<Seen>(), "ended after"); });
         after(1.0f, [this] { record(data<Seen>(), "ignored"); }); // the value may be dropped : no warning
         stoppedRepeat = repeat(0.1f, [this] { record(data<Seen>(), "stopped repeat"); });
-        selfRepeat = repeat(0.05f, [this] {
-            record(data<Seen>(), "self repeat");
-            if (++selfRuns == 3)
-            {
-                selfRepeat.stop();
-                record(data<Seen>(), selfRepeat.done() ? "done inside" : "running inside"); // its call goes on
-            }
-        });
-        selfForm = repeat(0.0f, [this](const Timer &self) {
-            record(data<Seen>(), "self form");
-            if (data<Seen>().steps == 2)
-                self.stop();
-        });
+        selfRepeat = repeat(0.05f,
+                            [this]
+                            {
+                                record(data<Seen>(), "self repeat");
+                                if (++selfRuns == 3)
+                                {
+                                    selfRepeat.stop();
+                                    record(data<Seen>(), selfRepeat.done() ? "done inside" : "running inside"); // its call goes on
+                                }
+                            });
+        selfForm = repeat(0.0f,
+                          [this](const Timer &self)
+                          {
+                              record(data<Seen>(), "self form");
+                              if (data<Seen>().steps == 2)
+                                  self.stop();
+                          });
         after(0.5f, [this] { sameStep.stop(); }); // called before `sameStep` : same time, earlier call
         sameStep = after(0.5f, [this] { record(data<Seen>(), "same step"); });
         tick = every(0.001f, [this] { ++ticks; });
-        selfTick = every(0.001f, [this](const Timer &self) {
-            if (++selfTicks == 3)
-                self.stop();
-        });
-        every(0.001f, [this] {
-            if (!threadTimerEmpty.load())
-                threadTimerEmpty = !after(0.0f, [] {}) && after(0.0f, [] {}).done();
-        });
+        selfTick = every(0.001f,
+                         [this](const Timer &self)
+                         {
+                             if (++selfTicks == 3)
+                                 self.stop();
+                         });
+        every(0.001f,
+              [this]
+              {
+                  if (!threadTimerEmpty.load())
+                      threadTimerEmpty = !after(0.0f, [] {}) && after(0.0f, [] {}).done();
+              });
     }
     void fixedUpdate(float) override
     {
@@ -257,11 +273,14 @@ struct Radio : Scene
     void playTheme()
     {
         ++data<Seen>().plays;
-        playMusic(data<Seen>().tone, {.loop = false}).onEnd([this] {
-            const float wait = random(0.05f, 0.1f);
-            data<Seen>().waited.push_back(wait);
-            after(wait, [this] { playTheme(); });
-        });
+        playMusic(data<Seen>().tone, {.loop = false})
+            .onEnd(
+                [this]
+                {
+                    const float wait = random(0.05f, 0.1f);
+                    data<Seen>().waited.push_back(wait);
+                    after(wait, [this] { playTheme(); });
+                });
     }
 };
 
@@ -434,16 +453,18 @@ TEST_SUITE("app/simple")
         std::atomic<int> outside{0};
         std::vector<std::thread> threads;
         for (int t = 0; t < 4; ++t)
-            threads.emplace_back([&] {
-                for (int i = 0; i < 5000; ++i)
+            threads.emplace_back(
+                [&]
                 {
-                    const int d = random(1, 6);
-                    const float f = random(0.0f, 1.0f);
-                    if (d < 1 || d > 6 || f < 0.0f || f >= 1.0f)
-                        ++outside;
-                    (void)Color::random();
-                }
-            });
+                    for (int i = 0; i < 5000; ++i)
+                    {
+                        const int d = random(1, 6);
+                        const float f = random(0.0f, 1.0f);
+                        if (d < 1 || d > 6 || f < 0.0f || f >= 1.0f)
+                            ++outside;
+                        (void)Color::random();
+                    }
+                });
         for (std::thread &thread : threads)
             thread.join();
         CHECK(outside == 0);
@@ -732,7 +753,8 @@ TEST_SUITE("app/simple/gpu")
             d.start("stopping");
             d.frames(1);
             auto &scene = *static_cast<Stopping *>(d.game.scene());
-            const auto waitFor = [](const auto &ready) {
+            const auto waitFor = [](const auto &ready)
+            {
                 for (int i = 0; i < 2000 && !ready(); ++i)
                     std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 return ready();
@@ -745,7 +767,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(scene.tick.stopped());
             REQUIRE(waitFor([&] { return scene.tick.done(); }));
             const int atDone = scene.ticks.load();
-            CHECK(atDone <= atStop + (doneAtOnce ? 0 : 1)); // at most the call that was running
+            CHECK(atDone <= atStop + (doneAtOnce ? 0 : 1));             // at most the call that was running
             std::this_thread::sleep_for(std::chrono::milliseconds(30)); // 30 periods
             CHECK(scene.ticks.load() == atDone);
             // Its own code : the third call, none after.
@@ -807,8 +829,8 @@ TEST_SUITE("app/simple/gpu")
                 d.frames();
                 ++pictures;
             }
-            CHECK((pictures == 6 || pictures == 7)); // a tenth of a second (the first picture may count no time)
-            CHECK(d.count("finished") == 1);      // in the picture where it is over
+            CHECK((pictures == 6 || pictures == 7));             // a tenth of a second (the first picture may count no time)
+            CHECK(d.count("finished") == 1);                     // in the picture where it is over
             CHECK(d.seen().atUpdate.back() == d.seen().updates); // after `update` of that picture
             CHECK(whys == std::vector<SoundEnd>{SoundEnd::Finished});
             d.frames(30);
@@ -842,9 +864,8 @@ TEST_SUITE("app/simple/gpu")
             Player &p = d.player();
             const std::string tone = d.seen().tone;
             std::vector<std::string> whys;
-            const auto told = [&](std::string name) {
-                return [&whys, name](SoundEnd why) { whys.push_back(name + (why == SoundEnd::Finished ? " finished" : " stopped")); };
-            };
+            const auto told = [&](std::string name)
+            { return [&whys, name](SoundEnd why) { whys.push_back(name + (why == SoundEnd::Finished ? " finished" : " stopped")); }; };
             Sound loop = p.playSound(tone, Loop).onEnd([&] { record(d.seen(), "loop finished"); });
             Sound stopped = p.playSound(tone, Loop).onEnd(told("stop"));
             Sound faded = p.playSound(tone, Loop).onEnd(told("fadeOut"));
@@ -901,7 +922,8 @@ TEST_SUITE("app/simple/gpu")
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
-            const auto run = [backend] {
+            const auto run = [backend]
+            {
                 Driven d(backend);
                 d.game.setRandomSeed(2026);
                 d.start("radio");

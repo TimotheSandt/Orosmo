@@ -138,7 +138,7 @@ jobs:
             mingw-w64-x86_64-python mingw-w64-x86_64-ccache git zip unzip tar
       - name: Setup macOS tools
         if: steps.mode.outputs.run == 'true' && runner.os == 'macOS'
-        run: brew install ninja cmake zip ccache
+        run: sh tools/ci-macos-tools.sh --ccache   # Intel : plus de bouteilles Homebrew (G1252)
       - name: Bootstrap vcpkg (macOS)
         if: steps.mode.outputs.run == 'true' && runner.os == 'macOS'
         run: sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"
@@ -197,7 +197,7 @@ jobs:
       - name: Compile (macOS)
         if: steps.mode.outputs.compile == 'true' && runner.os == 'macOS'
         run: |
-          PATH="$(brew --prefix)/opt/ccache/libexec:$PATH"; export PATH
+          PATH="$HOME/ccache-wrappers:$PATH"; export PATH   # lanceurs créés par tools/ci-macos-tools.sh --ccache
           ccache --zero-stats
           make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
           make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true

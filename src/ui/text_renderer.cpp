@@ -102,7 +102,8 @@ std::vector<char32_t> ExtendedCodepoints()
     std::vector<char32_t> out;
     for (char32_t c = 0xA0; c <= 0x17F; ++c)
         out.push_back(c);
-    for (char32_t c : {0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2022, 0x2026, 0x2030, 0x2039, 0x203A, 0x20AC, 0x2122})
+    for (char32_t c :
+         {0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2022, 0x2026, 0x2030, 0x2039, 0x203A, 0x20AC, 0x2122})
         out.push_back(c);
     return out;
 }
@@ -542,7 +543,8 @@ void TextRenderer::buildAtlas(FontData &fontData, bool extended)
     {
         // Une tâche en échec (exception journalisée par le TaskSystem, p. ex. bad_alloc) laisse des pixels manquants : le glyphe
         // est vidé (rien n'est copié dans l'atlas) au lieu d'une lecture hors limites (revue CodeRabbit PR #12).
-        const std::size_t expected = static_cast<std::size_t>(std::max(p.glyph.width, 0)) * static_cast<std::size_t>(std::max(p.glyph.height, 0)) * 4U;
+        const std::size_t expected =
+            static_cast<std::size_t>(std::max(p.glyph.width, 0)) * static_cast<std::size_t>(std::max(p.glyph.height, 0)) * 4U;
         if (expected != 0 && p.glyph.pixels.size() != expected)
         {
             LOG_ERROR(1, "Text: glyph U+", static_cast<unsigned>(p.glyph.character), " could not be generated; left empty in the atlas");
@@ -575,8 +577,8 @@ void TextRenderer::buildAtlas(FontData &fontData, bool extended)
 
     fontData.atlasWidth = GlyphAtlasWidth;
     fontData.atlasHeight = std::max(1, cursorY + rowHeight + GlyphAtlasPadding);
-    std::vector<unsigned char> atlasPixels(static_cast<std::size_t>(fontData.atlasWidth) * static_cast<std::size_t>(fontData.atlasHeight) * 4U,
-                                           0);
+    std::vector<unsigned char> atlasPixels(
+        static_cast<std::size_t>(fontData.atlasWidth) * static_cast<std::size_t>(fontData.atlasHeight) * 4U, 0);
 
     for (const GlyphBitmap &glyph : glyphs)
     {
@@ -599,8 +601,7 @@ void TextRenderer::buildAtlas(FontData &fontData, bool extended)
                      static_cast<std::size_t>(glyph.atlasX)) *
                     4U;
                 const std::size_t srcOffset = static_cast<std::size_t>(row) * static_cast<std::size_t>(glyph.width) * 4U;
-                std::memcpy(atlasPixels.data() + dstOffset, glyph.pixels.data() + srcOffset,
-                            static_cast<std::size_t>(glyph.width) * 4U);
+                std::memcpy(atlasPixels.data() + dstOffset, glyph.pixels.data() + srcOffset, static_cast<std::size_t>(glyph.width) * 4U);
             }
         }
         fontData.characters.emplace(glyph.character, std::move(character));
@@ -615,7 +616,6 @@ void TextRenderer::buildAtlas(FontData &fontData, bool extended)
         atlas->rgba.assign(atlasPixels.begin(), atlasPixels.end());
         fontData.atlas = std::move(atlas);
     }
-
 }
 
 void TextRenderer::ensureGlyphs(FontData &fontData, const std::string &text)
@@ -776,8 +776,9 @@ void TextRenderer::renderText(const std::string &text, float x, float y, float s
     const float lineAdvance = fontData.visibleLineHeight * renderScale * DefaultLineSpacingFactor;
     const glm::vec2 anchorOffset = calculateAnchorOffset(text, scale, anchor);
     const auto registrationIt = fontRegistrations.find(activeFontName);
-    const float desiredPixelSize =
-        registrationIt != fontRegistrations.end() ? static_cast<float>(registrationIt->second.baseSize) * std::max(scale, 0.01f) : lineHeight;
+    const float desiredPixelSize = registrationIt != fontRegistrations.end()
+                                       ? static_cast<float>(registrationIt->second.baseSize) * std::max(scale, 0.01f)
+                                       : lineHeight;
     const bool snapToPixels = desiredPixelSize >= SmallTextPixelSnapThreshold;
     const float msdfWeight = desiredPixelSize <= SmallTextWeightPixelThreshold ? SmallTextWeight : 0.0f;
     const auto maybeRound = [snapToPixels](float value) { return snapToPixels ? std::round(value) : value; };
@@ -837,8 +838,8 @@ void TextRenderer::renderText(const std::string &text, float x, float y, float s
         const float v1 = ch.uvMax.y;
 
         const std::array<float, GlyphQuadFloatCount> vertices = {
-            xpos,     glyphTop,     u0, v0,  xpos,     glyphTop + h, u0, v1,  xpos + w, glyphTop + h, u1, v1,
-            xpos,     glyphTop,     u0, v0,  xpos + w, glyphTop + h, u1, v1,  xpos + w, glyphTop,     u1, v0,
+            xpos, glyphTop, u0, v0, xpos,     glyphTop + h, u0, v1, xpos + w, glyphTop + h, u1, v1,
+            xpos, glyphTop, u0, v0, xpos + w, glyphTop + h, u1, v1, xpos + w, glyphTop,     u1, v0,
         };
 
         batchedVertices.insert(batchedVertices.end(), vertices.begin(), vertices.end());
@@ -939,8 +940,7 @@ glm::vec2 TextRenderer::measureText(const std::string &text, float scale)
     }
 
     const float lineHeight = fontData.visibleLineHeight * renderScale;
-    const float totalHeight =
-        lineCount > 0 ? lineHeight + static_cast<float>(lineCount - 1) * lineHeight * DefaultLineSpacingFactor : 0.0f;
+    const float totalHeight = lineCount > 0 ? lineHeight + static_cast<float>(lineCount - 1) * lineHeight * DefaultLineSpacingFactor : 0.0f;
     return {std::round(maxWidth), std::round(totalHeight)};
 }
 

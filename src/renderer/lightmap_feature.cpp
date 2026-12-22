@@ -91,7 +91,8 @@ core::Result<> LightmapFeature::setData(const LightmapData &data)
     for (std::uint32_t page = 0; page < data.pageCount; ++page)
     {
         // Ligne 0 de la page = v nul : envoyée telle quelle (la première ligne envoyée est lue à v = 0 sur tous les backends).
-        if (auto sent = device_.updateTexture(*texture, {.layer = page, .size = {data.pageSize, data.pageSize, 1}}, std::as_bytes(data.page(page)));
+        if (auto sent =
+                device_.updateTexture(*texture, {.layer = page, .size = {data.pageSize, data.pageSize, 1}}, std::as_bytes(data.page(page)));
             !sent)
         {
             device_.destroy(*texture);
@@ -134,7 +135,8 @@ void LightmapFeature::warnMismatch(const std::string &why)
     }
     mismatchWarned_ = true;
     LOG_WARNING("Lightmaps: the baked lightmaps were made for another scene (", why,
-                "); they are not used and the static objects read the light probes instead. Bake the lighting again.");
+                "); they are not used and the static objects read the light probes instead. Bake the lighting again (orosmo bake, "
+                "or --bake-lighting) after changing the scene or its assets.");
 }
 
 core::Result<bool> applyLightmaps(LightmapFeature &feature, LightManager *lights, const LightmapData &data,

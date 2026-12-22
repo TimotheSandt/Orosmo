@@ -22,22 +22,16 @@ layout(local_size_x = OROSMO_GI_PROJECT_THREADS, local_size_y = 1, local_size_z 
 layout(set = 0, binding = 0) uniform sampler2D captureAtlas;
 layout(set = 0, binding = 1, std430) buffer GiData
 {
-    vec4 volumeOrigin;
-    vec4 volumeCell;
-    vec4 volumeBias;
-    ivec4 volumeCounts;
-    vec4 reflection;
-    vec4 reflectionPosition[OROSMO_GI_MAX_REFLECTION_PROBES];
-    vec4 reflectionBoxMin[OROSMO_GI_MAX_REFLECTION_PROBES];
-    vec4 reflectionBoxMax[OROSMO_GI_MAX_REFLECTION_PROBES];
+    OROSMO_GI_DATA_HEADER
     vec4 sh[];
 } gi;
 layout(set = 0, binding = 2, rgba16f) uniform image2D visibility;
 layout(set = 0, binding = 3, std140) uniform ProjectBlock
 {
-    vec4 params; // x : côté d'une face de capture, y : hystérésis, z : netteté des moments, w : distance maximale
+    vec4 params; // x : côté d'une face de capture, y : hystérésis, z : netteté des moments, w : 0
     uvec4 info;  // x : sondes capturées à cette image ; y, z : bits « première capture » des rangs 0 à 31 et 32 à 63 (sans hystérésis)
-    uvec4 probes[OROSMO_GI_MAX_BATCH / 4]; // indices des sondes, ligne par ligne de l'atlas
+    uvec4 probes[OROSMO_GI_MAX_BATCH / 4]; // indices des sondes (rangement, grilles bout à bout), ligne par ligne de l'atlas
+    vec4 maxDistances[OROSMO_GI_MAX_BATCH / 4]; // M10 bis L12 : distance maximale de chaque sonde (celle de sa grille)
 } pj;
 
 shared vec3 shSum[OROSMO_GI_PROJECT_THREADS][9];
@@ -95,7 +89,7 @@ void main()
     const uint probe = batchProbe(slot);
     const int size = int(pj.params.x);
     const float fsize = pj.params.x;
-    const float maxDistance = pj.params.w;
+    const float maxDistance = pj.maxDistances[slot / 4u][slot % 4u];
     const int faceTexels = size * size;
     const int total = 6 * faceTexels;
     const int row = int(slot) * size;

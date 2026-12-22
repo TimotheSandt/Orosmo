@@ -25,7 +25,7 @@ env:
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-archives
   # ccache : résultats de compilation gardés d'un run à l'autre (cache restauré puis sauvé, une clé par job). Un fichier dont
   # l'entrée préprocessée, les options et le compilateur n'ont pas changé n'est pas recompilé. Branché en tête du PATH
-  # (/usr/lib/ccache, libexec de Homebrew, lib/ccache/bin de MSYS2) : g++, gcc, c++ et cc passent par lui sans toucher aux Makefiles.
+  # (/usr/lib/ccache, ~/ccache-wrappers de tools/ci-macos-tools.sh, lib/ccache/bin de MSYS2) : g++, gcc, c++ et cc passent par lui sans toucher aux Makefiles.
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
   # A full build of one job takes 35 to 300 MB compressed (2026-12-11) ; the limit keeps each entry under it with room for
@@ -159,6 +159,45 @@ jobs:
       - name: Repository checks
         run: sh tools/check-repo.sh
 
+  # Docs only, or `skip` : the matrix job `other-platforms` is skipped at job level, so GitHub reports it under its unexpanded
+  # name (« ${{ matrix.name }} (build, tests) ») and the required « Windows x64 (MinGW) (build, tests) » and « macOS arm64
+  # (build, tests) » never appear : such a PR could not be merged (G1303, PR #178). This stand-in gives those names to a short
+  # Ubuntu job exactly when `other-platforms` does not run : no C++ change (docs only), or the same content already passed in
+  # a push run (`skip`, where Windows and macOS were built), like the skipped Linux jobs that already count as passed.
+  docs-only-platforms:
+    name: ${{ matrix.name }} (build, tests)
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.outputs.skip == 'true' || needs.plan.outputs.docs_only == 'true') }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        name: ["Windows x64 (MinGW)", "macOS arm64"]
+    steps:
+      - run: 'echo "nothing to build on ${{ matrix.name }} - skip=${{ needs.plan.outputs.skip }}, docs_only=${{ needs.plan.outputs.docs_only }}"'
+
+  # ── Format (A162 point 22, TEST-02; fix/M10bis-ci, 2026-12-13; blocking since G1260, A164 point 3) ─────────────────────────
+  # clang-format 19 (Ubuntu 24.04 package, 19.1.1; style: .clang-format at the root) on EVERY C++ file of include/, src/ and
+  # tests/: `sh tools/format_sources.sh --check --clang-format clang-format-19`, the same command locally. The tree was
+  # reformatted once with clang-format 19.1.1 (chore/M10bis-format, G1260), so whole files are checked, not only the changed
+  # lines. Blocking: a badly formatted file fails the run (fix it with `sh tools/format_sources.sh <clang-format-19>` or
+  # `git clang-format --binary <clang-format-19> origin/dev`). Not a required check of the rulesets (the author decides).
+  format:
+    name: Format (clang-format 19)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install clang-format 19 (Ubuntu package)
+        run: |
+          sudo find /etc/apt/sources.list.d \( -name 'microsoft*' -o -name 'azure-cli*' \) -print -delete   # G1150
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends clang-format-19
+          clang-format-19 --version
+      - name: Check the format of every C++ file
+        run: sh tools/format_sources.sh --check --clang-format clang-format-19
+
   # ── Linux x64 : reference platform. apt for everything it has, vcpkg for the rest (.github/actions/linux-deps). ──
   # Four jobs (chore/ci-vitesse, 2026-12-11; the tests took 35 of the 51 minutes of the single job) :
   #   linux              build debug -Werror, repository checks, cui, captures, end to end ;
@@ -228,8 +267,9 @@ jobs:
             apps/demo/bin/debug/main --api opengl --capture "$PWD/ci-capture" --capture-frames 5
           ls -l ci-capture
 
+      # Blocking since fix/M10bis-ci (A162 point 28 b): 14 green runs of 2026-12-12 and 13 (pull requests and pushes to dev,
+      # 49029336852 to 49146798009) all printed "0 pixel(s) au-delà de la tolérance 8 (0.0000 %), écart max 0/255".
       - name: "Compare with the reference image (tolerant, other GPU and driver)"
-        continue-on-error: true
         run: |
           python3 tools/compare_png.py docs/BASELINE/reference/scene-opengl-demo-1280x720.png ci-capture/scene.png \
             --tolerance 8 --max-diff-percent 2 --diff-out ci-capture/diff.png
@@ -245,6 +285,14 @@ jobs:
 
       - name: Demo captures (HUD, every UI tab, themes, popups; headless)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make demo-capture
+
+      # Vulkan / OpenGL parity of the demo (G143, A162 point 28 c; fix/M10bis-ci): tools/demo_parity.py runs 7 cases with
+      # --api opengl (llvmpipe) then --api vulkan (lavapipe, Mesa 25.2.8 like the tests), compares scene.png and ui.png
+      # (tolerance 8, 2 %; 10 % for ui.png with the performance HUD) and demands 0 Vulkan validation message (synchronization
+      # included). Here with the same Mesa: 165 s, 248 s (machine busy) and 174 s over 3 runs, all green with the same figures
+      # (2026-12-13); about 65 s observed on the runner (run 49227138947). Blocking.
+      - name: Vulkan / OpenGL parity of the demo (make demo-vulkan-check)
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make demo-vulkan-check
 
       - name: End to end from the package (BLD-02; orosmo init, build, run, examples)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" e2e-init E2E_RELOAD_MAX=60
@@ -361,11 +409,18 @@ jobs:
       # shader with LLVM) and the engine's (SPIR-V, Vulkan pipelines, in the user data folder). Measured on API-34
       # (2026-12-11, lavapipe): 96 s cold, 71 s warm. Nothing the tests check depends on them (a stale entry is recompiled).
       # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
-      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
-      # therefore carries a hash of the CPU flags (G1131).
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). Two
+      # models can show the same flags and still get different code (EPYC 9V74 written, EPYC 7763 read: PR #186, 2026-12-15).
+      # The key therefore carries a hash of the CPU model and flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
-        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
+        run: |
+          line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
+          model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          [ -n "$model" ] || { echo 'CPU model not found in /proc/cpuinfo' >&2; exit 1; }
+          printf '%s\n' "$model" "$line"
+          echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -386,8 +441,9 @@ jobs:
           set -f
           # shellcheck disable=SC2086
           xvfb-run -a -s "-screen 0 1280x720x24" ./bin/tests/tests $TEST_ARGS --duration=true
+      # Only after green tests: a run killed by a bad entry must not save it again (G1131).
       - name: Save shader caches
-        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
+        if: ${{ success() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
@@ -469,11 +525,18 @@ jobs:
 
       # Shader caches kept from run to run (see the job linux-tests).
       # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
-      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
-      # therefore carries a hash of the CPU flags (G1131).
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). Two
+      # models can show the same flags and still get different code (EPYC 9V74 written, EPYC 7763 read: PR #186, 2026-12-15).
+      # The key therefore carries a hash of the CPU model and flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
-        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
+        run: |
+          line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
+          model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          [ -n "$model" ] || { echo 'CPU model not found in /proc/cpuinfo' >&2; exit 1; }
+          printf '%s\n' "$model" "$line"
+          echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -497,8 +560,9 @@ jobs:
         with:
           key: ccache-linux-arm64
 
+      # Only after green tests: a run killed by a bad entry must not save it again (G1131).
       - name: Save shader caches
-        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
+        if: ${{ success() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: gpu-shaders-arm64-${{ steps.cpu.outputs.id }}
@@ -587,11 +651,18 @@ jobs:
         run: tar -xf tests-linux-asan.tar && rm tests-linux-asan.tar
       # Same shaders as the Linux x64 parts: their caches are read, never saved here.
       # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
-      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
-      # therefore carries a hash of the CPU flags (G1131).
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). Two
+      # models can show the same flags and still get different code (EPYC 9V74 written, EPYC 7763 read: PR #186, 2026-12-15).
+      # The key therefore carries a hash of the CPU model and flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
-        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
+        run: |
+          line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
+          model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          [ -n "$model" ] || { echo 'CPU model not found in /proc/cpuinfo' >&2; exit 1; }
+          printf '%s\n' "$model" "$line"
+          echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         uses: actions/cache/restore@v4
         with:
@@ -686,6 +757,90 @@ jobs:
         with:
           key: ccache-linux-tsan
 
+  # ── Linux clang (M10 bis L21 ; A156 point 1, decision of the author of 2026-12-12) ──────────────────────────────────────
+  # Builds with clang under Linux, -Werror like the other jobs: the macOS jobs already compile with clang, but never the code
+  # that only exists on Linux. clang 19 from the Ubuntu 24.04 package (clang-19, noble-updates/universe, 19.1.x; A160 point 7,
+  # decision of the author of 2026-12-13: no third-party repository): clang 18, the default of Ubuntu 24.04, does not see
+  # std::expected of libstdc++ (__cpp_concepts 201907). Compiles the demo (debug) and the tests (release,
+  # TEST_ARGS=--no-run=true: nothing is run). Pushes to dev and manual runs only, like macOS x64 (never pull requests: it
+  # must not lengthen them) ; not a required check. Blocking since its first green runs (pushes to dev 49107746282 and
+  # 49146798009, 2026-12-13; A160 point 6): a failure turns the run red.
+  linux-clang:
+    name: Linux x64 clang 19 (build, tests build)
+    needs: plan
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry
+    env:
+      LLVM_VERSION: "19"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
+        with:
+          toolchain: stable
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/cargo-tools
+          key: cargo-linux-${{ hashFiles('tools/Cargo.lock') }}
+          restore-keys: cargo-linux-
+      - uses: ./.github/actions/linux-deps
+
+      # Ubuntu package (the package lists were refreshed by linux-deps just above).
+      - name: Install clang ${{ env.LLVM_VERSION }} (Ubuntu package)
+        run: |
+          sudo apt-get install -y --no-install-recommends "clang-$LLVM_VERSION" libstdc++-14-dev
+          "clang++-$LLVM_VERSION" --version
+          # GCC installation (libstdc++) that clang picked, and its release: tools/engine-sdk/engine.mk chooses the
+          # <stacktrace> library from _GLIBCXX_RELEASE (13 -> -lstdc++_libbacktrace, 14+ -> -lstdc++exp), not from clang's version.
+          "clang++-$LLVM_VERSION" -v -E -x c++ /dev/null -o /dev/null 2>&1 | grep -i 'gcc installation' || true
+          "clang++-$LLVM_VERSION" -x c++ -include cstddef -E -dM /dev/null | grep _GLIBCXX_RELEASE || true
+
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-clang
+
+      # Masquerade links named like the compilers (ccache finds the real clang further in the PATH): /usr/lib/ccache only
+      # holds the compilers present when the ccache package was set up.
+      - name: Enable ccache
+        run: |
+          d="$RUNNER_TEMP/ccache-clang"
+          mkdir -p "$d"
+          ln -sf "$(command -v ccache)" "$d/clang-$LLVM_VERSION"
+          ln -sf "$(command -v ccache)" "$d/clang++-$LLVM_VERSION"
+          echo "$d" >> "$GITHUB_PATH"
+          ccache --zero-stats
+
+      # CXX and CC given on the command line reach every sub-make (engine, demo, tests) and the link commands.
+      - name: Build (debug, -Werror, clang)
+        id: build
+        run: make -j"$(nproc)" all-debug CXX="clang++-$LLVM_VERSION" CC="clang-$LLVM_VERSION"
+
+      - name: Build the tests (release, -Werror, clang; no test is run)
+        id: build-tests
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" \
+            make -j"$(nproc)" demo-test CXX="clang++-$LLVM_VERSION" CC="clang-$LLVM_VERSION" TEST_ARGS=--no-run=true
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' && steps.build-tests.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          key: ccache-linux-clang
+
   # ── Windows and macOS: same entry points through vcpkg manifest mode. ─────────────────────
   # Bloquants depuis le 2026-11-21 (plusieurs runs verts sur les deux systèmes, e2e du paquet compris), avertissements en erreur.
   # Platforms from `plan` : Windows x64 (MinGW) and macOS arm64 always ; macOS x64 (Intel) on pushes to dev and manual runs
@@ -723,7 +878,7 @@ jobs:
 
       - name: Setup macOS tools
         if: runner.os == 'macOS'
-        run: brew install ninja cmake zip ccache
+        run: sh tools/ci-macos-tools.sh --ccache   # Intel : plus de bouteilles Homebrew (G1252)
 
       - name: Bootstrap vcpkg (Unix)
         if: runner.os != 'Windows'
@@ -776,7 +931,7 @@ jobs:
       - name: Enable ccache
         if: runner.os == 'macOS'
         run: |
-          echo "$(brew --prefix)/opt/ccache/libexec" >> "$GITHUB_PATH"
+          echo "$HOME/ccache-wrappers" >> "$GITHUB_PATH"   # lanceurs créés par tools/ci-macos-tools.sh --ccache
           ccache --zero-stats
 
       - name: Enable ccache

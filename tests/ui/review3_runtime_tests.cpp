@@ -18,7 +18,8 @@ namespace
 std::vector<ui::Slider *> slidersOf(ui::Widget &root)
 {
     std::vector<ui::Slider *> out;
-    std::function<void(ui::Widget &)> walk = [&](ui::Widget &w) {
+    std::function<void(ui::Widget &)> walk = [&](ui::Widget &w)
+    {
         if (auto *s = dynamic_cast<ui::Slider *>(&w))
             out.push_back(s);
         for (const auto &c : w.children())
@@ -111,13 +112,15 @@ TEST_SUITE("ui/review3")
         auto &box = root->emplace<ui::VBox>();
         auto &button = box.emplace<ui::Button>("Hover me");
         auto &dropdown = root->emplace<ui::Dropdown>(std::vector<std::string>{"a", "b"}, ui::Binding<int>::ref(choice));
-        button.onHover([&](const ui::Event &e) {
-            if (e.active)
+        button.onHover(
+            [&](const ui::Event &e)
             {
-                box.clearChildren(); // le bouton survolé est détruit, sans prévenir Ui
-                h.ui.closePopup();   // la fermeture parcourt les widgets survolé / appuyé / focalisé
-            }
-        });
+                if (e.active)
+                {
+                    box.clearChildren(); // le bouton survolé est détruit, sans prévenir Ui
+                    h.ui.closePopup();   // la fermeture parcourt les widgets survolé / appuyé / focalisé
+                }
+            });
         h.ui.setRoot(std::move(root));
         h.frame();
         h.click(UiHarness::center(dropdown));
@@ -189,10 +192,12 @@ TEST_SUITE("ui/review3")
             auto &box = root->emplace<ui::VBox>();
             auto &editor = box.emplace<ui::CurveEditor>(ui::Binding<ui::Curve>::ref(curve));
             editor.setWidth(ui::SizeSpec::fixed(200)).setHeight(ui::SizeSpec::fixed(200));
-            editor.onHover([&](const ui::Event &e) {
-                if (e.active)
-                    box.clearChildren();
-            });
+            editor.onHover(
+                [&](const ui::Event &e)
+                {
+                    if (e.active)
+                        box.clearChildren();
+                });
             editor.onChange([&](const ui::Event &) { ++changes; });
             h.ui.setRoot(std::move(root));
             h.frame();
@@ -210,7 +215,8 @@ TEST_SUITE("ui/review3")
             auto root = std::make_unique<ui::VBox>();
             auto &box = root->emplace<ui::VBox>();
             ui::Binding<ui::Curve> binding{[&] { return curve; },
-                                           [&](const ui::Curve &c) {
+                                           [&](const ui::Curve &c)
+                                           {
                                                curve = c;
                                                box.clearChildren();
                                            }};
@@ -252,7 +258,8 @@ TEST_SUITE("ui/review3")
             auto root = std::make_unique<ui::VBox>();
             auto &box = root->emplace<ui::VBox>();
             ui::Binding<double> binding{[&] { return value; },
-                                        [&](const double &v) {
+                                        [&](const double &v)
+                                        {
                                             value = v;
                                             ++writes;
                                             box.clearChildren();
@@ -274,9 +281,11 @@ TEST_SUITE("ui/review3")
             int writes = 0;
             auto root = std::make_unique<ui::VBox>();
             auto &box = root->emplace<ui::VBox>();
-            auto clearing = [&](double &target) {
+            auto clearing = [&](double &target)
+            {
                 return ui::Binding<double>{[&target] { return target; },
-                                           [&target, &writes, &box](const double &v) {
+                                           [&target, &writes, &box](const double &v)
+                                           {
                                                target = v;
                                                ++writes;
                                                box.clearChildren();
@@ -302,10 +311,12 @@ TEST_SUITE("ui/review3")
             auto &box = root->emplace<ui::VBox>();
             auto &wheel = box.emplace<ui::ColorWheel>(ui::Binding<ui::Color>::ref(color));
             wheel.setWidth(ui::SizeSpec::fixed(200)).setHeight(ui::SizeSpec::fixed(200));
-            wheel.onHover([&](const ui::Event &e) {
-                if (e.active)
-                    box.clearChildren();
-            });
+            wheel.onHover(
+                [&](const ui::Event &e)
+                {
+                    if (e.active)
+                        box.clearChildren();
+                });
             h.ui.setRoot(std::move(root));
             h.frame();
             h.press(UiHarness::center(wheel) + glm::vec2(0, 90)); // anneau : teinte 1/4, écriture différée après le survol
@@ -320,7 +331,8 @@ TEST_SUITE("ui/review3")
             auto root = std::make_unique<ui::VBox>();
             auto &box = root->emplace<ui::VBox>();
             ui::Binding<ui::Color> binding{[&] { return color; },
-                                           [&](const ui::Color &c) {
+                                           [&](const ui::Color &c)
+                                           {
                                                color = c;
                                                box.clearChildren();
                                            }};
@@ -344,10 +356,12 @@ TEST_SUITE("ui/review3")
             editor.setWidth(ui::SizeSpec::fixed(400));
             editor.onChange([&](const ui::Event &) { ++changes; });
             ui::Widget &bar = *editor.children()[0];
-            bar.onHover([&](const ui::Event &e) {
-                if (e.active)
-                    box.clearChildren(); // GradientEditor lui-même (son clearChildren ne retire rien) : via son parent
-            });
+            bar.onHover(
+                [&](const ui::Event &e)
+                {
+                    if (e.active)
+                        box.clearChildren(); // GradientEditor lui-même (son clearChildren ne retire rien) : via son parent
+                });
             h.viewport = {600, 600};
             h.ui.setRoot(std::move(root));
             h.frame();

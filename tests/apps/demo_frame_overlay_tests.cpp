@@ -1,4 +1,4 @@
-// Perf M5 (point 6) : composition de l'image de la démo (apps/demo/src/Game/frame_overlay.*). Sans capture et à la taille du
+// Perf M5 (point 6) : composition de l'image de la démo (apps/demo/src/demo_game/frame_overlay.*). Sans capture et à la taille du
 // backbuffer, la scène est copiée directement dans le backbuffer et l'interface s'y pose : pas de cible « composed » ni de passe
 // « present » (une copie plein écran de moins par image), pour la même image. Choix pur sans GPU ; graphe et pixels sur chaque backend.
 #include <doctest/doctest.h>
@@ -7,7 +7,7 @@
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
-#include "Game/frame_overlay.hpp"
+#include "demo_game/frame_overlay.hpp"
 
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/fullscreen_blit.hpp>
@@ -42,7 +42,8 @@ TEST_SUITE("apps/demo")
         CHECK(demo::chooseFrameComposition({.view = view, .backbuffer = view, .backbufferFormat = Format::kRGBA8Unorm}) ==
               FrameComposition::kBackbuffer);
         // Capture de cette image : ui.png lit la cible « composed ».
-        CHECK(demo::chooseFrameComposition({.view = view, .backbuffer = view, .backbufferFormat = Format::kRGBA8Unorm, .keepComposed = true}) ==
+        CHECK(demo::chooseFrameComposition(
+                  {.view = view, .backbuffer = view, .backbufferFormat = Format::kRGBA8Unorm, .keepComposed = true}) ==
               FrameComposition::kComposedTarget);
         // Vue d'une autre taille que le backbuffer (capture fenêtrée, --size) : la copie « present » étire l'image.
         CHECK(demo::chooseFrameComposition({.view = view, .backbuffer = {1920, 1080}, .backbufferFormat = Format::kRGBA8Unorm}) ==
@@ -56,7 +57,8 @@ TEST_SUITE("apps/demo")
 
 TEST_SUITE("renderer/demo-frame")
 {
-    TEST_CASE("demo frame: composed in the backbuffer, one full-screen copy (no 'present' pass), the same pixels as through the composed target")
+    TEST_CASE(
+        "demo frame: composed in the backbuffer, one full-screen copy (no 'present' pass), the same pixels as through the composed target")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -131,7 +133,8 @@ TEST_SUITE("renderer/demo-frame")
                     CHECK_FALSE(overlay->presented);
                     CHECK(overlay->uiDone == ui);
 
-                    // Copies plein écran de l'image (FullscreenBlit::copy) : « upscale » (1:1) et « present » avant ; « upscale » seule après.
+                    // Copies plein écran de l'image (FullscreenBlit::copy) : « upscale » (1:1) et « present » avant ; « upscale » seule
+                    // après.
                     CHECK(countOf(composedOrder, "upscale") == 1);
                     CHECK(countOf(composedOrder, "present") == 1);
                     CHECK(countOf(directOrder, "upscale") == 1);

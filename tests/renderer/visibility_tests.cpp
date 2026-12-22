@@ -84,7 +84,8 @@ TEST_SUITE("visibility/culling")
         const rd::Aabb t = box.transformed(m);
         for (int corner = 0; corner < 8; ++corner)
         {
-            const glm::vec3 local((corner & 1) ? box.max.x : box.min.x, (corner & 2) ? box.max.y : box.min.y, (corner & 4) ? box.max.z : box.min.z);
+            const glm::vec3 local((corner & 1) ? box.max.x : box.min.x, (corner & 2) ? box.max.y : box.min.y,
+                                  (corner & 4) ? box.max.z : box.min.z);
             const glm::vec3 p = glm::vec3(m * glm::vec4(local, 1.0f));
             CHECK(p.x >= t.min.x - 1e-4f);
             CHECK(p.x <= t.max.x + 1e-4f);
@@ -105,7 +106,7 @@ TEST_SUITE("visibility/culling")
             CHECK(glm::length(glm::vec3(p)) == doctest::Approx(1.0f));
         }
         CHECK(frustum.contains({0.0f, 0.0f, -5.0f}));
-        CHECK(frustum.contains({0.0f, 0.0f, -1.0e6f})); // jamais rejeté au loin
+        CHECK(frustum.contains({0.0f, 0.0f, -1.0e6f}));      // jamais rejeté au loin
         CHECK_FALSE(frustum.contains({0.0f, 0.0f, 5.0f}));   // derrière
         CHECK_FALSE(frustum.contains({0.0f, 0.0f, -0.05f})); // devant le plan proche
         CHECK_FALSE(frustum.contains({6.0f, 0.0f, -5.0f}));  // |x| > -z
@@ -145,7 +146,8 @@ TEST_SUITE("visibility/culling")
         // Vue construite à la main (sans direction de visée) : distance euclidienne.
         rd::CullView manual = view;
         manual.forward = glm::vec3(0.0f);
-        CHECK(rd::projectedRadiusPixels(offAxis, manual) == doctest::Approx(offAxis.radius() / (100.0f * std::sqrt(2.0f)) * 500.0f).epsilon(1e-4));
+        CHECK(rd::projectedRadiusPixels(offAxis, manual) ==
+              doctest::Approx(offAxis.radius() / (100.0f * std::sqrt(2.0f)) * 500.0f).epsilon(1e-4));
         view.orthographic = true;
         view.projectionScale = 2.0f / 10.0f;
         CHECK(rd::projectedRadiusPixels(box, view) == doctest::Approx(box.radius() * 0.2f * 500.0f));
@@ -163,7 +165,8 @@ TEST_SUITE("visibility/culling")
         rd::CullView limited = viewOf(camera, 1000.0f);
         limited.maxDistance = 50.0f;
         visible.clear();
-        const std::vector<rd::Aabb> far{unitBox({0.0f, 0.0f, -40.0f}), unitBox({0.0f, 0.0f, -60.0f}), {{-1.0f, -1.0f, -60.0f}, {1.0f, 1.0f, -45.0f}}};
+        const std::vector<rd::Aabb> far{
+            unitBox({0.0f, 0.0f, -40.0f}), unitBox({0.0f, 0.0f, -60.0f}), {{-1.0f, -1.0f, -60.0f}, {1.0f, 1.0f, -45.0f}}};
         CHECK(rd::cullLinear(limited, far, visible).distanceCulled == 1);
         CHECK(visible == std::vector<std::uint32_t>{0, 2});
     }
@@ -377,7 +380,8 @@ TEST_SUITE("visibility/objects")
                 d.material = static_cast<std::uint32_t>((x + z) % 2);
                 d.lodSettings = lodId;
                 d.localBounds = unitBox(glm::vec3(0.0f));
-                d.transform = glm::translate(glm::mat4(1.0f), glm::vec3(static_cast<float>(x - 50) * 3.0f, 0.0f, static_cast<float>(z - 50) * 3.0f));
+                d.transform =
+                    glm::translate(glm::mat4(1.0f), glm::vec3(static_cast<float>(x - 50) * 3.0f, 0.0f, static_cast<float>(z - 50) * 3.0f));
                 auto id = set.add(d);
                 REQUIRE(id.has_value());
                 ids.push_back(*id);
@@ -396,7 +400,8 @@ TEST_SUITE("visibility/objects")
         CHECK(stats.instances == out.size());
         CHECK(stats.instances == stats.cull.visible + stats.crossFades);
         CHECK(stats.crossFades > 0);
-        MESSAGE("ObjectSet: ", stats.cull.visible, " visible of 10000, ", out.batches().size(), " batches, ", stats.crossFades, " cross-fades");
+        MESSAGE("ObjectSet: ", stats.cull.visible, " visible of 10000, ", out.batches().size(), " batches, ", stats.crossFades,
+                " cross-fades");
 
         // Sans culling ni LOD : tout est produit, au niveau 0, en deux lots (un par matériau).
         rd::InstanceBatchBuilder all;
@@ -417,7 +422,8 @@ TEST_SUITE("visibility/objects")
         REQUIRE(set.setColor(ids[0], glm::vec4(1.0f, 0.0f, 0.0f, 1.0f)).has_value());
         rd::InstanceBatchBuilder moved;
         set.prepare(view, moved);
-        const bool redFound = std::ranges::any_of(moved.instances(), [](const rd::GpuInstance &g) { return g.color.g == 0.0f && g.model[3].z == -5.0f; });
+        const bool redFound =
+            std::ranges::any_of(moved.instances(), [](const rd::GpuInstance &g) { return g.color.g == 0.0f && g.model[3].z == -5.0f; });
         CHECK(redFound);
         REQUIRE(set.remove(ids[0]).has_value());
         CHECK_FALSE(set.contains(ids[0]));

@@ -10,14 +10,63 @@
 
 #include <orosmo/rhi/device.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 using namespace orosmo::rhi;
 using orosmo::core::ErrorCode;
 
+namespace
+{
+
+// Octets pseudo-aléatoires reproductibles (copies de texture, RHI-05).
+std::vector<std::byte> patternBytes(std::size_t count, std::uint32_t seed)
+{
+    std::vector<std::byte> out(count);
+    for (std::byte &b : out)
+    {
+        seed = seed * 1664525u + 1013904223u;
+        b = static_cast<std::byte>(seed >> 24);
+    }
+    return out;
+}
+
+// Texture source et destination de copie, tous niveaux et couches remis à zéro (le contenu d'une texture neuve n'est pas défini).
+TextureHandle copyTarget(Gpu &gpu, TextureDimension dimension, Format format, Extent3D size, std::uint32_t mips, std::uint32_t layers,
+                         const char *name)
+{
+    TextureDesc d;
+    d.dimension = dimension;
+    d.format = format;
+    d.size = size;
+    d.mipLevels = mips;
+    d.layers = layers;
+    d.usage = TextureUsage::kSampled | TextureUsage::kCopySrc | TextureUsage::kCopyDst;
+    // Vulkan : une profondeur échantillonnée repose en DEPTH_STENCIL_READ_ONLY_OPTIMAL, qui exige l'usage de cible de rendu.
+    if (formatInfo(format).isDepth())
+        d.usage = d.usage | TextureUsage::kRenderTarget;
+    d.debugName = name;
+    const TextureHandle t = tests::valueOf(gpu->createTexture(d));
+    for (std::uint32_t mip = 0; mip < mips; ++mip)
+    {
+        const std::uint32_t w = std::max(size.width >> mip, 1u);
+        const std::uint32_t h = std::max(size.height >> mip, 1u);
+        const std::uint32_t depth =
+            dimension == TextureDimension::k3D ? std::max(size.depth >> mip, 1u) : (dimension == TextureDimension::kCube ? 6u : layers);
+        const std::vector<std::byte> zeros(imageBytes(format, w, h, depth), std::byte{0});
+        REQUIRE(gpu->updateTexture(t, {.mipLevel = mip}, zeros).has_value());
+    }
+    return t;
+}
+
+} // namespace
 
 TEST_SUITE("rhi/backend/device")
 {
@@ -54,6 +103,7 @@ TEST_SUITE("rhi/backend/device")
                 CHECK_FALSE(c.sparseResources);
                 CHECK_FALSE(c.spirvShaders);
                 CHECK(c.shaderFloat64);
+                CHECK(c.independentBlend); // REN-40 : glBlendFuncSeparatei, cœur de GL 4.0
             }
             gpu.expectNoValidationErrors();
         }
@@ -66,7 +116,8 @@ TEST_SUITE("rhi/backend/device")
             Gpu gpu(backend);
             REQUIRE(gpu.device);
             const std::vector<std::uint32_t> initial{1, 2, 3, 4};
-            const BufferHandle b = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopyDst | BufferUsage::kCopySrc, bytesOf(initial), 32, "ssbo");
+            const BufferHandle b =
+                gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopyDst | BufferUsage::kCopySrc, bytesOf(initial), 32, "ssbo");
 
             const std::uint32_t patch = 99;
             REQUIRE(gpu->updateBuffer(b, 8, bytesOf(patch)).has_value());
@@ -120,9 +171,9 @@ TEST_SUITE("rhi/backend/device")
         {
             Gpu gpu(backend);
             REQUIRE(gpu.device);
-            const Format formats[] = {Format::kR8Unorm,    Format::kRG8Unorm,    Format::kRGBA8Unorm,  Format::kBGRA8Unorm,
-                                      Format::kRGBA8Srgb,  Format::kR16Float,    Format::kRG16Float,   Format::kRGBA16Float,
-                                      Format::kR32Float,   Format::kRG32Float,   Format::kRGBA32Float, Format::kR32Uint};
+            const Format formats[] = {Format::kR8Unorm,   Format::kRG8Unorm,  Format::kRGBA8Unorm,  Format::kBGRA8Unorm,
+                                      Format::kRGBA8Srgb, Format::kR16Float,  Format::kRG16Float,   Format::kRGBA16Float,
+                                      Format::kR32Float,  Format::kRG32Float, Format::kRGBA32Float, Format::kR32Uint};
             for (const Format format : formats)
             {
                 CAPTURE(toString(format));
@@ -191,7 +242,8 @@ TEST_SUITE("rhi/backend/device")
             TextureCopy badMip;
             badMip.mipLevel = 3;
             CHECK((tests::errorOf(gpu->readTexture(*t, badMip)) == ErrorCode::kOutOfRange));
-            CHECK((tests::errorOf(gpu->updateTexture(*t, region, std::as_bytes(std::span(patch).first(4)))) == ErrorCode::kInvalidArgument));
+            CHECK(
+                (tests::errorOf(gpu->updateTexture(*t, region, std::as_bytes(std::span(patch).first(4)))) == ErrorCode::kInvalidArgument));
 
             TextureDesc bad;
             bad.size = {0, 4, 1};
@@ -264,7 +316,8 @@ TEST_SUITE("rhi/backend/render")
             Gpu gpu(backend);
             REQUIRE(gpu.device);
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {8, 8});
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             gpu.run(
                 [&](CommandEncoder &e)
                 {
@@ -330,6 +383,62 @@ void main() { color = vec4(0.0, 1.0, 0.0, 1.0); motion = vec2(0.5, 0.25); object
             }
             encoder->beginRenderPass(tooMany);
             CHECK((tests::errorOf(gpu->submit(std::move(encoder))) == ErrorCode::kOutOfRange));
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("MRT up to Capabilities::maxColorAttachments (8 at most) with a distinct output per target (RHI-15)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const std::uint32_t count = gpu->capabilities().maxColorAttachments;
+            REQUIRE(count >= 1);
+            REQUIRE(count <= 8);
+            std::string fs = "#version 450\n";
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                fs += "layout(location = " + std::to_string(i) + ") out vec4 o" + std::to_string(i) + ";\n";
+            }
+            fs += "void main() {\n";
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                // Cible i : rouge = i / 8, vert = 1 - i / 8 : chaque cible reçoit une valeur différente.
+                fs += "  o" + std::to_string(i) + " = vec4(" + std::to_string(i) + ".0 / 8.0, 1.0 - " + std::to_string(i) +
+                      ".0 / 8.0, 0.0, 1.0);\n";
+            }
+            fs += "}\n";
+            std::vector<TextureHandle> targets;
+            std::vector<ColorTargetState> states;
+            RenderPassDesc pass;
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                targets.push_back(gpu.target(Format::kRGBA8Unorm, {2, 2}, "mrt"));
+                states.push_back(ColorTargetState{.format = Format::kRGBA8Unorm});
+                pass.colors.push_back({.texture = targets.back()});
+            }
+            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450),
+                                                     gpu.shader(ShaderStage::kFragment, fs.c_str()), states);
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.beginRenderPass(pass);
+                    e.setPipeline(pipe);
+                    e.draw(3);
+                    e.endRenderPass();
+                });
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                const auto px = rgba(gpu.pixel(targets[i], 1, 1));
+                INFO("target ", i);
+                CHECK(near(px[0], static_cast<int>(std::lround(255.0 * i / 8.0))));
+                CHECK(near(px[1], static_cast<int>(std::lround(255.0 * (1.0 - i / 8.0)))));
+            }
+            if (count < 8) // la liste des cibles reste celle du pilote : RHI-15 n'est prouvé à 8 que là où il en offre 8
+            {
+                MESSAGE(tests::backendName(backend), ": maxColorAttachments = ", count, " (< 8 on this driver)");
+            }
             gpu.expectNoValidationErrors();
         }
     }
@@ -474,7 +583,12 @@ void main() { color = vColor; })";
             REQUIRE(gpu.device);
             auto frame = gpu->beginFrame();
             REQUIRE(frame.has_value());
-            gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(*frame, {1, 0, 1, 1})); e.endRenderPass(); }); // contenu connu
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.beginRenderPass(passOn(*frame, {1, 0, 1, 1}));
+                    e.endRenderPass();
+                }); // contenu connu
             const auto tooBig = gpu->capabilities().maxTextureSize + 1;
             CHECK_FALSE(gpu->resize({tooBig, 4}).has_value());
             auto again = gpu->beginFrame();
@@ -548,7 +662,8 @@ void main() { outColor = pc.color; })";
             CHECK(d == doctest::Approx(0.25f));
 
             // Une pipeline sans profondeur dans une passe avec profondeur est refusée.
-            const PipelineHandle noDepth = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle noDepth =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             auto encoder = gpu->createCommandEncoder();
             RenderPassDesc pass = passOn(color);
             pass.depth = DepthAttachment{.texture = depth};
@@ -557,7 +672,8 @@ void main() { outColor = pc.color; })";
             encoder->endRenderPass();
             CHECK((tests::errorOf(gpu->submit(std::move(encoder))) == ErrorCode::kInvalidArgument));
 
-            std::vector<std::byte> tooBig(gpu->capabilities().maxPushConstantSize + 4); // OpenGL : 128 octets ; Vulkan : la limite du pilote
+            std::vector<std::byte> tooBig(gpu->capabilities().maxPushConstantSize +
+                                          4); // OpenGL : 128 octets ; Vulkan : la limite du pilote
             auto e2 = gpu->createCommandEncoder();
             e2->setPushConstants(tooBig);
             CHECK((tests::errorOf(gpu->submit(std::move(e2))) == ErrorCode::kInvalidArgument));
@@ -576,9 +692,11 @@ void main() { outColor = pc.color; })";
 layout(location = 0) out vec4 color;
 void main() { color = vec4(1.0, 0.0, 0.0, 0.5); })";
             ColorTargetState target;
-            target.blend = {true, BlendFactor::kSrcAlpha, BlendFactor::kOneMinusSrcAlpha, BlendOp::kAdd,
-                            BlendFactor::kOne, BlendFactor::kOneMinusSrcAlpha, BlendOp::kAdd};
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs), {target});
+            target.blend = {true,          BlendFactor::kSrcAlpha, BlendFactor::kOneMinusSrcAlpha,
+                            BlendOp::kAdd, BlendFactor::kOne,      BlendFactor::kOneMinusSrcAlpha,
+                            BlendOp::kAdd};
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs), {target});
             gpu.run(
                 [&](CommandEncoder &e)
                 {
@@ -615,7 +733,8 @@ void main() { color = vec4(1.0, 0.0, 0.0, 0.5); })";
 layout(std140, set = 0, binding = 0) uniform U { vec4 color; } u;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = u.color; })";
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
             BindGroupDesc gd;
             gd.entries = {{.binding = 0, .type = BindingType::kUniformBuffer, .buffer = ubuf, .size = 16, .dynamicOffset = true}};
             gd.debugName = "colors";
@@ -634,7 +753,8 @@ void main() { outColor = u.color; })";
                         e.draw(3);
                         e.endRenderPass();
                     });
-                CHECK(rgba(gpu.pixel(color, 1, 1)) == (i == 0 ? std::array<std::uint8_t, 4>{255, 0, 0, 255} : std::array<std::uint8_t, 4>{0, 255, 0, 255}));
+                CHECK(rgba(gpu.pixel(color, 1, 1)) ==
+                      (i == 0 ? std::array<std::uint8_t, 4>{255, 0, 0, 255} : std::array<std::uint8_t, 4>{0, 255, 0, 255}));
             }
             if (align > 1) // un décalage désaligné n'existe que si l'alignement dépasse 1
             {
@@ -661,7 +781,8 @@ void main() { outColor = u.color; })";
 layout(set = 1, binding = 0) uniform sampler2D tex;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
-            const PipelineHandle spipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, sfs));
+            const PipelineHandle spipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, sfs));
             BindGroupDesc sd;
             sd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = *tex, .sampler = *sampler}};
             auto sgroup = gpu->createBindGroup(sd);
@@ -679,6 +800,61 @@ void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
             auto result = gpu->readTexture(out);
             REQUIRE(result.has_value());
             CHECK(*result == toVec(std::as_bytes(std::span(texels))));
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("a depth texture with kSampled only is uploaded, read back and sampled at rest (G1294)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            // Sans kRenderTarget : sous Vulkan, la disposition de repos ne peut pas être DEPTH_STENCIL_READ_ONLY (elle exige
+            // l'usage DEPTH_STENCIL_ATTACHMENT, réservé aux cibles de rendu) ; la validation de Vulkan refuse sinon la
+            // barrière de updateTexture (VUID-VkImageMemoryBarrier2-oldLayout-01210).
+            TextureDesc d;
+            d.format = Format::kD32Float;
+            d.size = {4, 4, 1};
+            d.usage = TextureUsage::kSampled | TextureUsage::kCopyDst | TextureUsage::kCopySrc;
+            d.debugName = "depth.sampled";
+            auto t = gpu->createTexture(d);
+            REQUIRE(t.has_value());
+            std::vector<float> depths(16);
+            for (std::size_t i = 0; i < depths.size(); ++i)
+                depths[i] = static_cast<float>(i + 1) / 17.0f;
+            REQUIRE(gpu->updateTexture(*t, {}, bytesOf(depths)).has_value());
+            auto out = gpu->readTexture(*t);
+            REQUIRE(out.has_value());
+            std::vector<float> read(depths.size());
+            std::memcpy(read.data(), out->data(), out->size());
+            CHECK(read == depths);
+
+            // La disposition de repos sert aussi de disposition de descripteur : échantillonner la profondeur la vérifie.
+            auto sampler = gpu->createSampler({.minFilter = Filter::kNearest, .magFilter = Filter::kNearest, .mipFilter = std::nullopt});
+            REQUIRE(sampler.has_value());
+            const char *fs = R"(#version 450
+layout(set = 1, binding = 0) uniform sampler2D tex;
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(texture(tex, gl_FragCoord.xy / 4.0).r, 0.0, 0.0, 1.0); })";
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+            BindGroupDesc sd;
+            sd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = *t, .sampler = *sampler}};
+            auto group = gpu->createBindGroup(sd);
+            REQUIRE(group.has_value());
+            const TextureHandle target = gpu.target(Format::kRGBA8Unorm, {4, 4}, "depth.sampled.out");
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.beginRenderPass(passOn(target));
+                    e.setPipeline(pipe);
+                    e.setBindGroup(1, *group);
+                    e.draw(3);
+                    e.endRenderPass();
+                });
+            const auto px = rgba(gpu.pixel(target, 2, 1));
+            CHECK(near(px[0], 105, 2)); // texel (2, 1) = 7 / 17 ~ 0,412 -> 105 sur 255
             gpu.expectNoValidationErrors();
         }
     }
@@ -751,7 +927,8 @@ void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
         {
             Gpu gpu(backend);
             REQUIRE(gpu.device);
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {4, 4});
 
             auto drawOutside = gpu->createCommandEncoder();
@@ -770,7 +947,8 @@ void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
 
             // Format de cible différent de celui de la passe.
             const PipelineHandle wrongFormat =
-                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450), {ColorTargetState{.format = Format::kRGBA16Float}});
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450),
+                             {ColorTargetState{.format = Format::kRGBA16Float}});
             auto mismatch = gpu->createCommandEncoder();
             mismatch->beginRenderPass(passOn(color));
             mismatch->setPipeline(wrongFormat);
@@ -798,7 +976,12 @@ void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
             REQUIRE(gpu.device);
             auto frame = gpu->beginFrame();
             REQUIRE(frame.has_value());
-            gpu.run([&](CommandEncoder &e) { e.beginRenderPass(passOn(*frame, {1, 0, 1, 1})); e.endRenderPass(); });
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.beginRenderPass(passOn(*frame, {1, 0, 1, 1}));
+                    e.endRenderPass();
+                });
             CHECK(rgba(gpu.pixel(*frame, 5, 3)) == std::array<std::uint8_t, 4>{255, 0, 255, 255});
             REQUIRE(gpu->present().has_value());
 
@@ -976,6 +1159,440 @@ void main() { ivec3 p = ivec3(gl_GlobalInvocationID); imageStore(img, p, vec4(fl
             gpu.expectNoValidationErrors();
         }
     }
+
+    TEST_CASE("copyTexture: whole and partial 2D copies keep the bytes, also between formats of the same texel size (RHI-05)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const std::vector<std::byte> source = patternBytes(4 * 4 * 4, 7);
+            const TextureHandle src = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {4, 4, 1}, 1, 1, "src");
+            REQUIRE(gpu->updateTexture(src, {}, source).has_value());
+            const TextureHandle whole = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {4, 4, 1}, 1, 1, "whole");
+            const TextureHandle part = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {4, 4, 1}, 1, 1, "part");
+            const TextureHandle words = copyTarget(gpu, TextureDimension::k2D, Format::kR32Uint, {4, 4, 1}, 1, 1, "words");
+            // Partielle : 3x2 texels lus en (1, 1), écrits en (0, 2).
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.copyTexture(src, whole, {});
+                    e.copyTexture(src, part, {.srcOffset = {1, 1, 0}, .dstOffset = {0, 2, 0}, .size = {3, 2, 1}});
+                    e.copyTexture(src, words, {}); // RGBA8 -> R32Uint : 4 octets par texel des deux côtés, copiés tels quels
+                });
+            CHECK(tests::valueOf(gpu->readTexture(whole)) == source);
+            CHECK(tests::valueOf(gpu->readTexture(words)) == source);
+            std::vector<std::byte> expected(4 * 4 * 4, std::byte{0});
+            for (std::size_t y = 0; y < 2; ++y)
+                for (std::size_t x = 0; x < 3; ++x)
+                    std::copy_n(source.begin() + static_cast<std::ptrdiff_t>(((y + 1) * 4 + x + 1) * 4), 4,
+                                expected.begin() + static_cast<std::ptrdiff_t>(((y + 2) * 4 + x) * 4));
+            CHECK(tests::valueOf(gpu->readTexture(part)) == expected);
+
+            // Profondeur : copiée vers le même format seulement.
+            std::vector<float> depths{0.0f, 0.25f, 0.5f, 1.0f};
+            const TextureHandle depthSrc = copyTarget(gpu, TextureDimension::k2D, Format::kD32Float, {2, 2, 1}, 1, 1, "depthSrc");
+            const TextureHandle depthDst = copyTarget(gpu, TextureDimension::k2D, Format::kD32Float, {2, 2, 1}, 1, 1, "depthDst");
+            REQUIRE(gpu->updateTexture(depthSrc, {}, bytesOf(depths)).has_value());
+            gpu.run([&](CommandEncoder &e) { e.copyTexture(depthSrc, depthDst, {}); });
+            CHECK(tests::valueOf(gpu->readTexture(depthDst)) == toVec(bytesOf(depths)));
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("copyTexture: mip levels, array layers, cube faces and 3D slices (RHI-05)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            // Tableau 4x4, 2 niveaux, 3 couches : niveau 1 (2x2) des couches 1 et 2.
+            const TextureHandle array = copyTarget(gpu, TextureDimension::k2DArray, Format::kRGBA8Unorm, {4, 4, 1}, 2, 3, "array");
+            const std::vector<std::byte> layer1 = patternBytes(2 * 2 * 4, 11);
+            const std::vector<std::byte> layer2 = patternBytes(2 * 2 * 4, 23);
+            REQUIRE(gpu->updateTexture(array, {.mipLevel = 1, .layer = 1, .size = {2, 2, 1}}, layer1).has_value());
+            REQUIRE(gpu->updateTexture(array, {.mipLevel = 1, .layer = 2, .size = {2, 2, 1}}, layer2).has_value());
+            const TextureHandle flat = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {2, 2, 1}, 1, 1, "flat");
+            const TextureHandle array2 = copyTarget(gpu, TextureDimension::k2DArray, Format::kRGBA8Unorm, {2, 2, 1}, 1, 2, "array2");
+            // Cube 4x4 : face 3 (-Y) vers la face 5 (-Z) d'un autre cube.
+            const std::vector<std::byte> face = patternBytes(4 * 4 * 4, 31);
+            const TextureHandle cube = copyTarget(gpu, TextureDimension::kCube, Format::kRGBA8Unorm, {4, 4, 1}, 1, 6, "cube");
+            REQUIRE(gpu->updateTexture(cube, {.layer = 3, .size = {4, 4, 1}}, face).has_value());
+            const TextureHandle cube2 = copyTarget(gpu, TextureDimension::kCube, Format::kRGBA8Unorm, {4, 4, 1}, 1, 6, "cube2");
+            // Texture 3D 4x4x4 : tranche 2 vers une texture 2D, puis cette texture 2D vers la tranche 1 d'une autre texture 3D.
+            const std::vector<std::byte> slice = patternBytes(4 * 4 * 4, 43);
+            const TextureHandle volume = copyTarget(gpu, TextureDimension::k3D, Format::kRGBA8Unorm, {4, 4, 4}, 1, 1, "volume");
+            REQUIRE(gpu->updateTexture(volume, {.offset = {0, 0, 2}, .size = {4, 4, 1}}, slice).has_value());
+            const TextureHandle sliceOut = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {4, 4, 1}, 1, 1, "sliceOut");
+            const TextureHandle volume2 = copyTarget(gpu, TextureDimension::k3D, Format::kRGBA8Unorm, {4, 4, 4}, 1, 1, "volume2");
+            // Même texture : niveau 0 vers niveau 1 (2x2 texels du coin haut gauche).
+            const std::vector<std::byte> base = patternBytes(4 * 4 * 4, 59);
+            const TextureHandle chain = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {4, 4, 1}, 2, 1, "chain");
+            REQUIRE(gpu->updateTexture(chain, {}, base).has_value());
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.copyTexture(array, flat, {.srcMipLevel = 1, .srcLayer = 2});
+                    e.copyTexture(array, array2, {.srcMipLevel = 1, .srcLayer = 1, .size = {2, 2, 2}});
+                    e.copyTexture(cube, cube2, {.srcLayer = 3, .dstLayer = 5, .size = {4, 4, 1}});
+                    e.copyTexture(volume, sliceOut, {.srcOffset = {0, 0, 2}, .size = {4, 4, 1}});
+                    e.copyTexture(sliceOut, volume2, {.dstOffset = {0, 0, 1}});
+                    e.copyTexture(chain, chain, {.dstMipLevel = 1, .size = {2, 2, 1}});
+                });
+            CHECK(tests::valueOf(gpu->readTexture(flat)) == layer2);
+            CHECK(tests::valueOf(gpu->readTexture(array2, {.layer = 0, .size = {2, 2, 1}})) == layer1);
+            CHECK(tests::valueOf(gpu->readTexture(array2, {.layer = 1, .size = {2, 2, 1}})) == layer2);
+            CHECK(tests::valueOf(gpu->readTexture(cube2, {.layer = 5, .size = {4, 4, 1}})) == face);
+            CHECK(tests::valueOf(gpu->readTexture(cube2, {.layer = 3, .size = {4, 4, 1}})) ==
+                  std::vector<std::byte>(4 * 4 * 4, std::byte{0}));
+            CHECK(tests::valueOf(gpu->readTexture(sliceOut)) == slice);
+            CHECK(tests::valueOf(gpu->readTexture(volume2, {.offset = {0, 0, 1}, .size = {4, 4, 1}})) == slice);
+            CHECK(tests::valueOf(gpu->readTexture(volume2, {.offset = {0, 0, 2}, .size = {4, 4, 1}})) ==
+                  std::vector<std::byte>(4 * 4 * 4, std::byte{0}));
+            std::vector<std::byte> corner;
+            for (std::size_t y = 0; y < 2; ++y)
+                corner.insert(corner.end(), base.begin() + static_cast<std::ptrdiff_t>(y * 16),
+                              base.begin() + static_cast<std::ptrdiff_t>(y * 16 + 8));
+            CHECK(tests::valueOf(gpu->readTexture(chain, {.mipLevel = 1})) == corner);
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("copyTexture: incompatible formats, regions out of bounds and misuse are refused and copy nothing (RHI-05)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const TextureHandle src = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {4, 4, 1}, 1, 1, "src");
+            REQUIRE(gpu->updateTexture(src, {}, patternBytes(4 * 4 * 4, 3)).has_value());
+            const TextureHandle dst = copyTarget(gpu, TextureDimension::k2D, Format::kRGBA8Unorm, {4, 4, 1}, 1, 1, "dst");
+            const TextureHandle rg8 = copyTarget(gpu, TextureDimension::k2D, Format::kRG8Unorm, {4, 4, 1}, 1, 1, "rg8");
+            const TextureHandle bgra = copyTarget(gpu, TextureDimension::k2D, Format::kBGRA8Unorm, {4, 4, 1}, 1, 1, "bgra");
+            const TextureHandle depth = copyTarget(gpu, TextureDimension::k2D, Format::kD32Float, {4, 4, 1}, 1, 1, "depth");
+            const TextureHandle r32f = copyTarget(gpu, TextureDimension::k2D, Format::kR32Float, {4, 4, 1}, 1, 1, "r32f");
+            const TextureHandle array = copyTarget(gpu, TextureDimension::k2DArray, Format::kRGBA8Unorm, {4, 4, 1}, 1, 3, "array");
+            TextureDesc sampledOnly;
+            sampledOnly.size = {4, 4, 1};
+            sampledOnly.usage = TextureUsage::kSampled;
+            const TextureHandle noCopy = tests::valueOf(gpu->createTexture(sampledOnly));
+
+            auto refused = [&](TextureHandle from, TextureHandle to, const TextureToTextureCopy &region)
+            {
+                auto encoder = gpu->createCommandEncoder();
+                encoder->copyTexture(from, to, region);
+                return tests::errorOf(gpu->submit(std::move(encoder)));
+            };
+            CHECK_FALSE(textureCopyCompatible(Format::kRGBA8Unorm, Format::kRG8Unorm));
+            CHECK(textureCopyCompatible(Format::kRGBA8Unorm, Format::kRGBA8Srgb));
+            CHECK(textureCopyCompatible(Format::kR32Float, Format::kRG16Float));
+            CHECK_FALSE(textureCopyCompatible(Format::kBC7Unorm, Format::kBC7Unorm));
+            CHECK((refused(src, rg8, {}) == ErrorCode::kInvalidArgument));    // 4 octets vers 2 octets par texel
+            CHECK((refused(src, bgra, {}) == ErrorCode::kInvalidArgument));   // ordre des canaux propre au backend
+            CHECK((refused(depth, r32f, {}) == ErrorCode::kInvalidArgument)); // profondeur vers couleur
+            CHECK((refused(src, dst, {.dstOffset = {3, 0, 0}, .size = {2, 2, 1}}) == ErrorCode::kOutOfRange));
+            CHECK((refused(src, dst, {.srcOffset = {0, 3, 0}, .size = {2, 2, 1}}) == ErrorCode::kOutOfRange));
+            CHECK((refused(src, dst, {.srcMipLevel = 1}) == ErrorCode::kOutOfRange));
+            CHECK((refused(array, dst, {.size = {4, 4, 2}}) == ErrorCode::kOutOfRange)); // 2 couches vers une texture 2D
+            CHECK((refused(src, array, {.dstLayer = 3}) == ErrorCode::kOutOfRange));
+            CHECK((refused(src, dst, {.dstOffset = {0, 0, 1}, .size = {1, 1, 1}}) == ErrorCode::kInvalidArgument)); // z hors 3D
+            CHECK((refused(src, dst, {.size = {0, 2, 1}}) == ErrorCode::kInvalidArgument));                         // région vide
+            CHECK((refused(src, src, {.dstOffset = {2, 2, 0}, .size = {2, 2, 1}}) == ErrorCode::kUnsupported));     // même niveau
+            CHECK((refused(array, array, {.srcLayer = 0, .dstLayer = 1, .size = {4, 4, 2}}) == ErrorCode::kUnsupported));
+            CHECK((refused(noCopy, dst, {}) == ErrorCode::kInvalidArgument)); // source sans CopySrc
+            CHECK((refused(src, noCopy, {}) == ErrorCode::kInvalidArgument)); // destination sans CopyDst
+            gpu->destroy(dst);
+            CHECK((refused(src, dst, {}) == ErrorCode::kNotFound));
+            auto inPass = gpu->createCommandEncoder();
+            inPass->beginRenderPass(passOn(gpu.target(Format::kRGBA8Unorm, {4, 4})));
+            inPass->copyTexture(src, r32f, {});
+            inPass->endRenderPass();
+            CHECK((tests::errorOf(gpu->submit(std::move(inPass))) == ErrorCode::kInvalidArgument));
+            if (gpu->capabilities().bc7Textures)
+            {
+                TextureDesc bc7;
+                bc7.format = Format::kBC7Unorm;
+                bc7.size = {4, 4, 1};
+                bc7.usage = TextureUsage::kSampled | TextureUsage::kCopySrc | TextureUsage::kCopyDst;
+                auto a = gpu->createTexture(bc7);
+                auto b = gpu->createTexture(bc7);
+                if (a && b)
+                    CHECK((refused(*a, *b, {}) == ErrorCode::kUnsupported));
+            }
+            // Rien n'a été copié par les commandes refusées.
+            const std::vector<std::byte> zeros(4 * 4 * 4, std::byte{0});
+            CHECK(tests::valueOf(gpu->readTexture(r32f)) == zeros);
+            CHECK(tests::valueOf(gpu->readTexture(array, {.size = {4, 4, 3}})) == std::vector<std::byte>(4 * 4 * 4 * 3, std::byte{0}));
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1296 a dispatch whose program reads a binding no bound group provides is refused on every backend, even after a group "
+              "that provided it")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            if (!gpu->capabilities().compute)
+            {
+                MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
+                continue;
+            }
+            // Liaison haute (9) : sous OpenGL, emplacement plat 26 (après l'UBO 24 des push constants), seulement si l'appareil a
+            // assez d'emplacements de tampons de stockage (OpenGL 4.3 n'en garantit que 8 ; revue de la PR #170) ; sinon liaison
+            // basse (2, emplacement plat 2).
+            const std::uint32_t inBinding = gpu->capabilities().maxStorageBufferBindings > flatBinding(0, 9) ? 9u : 2u;
+            if (inBinding != 9)
+                MESSAGE("High storage buffer binding not tested on ", tests::backendName(backend), ": maxStorageBufferBindings ",
+                        gpu->capabilities().maxStorageBufferBindings);
+            const std::string cs = R"(#version 450
+layout(local_size_x = 16) in;
+layout(std430, set = 0, binding = 1) buffer Out { uint data[]; };
+layout(std430, set = 0, binding = )" +
+                                   std::to_string(inBinding) +
+                                   R"() readonly buffer In { uint add[]; };
+void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_GlobalInvocationID.x]; })";
+            const ShaderHandle shader = gpu.shader(ShaderStage::kCompute, cs, "add");
+            auto pipe = gpu->createComputePipeline({.compute = shader, .debugName = "add"});
+            REQUIRE(pipe.has_value());
+            std::uint32_t ones[16];
+            std::fill(std::begin(ones), std::end(ones), 1u);
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 16 * 4, "out");
+            const BufferHandle in = gpu.buffer(BufferUsage::kStorage, std::as_bytes(std::span(ones)), 0, "in");
+            BindGroupDesc full;
+            full.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out},
+                            {.binding = inBinding, .type = BindingType::kStorageBuffer, .buffer = in}};
+            full.debugName = "full";
+            BindGroupDesc partial;
+            partial.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out}};
+            partial.debugName = "partial";
+            auto fullGroup = gpu->createBindGroup(full);
+            auto partialGroup = gpu->createBindGroup(partial);
+            REQUIRE(fullGroup.has_value());
+            REQUIRE(partialGroup.has_value());
+
+            const auto refused = [&](bool fullFirst)
+            {
+                auto e = gpu->createCommandEncoder();
+                e->bindComputePipeline(*pipe);
+                if (fullFirst)
+                {
+                    e->setBindGroup(0, *fullGroup);
+                    e->dispatch(1, 1, 1);
+                }
+                e->setBindGroup(0, *partialGroup); // `inBinding` n'est plus fourni (sous OpenGL, le tampon reste lié au contexte)
+                e->dispatch(1, 1, 1);
+                const auto submitted = gpu->submit(std::move(e));
+                REQUIRE_FALSE(submitted.has_value());
+                CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
+                INFO(submitted.error().message);
+                CHECK(submitted.error().message.find("does not provide") != std::string::npos);
+                CHECK(submitted.error().message.find("(bind group partial, binding " + std::to_string(inBinding) + ")") !=
+                      std::string::npos); // nommé comme sous Vulkan
+            };
+            refused(false);
+            refused(true);
+            // Aucun groupe à la place 0 : même refus, même message sur les deux backends.
+            auto none = gpu->createCommandEncoder();
+            none->bindComputePipeline(*pipe);
+            none->dispatch(1, 1, 1);
+            const auto alone = gpu->submit(std::move(none));
+            REQUIRE_FALSE(alone.has_value());
+            INFO(alone.error().message);
+            CHECK(alone.error().message.find("the pipeline uses group 0 but no bind group is set there") != std::string::npos);
+
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, *fullGroup);
+                    e.dispatch(1, 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, 16 * 4);
+            REQUIRE(data.has_value());
+            std::uint32_t words[16];
+            std::memcpy(words, data->data(), sizeof words);
+            CHECK(words[0] == 1);
+            CHECK(words[15] == 16);
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1296 a texture and a storage image read by the program: refused while absent from the group or given at another "
+              "binding, read once provided (review of PR #170)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            if (!gpu->capabilities().compute)
+            {
+                MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
+                continue;
+            }
+            // Image en liaison basse (2 : unité d'image 2 sous OpenGL), texture en liaison haute (9 : unité de texture 26). Sous
+            // OpenGL, l'unité lue à l'édition de liens vient du `layout(binding = N)` écrit par la traduction : une unité fausse (0)
+            // ferait refuser le groupe complet ou accepter un groupe qui donne la texture à la liaison 8.
+            const char *cs = R"(#version 450
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 1) buffer Out { float data[]; };
+layout(set = 0, binding = 2, r32f) uniform readonly image2D img;
+layout(set = 0, binding = 9) uniform sampler2D tex;
+void main() { data[0] = imageLoad(img, ivec2(0)).r; data[1] = texelFetch(tex, ivec2(0), 0).r; })";
+            const ShaderHandle shader = gpu.shader(ShaderStage::kCompute, cs, "reads");
+            auto pipe = gpu->createComputePipeline({.compute = shader, .debugName = "reads"});
+            REQUIRE(pipe.has_value());
+            const auto texture = [&](float value, TextureUsage usage, const char *name)
+            {
+                TextureDesc d;
+                d.format = Format::kR32Float;
+                d.size = {1, 1, 1};
+                d.usage = usage | TextureUsage::kCopyDst;
+                d.debugName = name;
+                auto made = gpu->createTexture(d);
+                REQUIRE(made.has_value());
+                REQUIRE(gpu->updateTexture(*made, {}, std::as_bytes(std::span(&value, 1))).has_value());
+                return *made;
+            };
+            const TextureHandle image = texture(3.0f, TextureUsage::kStorage | TextureUsage::kSampled, "image");
+            const TextureHandle sampled = texture(5.0f, TextureUsage::kSampled, "sampled");
+            auto sampler = gpu->createSampler({.minFilter = Filter::kNearest, .magFilter = Filter::kNearest, .mipFilter = std::nullopt});
+            REQUIRE(sampler.has_value());
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 16, "out");
+            const BindGroupEntry outEntry{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out};
+            const auto imageAt = [&](std::uint32_t binding)
+            { return BindGroupEntry{.binding = binding, .type = BindingType::kStorageImage, .texture = image}; };
+            const auto textureAt = [&](std::uint32_t binding)
+            { return BindGroupEntry{.binding = binding, .type = BindingType::kSampledTexture, .texture = sampled, .sampler = *sampler}; };
+            const auto group = [&](std::vector<BindGroupEntry> entries, const char *name)
+            {
+                BindGroupDesc d;
+                d.entries = std::move(entries);
+                d.debugName = name;
+                auto made = gpu->createBindGroup(d);
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            const BindGroupHandle full = group({outEntry, imageAt(2), textureAt(9)}, "full");
+            const auto refused = [&](std::vector<BindGroupHandle> groups, const std::string &expected)
+            {
+                auto e = gpu->createCommandEncoder();
+                e->bindComputePipeline(*pipe);
+                for (const BindGroupHandle g : groups) // le dernier reste lié : les précédents ne comptent plus
+                    e->setBindGroup(0, g);
+                e->dispatch(1, 1, 1);
+                const auto submitted = gpu->submit(std::move(e));
+                REQUIRE_FALSE(submitted.has_value());
+                INFO(submitted.error().message);
+                CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
+                CHECK(submitted.error().message.find(expected) != std::string::npos);
+            };
+            refused({group({outEntry, imageAt(2)}, "no-texture")}, "(bind group no-texture, binding 9)");
+            refused({group({outEntry, imageAt(2), textureAt(8)}, "texture-at-8")}, "(bind group texture-at-8, binding 9)");
+            refused({group({outEntry, textureAt(9)}, "no-image")}, "(bind group no-image, binding 2)");
+            refused({group({outEntry, imageAt(3), textureAt(9)}, "image-at-3")}, "(bind group image-at-3, binding 2)");
+            refused({full, group({outEntry, imageAt(2)}, "after-full")}, "(bind group after-full, binding 9)");
+
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, full);
+                    e.dispatch(1, 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, 8);
+            REQUIRE(data.has_value());
+            float values[2];
+            std::memcpy(values, data->data(), sizeof values);
+            CHECK(values[0] == 3.0f);
+            CHECK(values[1] == 5.0f);
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1296 an array of textures read by the program: every element is a binding the group must provide (review of PR #170)")
+    {
+        // Sous OpenGL, l'unité de chaque élément est lue à son propre emplacement, demandé par son nom (`t[1]`) : OpenGL ne garantit
+        // pas des emplacements consécutifs pour les éléments d'un tableau.
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            if (!gpu->capabilities().compute)
+            {
+                MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
+                continue;
+            }
+            const char *cs = R"(#version 450
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 1) buffer Out { float data[]; };
+layout(set = 0, binding = 3) uniform sampler2D t[2];
+void main() { data[0] = texelFetch(t[0], ivec2(0), 0).r; data[1] = texelFetch(t[1], ivec2(0), 0).r; })";
+            const ShaderHandle shader = gpu.shader(ShaderStage::kCompute, cs, "array");
+            auto pipe = gpu->createComputePipeline({.compute = shader, .debugName = "array"});
+            REQUIRE(pipe.has_value());
+            const auto texture = [&](float value, const char *name)
+            {
+                TextureDesc d;
+                d.format = Format::kR32Float;
+                d.size = {1, 1, 1};
+                d.usage = TextureUsage::kSampled | TextureUsage::kCopyDst;
+                d.debugName = name;
+                auto made = gpu->createTexture(d);
+                REQUIRE(made.has_value());
+                REQUIRE(gpu->updateTexture(*made, {}, std::as_bytes(std::span(&value, 1))).has_value());
+                return *made;
+            };
+            const TextureHandle first = texture(3.0f, "first");
+            const TextureHandle second = texture(5.0f, "second");
+            auto sampler = gpu->createSampler({.minFilter = Filter::kNearest, .magFilter = Filter::kNearest, .mipFilter = std::nullopt});
+            REQUIRE(sampler.has_value());
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 16, "out");
+            const BindGroupEntry outEntry{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out};
+            const auto textureAt = [&](std::uint32_t binding, TextureHandle t)
+            { return BindGroupEntry{.binding = binding, .type = BindingType::kSampledTexture, .texture = t, .sampler = *sampler}; };
+            const auto group = [&](std::vector<BindGroupEntry> entries, const char *name)
+            {
+                BindGroupDesc d;
+                d.entries = std::move(entries);
+                d.debugName = name;
+                auto made = gpu->createBindGroup(d);
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            const auto refused = [&](BindGroupHandle g, const std::string &expected)
+            {
+                auto e = gpu->createCommandEncoder();
+                e->bindComputePipeline(*pipe);
+                e->setBindGroup(0, g);
+                e->dispatch(1, 1, 1);
+                const auto submitted = gpu->submit(std::move(e));
+                REQUIRE_FALSE(submitted.has_value());
+                INFO(submitted.error().message);
+                CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
+                CHECK(submitted.error().message.find(expected) != std::string::npos);
+            };
+            refused(group({outEntry, textureAt(3, first)}, "no-second"), "(bind group no-second, binding 4)");
+            refused(group({outEntry, textureAt(4, second)}, "no-first"), "(bind group no-first, binding 3)");
+
+            const BindGroupHandle full = group({outEntry, textureAt(3, first), textureAt(4, second)}, "full");
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, full);
+                    e.dispatch(1, 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, 8);
+            REQUIRE(data.has_value());
+            float values[2];
+            std::memcpy(values, data->data(), sizeof values);
+            CHECK(values[0] == 3.0f);
+            CHECK(values[1] == 5.0f);
+            gpu.expectNoValidationErrors();
+        }
+    }
 }
 
 TEST_SUITE("rhi/backend/timing")
@@ -994,7 +1611,8 @@ TEST_SUITE("rhi/backend/timing")
             auto pool = gpu->createQueryPool(2, "frame");
             REQUIRE(pool.has_value());
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {64, 64});
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             // Les valeurs ne sont pas lisibles avant écriture.
             CHECK_FALSE(gpu->readTimestamps(*pool, 0, 2).has_value());
             gpu.run(
@@ -1067,7 +1685,12 @@ TEST_SUITE("rhi/backend/query")
             auto pool = gpu->createQueryPool(2, "ready");
             REQUIRE(pool.has_value());
             CHECK_FALSE(tests::valueOf(gpu->timestampsReady(*pool, 0, 2)));
-            gpu.run([&](CommandEncoder &e) { e.writeTimestamp(*pool, 0); e.writeTimestamp(*pool, 1); });
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.writeTimestamp(*pool, 0);
+                    e.writeTimestamp(*pool, 1);
+                });
             gpu->waitIdle();
             CHECK(tests::valueOf(gpu->timestampsReady(*pool, 0, 2)));
             CHECK((tests::errorOf(gpu->timestampsReady(*pool, 1, 5)) == ErrorCode::kOutOfRange));

@@ -45,6 +45,13 @@ et donne le rectangle final. Les coordonnées sont en pixels logiques, origine e
 un `SizeSpec` (`fit`, `fixed`, `fill` avec poids, minimum et maximum). La marge intérieure, l'espacement, les couleurs et la
 taille de police viennent du thème, jamais du widget.
 
+Défilement au focus (UI-09) : quand le focus change au clavier ou à la manette (`Ui::focusNext`, `Ui::moveFocus`, touche
+traitée par le widget focalisé), `Ui::scrollIntoView` remonte les ancêtres du widget. Chaque `ScrollView` rencontrée
+(`Widget::scrollChildIntoView`) défile du minimum qui place le rectangle dans sa zone intérieure, en tenant compte d'un
+défilement pas encore mis en page (molette dans la même image), puis passe à son parent la partie visible du rectangle : les
+vues imbriquées défilent chacune à leur tour. La plus haute vue qui a bougé refait aussitôt la mise en page de ses enfants,
+pour qu'une deuxième touche dans la même image parte des bons rectangles. Le clic souris (`Ui::focus`) ne fait pas défiler.
+
 ## Écritures différées
 
 Un widget lit sa valeur par `Binding::get` à chaque image, mais écrit par `Binding::set` via `Ui::defer` : l'écriture est
@@ -88,7 +95,7 @@ Test : `tests/ui/lean_render_tests.cpp`.
 
 ## Limites
 
-Composition IME non affichée ; une `ScrollView` ne défile pas vers le widget focalisé (G222) ; l'inspecteur ne montre pas
+Composition IME non affichée ; défilement au focus vertical seulement (G1277) ; l'inspecteur ne montre pas
 les fenêtres détachées (G296). Depuis M8 : [navigation au clavier et à la manette](/guides/interface/navigation/),
 [outils de debug et inspecteurs](/guides/interface/outils-debug/), [vues rechargées à chaud](/guides/interface/rechargement-vues/)
 (par la bibliothèque de jeu, `app::ViewHost`). Voir [l'état du projet](/projet/etat/).

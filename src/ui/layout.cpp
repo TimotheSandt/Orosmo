@@ -3,6 +3,7 @@
 #include "orosmo/ui/ui.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace orosmo::ui
@@ -21,9 +22,12 @@ std::pair<float, float> place(Align align, const SizeSpec &spec, float start, fl
     size = std::max(0.0f, size);
     switch (align)
     {
-    case Align::kCenter: return {start + (avail - size) * 0.5f, size};
-    case Align::kEnd: return {start + avail - size, size};
-    default: return {start, size};
+        case Align::kCenter:
+            return {start + (avail - size) * 0.5f, size};
+        case Align::kEnd:
+            return {start + avail - size, size};
+        default:
+            return {start, size};
     }
 }
 
@@ -213,9 +217,9 @@ glm::vec2 Grid::measureContent(Ui &ui, glm::vec2 available, const Style &style)
     computeTracks(ui, available, style);
     const float gap = style.spacing;
     const float w = std::accumulate(columnWidths_.begin(), columnWidths_.end(), 0.0f) + gap * static_cast<float>(columns_ - 1);
-    const float h = rowHeights_.empty() ? 0.0f
-                                        : std::accumulate(rowHeights_.begin(), rowHeights_.end(), 0.0f) +
-                                              gap * static_cast<float>(rowHeights_.size() - 1);
+    const float h = rowHeights_.empty()
+                        ? 0.0f
+                        : std::accumulate(rowHeights_.begin(), rowHeights_.end(), 0.0f) + gap * static_cast<float>(rowHeights_.size() - 1);
     return {w, h};
 }
 
@@ -256,8 +260,8 @@ void Grid::arrange(Ui &ui, const Rect &content, const Style &style)
             cellWidth += widths[static_cast<std::size_t>(cell.column + k)];
         }
         const float cellHeight = rowHeights_[static_cast<std::size_t>(cell.row)];
-        auto [x, wd] = place(w.alignX, w.width, xs[static_cast<std::size_t>(cell.column)] + w.margin.left, cellWidth - w.margin.horizontal(),
-                             w.measured().x);
+        auto [x, wd] = place(w.alignX, w.width, xs[static_cast<std::size_t>(cell.column)] + w.margin.left,
+                             cellWidth - w.margin.horizontal(), w.measured().x);
         auto [y, ht] = place(w.alignY, w.height, ys[static_cast<std::size_t>(cell.row)] + w.margin.top, cellHeight - w.margin.vertical(),
                              w.measured().y);
         w.layout(ui, {{x, y}, {wd, ht}});
@@ -327,6 +331,7 @@ void ScrollView::arrange(Ui &ui, const Rect &content, const Style &style)
     viewport_ = content;
     maxScroll_ = std::max(0.0f, contentHeight_ - content.size.y);
     scroll_ = std::clamp(scroll_, 0.0f, maxScroll_);
+    laidOutScroll_ = scroll_;
     barWidth_ = maxScroll_ > 0.0f ? style.width : 0.0f;
     for (const auto &child : children())
     {
@@ -363,14 +368,56 @@ void ScrollView::drawContent(const Ui &ui, renderer::DrawList &list, const Style
     }
 }
 
+bool ScrollView::scrollChildIntoView(Rect &target)
+{
+    if (viewport_.size.y <= 0.0f)
+    {
+        return false;
+    }
+    const float pending = scroll_ - laidOutScroll_;
+    const float top = target.position.y - pending;
+    const float bottom = top + target.size.y;
+    float delta = 0.0f;
+    if (target.size.y > viewport_.size.y)
+    {
+        // Plus haut que la vue : s'il la couvre déjà entièrement, rien ne bouge (comme « nearest » du web) ; sinon son haut s'aligne.
+        if (top > viewport_.position.y || bottom < viewport_.end().y)
+        {
+            delta = top - viewport_.position.y;
+        }
+    }
+    else if (top < viewport_.position.y)
+    {
+        delta = top - viewport_.position.y;
+    }
+    else if (bottom > viewport_.end().y)
+    {
+        delta = bottom - viewport_.end().y;
+    }
+    const float before = scroll_;
+    if (std::abs(delta) > 1.0e-4f)
+    {
+        setScroll(scroll_ + delta);
+    }
+    const float shift = scroll_ - laidOutScroll_;
+    const float newTop = target.position.y - shift;
+    const float newBottom = newTop + target.size.y;
+    const float clippedTop = std::clamp(newTop, viewport_.position.y, viewport_.end().y);
+    const float clippedBottom = std::clamp(newBottom, clippedTop, viewport_.end().y);
+    target.position.y = clippedTop;
+    target.size.y = clippedBottom - clippedTop;
+    return scroll_ != before;
+}
+
 bool ScrollView::onWheel(Ui &ui, glm::vec2 wheel)
 {
     if (maxScroll_ <= 0.0f || wheel.y == 0.0f)
     {
         return false;
     }
-    // Un cran = trois lignes de texte du thème.
-    setScroll(scroll_ - wheel.y * 3.0f * style(ui.theme()).fontSize);
+    // Un cran = `scroll.stepLines` lignes de texte du thème (3 par défaut).
+    const float stepLines = std::max(0.0f, ui.theme().numberToken("scroll.stepLines", 3.0f));
+    setScroll(scroll_ - wheel.y * stepLines * style(ui.theme()).fontSize);
     return true;
 }
 

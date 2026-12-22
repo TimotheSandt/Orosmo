@@ -26,6 +26,10 @@ Un module ne dépend que des modules **du dessous**. Jamais l'inverse. Une CI le
  core         logger, erreurs, mémoire, tâches, maths, ressources, sérialisation
 ```
 
+Schéma de l'état actuel (M10 bis L17 : `audio` au niveau 1, `world` archivé, `apps/` réduit à la démo) : [`site/src/assets/schemas/couches.svg`](../site/src/assets/schemas/couches.svg), aussi sur la page « Couches et modules » du site.
+
+![Couches et modules d'Orosmo](../site/src/assets/schemas/couches.svg)
+
 Notes :
 - `world` ne dépend **pas** de `renderer` : la génération fonctionne sans GPU (mode ligne de commande, simulation). Les calculs sur GPU passent par `rhi` (compute) et sont isolés dans `world/gpu/`.
 - `ui` produit des listes de dessin ; le plugin `renderer2d` les affiche.
@@ -180,8 +184,8 @@ Trois groupes, fixes pour tout le projet :
 1. **Couches** : script qui lit les `#include` et échoue si un module inclut un module de niveau supérieur.
 2. **Isolation des API** : échec si `gl`, `GL_`, `Vk`, `vk`, `MTL`, `<GLFW/`, `<windows.h>` apparaissent hors de `src/rhi/<backend>/` et `src/platform/`.
 3. **En-têtes publics autonomes** : chaque en-tête de `include/` se compile seul.
-4. **Déterminisme** : somme de contrôle des sorties de génération comparée à une référence versionnée.
-5. **Images de référence** : comparaison par backend, avec seuil et rapport de différence.
+4. **Déterminisme** : empreintes des sorties de génération figées dans des tests lancés sur chaque plateforme de la CI (`tests/demo/valley_layout_tests.cpp`, `tests/demo/agent_simulation_tests.cpp`, `tests/renderer/lightmap_{atlas,tracer,denoise,bake}_tests.cpp`) ; `tests/sim/simulation_thread_tests.cpp` n'a pas d'empreinte figée : il compare la simulation en thread à une référence mono-thread recalculée sur la même plateforme (même empreinte, mêmes événements), ce qui prouve que le thread ne change rien, pas que deux plateformes donnent les mêmes octets ; plus le contrôle statique des fonctions non déterministes (`make check-determinism`, `tools/check_deterministic_math.py`) : aucun fichier de référence versionné à maintenir (A162 point 27, accord de l'auteur le 2026-12-13 ; G1247 fermé).
+5. **Images de référence** : références OpenGL versionnées, comparées avec seuil et rapport de différence (`tools/compare_png.py`) ; Vulkan est comparé à OpenGL par la parité (`make demo-vulkan-check`), sans référence propre. En CI, deux étapes bloquantes du job `linux` de `.github/workflows/ci.yml` : la comparaison de la capture de la démo à `scene-opengl-demo` (tolérance 8, 2 %) et la parité Vulkan / OpenGL (`make demo-vulkan-check`) (`fix/M10bis-ci`, PR #162 ; A162 points 28 a à c, accord de l'auteur le 2026-12-13 ; G1248 traité, G143). Le job `linux` est sauté quand une PR ou un push ne change que de la documentation (`site/`, Markdown de `docs/` hors `docs/BASELINE/`, Markdown de la racine : sortie `docs_only` du job `plan`) : ces contrôles ne tournent alors pas, puisqu'aucune image ne peut changer.
 
 ## 9. Ajouter un backend (voir aussi §14)
 
@@ -296,10 +300,10 @@ Chaque matériau porte un `BlendMode`. L'ordre de rendu dans la passe principale
 
 ## 14. Extensions prévues : voxels et ray tracing
 
-Ces fonctions ne sont pas écrites maintenant ; l'architecture doit seulement les accepter.
+Ces fonctions ne sont pas toutes écrites ; l'architecture doit les accepter. L'accès au ray tracing existe : dans le RHI (M10 bis lot L1, Vulkan) et dans le renderer (lot L7 : `RayTracingScene`, repli logiciel).
 
 - **Voxels** : un plugin de rendu (maillage par chunks, ou tracé de rayons en compute sur voxels creux). Besoins du RHI déjà couverts : textures 3D, images de stockage, compute, dessin indirect, grands buffers.
-- **Ray tracing** : `AccelerationStructure` (BLAS/TLAS) et requêtes de rayon dans le RHI, activés par `Capabilities::rayQuery`. Vulkan et Metal les exposent ; OpenGL non. Sans matériel, le plugin choisit un tracé logiciel en compute ou se désactive.
+- **Ray tracing** (décision de l'auteur, 2026-12-11, `docs/QUESTIONS.md` A139 Q10, Q11 et choix (e) du lot L1) : `AccelerationStructureHandle` (BLAS de triangles, TLAS d'instances), `Device::createAccelerationStructure` et `setTopLevelInstances`, `CommandEncoder::buildAccelerationStructure` (construction et mise à jour en place ; barrières calculées par le RHI, scratch buffer géré par le backend) et ray queries (`GL_EXT_ray_query`, en compute et en fragment, SPIR-V 1.4 pour ces shaders seulement) ; ni pipeline de ray tracing ni shader binding table. Demandés par `DeviceDesc::enableRayQuery`, disponibles si `Capabilities::rayQuery` et `accelerationStructure` sont vrais : Vulkan seulement ; OpenGL et Metal refusent avec `kUnsupported` (OpenGL n'a pas de ray queries matérielles). Côté renderer (lot L7 de M10 bis, accepté par Q10, écrit) : `RayTracingScene` (`ray_tracing_scene.hpp` : maillages, instances, `commit`, `shaderDefines`, `appendBindings`) et le repli `RayTracingFallback` (`kSoftware` par défaut, `kDisable`, `kCustom`) quand le matériel manque, choisi selon `Capabilities` : tracé logiciel en compute ou en fragment (BVH à deux niveaux de `ray_tracing_bvh.hpp`, celle des lightmaps par maillage, dans des storage buffers ; OpenGL 4.3 compris), effet retiré, ou code du développeur. Une seule interface GLSL pour les deux voies : `shaders/include/orosmo/ray_query.glsl` (`rtTraceClosest`, `rtTraceAny`), même résultat aux arrondis près.
 - **Critère** : ajouter l'un de ces plugins ne doit modifier ni le renderer, ni les backends existants, hors l'ajout des fonctions d'accélération au RHI.
 
 ## 15. Cœur générique, modules optionnels et addons (décision A34)

@@ -117,7 +117,10 @@ struct Driven41
     Game game;
     std::unique_ptr<app::Application> application;
 
-    explicit Driven41(rhi::Backend backend) : game(settings41(backend, &clock), 0, nullptr, GameBuild::Debug) { game.addScene<Probe41>("probe"); }
+    explicit Driven41(rhi::Backend backend) : game(settings41(backend, &clock), 0, nullptr, GameBuild::Debug)
+    {
+        game.addScene<Probe41>("probe");
+    }
     ~Driven41() { game.detach(); }
     Driven41(const Driven41 &) = delete;
     Driven41 &operator=(const Driven41 &) = delete;
@@ -168,7 +171,8 @@ constexpr float kFrame = 1.0f / 60.0f;
 
 TEST_SUITE("app/simple/gpu")
 {
-    TEST_CASE("API-41 default animation: play pauses it, it goes on at the same time with the fade of the play ; loop keeps it paused ; stops")
+    TEST_CASE(
+        "API-41 default animation: play pauses it, it goes on at the same time with the fade of the play ; loop keeps it paused ; stops")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -176,7 +180,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven41 d(backend);
             Entity arm{}, box{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe41 &s = static_cast<Probe41 &>(scene);
                 s.placeCamera({0, 1, 4}, {0, 1, 0});
                 arm = s.model(makeArm41());
@@ -273,7 +278,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-41 the end of a clip without a default animation : HoldLastPose by default, RestPose said once (object, group, file wins)")
+    TEST_CASE(
+        "API-41 the end of a clip without a default animation : HoldLastPose by default, RestPose said once (object, group, file wins)")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -281,7 +287,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven41 d(backend);
             Entity held{}, rest{}, grouped{}, own{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe41 &s = static_cast<Probe41 &>(scene);
                 held = s.model(makeArm41());
                 rest = s.model(makeArm41()).setAnimationEndPose(AnimationEndPose::RestPose);
@@ -329,7 +336,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(orosmo::assets::saveGltf(makeArm41(), file).has_value());
             Entity late{};
             std::string asked;
-            d.steps().desync = [&](Scene &scene) {
+            d.steps().desync = [&](Scene &scene)
+            {
                 Probe41 &s = static_cast<Probe41 &>(scene);
                 late = s.model(file);
                 CHECK(s.setDefaultAnimation(late, "wave", 0.2f));
@@ -364,7 +372,8 @@ TEST_SUITE("app/simple/gpu")
             std::ofstream(d.directory.path / "plain.object.json") << R"({"version":1,"mesh":"arm41.gltf"})";
             d.game.setAssetDirectory(d.directory.path).setAssetFiles(AssetFiles::Sources);
             Entity arm{}, plain{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe41 &s = static_cast<Probe41 &>(scene);
                 arm = s.object("arm");
                 plain = s.object("plain");
@@ -381,7 +390,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-41 playWhile: the highest priority wins, the first declared between equals, priority changed while playing ; then the default")
+    TEST_CASE(
+        "API-41 playWhile: the highest priority wins, the first declared between equals, priority changed while playing ; then the default")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -392,12 +402,28 @@ TEST_SUITE("app/simple/gpu")
             bool walk = false, run = false;
             int askedWalk = 0, askedRun = 0;
             PlayRule walking, running;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe41 &s = static_cast<Probe41 &>(scene);
                 arm = s.model(makeArm41());
                 s.setDefaultAnimation(arm, "twist");
-                walking = s.playWhile(arm, "bend", [&] { ++askedWalk; return walk; }, 0.2f);
-                running = s.playWhile(arm, "wave", [&] { ++askedRun; return run; }, 0.1f).priority(1); // declared second, higher
+                walking = s.playWhile(
+                    arm, "bend",
+                    [&]
+                    {
+                        ++askedWalk;
+                        return walk;
+                    },
+                    0.2f);
+                running = s.playWhile(
+                               arm, "wave",
+                               [&]
+                               {
+                                   ++askedRun;
+                                   return run;
+                               },
+                               0.1f)
+                              .priority(1); // declared second, higher
             };
             d.start();
             Probe41 &s = d.scene();
@@ -458,7 +484,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-41 playWhile: an explicit play wins while it plays, the rules are asked again at its end ; inactive : not asked ; destroyed : gone")
+    TEST_CASE("API-41 playWhile: an explicit play wins while it plays, the rules are asked again at its end ; inactive : not asked ; "
+              "destroyed : gone")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -469,11 +496,20 @@ TEST_SUITE("app/simple/gpu")
             bool walk = true;
             int asked = 0;
             PlayRule walking;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe41 &s = static_cast<Probe41 &>(scene);
                 arm = s.model(makeArm41());
                 s.setDefaultAnimation(arm, "twist");
-                walking = s.playWhile(arm, "bend", [&] { ++asked; return walk; }, 0.1f).speed(0.5f);
+                walking = s.playWhile(
+                               arm, "bend",
+                               [&]
+                               {
+                                   ++asked;
+                                   return walk;
+                               },
+                               0.1f)
+                              .speed(0.5f);
             };
             d.start();
             Probe41 &s = d.scene();
@@ -490,10 +526,12 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(s.play(arm, "wave", 0.1f).speed(2.0f));
             const int before = asked;
             bool sawDefault = false;
-            const int pictures = d.until([&] {
-                sawDefault = sawDefault || s.animation(arm) == "twist";
-                return s.animation(arm) == "bend";
-            });
+            const int pictures = d.until(
+                [&]
+                {
+                    sawDefault = sawDefault || s.animation(arm) == "twist";
+                    return s.animation(arm) == "bend";
+                });
             CHECK(pictures >= 28);
             CHECK(pictures < 40);
             CHECK_FALSE(sawDefault);

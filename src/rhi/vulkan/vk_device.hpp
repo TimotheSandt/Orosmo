@@ -6,9 +6,11 @@
 //   vk_pipelines.cpp   shaders, pipelines, dispositions de descripteurs, groupes de liaison, cache de pipelines
 //   vk_encoder.cpp     enregistrement des commandes, barrières déduites, passes (rendu dynamique)
 //   vk_swapchain.cpp   surface, chaîne d'échange, image de fond, présentation
+//   vk_acceleration.cpp structures d'accélération (EXT-03) : création, instances d'une TLAS, construction enregistrée
 #pragma once
 
 #include "orosmo/rhi/device.hpp"
+#include "../memory_ledger.hpp"
 
 #include <volk.h>
 
@@ -144,6 +146,7 @@ struct ShaderInterface
     };
     std::vector<StageVariable> stageOutputs; // sommets
     std::vector<StageVariable> stageInputs;  // fragments
+    bool rayQuery = false;                   // EXT-03 : capacité SPIR-V RayQueryKHR déclarée
 };
 
 struct ShaderRes
@@ -170,7 +173,7 @@ struct SetLayout
 {
     VkDescriptorSetLayout layout = VK_NULL_HANDLE;
     std::vector<DescriptorBinding> bindings; // triées par `binding`
-    std::uint32_t dynamicCount = 0;          // nombre de tampons (donc de décalages dynamiques) : un par entrée tampon, dans l'ordre des bindings
+    std::uint32_t dynamicCount = 0; // nombre de tampons (donc de décalages dynamiques) : un par entrée tampon, dans l'ordre des bindings
     std::uint64_t id = 0;
 };
 
@@ -222,6 +225,30 @@ struct QueryPoolRes
     bool unsubmitted = false;
 };
 
+// EXT-03 : structure d'accélération (BLAS ou TLAS) et la mémoire que le backend lui réserve (README.md, « Structures
+// d'accélération »).
+struct AccelerationStructureRes
+{
+    VkAccelerationStructureKHR structure = VK_NULL_HANDLE;
+    VkDeviceAddress address = 0; // référencée par les instances d'une TLAS (BLAS)
+    VkBuffer storage = VK_NULL_HANDLE;
+    VmaAllocation storageAllocation = nullptr;
+    // Scratch buffer propre à la structure, assez grand pour une construction et une mise à jour (kAllowUpdate).
+    VkBuffer scratch = VK_NULL_HANDLE;
+    VmaAllocation scratchAllocation = nullptr;
+    VkDeviceAddress scratchAddress = 0;
+    // TLAS : tampon des instances (VkAccelerationStructureInstanceKHR × maxInstances), rempli par setTopLevelInstances.
+    VkBuffer instances = VK_NULL_HANDLE;
+    VmaAllocation instancesAllocation = nullptr;
+    VkDeviceAddress instancesAddress = 0;
+    std::uint32_t instanceCount = 0;
+    std::vector<AccelerationStructureHandle> instanceBlas; // BLAS des instances posées (sans doublon)
+    AccelerationStructureDesc desc;
+    // Vrai dès qu'une construction est ENREGISTRÉE (README.md) ; `builtCount` : instances de la dernière construction (TLAS).
+    bool built = false;
+    std::uint32_t builtCount = 0;
+};
+
 struct Swapchain; // vk_swapchain.hpp
 class VkEncoder;  // vk_encoder.hpp
 
@@ -236,14 +263,14 @@ class VulkanDevice final : public Device
     std::uint32_t framesInFlight() const noexcept override { return framesInFlight_; }
     const Capabilities &capabilities() const noexcept override { return caps_; }
 
-    Result<BufferHandle> createBuffer(const BufferDesc &desc, std::span<const std::byte> initial) override;            // vk_resources.cpp
-    Result<TextureHandle> createTexture(const TextureDesc &desc) override;                                             // vk_resources.cpp
-    Result<SamplerHandle> createSampler(const SamplerDesc &desc) override;                                             // vk_resources.cpp
-    Result<ShaderHandle> createShader(const ShaderDesc &desc) override;                                                // vk_pipelines.cpp
-    Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc &desc) override;                          // vk_pipelines.cpp
-    Result<PipelineHandle> createComputePipeline(const ComputePipelineDesc &desc) override;                            // vk_pipelines.cpp
-    Result<BindGroupHandle> createBindGroup(const BindGroupDesc &desc) override;                                       // vk_pipelines.cpp
-    Result<QueryPoolHandle> createQueryPool(std::uint32_t count, const char *debugName) override;                      // vk_resources.cpp
+    Result<BufferHandle> createBuffer(const BufferDesc &desc, std::span<const std::byte> initial) override; // vk_resources.cpp
+    Result<TextureHandle> createTexture(const TextureDesc &desc) override;                                  // vk_resources.cpp
+    Result<SamplerHandle> createSampler(const SamplerDesc &desc) override;                                  // vk_resources.cpp
+    Result<ShaderHandle> createShader(const ShaderDesc &desc) override;                                     // vk_pipelines.cpp
+    Result<PipelineHandle> createGraphicsPipeline(const GraphicsPipelineDesc &desc) override;               // vk_pipelines.cpp
+    Result<PipelineHandle> createComputePipeline(const ComputePipelineDesc &desc) override;                 // vk_pipelines.cpp
+    Result<BindGroupHandle> createBindGroup(const BindGroupDesc &desc) override;                            // vk_pipelines.cpp
+    Result<QueryPoolHandle> createQueryPool(std::uint32_t count, const char *debugName) override;           // vk_resources.cpp
 
     void destroy(BufferHandle handle) override;
     void destroy(TextureHandle handle) override;
@@ -252,23 +279,28 @@ class VulkanDevice final : public Device
     void destroy(PipelineHandle handle) override;
     void destroy(BindGroupHandle handle) override;
     void destroy(QueryPoolHandle handle) override;
+    // EXT-03 (vk_acceleration.cpp)
+    Result<AccelerationStructureHandle> createAccelerationStructure(const AccelerationStructureDesc &desc) override;
+    void destroy(AccelerationStructureHandle handle) override;
+    Result<> setTopLevelInstances(AccelerationStructureHandle tlas, std::span<const AccelerationStructureInstance> instances) override;
 
     Result<TextureDesc> textureDesc(TextureHandle texture) const override;
-    Result<> updateBuffer(BufferHandle buffer, std::uint64_t offset, std::span<const std::byte> data) override;       // vk_resources.cpp
+    Result<> updateBuffer(BufferHandle buffer, std::uint64_t offset, std::span<const std::byte> data) override;         // vk_resources.cpp
     Result<> updateTexture(TextureHandle texture, const TextureCopy &region, std::span<const std::byte> data) override; // vk_resources.cpp
-    Result<std::vector<std::byte>> readBuffer(BufferHandle buffer, std::uint64_t offset, std::uint64_t size) override; // vk_resources.cpp
-    Result<std::vector<std::byte>> readTexture(TextureHandle texture, const TextureCopy &region) override;            // vk_resources.cpp
-    Result<bool> timestampsReady(QueryPoolHandle pool, std::uint32_t first, std::uint32_t count) override;            // vk_resources.cpp
-    Result<std::vector<std::uint64_t>> readTimestamps(QueryPoolHandle pool, std::uint32_t first, std::uint32_t count) override; // vk_resources.cpp
+    Result<std::vector<std::byte>> readBuffer(BufferHandle buffer, std::uint64_t offset, std::uint64_t size) override;  // vk_resources.cpp
+    Result<std::vector<std::byte>> readTexture(TextureHandle texture, const TextureCopy &region) override;              // vk_resources.cpp
+    Result<bool> timestampsReady(QueryPoolHandle pool, std::uint32_t first, std::uint32_t count) override;              // vk_resources.cpp
+    Result<std::vector<std::uint64_t>> readTimestamps(QueryPoolHandle pool, std::uint32_t first,
+                                                      std::uint32_t count) override; // vk_resources.cpp
 
-    std::unique_ptr<CommandEncoder> createCommandEncoder() override;                                                   // vk_encoder.cpp
-    Result<> submit(std::unique_ptr<CommandEncoder> encoder) override;                                                 // vk_encoder.cpp
+    std::unique_ptr<CommandEncoder> createCommandEncoder() override;   // vk_encoder.cpp
+    Result<> submit(std::unique_ptr<CommandEncoder> encoder) override; // vk_encoder.cpp
 
-    Result<TextureHandle> beginFrame() override;                                                                       // vk_swapchain.cpp
-    Result<> present() override;                                                                                       // vk_swapchain.cpp
-    Result<> resize(Extent2D size) override;                                                                           // vk_swapchain.cpp
-    void setVSync(bool enabled) override;                                                                              // vk_swapchain.cpp
-    void setDirectPresentation(bool enabled) override;                                                                 // vk_swapchain.cpp
+    Result<TextureHandle> beginFrame() override;       // vk_swapchain.cpp
+    Result<> present() override;                       // vk_swapchain.cpp
+    Result<> resize(Extent2D size) override;           // vk_swapchain.cpp
+    void setVSync(bool enabled) override;              // vk_swapchain.cpp
+    void setDirectPresentation(bool enabled) override; // vk_swapchain.cpp
     void waitIdle() override;
     // Attend le GPU et dit si l'inactivité est CONFIRMÉE (vkDeviceWaitIdle réussi, ou périphérique perdu : plus aucun travail ne
     // tourne). Sur une erreur récupérable (mémoire), rien n'est libéré : l'appelant ne doit rien détruire de ce que le GPU peut lire.
@@ -276,6 +308,7 @@ class VulkanDevice final : public Device
 
     std::uint64_t validationErrorCount() const noexcept override { return validationErrors_.load(); }
     DeviceStats stats() const noexcept override;
+    MemoryStats memoryStats() const override; // M10 bis L15 (vk_device.cpp)
 
     // ── Usage interne : recherche des ressources (handle périmé : nul) ───────────
     BufferRes *get(BufferHandle h) { return buffers_.get(h); }
@@ -285,6 +318,14 @@ class VulkanDevice final : public Device
     PipelineRes *get(PipelineHandle h) { return pipelines_.get(h); }
     BindGroupRes *get(BindGroupHandle h) { return bindGroups_.get(h); }
     QueryPoolRes *get(QueryPoolHandle h) { return queryPools_.get(h); }
+    AccelerationStructureRes *get(AccelerationStructureHandle h) { return accelerationStructures_.get(h); }
+    // EXT-03 : extensions des structures d'accélération et des ray queries activées (DeviceDesc::enableRayQuery et support).
+    bool rayQueryEnabled() const noexcept { return rayQueryEnabled_; }
+    // M10 bis L15 : compte de la mémoire. Taille réelle d'une allocation (0 pour une allocation nulle : image de la chaîne
+    // d'échange) ; `track` à la création, `untrack` juste avant la libération (vk_device.cpp).
+    std::uint64_t allocationBytes(VmaAllocation allocation) const noexcept;
+    void trackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept;
+    void untrackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept;
 
     // ── Usage interne : objets Vulkan du périphérique ─────────────────────────────
     VkInstance instance() const noexcept { return instance_; }
@@ -349,7 +390,8 @@ class VulkanDevice final : public Device
     // Disposition de groupe dédupliquée pour ces liaisons (créée au besoin).
     Result<const SetLayout *> setLayoutFor(const std::vector<DescriptorBinding> &bindings);
     // Disposition de pipeline dédupliquée : groupes (nul : inutilisé ; complété par la disposition vide) et push constants.
-    Result<VkPipelineLayout> pipelineLayoutFor(const std::array<const SetLayout *, kGroupCount> &sets, std::uint32_t pushSize, VkShaderStageFlags pushStages);
+    Result<VkPipelineLayout> pipelineLayoutFor(const std::array<const SetLayout *, kGroupCount> &sets, std::uint32_t pushSize,
+                                               VkShaderStageFlags pushStages);
     // Jeu de descripteurs de ce groupe de liaison pour cette disposition : créé et rempli au premier usage puis gardé. Erreur
     // `kInvalidArgument` (avec le numéro de liaison) si le groupe ne fournit pas une liaison de la disposition, ou d'un autre type,
     // ou avec une ressource périmée. Un groupe peut avoir des entrées en trop : elles sont ignorées pour cette disposition.
@@ -437,6 +479,10 @@ class VulkanDevice final : public Device
     Result<> checkDepthCopy(const TextureRes &texture, const char *what) const;
     void abandonBatchInit(); // le lot n'est pas parti : ses textures neuves redeviennent UNDEFINED
     void destroyTextureNow(TextureRes &texture) noexcept;
+    void destroyAccelerationStructureNow(AccelerationStructureRes &as) noexcept; // vk_acceleration.cpp
+    // Tampon interne d'une structure d'accélération (adresse de tampon, alignement imposé) ; vk_acceleration.cpp.
+    Result<> createInternalBuffer(VkDeviceSize size, VkBufferUsageFlags usage, VkDeviceSize alignment, const std::string &name,
+                                  VkBuffer &buffer, VmaAllocation &allocation, VkDeviceAddress *address);
     // Lot fermé (vkEndCommandBuffer fait), prêt à partir en tête d'une soumission.
     struct ClosedBatch
     {
@@ -466,6 +512,10 @@ class VulkanDevice final : public Device
     bool debugUtils_ = false;
     bool validationEnabled_ = false;
     bool windowed_ = false;
+    bool rayQueryRequested_ = false;       // DeviceDesc::enableRayQuery
+    bool rayQueryEnabled_ = false;         // demandé ET pris en charge : extensions et fonctions activées
+    bool memoryBudgetEnabled_ = false;     // M10 bis L15 : VK_EXT_memory_budget activée (proposée par le pilote)
+    std::uint32_t asScratchAlignment_ = 1; // minAccelerationStructureScratchOffsetAlignment
     Capabilities caps_;
     VkFormat d24s8Replacement_ = VK_FORMAT_D24_UNORM_S8_UINT;
 
@@ -528,6 +578,10 @@ class VulkanDevice final : public Device
     std::vector<VkSemaphoreSubmitInfo> submitSignals_;
 
     TransferCounters counters_;
+    // M10 bis L15 : octets des allocations VMA par catégorie (taille de l'allocation, alignement compris), commandes soumises.
+    detail::MemoryLedger memory_;
+    std::uint64_t drawCalls_ = 0;
+    std::uint64_t dispatches_ = 0;
 
     std::vector<VkDescriptorPool> descriptorPools_;
     std::vector<std::unique_ptr<SetLayout>> setLayouts_;
@@ -563,6 +617,7 @@ class VulkanDevice final : public Device
     HandlePool<PipelineTag, PipelineRes> pipelines_;
     HandlePool<BindGroupTag, BindGroupRes> bindGroups_;
     HandlePool<QueryPoolTag, QueryPoolRes> queryPools_;
+    HandlePool<AccelerationStructureTag, AccelerationStructureRes> accelerationStructures_;
 
     friend class VkEncoder;
     friend struct Swapchain;
@@ -573,7 +628,5 @@ class VulkanDevice final : public Device
 Result<std::unique_ptr<Device>> createVulkanDevice(const DeviceDesc &desc);
 // Attributs de fenêtre exigés par le backend (GLFW_CLIENT_API = GLFW_NO_API).
 void applyWindowHints(const DeviceDesc &desc);
-// Vrai si le chargeur Vulkan (volk) est présent sur cette machine (sans créer de périphérique).
-bool loaderAvailable() noexcept;
 
 } // namespace orosmo::rhi::vk

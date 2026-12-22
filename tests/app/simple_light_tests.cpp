@@ -12,7 +12,10 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/post_effects.hpp>
+#include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/ssr.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/ui/debug_tools.hpp>
 
@@ -75,7 +78,9 @@ struct Probe40 : Scene
             data<Steps40>().start(*this);
     }
     using Scene::ambientLight;
+    using Scene::areaLight;
     using Scene::cube;
+    using Scene::diskLight;
     using Scene::group;
     using Scene::model;
     using Scene::objects;
@@ -86,8 +91,6 @@ struct Probe40 : Scene
     using Scene::sphere;
     using Scene::spotLight;
     using Scene::sunLight;
-    using Scene::areaLight;
-    using Scene::diskLight;
 };
 
 app::ApplicationSettings settings40(rhi::Backend backend, const orosmo::core::IClock *clock, bool ui = false)
@@ -210,7 +213,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity sun{};
-            d.steps().start = [&sun](Scene &scene) {
+            d.steps().start = [&sun](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 s.cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
@@ -254,7 +258,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             Entity point{}, spot{}, ambient{}, own{};
             Group lamps;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 // A long range : hardly any falloff, each light shows well.
@@ -302,7 +307,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend, true);
             d.game.setDebugTools(true);
-            d.steps().start = [](Scene &scene) {
+            d.steps().start = [](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.sunLight({0.0f, -1.0f, 0.0f}).setName("sun").setActive(false);
                 s.spotLight({0.0f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}).setName("torch");
@@ -313,7 +319,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(tools != nullptr);
             const auto listed = tools->console().execute("objects");
             REQUIRE(listed.has_value());
-            const auto lineOf = [&listed](const std::string &name) {
+            const auto lineOf = [&listed](const std::string &name)
+            {
                 const std::size_t at = listed->find("\"" + name + "\"");
                 return at == std::string::npos ? std::string() : listed->substr(at, listed->find('\n', at) - at);
             };
@@ -337,7 +344,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity spot{}, sun{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 spot = s.spotLight({0.0f, 4.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 20.0f, Color::white, 1.0f, 100.0f).setName("torch");
@@ -393,7 +401,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity lamp{}, spot{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
@@ -409,7 +418,7 @@ TEST_SUITE("app/simple/gpu")
             lamp.setShadow(Shadow::Cast);
             const auto shadowed = d.picture();
             CHECK(d.light(lamp).castShadows);
-            CHECK(d.shadowViews() == 6); // the six faces of a cube
+            CHECK(d.shadowViews() == 6);                     // the six faces of a cube
             CHECK(darkerPixels(shadowed, unshadowed) > 100); // the cube's shadow on the ground, away from the lamp
             dump(shadowed, "point-shadow");
 
@@ -427,7 +436,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("M10-L4 soft shadows : off by default ; setSoftShadows widens the edge ; setSourceAngle 0 is the sharp picture ; refused values")
+    TEST_CASE(
+        "M10-L4 soft shadows : off by default ; setSoftShadows widens the edge ; setSourceAngle 0 is the sharp picture ; refused values")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -436,7 +446,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity sun{}, lamp{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 s.cube({.position = {0.0f, 3.0f, 0.0f}, .color = Color::grey}); // floating : a wide penumbra on the ground
@@ -491,7 +502,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity small{}, large{}, narrow{}, wide{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
@@ -545,7 +557,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
             Entity box{}, ball{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 box = s.cube({.position = {-1.5f, 0.0f, 0.0f}, .color = Color::grey});
                 ball = s.sphere({.position = {1.5f, 0.0f, 0.0f}, .color = Color::grey, .glow = {Color::blue, 2.0f}});
@@ -553,7 +566,8 @@ TEST_SUITE("app/simple/gpu")
                 s.placeCamera({0.0f, 0.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
             };
             d.start();
-            const auto mesh = [&d](Entity e) {
+            const auto mesh = [&d](Entity e)
+            {
                 const app::MeshRenderer *r = std::as_const(d.application->world()).get(e, d.application->components().mesh);
                 REQUIRE(r != nullptr);
                 return *r;
@@ -597,7 +611,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
             Entity lamp{};
-            d.steps().start = [&lamp](Scene &scene) {
+            d.steps().start = [&lamp](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 lamp = s.model(makePanel40({1.0f, 0.5f, 0.0f}));
                 s.ambientLight(0.0f);
@@ -634,7 +649,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             CHECK(d.game.bloom() == Bloom::Auto);
-            d.steps().start = [](Scene &scene) {
+            d.steps().start = [](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::orange});
@@ -669,6 +685,42 @@ TEST_SUITE("app/simple/gpu")
             (void)on;
         }
     }
+    TEST_CASE("G1304 bloom and tonemapping redone after the reflections added later : same picture, still last in the graph")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.setBloom(Bloom::On);
+            d.steps().start = [](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .glow = {Color::white, 4.0f}});
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 6.0f, 8.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto bloomed = d.picture();
+            REQUIRE(d.application->bloomActive());
+            // Réflexions ajoutées après le bloom (rendues éteintes) : le bloom et le tonemapping sont recréés AVANT d'être retirés
+            // (G1304), puis remis après elles, mêmes réglages et même état : l'image ne change pas.
+            auto ssr = d.application->enableReflections();
+            INFO((ssr ? std::string() : ssr.error().message));
+            REQUIRE(ssr.has_value());
+            const std::vector<std::string> names = d.application->scene().featureNames();
+            const auto at = [&](const char *name) { return std::find(names.begin(), names.end(), name) - names.begin(); };
+            REQUIRE(at(orosmo::renderer::SsrFeature::kName) < static_cast<std::ptrdiff_t>(names.size()));
+            CHECK(at(orosmo::renderer::SsrFeature::kName) < at(orosmo::renderer::BloomFeature::kName));
+            CHECK(at(orosmo::renderer::BloomFeature::kName) < at(orosmo::renderer::TonemapFeature::kName));
+            CHECK(at(orosmo::renderer::TonemapFeature::kName) < static_cast<std::ptrdiff_t>(names.size()));
+            CHECK(largestDifference(bloomed, d.picture()) <= 1);
+            CHECK(d.application->bloomActive());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
     TEST_CASE("REN-42 areaLight and diskLight : light from a surface, one side ; size and sides ; refused values ; a shadow")
     {
         REQUIRE_GPU_ALLOWED();
@@ -678,7 +730,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity panel{}, disk{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 panel = s.areaLight({0.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 3.0f, 1.0f, Color::white, 2.0f, 100.0f).setName("panel");

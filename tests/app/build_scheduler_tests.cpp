@@ -29,7 +29,8 @@ struct FakeCompiler
         s.command = "make game BUILD_TYPE=debug";
         s.quietTime = 1000ms;
         s.clock = [this] { return now; };
-        s.startBuild = [this](const std::string &command, const std::filesystem::path &) {
+        s.startBuild = [this](const std::string &command, const std::filesystem::path &)
+        {
             commands.push_back(command);
             started.emplace_back();
             return started.back().get_future();
@@ -117,7 +118,8 @@ TEST_SUITE("app/build")
         app::BuildSchedulerSettings s;
         std::chrono::steady_clock::time_point now{};
         s.clock = [&now] { return now; };
-        s.startBuild = [](const std::string &, const std::filesystem::path &) {
+        s.startBuild = [](const std::string &, const std::filesystem::path &)
+        {
             std::promise<orosmo::core::Result<orosmo::platform::CommandResult>> refused;
             refused.set_value(orosmo::core::makeError(orosmo::core::ErrorCode::kIo, "sh: make: not found"));
             return refused.get_future();

@@ -51,8 +51,8 @@ class FileWatcher
     // Compte les interrogations effectives (hors appels ignorés par la cadence), pour les tests et les diagnostics.
     struct Stats
     {
-        std::uint64_t polls = 0;       // poll() qui ont interrogé le disque
-        std::uint64_t fullScans = 0;   // parcours complets de dossier ou de fichier racine
+        std::uint64_t polls = 0;        // poll() qui ont interrogé le disque
+        std::uint64_t fullScans = 0;    // parcours complets de dossier ou de fichier racine
         std::uint64_t trackedScans = 0; // vérifications des seuls fichiers suivis
     };
     Stats stats() const noexcept { return mStats; }

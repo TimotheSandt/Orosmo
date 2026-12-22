@@ -78,18 +78,12 @@ TEST_SUITE("shadows")
             St status;
         };
         const Row rows[] = {
-            {M::kStatic, S::kNone, false, false, St::kNone},
-            {M::kStatic, S::kBaked, true, true, St::kBakedFallback},
-            {M::kStatic, S::kDynamic, true, false, St::kRealtime},
-            {M::kStatic, S::kCached, true, true, St::kRealtime},
-            {M::kStationary, S::kNone, false, false, St::kNone},
-            {M::kStationary, S::kBaked, true, true, St::kBakedFallback},
-            {M::kStationary, S::kDynamic, true, false, St::kRealtime},
-            {M::kStationary, S::kCached, true, true, St::kRealtime},
-            {M::kDynamic, S::kNone, false, false, St::kNone},
-            {M::kDynamic, S::kBaked, true, false, St::kInvalidCombination},
-            {M::kDynamic, S::kDynamic, true, false, St::kRealtime},
-            {M::kDynamic, S::kCached, true, true, St::kRealtime},
+            {M::kStatic, S::kNone, false, false, St::kNone},           {M::kStatic, S::kBaked, true, true, St::kBakedFallback},
+            {M::kStatic, S::kDynamic, true, false, St::kRealtime},     {M::kStatic, S::kCached, true, true, St::kRealtime},
+            {M::kStationary, S::kNone, false, false, St::kNone},       {M::kStationary, S::kBaked, true, true, St::kBakedFallback},
+            {M::kStationary, S::kDynamic, true, false, St::kRealtime}, {M::kStationary, S::kCached, true, true, St::kRealtime},
+            {M::kDynamic, S::kNone, false, false, St::kNone},          {M::kDynamic, S::kBaked, true, false, St::kInvalidCombination},
+            {M::kDynamic, S::kDynamic, true, false, St::kRealtime},    {M::kDynamic, S::kCached, true, true, St::kRealtime},
         };
         for (const Row &row : rows)
         {
@@ -182,7 +176,8 @@ TEST_SUITE("shadows")
         for (int step = 1; step <= 40; ++step)
         {
             rd::CameraShape moved = camera;
-            moved.position += glm::vec3(0.013f * static_cast<float>(step), -0.007f * static_cast<float>(step), 0.021f * static_cast<float>(step));
+            moved.position +=
+                glm::vec3(0.013f * static_cast<float>(step), -0.007f * static_cast<float>(step), 0.021f * static_cast<float>(step));
             const rd::ShadowViewFit other = rd::fitCascade(moved, 2.0f, 15.0f, toLight, resolution, 20.0f);
             CHECK(other.radius == fit.radius);
             const glm::vec2 a = glm::vec2(fit.viewProjection * glm::vec4(probe, 1.0f)) * (0.5f * static_cast<float>(resolution));
@@ -223,9 +218,11 @@ TEST_SUITE("shadows")
         for (int step = 0; step < 200; ++step)
         {
             rd::CameraShape moved = camera;
-            moved.position += glm::vec3(0.0371f * static_cast<float>(step), -0.0219f * static_cast<float>(step), 0.0113f * static_cast<float>(step));
+            moved.position +=
+                glm::vec3(0.0371f * static_cast<float>(step), -0.0219f * static_cast<float>(step), 0.0113f * static_cast<float>(step));
             const rd::ShadowViewFit fit = rd::fitCascade(moved, 2.0f, 15.0f, toLight, resolution, 0.0f);
-            const glm::vec3 axes[3] = {glm::vec3(fit.view[0][0], fit.view[1][0], fit.view[2][0]), glm::vec3(fit.view[0][1], fit.view[1][1], fit.view[2][1]),
+            const glm::vec3 axes[3] = {glm::vec3(fit.view[0][0], fit.view[1][0], fit.view[2][0]),
+                                       glm::vec3(fit.view[0][1], fit.view[1][1], fit.view[2][1]),
                                        glm::vec3(-fit.view[0][2], -fit.view[1][2], -fit.view[2][2])};
             for (const glm::vec3 &axis : axes)
             {
@@ -244,7 +241,8 @@ TEST_SUITE("shadows")
 
     TEST_CASE("fitSpot: view built without position + direction (far from the origin), full cone kept or refused, near/far stored (REN-08)")
     {
-        // Loin de l'origine, position + dir ne change pas en simple précision : la vue reste pourtant valide (centre du cône projeté au milieu).
+        // Loin de l'origine, position + dir ne change pas en simple précision : la vue reste pourtant valide (centre du cône projeté au
+        // milieu).
         const glm::vec3 far(3.0e7f, 12.0f, -2.0e7f);
         const rd::ShadowViewFit spot = rd::fitSpot(far, {0.0f, 0.0f, -1.0f}, glm::radians(30.0f), 0.5f, 20.0f, 512);
         REQUIRE(spot.valid);
@@ -254,7 +252,8 @@ TEST_SUITE("shadows")
         CHECK(onAxis.y / onAxis.w == doctest::Approx(0.0f).epsilon(1e-3));
         // Base droite et identique à lookAtRH près de l'origine.
         const rd::ShadowViewFit near = rd::fitSpot({1, 8, 2}, {0.3f, -1, 0.2f}, glm::radians(40.0f), 0.5f, 20.0f, 512);
-        const glm::mat4 reference = glm::lookAtRH(glm::vec3(1, 8, 2), glm::vec3(1, 8, 2) + glm::normalize(glm::vec3(0.3f, -1, 0.2f)), glm::vec3(0, 1, 0));
+        const glm::mat4 reference =
+            glm::lookAtRH(glm::vec3(1, 8, 2), glm::vec3(1, 8, 2) + glm::normalize(glm::vec3(0.3f, -1, 0.2f)), glm::vec3(0, 1, 0));
         for (int c = 0; c < 4; ++c)
         {
             for (int r = 0; r < 4; ++r)
@@ -286,8 +285,8 @@ TEST_SUITE("shadows")
             const float radius = 1.5f;
             const rd::ShadowViewFit fit = rd::fitSphere(center, radius, toLight, 256);
             CHECK(fit.texelWorld == doctest::Approx(3.0f / 246.0f));
-            for (const glm::vec3 axis : {glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), glm::vec3(-1, 0, 0), glm::vec3(0, -1, 0),
-                                         glm::vec3(0, 0, -1)})
+            for (const glm::vec3 axis : {glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), glm::vec3(-1, 0, 0),
+                                         glm::vec3(0, -1, 0), glm::vec3(0, 0, -1)})
             {
                 const glm::vec4 clip = fit.viewProjection * glm::vec4(center + axis * radius, 1.0f);
                 CHECK(std::abs(clip.x) <= 1.0f - 8.0f / 256.0f);
@@ -328,11 +327,11 @@ TEST_SUITE("shadows")
         const rd::ShadowServiceKey lowRecent{true, 0, 5};
         const rd::ShadowServiceKey lowOverdue{true, 0, rd::kShadowServiceDeadlineFrames + 1};
         const rd::ShadowServiceKey highOverdue{true, 10, rd::kShadowServiceDeadlineFrames + 40};
-        CHECK(rd::shadowServiceBefore(fresh, highRecent));          // jamais dessinée : d'abord
-        CHECK(rd::shadowServiceBefore(highRecent, lowRecent));      // avant l'échéance : la priorité
+        CHECK(rd::shadowServiceBefore(fresh, highRecent));     // jamais dessinée : d'abord
+        CHECK(rd::shadowServiceBefore(highRecent, lowRecent)); // avant l'échéance : la priorité
         CHECK_FALSE(rd::shadowServiceBefore(lowRecent, highRecent));
-        CHECK(rd::shadowServiceBefore(lowOverdue, highRecent));     // après l'échéance : le retard passe devant
-        CHECK(rd::shadowServiceBefore(highOverdue, lowOverdue));    // en retard toutes deux : la plus ancienne
+        CHECK(rd::shadowServiceBefore(lowOverdue, highRecent));  // après l'échéance : le retard passe devant
+        CHECK(rd::shadowServiceBefore(highOverdue, lowOverdue)); // en retard toutes deux : la plus ancienne
         CHECK_FALSE(rd::shadowServiceBefore(lowOverdue, lowOverdue));
     }
 
@@ -405,9 +404,9 @@ TEST_SUITE("shadows")
             CHECK(glm::dot(b.forward, b.up) == doctest::Approx(0.0f));
             CHECK(glm::length(b.right) == doctest::Approx(1.0f));
             CHECK(glm::dot(glm::cross(b.right, b.up), -b.forward) == doctest::Approx(1.0f)); // repère direct (x, y, -z)
-            CHECK(rd::pointShadowFace(b.forward * 3.0f + b.up * 0.5f) == face);            // l'axe de la face la choisit
+            CHECK(rd::pointShadowFace(b.forward * 3.0f + b.up * 0.5f) == face);              // l'axe de la face la choisit
         }
-        CHECK(rd::pointShadowFace({1.0f, 1.0f, 1.0f}) == 0);  // à égalité : x, puis y, puis z (comme le shader)
+        CHECK(rd::pointShadowFace({1.0f, 1.0f, 1.0f}) == 0); // à égalité : x, puis y, puis z (comme le shader)
         CHECK(rd::pointShadowFace({0.0f, -1.0f, 1.0f}) == 3);
         CHECK(rd::pointShadowFace({0.0f, 0.0f, -2.0f}) == 5);
         // Bande de garde : 64 texels, garde 3 -> tangente 64 / 58 ; garde démesurée ramenée au quart de la tuile.
@@ -625,10 +624,7 @@ struct ShadowScene
         ground.setMaterialGroup(shadows->receiverGroup());
         out = gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "output");
     }
-    ~ShadowScene()
-    {
-        renderer.reset();
-    }
+    ~ShadowScene() { renderer.reset(); }
 
     static rd::ShadowSettings smallSettings()
     {
@@ -741,6 +737,61 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("REN-35 (G1043): cascade debug view tints each pixel with the color of the shadow cascade that shades it")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.cascadeCount = 2;
+            // Coupure des cascades à ~6,5 m (cascadeSplits, lambda 0,75) : la tuile de la cascade 0 (sphère englobante de la
+            // tranche projetée le long de la lumière verticale) couvre le sol jusqu'à z ≈ -0,8 ; les deux patchs sont de part
+            // et d'autre de ce bord, chacun bien à l'intérieur (2,8 m) ou à l'extérieur (5,2 m) de sa cascade.
+            settings.maxDistance = 40.0f;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            // Caméra en perspective au-dessus du sol : (0, 0, 2) à ~9,9 m, (0, 0, -6) à ~16,6 m.
+            scene.camera.setPosition({0.0f, 7.0f, 9.0f});
+            scene.camera.setOrientation(glm::normalize(glm::vec3(0.0f, -7.0f, -9.0f)));
+            scene.camera.setPerspective();
+            auto program = scene.shadows->receiverProgramWith({{"OROSMO_CASCADE_DEBUG", "1"}});
+            REQUIRE(program.has_value());
+
+            // Pixel de l'image (32 x 32) d'un point du sol, d'après les matrices de la dernière image.
+            const auto pixelOf = [&](const glm::vec3 &world)
+            {
+                const glm::vec4 clip = scene.renderer->frameData().viewProj * glm::vec4(world, 1.0f);
+                const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+                return std::pair<int, int>{static_cast<int>((ndc.x * 0.5f + 0.5f) * kSize),
+                                           static_cast<int>((0.5f - ndc.y * 0.5f) * kSize)};
+            };
+            // Référence : programme ordinaire (sans la macro) et vue kNone — l'image ne doit rien montrer de plus.
+            scene.frame();
+            const auto [nx, ny] = pixelOf({0.0f, 0.0f, 2.0f});
+            const auto [fx, fy] = pixelOf({0.0f, 0.0f, -6.0f});
+            const auto baseNear = rgba(scene.gpu.pixel(scene.out, nx, ny));
+            CHECK(std::abs(static_cast<int>(baseNear[0]) - static_cast<int>(baseNear[1])) <= 2); // sans vue : gris, aucune teinte
+
+            scene.ground.setProgram(*program);
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kCascades).has_value());
+            scene.frame();
+            const auto nearPx = rgba(scene.gpu.pixel(scene.out, nx, ny));
+            const auto farPx = rgba(scene.gpu.pixel(scene.out, fx, fy));
+            // Cascade 0 : rouge ; cascade 1 : vert (couleurs fixes de orosmoCascadeDebugColor), en mélange 50 % sur l'image.
+            CHECK(nearPx[0] > nearPx[1] + 30);
+            CHECK(nearPx[0] > nearPx[2] + 30);
+            CHECK(farPx[1] > farPx[0] + 30);
+            CHECK(farPx[1] > farPx[2] + 30);
+
+            scene.ground.setProgram(scene.shadows->receiverProgram());
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kNone).has_value());
+            scene.frame();
+            CHECK(rgba(scene.gpu.pixel(scene.out, nx, ny)) == baseNear); // vue éteinte : image de référence
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("ShadowFeature cache: nothing redrawn when nothing moves; a movable caster redraws over the cached static geometry (REN-08)")
     {
         FOR_EACH_BACKEND(backend)
@@ -777,9 +828,9 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(s.movableRedraws == 2);
             CHECK(s.renderPasses == 1);
             CHECK(s.drawCalls == 2);
-            CHECK(scene.red(-4.0f, 0.0f) > kLit); // l'ancienne ombre a disparu
-            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 6.0f)), 26, 2));  // la nouvelle est là
-            CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, -6.0f)), 26, 2));  // la fixe est restée
+            CHECK(scene.red(-4.0f, 0.0f) > kLit);                                  // l'ancienne ombre a disparu
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 6.0f)), 26, 2)); // la nouvelle est là
+            CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, -6.0f)), 26, 2)); // la fixe est restée
 
             // La géométrie fixe bouge : le cache est invalidé et redessiné.
             wall.setPosition({0.0f, 0.0f, 10.0f});
@@ -788,8 +839,9 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(scene.red(4.0f, -6.0f) > kLit);
             CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, 4.0f)), 26, 2));
 
-            // La caméra bouge de plus d'un texel : la vue change, tout est redessiné ; puis plus rien.
-            scene.camera.setPosition({1.0f, 10.0f, 0.0f});
+            // La caméra bouge de plus d'une cellule du cache des cascades (M10 bis L11, G156 : 32 texels ; en deçà, le cache est recopié
+            // décalé) : la vue change, tout est redessiné ; puis plus rien.
+            scene.camera.setPosition({8.0f, 10.0f, 0.0f});
             s = scene.frame();
             CHECK(s.staticRedraws >= 1);
             s = scene.frame();
@@ -920,7 +972,8 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
-    TEST_CASE("ShadowFeature: a nearer dedicated shadow takes the tile of a farther one, whose caster is back in the cascades at once (API-14)")
+    TEST_CASE(
+        "ShadowFeature: a nearer dedicated shadow takes the tile of a farther one, whose caster is back in the cascades at once (API-14)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -931,7 +984,8 @@ TEST_SUITE("renderer/shadows-gpu")
             ShadowScene scene(backend, settings);
             REQUIRE(scene.gpu.device);
             const rd::Aabb bounds{{-6, 2, -2}, {-2, 2, 2}};
-            const auto add = [&](std::uint64_t group, glm::vec3 center, float radius) {
+            const auto add = [&](std::uint64_t group, glm::vec3 center, float radius)
+            {
                 auto id = scene.shadows->addMeshCaster(scene.caster, bounds, rd::CasterMobility::kStatic);
                 REQUIRE(id.has_value());
                 REQUIRE(scene.shadows->setCasterDedicated(*id, group, center, radius).has_value());
@@ -1000,7 +1054,8 @@ void main()
             scene.lights.addLight(spot);
             REQUIRE(scene.lights.upload().has_value());
             // Image mobile plus grande : servie en premier, donc la plus ancienne après les deux premières images.
-            scene.shadows->setLightParams(0, {.maxResolution = 128, .spotNear = 0.5f, .spotRange = 30.0f, .splitMoving = true, .movingResolution = 256});
+            scene.shadows->setLightParams(
+                0, {.maxResolution = 128, .spotNear = 0.5f, .spotRange = 30.0f, .splitMoving = true, .movingResolution = 256});
             scene.frame(&probe);
             scene.frame(&probe);
             CHECK(scene.red(-4.0f, 0.0f) == 0);
@@ -1037,7 +1092,8 @@ void main()
     FragColor = vec4(s, 0.0, 0.0, 1.0);
 }
 )";
-            auto program = scene.library->graphicsFromSource("shadow-visibility", readText(shaderDir() / "mesh.vert"), fs, {{"LIGHT", "0"}});
+            auto program =
+                scene.library->graphicsFromSource("shadow-visibility", readText(shaderDir() / "mesh.vert"), fs, {{"LIGHT", "0"}});
             INFO((program ? std::string() : program.error().message));
             REQUIRE(program.has_value());
             auto g = rd::Mesh::create(*scene.gpu.device, quadData(-10, -10, 10, 10, 0.0f, 0.5f, "probe"));
@@ -1072,8 +1128,8 @@ void main()
             REQUIRE(scene.gpu.device);
             REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
             scene.lights.setAmbientLight({1, 1, 1}, 0.0f); // seul le projecteur éclaire : à l'ombre, noir
-            rd::Light spot = rd::spotLight({-4, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(30.0f)), std::cos(glm::radians(25.0f)),
-                                           0.0f, 0.0f);
+            rd::Light spot = rd::spotLight({-4, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(30.0f)),
+                                           std::cos(glm::radians(25.0f)), 0.0f, 0.0f);
             spot.shadowMode = rd::ShadowMode::kCached;
             scene.lights.addLight(spot);
             REQUIRE(scene.lights.upload().has_value());
@@ -1104,9 +1160,9 @@ void main()
                     CHECK(std::find(order.begin(), order.end(), "depth-prepass") != order.end());
                 }
                 CHECK(scene.shadows->lightStatus(0) == rd::ShadowStatus::kRealtime);
-                CHECK(scene.red(-4.0f, 0.0f) == 0);    // sous le carré : ombre du projecteur
-                CHECK(scene.red(-4.0f, -3.5f) > 60);   // dans le cône, hors de l'ombre portée
-                CHECK(scene.red(8.0f, 8.0f) == 0);     // hors du cône
+                CHECK(scene.red(-4.0f, 0.0f) == 0);  // sous le carré : ombre du projecteur
+                CHECK(scene.red(-4.0f, -3.5f) > 60); // dans le cône, hors de l'ombre portée
+                CHECK(scene.red(8.0f, 8.0f) == 0);   // hors du cône
             }
             rd::disableForwardPlus(*scene.renderer);
             scene.gpu.expectNoValidationErrors();
@@ -1140,8 +1196,8 @@ void main()
             scene.shadows->addObjectCasters(objects, **instances, rd::CasterMobility::kMovable);
             scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
             const rd::ShadowStats s = scene.frame();
-            CHECK(s.drawCalls == 2);        // un lot par cascade
-            CHECK(s.casterInstances == 4);  // deux objets visibles par cascade ; le lointain est écarté
+            CHECK(s.drawCalls == 2);       // un lot par cascade
+            CHECK(s.casterInstances == 4); // deux objets visibles par cascade ; le lointain est écarté
             CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
             CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 5.0f)), 26, 2));
             CHECK(scene.red(-4.0f, -5.0f) > kLit);
@@ -1150,7 +1206,8 @@ void main()
         }
     }
 
-    TEST_CASE("ShadowFeature: a light that changes type at the same index is redrawn at once, even when its view update is amortized (REN-08)")
+    TEST_CASE(
+        "ShadowFeature: a light that changes type at the same index is redrawn at once, even when its view update is amortized (REN-08)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1159,7 +1216,8 @@ void main()
             ShadowScene scene(backend, settings);
             REQUIRE(scene.gpu.device);
             REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
-            rd::Light spot = rd::spotLight({-4, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(30.0f)), std::cos(glm::radians(25.0f)), 0.0f, 0.0f);
+            rd::Light spot = rd::spotLight({-4, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(30.0f)),
+                                           std::cos(glm::radians(25.0f)), 0.0f, 0.0f);
             spot.shadowMode = rd::ShadowMode::kDynamic;
             scene.lights.addLight(spot);
             REQUIRE(scene.lights.upload().has_value());
@@ -1186,7 +1244,8 @@ void main()
             ShadowScene scene(backend, settings);
             REQUIRE(scene.gpu.device);
             scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
-            rd::Light spot = rd::spotLight({-4, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(30.0f)), std::cos(glm::radians(25.0f)), 0.0f, 0.0f);
+            rd::Light spot = rd::spotLight({-4, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(30.0f)),
+                                           std::cos(glm::radians(25.0f)), 0.0f, 0.0f);
             spot.shadowMode = rd::ShadowMode::kDynamic;
             scene.lights.addLight(spot);
             REQUIRE(scene.lights.upload().has_value());
@@ -1196,7 +1255,8 @@ void main()
             REQUIRE(g.atlas.z == 1.0f);
             CHECK(g.spotParams[0].y == doctest::Approx(1e-3f)); // plans de la vue dessinée, pas ceux des réglages
             CHECK(g.spotParams[0].z == doctest::Approx(20.0f));
-            CHECK(g.spotParams[0].w == doctest::Approx(2.0f * std::tan(glm::radians(30.0f)) / 256.0f).epsilon(1e-3)); // tuile de 256, pas 512
+            CHECK(g.spotParams[0].w ==
+                  doctest::Approx(2.0f * std::tan(glm::radians(30.0f)) / 256.0f).epsilon(1e-3)); // tuile de 256, pas 512
             scene.gpu.expectNoValidationErrors();
         }
     }
@@ -1299,9 +1359,9 @@ void main()
                 CHECK(scene.red(x, z) == 0);
             }
             // Éclairé : à côté des ombres, et sur les arêtes du cube (diagonales : deux faces se rejoignent), sans fuite ni fausse ombre.
-            for (const auto &[x, z] : {std::pair{6.0f, 2.5f}, std::pair{-6.0f, -2.5f}, std::pair{2.5f, 6.0f}, std::pair{4.0f, 4.0f},
-                                      std::pair{-4.0f, 4.0f}, std::pair{4.0f, -4.0f}, std::pair{-4.0f, -4.0f}, std::pair{1.5f, 1.5f},
-                                      std::pair{-1.5f, -1.5f}})
+            for (const auto &[x, z] :
+                 {std::pair{6.0f, 2.5f}, std::pair{-6.0f, -2.5f}, std::pair{2.5f, 6.0f}, std::pair{4.0f, 4.0f}, std::pair{-4.0f, 4.0f},
+                  std::pair{4.0f, -4.0f}, std::pair{-4.0f, -4.0f}, std::pair{1.5f, 1.5f}, std::pair{-1.5f, -1.5f}})
             {
                 INFO("lit at ", x, ", ", z);
                 CHECK(scene.red(x, z) == 255);
@@ -1351,9 +1411,9 @@ void main()
                 scene.shadows->invalidate();
                 scene.frame();
                 CHECK(scene.shadows->lightStatus(0) == rd::ShadowStatus::kRealtime);
-                CHECK(scene.red(0.0f, 0.0f) == 0);   // sous la boule : ombre de la ponctuelle (rayon 1,26 m au sol)
+                CHECK(scene.red(0.0f, 0.0f) == 0); // sous la boule : ombre de la ponctuelle (rayon 1,26 m au sol)
                 CHECK(scene.red(0.5f, -0.5f) == 0);
-                CHECK(scene.red(3.0f, 0.0f) > 60);   // hors de l'ombre : éclairé
+                CHECK(scene.red(3.0f, 0.0f) > 60); // hors de l'ombre : éclairé
                 CHECK(scene.red(-3.0f, 3.0f) > 30);
                 CHECK(scene.red(0.0f, -3.0f) > 60);
             }
@@ -1387,9 +1447,9 @@ void main()
             CHECK(scene.shadows->gpuData().atlas.z == 0.0f); // pas une vue de projecteur
             REQUIRE(scene.shadows->gpuData().points.x == 1.0f);
             CHECK(scene.shadows->gpuData().pointFaceParams[2].z == 0.0f); // face +Y : hors du cône, pas dessinée
-            CHECK(scene.red(6.0f, 0.0f) == 0);  // ombres portées au sol par les faces +X et -Z
+            CHECK(scene.red(6.0f, 0.0f) == 0);                            // ombres portées au sol par les faces +X et -Z
             CHECK(scene.red(0.0f, -6.0f) == 0);
-            CHECK(scene.red(6.0f, 3.0f) > 10);  // éclairé à côté
+            CHECK(scene.red(6.0f, 3.0f) > 10); // éclairé à côté
             CHECK(scene.red(-6.0f, 0.0f) > 10);
             CHECK(scene.red(0.0f, 0.0f) > 60);
             scene.gpu.expectNoValidationErrors();
@@ -1401,8 +1461,8 @@ void main()
         FOR_EACH_BACKEND(backend)
         {
             rd::ShadowSettings settings = ShadowScene::smallSettings();
-            settings.pointResolution = 512;        // 4 × 6 faces de 512 ne tiennent pas dans 512 x 512 : réduites d'avance
-            settings.maxViewUpdatesPerFrame = 8;   // une lumière (six faces), puis la suivante : elle dépasse le budget, jamais coupée
+            settings.pointResolution = 512;      // 4 × 6 faces de 512 ne tiennent pas dans 512 x 512 : réduites d'avance
+            settings.maxViewUpdatesPerFrame = 8; // une lumière (six faces), puis la suivante : elle dépasse le budget, jamais coupée
             ShadowScene scene(backend, settings);
             REQUIRE(scene.gpu.device);
             REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
@@ -1525,7 +1585,8 @@ std::size_t logged(const std::string &text)
 
 TEST_SUITE("shadows")
 {
-    TEST_CASE("fitSphereFromPoint: the sphere is inside the view from the light; refused when the light is inside it or too near, or when the near plane cuts it (M10 L8)")
+    TEST_CASE("fitSphereFromPoint: the sphere is inside the view from the light; refused when the light is inside it or too near, or when "
+              "the near plane cuts it (M10 L8)")
     {
         const glm::vec3 light(1.0f, 9.0f, -2.0f);
         const glm::vec3 center(-3.0f, 2.0f, 1.0f);
@@ -1548,7 +1609,7 @@ TEST_SUITE("shadows")
             CHECK(ndc.z > 0.0f);
             CHECK(ndc.z < 1.0f);
         }
-        CHECK_FALSE(rd::fitSphereFromPoint(center, center, radius, 0.1f, 30.0f, 256).valid);                        // dans la sphère
+        CHECK_FALSE(rd::fitSphereFromPoint(center, center, radius, 0.1f, 30.0f, 256).valid);                         // dans la sphère
         CHECK_FALSE(rd::fitSphereFromPoint(center + glm::vec3(0, 1.6f, 0), center, radius, 0.1f, 30.0f, 256).valid); // trop près
         CHECK(rd::fitSphereFromPoint(center + glm::vec3(0, 2.0f * radius, 0), center, radius, 0.1f, 30.0f, 256).valid);
         // Plan proche de la lumière (`spotNear`) au-delà de la surface de la sphère (à 3 m de la lumière) : il couperait l'objet
@@ -1562,7 +1623,8 @@ TEST_SUITE("shadows")
 
 TEST_SUITE("renderer/shadows-gpu")
 {
-    TEST_CASE("Dedicated shadow under a spot light and under a point light: a view from the light framed on the object, the others keep theirs (M10 L8, G620)")
+    TEST_CASE("Dedicated shadow under a spot light and under a point light: a view from the light framed on the object, the others keep "
+              "theirs (M10 L8, G620)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1584,9 +1646,9 @@ TEST_SUITE("renderer/shadows-gpu")
             for (const bool point : {false, true})
             {
                 INFO("point light ", point);
-                rd::Light light = point ? rd::pointLight({.position = {-1.0f, 8.0f, 0.0f}, .range = 30.0f})
-                                        : rd::spotLight({-1, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(55.0f)), 0.95f,
-                                                        0.0f, 0.0f);
+                rd::Light light =
+                    point ? rd::pointLight({.position = {-1.0f, 8.0f, 0.0f}, .range = 30.0f})
+                          : rd::spotLight({-1, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(55.0f)), 0.95f, 0.0f, 0.0f);
                 light.shadowMode = rd::ShadowMode::kDynamic;
                 if (scene.lights.lights().empty())
                 {
@@ -1627,7 +1689,8 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
-    TEST_CASE("Dedicated shadow under a local light: read outside the spot's ordinary tile, cut at the point light's shadow range (M10 L8, G620)")
+    TEST_CASE(
+        "Dedicated shadow under a local light: read outside the spot's ordinary tile, cut at the point light's shadow range (M10 L8, G620)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1652,8 +1715,8 @@ TEST_SUITE("renderer/shadows-gpu")
             scene.shadows->setLightParams(0, {.spotNear = 0.5f, .spotRange = 20.0f});
             rd::ShadowStats s = scene.frame(&probe);
             CHECK(s.dedicatedViews == 1);
-            CHECK(scene.red(-3.0f, 0.0f) == 0);  // dans le cône (pixel de 0,625 m centré en x = -2,8)
-            CHECK(scene.red(-4.0f, 0.0f) == 0);  // hors de la tuile ordinaire : ombre dédiée
+            CHECK(scene.red(-3.0f, 0.0f) == 0); // dans le cône (pixel de 0,625 m centré en x = -2,8)
+            CHECK(scene.red(-4.0f, 0.0f) == 0); // hors de la tuile ordinaire : ombre dédiée
             CHECK(scene.red(-5.5f, 1.5f) == 0);
             CHECK(scene.red(-4.0f, -3.6f) == 255);
 
@@ -1676,7 +1739,8 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
-    TEST_CASE("Dedicated shadow of one object of an ObjectSet: drawn alone in its view, left out of the cascades; a reused slot is another object (M10 L8, G620)")
+    TEST_CASE("Dedicated shadow of one object of an ObjectSet: drawn alone in its view, left out of the cascades; a reused slot is another "
+              "object (M10 L8, G620)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1725,7 +1789,7 @@ TEST_SUITE("renderer/shadows-gpu")
             REQUIRE(scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 1.5f).has_value());
             s = scene.frame();
             CHECK(s.dedicatedViews == 1);
-            CHECK(s.drawCalls == 3);       // l'autre objet dans chaque cascade, le héros seul dans sa vue
+            CHECK(s.drawCalls == 3); // l'autre objet dans chaque cascade, le héros seul dans sa vue
             CHECK(s.casterInstances == 3);
             CHECK(scene.shadows->gpuData().atlas.w == 1.0f);
             CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2)); // ombre dédiée
@@ -1770,7 +1834,8 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
-    TEST_CASE("Dedicated shadow cache: a still object is not redrawn; moved, deformed or in another light, it is; its updates enter the budget (M10 L8, G622)")
+    TEST_CASE("Dedicated shadow cache: a still object is not redrawn; moved, deformed or in another light, it is; its updates enter the "
+              "budget (M10 L8, G622)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1940,7 +2005,8 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
-    TEST_CASE("Shadow sizes reduced to fit the atlas: the same reductions in another order (lights nearer or farther) are not a change (M10 L8, G623)")
+    TEST_CASE("Shadow sizes reduced to fit the atlas: the same reductions in another order (lights nearer or farther) are not a change "
+              "(M10 L8, G623)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1973,7 +2039,8 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
-    TEST_CASE("Dedicated shadows GPU cost: eight views redrawn and the receivers reading them, at 1280x720, measured with the GPU timers (M10 L8, G622)")
+    TEST_CASE("Dedicated shadows GPU cost: eight views redrawn and the receivers reading them, at 1280x720, measured with the GPU timers "
+              "(M10 L8, G622)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -2063,7 +2130,7 @@ TEST_SUITE("renderer/shadows-gpu")
                 cost.scene = median(sceneTimes);
                 return cost;
             };
-            (void)measure(false, true); // pipelines et horloges du GPU chauds
+            (void)measure(false, true);                 // pipelines et horloges du GPU chauds
             const Cost ordinary = measure(false, true); // les huit boules dans les quatre cascades, redessinées à chaque image
             const Cost moving = measure(true, true);
             const Cost still = measure(true, false);
@@ -2108,8 +2175,8 @@ struct PlacedSource final : rd::ShadowCasterSource
         ++prepares;
         return {};
     }
-    orosmo::core::Result<std::uint32_t> recordShadowDraws(orosmo::rhi::CommandEncoder &e, const glm::mat4 &viewProjection, std::uint32_t first,
-                                                          std::uint32_t count) override
+    orosmo::core::Result<std::uint32_t> recordShadowDraws(orosmo::rhi::CommandEncoder &e, const glm::mat4 &viewProjection,
+                                                          std::uint32_t first, std::uint32_t count) override
     {
         auto program = library.loadGraphics(shaderDir() / "shadow_caster.vert", shaderDir() / "shadow_caster.frag", {});
         if (!program)
@@ -2203,7 +2270,7 @@ TEST_SUITE("renderer/shadows-gpu")
             rd::ShadowSourceItem empty = left;
             empty.group = 3;
             CHECK((scene.shadows->setSourceItems(id, std::vector<rd::ShadowSourceItem>{empty}).error().code ==
-                  orosmo::core::ErrorCode::kInvalidArgument));
+                   orosmo::core::ErrorCode::kInvalidArgument));
             CHECK((scene.shadows->setCasterDedicated(id, 1, {0, 0, 0}, 1.0f).error().code == orosmo::core::ErrorCode::kUnsupported));
             CHECK((scene.shadows->setCasterRevision(id, 1).error().code == orosmo::core::ErrorCode::kNotFound));
             scene.shadows->removeCaster(id);

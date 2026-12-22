@@ -42,7 +42,7 @@ TEST_SUITE("rhi/handle")
         const TextureHandle first = pool.add(1);
         pool.remove(first);
         const TextureHandle second = pool.add(2);
-        CHECK(second.index == first.index); // le même emplacement...
+        CHECK(second.index == first.index);           // le même emplacement...
         CHECK(second.generation != first.generation); // ... mais une autre génération
         CHECK(pool.get(first) == nullptr);
         REQUIRE(pool.get(second) != nullptr);

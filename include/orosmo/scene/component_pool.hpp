@@ -36,18 +36,9 @@ class ComponentPool
     bool empty() const noexcept { return entities_.empty(); }
     std::span<const Entity> entities() const noexcept { return entities_; }
 
-    bool contains(std::uint32_t entityIndex) const noexcept
-    {
-        return entityIndex < sparse_.size() && sparse_[entityIndex] != kAbsent;
-    }
-    void *find(std::uint32_t entityIndex) noexcept
-    {
-        return contains(entityIndex) ? at(sparse_[entityIndex]) : nullptr;
-    }
-    const void *find(std::uint32_t entityIndex) const noexcept
-    {
-        return contains(entityIndex) ? at(sparse_[entityIndex]) : nullptr;
-    }
+    bool contains(std::uint32_t entityIndex) const noexcept { return entityIndex < sparse_.size() && sparse_[entityIndex] != kAbsent; }
+    void *find(std::uint32_t entityIndex) noexcept { return contains(entityIndex) ? at(sparse_[entityIndex]) : nullptr; }
+    const void *find(std::uint32_t entityIndex) const noexcept { return contains(entityIndex) ? at(sparse_[entityIndex]) : nullptr; }
     void *at(std::size_t denseIndex) noexcept { return data_ + denseIndex * desc_.size; }
     const void *at(std::size_t denseIndex) const noexcept { return data_ + denseIndex * desc_.size; }
 

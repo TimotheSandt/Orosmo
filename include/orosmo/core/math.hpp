@@ -28,7 +28,10 @@ inline DMat4 widen(const Mat4 &m) { return DMat4(m); }
 
 template <typename T> constexpr T saturate(T v) { return v < T(0) ? T(0) : (v > T(1) ? T(1) : T(v)); }
 template <typename T> constexpr T lerp(T a, T b, T t) { return a + (b - a) * t; }
-inline bool approxEqual(double a, double b, double eps = 1e-9) { return std::fabs(a - b) <= eps * std::fmax(1.0, std::fmax(std::fabs(a), std::fabs(b))); }
+inline bool approxEqual(double a, double b, double eps = 1e-9)
+{
+    return std::fabs(a - b) <= eps * std::fmax(1.0, std::fmax(std::fabs(a), std::fabs(b)));
+}
 constexpr double radians(double degrees) { return degrees * (kPi / 180.0); }
 constexpr double degrees(double radiansValue) { return radiansValue * (180.0 / kPi); }
 

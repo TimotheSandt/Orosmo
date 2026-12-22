@@ -31,6 +31,9 @@ runs:
       shell: bash
       run: |
         mkdir -p .apt-archives/partial
+        # Dépôt Microsoft préinstallé sur l'image du runner : rien n'en vient, et il répond parfois 403, ce qui fait échouer
+        # apt-get update (G1150).
+        sudo find /etc/apt/sources.list.d \( -name 'microsoft*' -o -name 'azure-cli*' \) -print -delete
         sudo apt-get update -qq
         grep -v '^[[:space:]]*\(#\|$\)' .github/apt-packages.txt | xargs sudo apt-get install -y --no-install-recommends \
           -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true

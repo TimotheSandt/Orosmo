@@ -23,6 +23,7 @@
 #include <orosmo/assets/model.hpp>
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/material.hpp>
@@ -34,6 +35,8 @@
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/ui.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -43,6 +46,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -101,10 +105,7 @@ std::size_t differingPixels(const rd::Image &a, const rd::Image &b, std::uint8_t
     return static_cast<std::size_t>(diff->outOfTolerance);
 }
 
-std::size_t litPixels(const rd::Image &image, const rd::Image &background)
-{
-    return differingPixels(image, background, 8);
-}
+std::size_t litPixels(const rd::Image &image, const rd::Image &background) { return differingPixels(image, background, 8); }
 
 // ── Jeu de test lié dans l'exécutable (GameSource::fromApi) ───────────────────
 
@@ -134,9 +135,9 @@ bool counterInit(app::GameContext *ctx)
         return false;
     if (!ctx->addAction("ping", [](const orosmo::ui::Event &) {}))
         return false;
-    return ctx->addSystem({"count", orosmo::sim::Phase::kUpdate, 0, [type](orosmo::sim::StepContext &step) {
-                              step.world.view(type).each([](scn::Entity, Counter &c) { ++c.steps; });
-                          }})
+    return ctx
+        ->addSystem({"count", orosmo::sim::Phase::kUpdate, 0,
+                     [type](orosmo::sim::StepContext &step) { step.world.view(type).each([](scn::Entity, Counter &c) { ++c.steps; }); }})
         .has_value();
 }
 
@@ -158,10 +159,12 @@ std::shared_ptr<rd::Mesh> capturedMesh(app::Application &a)
     auto mesh = coloredCube().create(a.device());
     REQUIRE(mesh.has_value());
     ++gAliveCaptures;
-    return std::shared_ptr<rd::Mesh>(new rd::Mesh(std::move(*mesh)), [](rd::Mesh *m) {
-        --gAliveCaptures;
-        delete m;
-    });
+    return std::shared_ptr<rd::Mesh>(new rd::Mesh(std::move(*mesh)),
+                                     [](rd::Mesh *m)
+                                     {
+                                         --gAliveCaptures;
+                                         delete m;
+                                     });
 }
 
 // Application dont le périphérique peut faire échouer beginFrame / present.
@@ -290,8 +293,8 @@ void topDownShadowScene(app::Application &a)
 {
     receivingGround(a, 14.0f);
     REQUIRE_FALSE(a.spawn(app::LightComponent{.intensity = 1.0f, .direction = {1.0f, -1.0f, 0.0f}, .castShadows = true}).isNull());
-    REQUIRE_FALSE(a.spawn(app::CameraComponent{.forward = {0.0f, -1.0f, 0.0f}, .up = {0.0f, 0.0f, -1.0f}}, {.position = {0.0, 7.0, 0.0}})
-                      .isNull());
+    REQUIRE_FALSE(
+        a.spawn(app::CameraComponent{.forward = {0.0f, -1.0f, 0.0f}, .up = {0.0f, 0.0f, -1.0f}}, {.position = {0.0, 7.0, 0.0}}).isNull());
 }
 
 // Débogage : OROSMO_TEST_DUMP=<dossier> écrit chaque image lue sous `name`.png.
@@ -361,8 +364,8 @@ TEST_SUITE("app/application")
     TEST_CASE("parseArguments: API, strict backend, headless, size, frames, capture (made absolute), help, errors")
     {
         app::ApplicationSettings s;
-        const char *args[] = {"game", "--api", "opengl", "--strict-backend", "--headless", "--size", "320x200", "--frames", "5",
-                              "--capture", "out", "--capture-frames", "2"};
+        const char *args[] = {"game", "--api",     "opengl", "--strict-backend", "--headless", "--size", "320x200", "--frames",
+                              "5",    "--capture", "out",    "--capture-frames", "2"};
         auto parsed = app::parseArguments(s, static_cast<int>(std::size(args)), args);
         REQUIRE(parsed.has_value());
         CHECK(*parsed);
@@ -429,6 +432,23 @@ TEST_SUITE("app/application")
         CHECK((low.bounces == 2u && low.captureResolution == 16u));
         CHECK((high.bounces == 8u && high.captureResolution == 64u));
         CHECK(app::usage("game").find("--bake-quality") != std::string::npos);
+
+        // M10 bis L14 : --lightmapper cpu|gpu|auto (absent : vide, le réglage du programme garde la main ; défaut kCpu).
+        CHECK_FALSE(s.lightmapper.has_value());
+        const char *lightmappers[][3] = {
+            {"game", "--lightmapper", "cpu"}, {"game", "--lightmapper", "gpu"}, {"game", "--lightmapper", "auto"}};
+        const orosmo::renderer::Lightmapper expected[] = {orosmo::renderer::Lightmapper::kCpu, orosmo::renderer::Lightmapper::kGpu,
+                                                          orosmo::renderer::Lightmapper::kAuto};
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            app::ApplicationSettings l;
+            REQUIRE(app::parseArguments(l, 3, lightmappers[i]).has_value());
+            REQUIRE(l.lightmapper.has_value());
+            CHECK((*l.lightmapper == expected[i]));
+        }
+        refused({"g", "--lightmapper"}, "--lightmapper");
+        refused({"g", "--lightmapper", "cuda"}, "cuda");
+        CHECK(app::usage("game").find("--lightmapper") != std::string::npos);
     }
 
     TEST_CASE("Render components: engine-defined data, registered by name, saved and restored with the simulation state")
@@ -479,6 +499,148 @@ TEST_SUITE("app/application")
 
 TEST_SUITE("app/application-gpu")
 {
+    TEST_CASE("G1295 followSceneDefines: a tracked mesh follows the scene defines (global illumination off and on again); a program set "
+              "by hand after the inscription survives them (review of PR #170)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            auto gi = a.enableGlobalIllumination();
+            if (!gi)
+            {
+                MESSAGE("Skipped on ", tests::backendName(backend), ": ", gi.error().message);
+                continue;
+            }
+            const auto receiver = [&a]
+            {
+                auto made = a.shadows()->receiverProgramWith(a.scene().shaderDefines());
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            const auto tracked = [&]
+            {
+                auto mesh = a.addMesh(rd::MeshBuilder(rd::MeshLayout::kColored).addBox({0.5f, 0.5f, 0.5f}, {0.8f, 0.2f, 0.2f, 1.0f}));
+                REQUIRE(mesh.has_value());
+                a.mesh(*mesh)->setProgram(receiver());
+                a.mesh(*mesh)->setMaterialGroup(a.shadows()->receiverGroup());
+                REQUIRE(a.followSceneDefines(*mesh).has_value());
+                REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *mesh}).isNull());
+                return *mesh;
+            };
+            const auto follows = tracked();
+            const auto byHand = tracked();
+            REQUIRE(a.frame().has_value());
+            const std::shared_ptr<rd::ShaderProgram> withGi = receiver();
+            CHECK(a.mesh(follows)->program() == withGi);
+
+            // Posé à la main après l'inscription : une variante sans éclairage global, valable dans les deux états.
+            auto own = a.shadows()->receiverProgramWith({{"OROSMO_G1295_BY_HAND", "1"}});
+            REQUIRE(own.has_value());
+            a.mesh(byHand)->setProgram(*own);
+
+            (*gi)->setEnabled(false); // les définitions changent : OROSMO_GI retirée
+            REQUIRE(a.frame().has_value());
+            const std::shared_ptr<rd::ShaderProgram> withoutGi = receiver();
+            CHECK(withoutGi != withGi);
+            CHECK(a.mesh(follows)->program() == withoutGi);
+            CHECK(a.mesh(byHand)->program() == *own);
+
+            (*gi)->setEnabled(true);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(follows)->program() == withGi);
+            CHECK(a.mesh(byHand)->program() == *own);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1295 followSceneDefines: a program set by hand that is the variant of the next scene defines is not adopted, it "
+              "survives the following changes (review of PR #170)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            auto gi = a.enableGlobalIllumination();
+            if (!gi)
+            {
+                MESSAGE("Skipped on ", tests::backendName(backend), ": ", gi.error().message);
+                continue;
+            }
+            const auto receiver = [&a]
+            {
+                auto made = a.shadows()->receiverProgramWith(a.scene().shaderDefines());
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            auto mesh = a.addMesh(rd::MeshBuilder(rd::MeshLayout::kColored).addBox({0.5f, 0.5f, 0.5f}, {0.8f, 0.2f, 0.2f, 1.0f}));
+            REQUIRE(mesh.has_value());
+            const std::shared_ptr<rd::ShaderProgram> withGi = receiver();
+            a.mesh(*mesh)->setProgram(withGi);
+            a.mesh(*mesh)->setMaterialGroup(a.shadows()->receiverGroup());
+            REQUIRE(a.followSceneDefines(*mesh).has_value());
+            REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *mesh}).isNull());
+            REQUIRE(a.frame().has_value());
+
+            // La variante sans éclairage global (gardée par le plugin : le même objet sera rendu pour ces définitions).
+            (*gi)->setEnabled(false);
+            const std::shared_ptr<rd::ShaderProgram> withoutGi = receiver();
+            (*gi)->setEnabled(true);
+            REQUIRE(withoutGi != withGi);
+
+            // Posée à la main, éclairage global allumé (valable dans les deux états : elle ne lit pas les liaisons 8 à 10).
+            a.mesh(*mesh)->setProgram(withoutGi);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(*mesh)->program() == withoutGi);
+
+            // Éteint : la variante voulue est celle posée à la main ; elle n'est pas adoptée pour autant...
+            (*gi)->setEnabled(false);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(*mesh)->program() == withoutGi);
+            // ... donc rallumé, elle reste (avant la correction : remplacée par la variante avec éclairage global).
+            (*gi)->setEnabled(true);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(*mesh)->program() == withoutGi);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("M10bis-L15 Application perf report: a report written during the loop is written again at the stop with the later frames")
+    {
+        // Revue de la PR #153 : un `writePerfReport` pendant la boucle n'empêche plus l'écriture des images suivantes à l'arrêt.
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            tests::TempDir dir("l15_app_perf");
+            auto settings = headlessSettings(backend);
+            settings.frames = 6;
+            settings.perfReport = dir.path / "perf.json";
+            settings.perfWarmupFrames = 1;
+            auto application = createApp(settings);
+            const auto measured = [&]()
+            {
+                std::ifstream in(settings.perfReport);
+                const nlohmann::json json = nlohmann::json::parse(in, nullptr, false);
+                REQUIRE_FALSE(json.is_discarded());
+                return json["frames"]["measured"].get<int>();
+            };
+            for (int i = 0; i < 3; ++i)
+                REQUIRE(application->frame().has_value());
+            REQUIRE(application->writePerfReport().has_value());
+            CHECK(measured() == 2); // trois images, la première écartée
+            CHECK(application->run());
+            CHECK(measured() == 5); // six images au total : réécrit à l'arrêt
+        }
+    }
+
     TEST_CASE("a callback keeps its own state from picture to picture and may replace itself while running")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -493,10 +655,12 @@ TEST_SUITE("app/application-gpu")
                 REQUIRE(application->frame().has_value());
             CHECK(seen == std::vector<int>{1, 2, 3});
             int replaced = 0;
-            application->onUpdate([&replaced](app::Application &a, const app::FrameTime &) {
-                a.onUpdate([&replaced](app::Application &, const app::FrameTime &) { replaced += 10; });
-                ++replaced;
-            });
+            application->onUpdate(
+                [&replaced](app::Application &a, const app::FrameTime &)
+                {
+                    a.onUpdate([&replaced](app::Application &, const app::FrameTime &) { replaced += 10; });
+                    ++replaced;
+                });
             for (int i = 0; i < 2; ++i)
                 REQUIRE(application->frame().has_value());
             CHECK(replaced == 11);
@@ -540,7 +704,8 @@ TEST_SUITE("app/application-gpu")
             auto lights = rd::LightManager::create(device);
             REQUIRE(lights.has_value());
             lights->setAmbientLight({1, 1, 1}, 0.3f);
-            lights->addLight(rd::directionalLight({.direction = glm::normalize(glm::vec3(-0.6f, -0.8f, -0.5f)), .color = {1.0f, 0.95f, 0.9f}, .intensity = 0.9f}));
+            lights->addLight(rd::directionalLight(
+                {.direction = glm::normalize(glm::vec3(-0.6f, -0.8f, -0.5f)), .color = {1.0f, 0.95f, 0.9f}, .intensity = 0.9f}));
             REQUIRE(lights->upload().has_value());
             (*renderer)->setLights(&*lights);
             auto mesh = coloredCube().create(device);
@@ -645,19 +810,25 @@ TEST_SUITE("app/application-gpu")
 
             std::vector<std::string> calls;
             std::vector<app::FrameTime> times;
-            a.onUpdate([&](app::Application &, const app::FrameTime &t) {
-                calls.push_back("update");
-                times.push_back(t);
-            });
-            a.onUi([&](app::Application &self, const app::FrameTime &) {
-                calls.push_back("ui");
-                CHECK(&self == &a);
-            });
-            a.onRender([&](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<> {
-                calls.push_back("render");
-                CHECK(frame.size.width == static_cast<std::uint32_t>(kSize));
-                return {};
-            });
+            a.onUpdate(
+                [&](app::Application &, const app::FrameTime &t)
+                {
+                    calls.push_back("update");
+                    times.push_back(t);
+                });
+            a.onUi(
+                [&](app::Application &self, const app::FrameTime &)
+                {
+                    calls.push_back("ui");
+                    CHECK(&self == &a);
+                });
+            a.onRender(
+                [&](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+                {
+                    calls.push_back("render");
+                    CHECK(frame.size.width == static_cast<std::uint32_t>(kSize));
+                    return {};
+                });
             REQUIRE(a.run());
             CHECK(calls == std::vector<std::string>{"update", "ui", "render", "update", "ui", "render", "update", "ui", "render"});
             REQUIRE(times.size() == 3);
@@ -684,9 +855,8 @@ TEST_SUITE("app/application-gpu")
             CHECK(a.simulation().stepIndex() == 3);
 
             // Un rendu qui échoue arrête la boucle avec une erreur.
-            a.onRender([](app::Application &, app::RenderFrame &) -> orosmo::core::Result<> {
-                return orosmo::core::makeError(ErrorCode::kInvalidArgument, "test render failure");
-            });
+            a.onRender([](app::Application &, app::RenderFrame &) -> orosmo::core::Result<>
+                       { return orosmo::core::makeError(ErrorCode::kInvalidArgument, "test render failure"); });
             auto failed = a.frame();
             REQUIRE_FALSE(failed.has_value());
             CHECK(failed.error().message.find("test render failure") != std::string::npos);
@@ -695,6 +865,39 @@ TEST_SUITE("app/application-gpu")
             auto again = a.frame();
             INFO((again ? std::string() : again.error().message));
             CHECK(again.has_value());
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("M10bis-L20 readers of two settings (A156 point 2): simulationPaused follows pauseSimulation, emissiveLightBudget follows "
+              "setEmissiveLightBudget")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            // Pause de la simulation : lue telle que réglée ; en pause, une image ne fait aucun pas fixe.
+            CHECK_FALSE(a.simulationPaused());
+            a.pauseSimulation(true);
+            CHECK(a.simulationPaused());
+            const auto steps = a.simulation().stepIndex();
+            REQUIRE(a.frame().has_value());
+            CHECK(a.simulation().stepIndex() == steps);
+            a.pauseSimulation(false);
+            CHECK_FALSE(a.simulationPaused());
+            REQUIRE(a.frame().has_value());
+            CHECK(a.simulation().stepIndex() > steps);
+            // Budget des lumières des objets lumineux (M10 L5) : 32 par défaut, puis ce qui est réglé (0 compris : aucune lumière).
+            CHECK(a.sceneSystem().emissiveLightBudget() == orosmo::renderer::kDefaultGlowLightBudget);
+            a.sceneSystem().setEmissiveLightBudget(3);
+            CHECK(a.sceneSystem().emissiveLightBudget() == 3u);
+            a.sceneSystem().setEmissiveLightBudget(0);
+            CHECK(a.sceneSystem().emissiveLightBudget() == 0u);
+            a.sceneSystem().setEmissiveLightBudget(orosmo::renderer::kDefaultGlowLightBudget);
+            CHECK(a.sceneSystem().emissiveLightBudget() == orosmo::renderer::kDefaultGlowLightBudget);
             CHECK(a.device().validationErrorCount() == 0);
         }
     }
@@ -721,7 +924,7 @@ TEST_SUITE("app/application-gpu")
             CHECK(times[0].dt == doctest::Approx(0.0));
             CHECK(times[0].steps == 0);
             CHECK(times[1].dt == doctest::Approx(0.040));
-            CHECK(times[1].steps == 2); // 40 ms / 16,67 ms
+            CHECK(times[1].steps == 2);                   // 40 ms / 16,67 ms
             CHECK(times[2].dt == doctest::Approx(0.250)); // borné
             CHECK(times[2].steps == application->simulation().settings().maxStepsPerFrame);
             CHECK(times[2].alpha >= 0.0);
@@ -746,7 +949,8 @@ TEST_SUITE("app/application-gpu")
             std::vector<scn::Entity> cubes;
             for (int i = 0; i < 3; ++i)
             {
-                cubes.push_back(a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kSingle}, {.position = {-1.5 + 1.5 * i, 0.0, 0.0}}));
+                cubes.push_back(
+                    a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kSingle}, {.position = {-1.5 + 1.5 * i, 0.0, 0.0}}));
                 REQUIRE_FALSE(cubes.back().isNull());
             }
             a.camera().setPosition({0.0f, 0.5f, 5.0f});
@@ -791,7 +995,8 @@ TEST_SUITE("app/application-gpu")
                 REQUIRE_FALSE(a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = i, .time = 0.25f},
                                       {.position = {-1.0 + 2.0 * i, -1.0, -1.0}})
                                   .isNull());
-            REQUIRE_FALSE(a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = 9}).isNull()); // clip absent
+            REQUIRE_FALSE(
+                a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = 9}).isNull()); // clip absent
             const float before = a.animatedModel(*arm)->currentTime();
             REQUIRE(a.frame().has_value());
             CHECK(a.animatedModel(*arm)->currentTime() > before); // lecteur avancé une fois par image
@@ -827,7 +1032,8 @@ TEST_SUITE("app/application-gpu")
             std::vector<scn::Entity> cubes;
             for (int i = 0; i < 2; ++i)
             {
-                cubes.push_back(a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kInstanced}, {.position = {-0.8 + 1.6 * i, 0.0, 0.0}}));
+                cubes.push_back(
+                    a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kInstanced}, {.position = {-0.8 + 1.6 * i, 0.0, 0.0}}));
                 REQUIRE_FALSE(cubes.back().isNull());
             }
             a.camera().setPosition({0.0f, 0.5f, 5.0f});
@@ -879,7 +1085,8 @@ TEST_SUITE("app/application-gpu")
             REQUIRE(ground.has_value());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *cube, .castShadows = true}, {.position = {0.0, 0.8, 0.0}}).isNull());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *ground}).isNull());
-            REQUIRE_FALSE(a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            REQUIRE_FALSE(
+                a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
             REQUIRE(a.run());
             CHECK(a.sceneSystem().stats().shadowCasters == 1);
             CHECK(a.lights().lights().size() == 1);
@@ -1261,10 +1468,9 @@ TEST_SUITE("app/application-gpu")
                 const double wall = std::chrono::duration<double, std::milli>(wall1 - wall0).count() / kFrames;
                 const double cpu = 1000.0 * static_cast<double>(cpu1 - cpu0) / CLOCKS_PER_SEC / kFrames;
                 const std::string name = std::string(tests::backendName(backend)) + " " + label + ": ";
-                MESSAGE(name, wall, " ms/frame (wall), ", cpu, " ms/frame (process CPU), ",
-                        a.sceneSystem().stats().shadowCasters, " casters, ", a.shadows()->stats().views, " shadow views, ",
-                        a.shadows()->stats().viewsUpdated, " updated, ", a.shadows()->stats().drawCalls, " shadow draw calls, ",
-                        a.shadows()->stats().casterInstances, " caster instances");
+                MESSAGE(name, wall, " ms/frame (wall), ", cpu, " ms/frame (process CPU), ", a.sceneSystem().stats().shadowCasters,
+                        " casters, ", a.shadows()->stats().views, " shadow views, ", a.shadows()->stats().viewsUpdated, " updated, ",
+                        a.shadows()->stats().drawCalls, " shadow draw calls, ", a.shadows()->stats().casterInstances, " caster instances");
                 if (const char *folder = std::getenv("OROSMO_TEST_DUMP"))
                     if (auto image = a.readOutput())
                         (void)rd::savePng(*image, fs::path(folder) / ("l8b-cost-" + std::string(tests::backendName(backend)) + "-" +
@@ -1426,7 +1632,7 @@ TEST_SUITE("app/application-gpu")
             component()->clip = 1;
             CHECK(texel() == doctest::Approx(twist)); // le second « bend » : la pose du clip 1, pas celle du premier du même nom
             component()->model = *withRigid;
-            CHECK(texel() == doctest::Approx(twist)); // M10 L8c : la pièce rigide (pas dans la foule) n'élargit plus le cadre
+            CHECK(texel() == doctest::Approx(twist));          // M10 L8c : la pièce rigide (pas dans la foule) n'élargit plus le cadre
             CHECK(a.sceneSystem().stats().shadowCasters == 1); // le bras seul, comme la foule
             CHECK(a.device().validationErrorCount() == 0);
         }
@@ -1570,7 +1776,8 @@ TEST_SUITE("app/application-gpu")
             settings.frames = 2;
             auto application = createApp(settings);
             app::Application &a = *application;
-            const rd::PbrMaterialDesc stone{.name = "ground", .params = {.baseColorFactor = {0.55f, 0.55f, 0.5f, 1.0f}, .metallic = 0.0f, .roughness = 0.9f}};
+            const rd::PbrMaterialDesc stone{.name = "ground",
+                                            .params = {.baseColorFactor = {0.55f, 0.55f, 0.5f, 1.0f}, .metallic = 0.0f, .roughness = 0.9f}};
             auto ground = a.addMesh(rd::MeshBuilder().addPlane({8.0f, 8.0f}), stone);
             INFO((ground ? std::string() : ground.error().message));
             REQUIRE(ground.has_value());
@@ -1585,7 +1792,8 @@ TEST_SUITE("app/application-gpu")
             REQUIRE(cube.has_value());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *ground}).isNull());
             REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *cube, .castShadows = true}, {.position = {0.0, 0.8, 0.0}}).isNull());
-            REQUIRE_FALSE(a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            REQUIRE_FALSE(
+                a.spawn(app::LightComponent{.intensity = 2.0f, .direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
             REQUIRE(a.run());
             CHECK(a.sceneSystem().stats().meshDraws == 2);
             CHECK(a.device().validationErrorCount() == 0);

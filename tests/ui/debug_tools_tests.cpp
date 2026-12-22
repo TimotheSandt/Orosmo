@@ -51,8 +51,8 @@ template <> struct orosmo::core::Reflect<Gauge>
 {
     static constexpr auto fields()
     {
-        return std::make_tuple(field("speed", &Gauge::speed, range(0.0, 10.0)), field("count", &Gauge::count), field("active", &Gauge::active),
-                               field("precise", &Gauge::precise), field("level", &Gauge::level));
+        return std::make_tuple(field("speed", &Gauge::speed, range(0.0, 10.0)), field("count", &Gauge::count),
+                               field("active", &Gauge::active), field("precise", &Gauge::precise), field("level", &Gauge::level));
     }
 };
 template <> struct orosmo::core::Reflect<Nested>
@@ -129,9 +129,9 @@ TEST_SUITE("ui/debug")
         CHECK(console.lines().back().text == "bad argument");
 
         CHECK((console.add("echo", "", [](std::span<const std::string>) { return core::Result<std::string>{}; }).error().code ==
-              core::ErrorCode::kAlreadyExists));
+               core::ErrorCode::kAlreadyExists));
         CHECK((console.add("two words", "", [](std::span<const std::string>) { return core::Result<std::string>{}; }).error().code ==
-              core::ErrorCode::kInvalidArgument));
+               core::ErrorCode::kInvalidArgument));
         CHECK((console.execute("echo \"open").error().code == core::ErrorCode::kInvalidArgument));
         CHECK(console.execute("   ").value().empty()); // ligne vide : rien d'ajouté
 

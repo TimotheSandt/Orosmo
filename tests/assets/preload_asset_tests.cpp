@@ -1,7 +1,8 @@
 // API-36 : le préchargement d'une scène, un fichier par scène (orosmo/assets/preload_asset.hpp). Sans GPU : API-38, nom de fichier
-// = nom lisible de la scène (noms refusés, noms égaux à la casse près refusés, anciens noms %XX repris), source JSON écrite dans un ordre fixe et relue identique (erreurs
-// claires, forme minimale qu'un outil peut écrire), `.asset` compilé déterministe et relu identique, `buildAssets` qui compile le
-// dossier `preload/` (seul avec `preloadOnly`), retire ce qui reste d'une scène disparue et signale l'ancien fichier unique.
+// = nom lisible de la scène (noms refusés, noms égaux à la casse près refusés, anciens noms %XX repris), source JSON écrite dans un ordre
+// fixe et relue identique (erreurs claires, forme minimale qu'un outil peut écrire), `.asset` compilé déterministe et relu identique,
+// `buildAssets` qui compile le dossier `preload/` (seul avec `preloadOnly`), retire ce qui reste d'une scène disparue et signale l'ancien
+// fichier unique.
 #include <doctest/doctest.h>
 
 #include <orosmo/assets/asset_build.hpp>
@@ -18,8 +19,8 @@
 
 namespace as = orosmo::assets;
 namespace fs = std::filesystem;
-using orosmo::core::ErrorCode;
 using as::PreloadKind;
+using orosmo::core::ErrorCode;
 
 namespace
 {
@@ -41,7 +42,8 @@ as::ScenePreload level36()
     as::ScenePreload p;
     p.scene = "level";
     p.start = {{PreloadKind::Model, "models/tree.glb", 3}, {PreloadKind::Texture, "textures/ground.png", 1}};
-    p.desync = {{PreloadKind::Group, "rocks", 1}, {PreloadKind::Sound, "sounds/wind \"loud\".ogg", 1}, {PreloadKind::Object, "props/rock", 2}};
+    p.desync = {
+        {PreloadKind::Group, "rocks", 1}, {PreloadKind::Sound, "sounds/wind \"loud\".ogg", 1}, {PreloadKind::Object, "props/rock", 2}};
     return p;
 }
 
@@ -54,7 +56,7 @@ TEST_SUITE("assets/preload")
         CHECK(as::preloadFileStem("level") == "level");
         CHECK(as::preloadFileStem("Boss 2") == "Boss 2");
         CHECK(as::preloadFileStem("Niveau \xC3\xA9t\xC3\xA9") == "Niveau \xC3\xA9t\xC3\xA9"); // « Niveau été » en UTF-8
-        CHECK(as::preloadFileStem("a.b") == "a.b");                                                 // un point au milieu
+        CHECK(as::preloadFileStem("a.b") == "a.b");                                           // un point au milieu
         CHECK(as::preloadFileStem("console") == "console");
         CHECK(as::preloadFileStem("com0") == "com0");
         CHECK(as::preloadFileStem("") == "");
@@ -72,7 +74,8 @@ TEST_SUITE("assets/preload")
 
     TEST_CASE("API-38 scene names refused: characters, ends, reserved names of Windows, length, UTF-8 ; the message says what to change")
     {
-        const auto refused = [](std::string_view scene, std::string_view why) {
+        const auto refused = [](std::string_view scene, std::string_view why)
+        {
             CAPTURE(scene);
             const auto checked = as::checkSceneName(scene);
             REQUIRE_FALSE(checked.has_value());
@@ -93,13 +96,13 @@ TEST_SUITE("assets/preload")
         refused("level.", "ends with '.'");
         refused("level ", "ends with a space");
         refused(" level", "starts with a space");
-        for (const char *reserved : {"con", "CON", "Nul", "aux", "prn", "com1", "LPT9", "con.x", "con .x", "conin$", "CONOUT$",
-                                     "com\xC2\xB9", "lpt\xC2\xB3"})
+        for (const char *reserved :
+             {"con", "CON", "Nul", "aux", "prn", "com1", "LPT9", "con.x", "con .x", "conin$", "CONOUT$", "com\xC2\xB9", "lpt\xC2\xB3"})
             refused(reserved, "a reserved file name on Windows");
         refused(std::string(as::kMaxSceneNameBytes + 1, 'a'), "at most 200");
         CHECK(as::checkSceneName(std::string(as::kMaxSceneNameBytes, 'a')).has_value());
-        refused("\xC3", "not UTF-8");       // coupé
-        refused("\xC0\xAF", "not UTF-8");   // surlong
+        refused("\xC3", "not UTF-8");         // coupé
+        refused("\xC0\xAF", "not UTF-8");     // surlong
         refused("\xED\xA0\x80", "not UTF-8"); // demi-paire
         refused("\xFF", "not UTF-8");
         // Le message nomme le caractère et la liste de ce qui est refusé.
@@ -113,9 +116,9 @@ TEST_SUITE("assets/preload")
     {
         CHECK(as::sceneNameKey("Menu") == as::sceneNameKey("MENU"));
         CHECK(as::sceneNameKey("\xC3\x89t\xC3\xA9") == as::sceneNameKey("\xC3\xA9T\xC3\x89")); // Été / éTÉ
-        CHECK(as::sceneNameKey("\xCE\xA9") == as::sceneNameKey("\xCF\x89"));                     // Ω / ω
-        CHECK(as::sceneNameKey("\xD0\x96") == as::sceneNameKey("\xD0\xB6"));                     // Ж / ж
-        CHECK(as::sceneNameKey("\xC5\x81") == as::sceneNameKey("\xC5\x82"));                     // Ł / ł
+        CHECK(as::sceneNameKey("\xCE\xA9") == as::sceneNameKey("\xCF\x89"));                   // Ω / ω
+        CHECK(as::sceneNameKey("\xD0\x96") == as::sceneNameKey("\xD0\xB6"));                   // Ж / ж
+        CHECK(as::sceneNameKey("\xC5\x81") == as::sceneNameKey("\xC5\x82"));                   // Ł / ł
         CHECK(as::sceneNameKey("a") != as::sceneNameKey("b"));
         CHECK(as::checkSceneNames(std::vector<std::string>{"menu", "level", "Boss 2"}).has_value());
         const auto twice = as::checkSceneNames(std::vector<std::string>{"menu", "level", "Menu", "\xC3\xA9t\xC3\xA9", "\xC3\x89T\xC3\x89"});
@@ -179,16 +182,18 @@ TEST_SUITE("assets/preload")
         CHECK(minimal->start[0] == as::PreloadEntry{PreloadKind::Model, "a.glb", 1});
         CHECK(minimal->desync.empty());
         // Listé deux fois : une fois, à sa première place, le plus grand `copies` ; dans les deux parties : dans `start`.
-        auto twice = as::parsePreloadSource(R"({"version": 1, "start": [{"kind": "model", "name": "a.glb"}, {"kind": "model", "name": "a.glb", "copies": 4}],
+        auto twice = as::parsePreloadSource(
+            R"({"version": 1, "start": [{"kind": "model", "name": "a.glb"}, {"kind": "model", "name": "a.glb", "copies": 4}],
                                                 "desyncStart": [{"kind": "model", "name": "a.glb", "copies": 5}, {"kind": "sound", "name": "s.ogg"}]})",
-                                            "level");
+            "level");
         REQUIRE(twice.has_value());
         REQUIRE(twice->start.size() == 1);
         CHECK(twice->start[0].copies == 5);
         REQUIRE(twice->desync.size() == 1);
         CHECK(twice->desync[0].name == "s.ogg");
 
-        const auto refused = [](std::string_view text, std::string_view word) {
+        const auto refused = [](std::string_view text, std::string_view word)
+        {
             auto r = as::parsePreloadSource(text, "level");
             CAPTURE(text);
             REQUIRE_FALSE(r.has_value());
@@ -232,7 +237,7 @@ TEST_SUITE("assets/preload")
         std::vector<std::byte> cut(bytes->begin(), bytes->end() - 8);
         CHECK_FALSE(as::loadPreload(cut).has_value());
         std::vector<std::byte> flipped = *bytes;
-        flipped[100] ^= std::byte{0x40}; // dans la section (en-tête 64 octets, table 32)
+        flipped[100] ^= std::byte{0x40};                                     // dans la section (en-tête 64 octets, table 32)
         CHECK((as::loadPreload(flipped).error().code == ErrorCode::kParse)); // CRC de la section
         const std::string text = as::writePreloadSource(level);
         std::vector<std::byte> json(text.size());
@@ -264,9 +269,8 @@ TEST_SUITE("assets/preload")
         CHECK(std::ranges::find(report->written, "preload/Boss 2.preload.asset") != report->written.end());
         CHECK(std::ranges::find(report->written, "props/ball.asset") != report->written.end());
         CHECK_FALSE(fs::exists(out / "preload.learned.json")); // plus copié
-        const auto warned = [&](std::string_view word) {
-            return std::ranges::any_of(report->warnings, [&](const std::string &w) { return w.find(word) != std::string::npos; });
-        };
+        const auto warned = [&](std::string_view word)
+        { return std::ranges::any_of(report->warnings, [&](const std::string &w) { return w.find(word) != std::string::npos; }); };
         CHECK(warned("preload.learned.json"));
         CHECK(warned("props/stray.preload.json"));
         const std::string asset = read36(out / "preload" / "level.preload.asset");
@@ -301,8 +305,9 @@ TEST_SUITE("assets/preload")
         write36(root / "preload" / "level.preload.json", R"({"version": 1, "start": [{"kind": "mesh", "name": "x"}]})");
         report = as::buildAssets(options);
         REQUIRE(report.has_value());
-        CHECK(std::ranges::any_of(report->failures, [](const as::BuildFailure &f) { return f.file == "preload/level.preload.json" &&
-                                                                                            f.error.message.find("unknown kind") != std::string::npos; }));
+        CHECK(std::ranges::any_of(
+            report->failures, [](const as::BuildFailure &f)
+            { return f.file == "preload/level.preload.json" && f.error.message.find("unknown kind") != std::string::npos; }));
         CHECK(fs::exists(out / "preload" / "level.preload.asset"));
     }
 
@@ -311,7 +316,8 @@ TEST_SUITE("assets/preload")
         tests::TempDir dir{"api38"};
         const fs::path root = dir.path / "assets";
         const fs::path out = dir.path / "out";
-        const auto source = [](const std::string &scene, const std::string &model) {
+        const auto source = [](const std::string &scene, const std::string &model)
+        {
             as::ScenePreload p;
             p.scene = scene;
             p.start = {{PreloadKind::Model, model, 1}};
@@ -322,7 +328,7 @@ TEST_SUITE("assets/preload")
         write36(root / "preload" / "%42oss%202.preload.json", source("Boss 2", "boss.glb")); // écrit avant l'API-38
         write36(root / "preload" / "level.preload.json", source("level", "a.glb"));
         write36(root / "preload" / "Level.preload.json", source("Level", "b.glb")); // un disque avec casse (Linux) : deux fichiers
-        write36(out / "preload" / "%42oss%202.preload.asset", "old");                // compilé avant l'API-38
+        write36(out / "preload" / "%42oss%202.preload.asset", "old");               // compilé avant l'API-38
         as::BuildOptions options;
         options.root = root;
         options.out = out;
@@ -334,14 +340,16 @@ TEST_SUITE("assets/preload")
         CHECK(fs::exists(out / "preload" / as::utf8Path(ete + ".preload.asset")));
         // L'ancien nom : compilé sous le nouveau, avec un avertissement qui dit de le renommer ; l'ancien `.asset` est retiré.
         CHECK(std::ranges::find(report->written, "preload/Boss 2.preload.asset") != report->written.end());
-        CHECK(std::ranges::any_of(report->warnings, [](const std::string &w) {
-            return w.find("%42oss%202.preload.json") != std::string::npos && w.find("rename it Boss 2.preload.json") != std::string::npos;
-        }));
+        CHECK(std::ranges::any_of(report->warnings,
+                                  [](const std::string &w)
+                                  {
+                                      return w.find("%42oss%202.preload.json") != std::string::npos &&
+                                             w.find("rename it Boss 2.preload.json") != std::string::npos;
+                                  }));
         CHECK(report->removed == std::vector<std::string>{"preload/%42oss%202.preload.asset"});
         // `level` et `Level` : refusés tous les deux, le message dit quoi faire. Seulement sur un disque qui distingue la casse :
         // sous macOS (APFS) et Windows, `Level.preload.json` a remplacé `level.preload.json`, il n'y a qu'un fichier.
-        const bool caseSensitiveDisk =
-            !fs::equivalent(root / "preload" / "level.preload.json", root / "preload" / "Level.preload.json");
+        const bool caseSensitiveDisk = !fs::equivalent(root / "preload" / "level.preload.json", root / "preload" / "Level.preload.json");
         if (caseSensitiveDisk)
         {
             REQUIRE(report->failures.size() == 2);
@@ -363,9 +371,9 @@ TEST_SUITE("assets/preload")
         report = as::buildAssets(options);
         REQUIRE(report.has_value());
         CHECK(report->ok());
-        CHECK(std::ranges::any_of(report->warnings, [](const std::string &w) {
-            return w.find("%42oss%202.preload.json") != std::string::npos && w.find("ignored") != std::string::npos;
-        }));
+        CHECK(std::ranges::any_of(
+            report->warnings, [](const std::string &w)
+            { return w.find("%42oss%202.preload.json") != std::string::npos && w.find("ignored") != std::string::npos; }));
         const std::string asset = read36(out / "preload" / "Boss 2.preload.asset");
         std::vector<std::byte> bytes(asset.size());
         std::transform(asset.begin(), asset.end(), bytes.begin(), [](char c) { return static_cast<std::byte>(c); });

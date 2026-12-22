@@ -23,8 +23,8 @@ core::Json encodeFields(const std::vector<core::FieldDesc> &fields, const std::b
 // Écrit à partir de `base` les champs présents dans `object` (un champ absent garde la valeur déjà en place). Champ inconnu :
 // ignoré, un avertissement « chemin: unknown field ignored » est ajouté à `warnings`. Type incompatible : kParse ; valeur hors
 // de la plage du champ ou de son type : kOutOfRange ; `path` préfixe les messages.
-core::Result<> decodeFields(const std::vector<core::FieldDesc> &fields, std::byte *base, const core::Json &object,
-                            const std::string &path, std::vector<std::string> &warnings);
+core::Result<> decodeFields(const std::vector<core::FieldDesc> &fields, std::byte *base, const core::Json &object, const std::string &path,
+                            std::vector<std::string> &warnings);
 
 // Hache les valeurs des champs décrits (motif de bits exact des réels, entiers sur 64 bits).
 void hashFields(core::Fnv1a &hash, const std::vector<core::FieldDesc> &fields, const std::byte *base);

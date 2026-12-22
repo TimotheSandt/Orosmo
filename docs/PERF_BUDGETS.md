@@ -1,0 +1,303 @@
+# Budgets de performance (M10 bis L15)
+
+Temps de référence de la démo et des effets de M10 et M10 bis, mesurés **au repos** sur la machine de développement. Ce sont
+des **repères**, pas des seuils : aucun test n'échoue sur un temps (A139 Q21). Un chiffre qui s'écarte beaucoup d'ici après un
+changement mérite un regard ; un écart de 10 à 20 % entre deux lancements est du bruit sur ce GPU intégré.
+
+Outil : `--perf-report` de la démo (rapport JSON, `renderer::PerfReport`), mis en tableaux par `tools/perf_report.py`. Guide :
+site, « Noyau › Rapport de performance et mémoire du GPU ». La CI écrit aussi ces rapports sous Mesa à chaque push sur `dev` et
+`main` (section « Rapports de la CI » en fin de page), pour suivre les dérives d'un commit à l'autre.
+
+## Machine et méthode
+
+- **Machine** : portable, Intel Core Ultra 7 155H (9 cœurs actifs sur 22 : un P à 4,5 GHz, six E à 3,8 GHz, deux LP-E à
+  2,5 GHz, réglage `powerprofiled` de la machine), GPU intégré **Intel Arc (Meteor Lake)**, Linux (Pop!\_OS 24.04, noyau
+  7.2.15), **Mesa 26.1.6** : OpenGL 4.6 (iris) et Vulkan 1.4.354 (ANV). Écran 2880 × 1800, bureau COSMIC (Wayland).
+- **Binaire** : release (`make all-release`, `-O3`, validation coupée), commit `6d5f15cf` (code final du lot, barrières OpenGL
+  comprises ; les commits suivants ne changent que la documentation). La série « avant » de la section Gains vient du binaire
+  du commit `1050232c` (même lot, sans la correction des barrières).
+- **Commande** (une par scène et par API) :
+
+  ```bash
+  apps/demo/bin/release/Orosmo --headless --size 1920x1080 --api <opengl|vulkan> --strict-backend \
+      --perf-report <fichier>.json --perf-frames 600 <options de la scène>
+  python3 tools/perf_report.py <fichiers>.json --passes
+  ```
+
+  **1080p sans fenêtre** : l'écran est en HiDPI (une fenêtre de 1920 × 1080 points y fait plus de pixels) et, avec la vsync,
+  COSMIC limite toute fenêtre vers 30 images par seconde ; le mode sans fenêtre rend exactement 1920 × 1080, sans vsync ni
+  compositeur, ce qui équivaut à `--vsync off` sans dépendre du bureau.
+- **Statistiques** : 600 images, les 150 premières non mesurées (préchauffage) ; **médiane** et **95e centile** (p95) des 450
+  autres ; **trois lancements entrelacés** (une scène et une API après l'autre, puis on recommence), médiane des trois.
+  « Passes GPU » est la somme des médianes des passes du graphe (horodatages GPU) ; « image » est la durée de l'image vue
+  par le processeur, attente du GPU comprise.
+- **Charge** (`/proc/loadavg`, relevée avant chaque lancement, programme mesuré compris) : 3,5 à 6,7 sur 1 minute. Bureau,
+  navigateur et éditeur ouverts ; aucun autre calcul (pas de compilation ; les serveurs d'IA `ovms` et `open-webui` ne
+  tournaient pas). Relevés complets : `load.log` de chaque série (hors dépôt).
+- **Date** : 2026-12-12 (heure de l'Est) : scènes et effets de la cour de 18 h 43 à 19 h 00, scène `lighting` effet par effet
+  ensuite ; série « avant » de 17 h 54 à 18 h 23.
+
+## Scènes de la démo (1920 × 1080)
+
+| Scène (options) | API | Image médiane (ms) | Image p95 (ms) | Passes GPU (ms) | Dessins | Mémoire RHI (Mio) | Passes les plus chères (GPU, ms) |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `default` (`--ui off`) | OpenGL | 0,49 | 0,58 | 0,27 | 7 | 24,0 | scene 0,27 |
+| | Vulkan | 0,38 | 0,65 | 0,35 | 7 | 28,8 | scene 0,35 |
+| `default` (`--ui hud`) | OpenGL | 0,72 | 1,17 | 0,56 | 12 | 27,4 | scene 0,48, ui 0,08 |
+| | Vulkan | 0,50 | 0,88 | 0,43 | 12 | 32,4 | scene 0,35, ui 0,08 |
+| `mixed` (`--ui off --scene mixed`) | OpenGL | 0,81 | 1,14 | 0,66 | 13 | 24,1 | scene 0,49, transparents 0,13 |
+| | Vulkan | 0,47 | 0,58 | 0,43 | 13 | 28,9 | scene 0,35, transparents 0,06 |
+| `valley` (`--ui off --scene valley`) | OpenGL | 1,75 | 1,89 | 1,45 | 5 | 35,1 | scene 1,45 |
+| | Vulkan | 1,54 | 1,75 | 1,52 | 5 | 39,9 | scene 1,52 |
+| `anim` (`--ui off --scene anim`) | OpenGL | 1,28 | 3,04 | 0,88 | 11 | 24,5 | scene 0,88 |
+| | Vulkan | 1,10 | 1,23 | 0,89 | 11 | 33,3 | scene 0,89 |
+| `lighting` (`--scene lighting`, tous les effets) | OpenGL | 30,52 | 37,87 | 29,88 | 710 | 229,2 | scene 22,9, post.ssr.trace 0,9, shadow.atlas 0,9 |
+| | Vulkan | 28,93 | 39,60 | 28,32 | 710 | 249,2 | scene 22,7, post.ssr.trace 0,9, post.ssr.hiz 0,7 |
+
+« Mémoire RHI » :
+`Device::memoryStats().totalBytes()` à la fin (depuis M10 bis L20, le rapport donne aussi le pic du total, `memory.peakTotalBytes`,
+non remesuré ici ; Vulkan : allocations VMA, alignement compris, plus l'anneau de transfert de
+4 Mio ; OpenGL : tailles demandées). Répartition : la cible de rendu 1080p et sa profondeur font 23,7 Mio (OpenGL) ou 24,5 Mio
+(Vulkan) dans chaque scène ; `valley` a 11,3 Mio de tampons (terrain) ; `lighting` a 217 à 227 Mio de cibles (atlas d'ombres,
+captures des sondes, réflexions écran, post-traitements) et 12 à 14 Mio de textures. Sous Vulkan, l'usage de tout le
+processus lu par `VK_EXT_memory_budget` est de 92 à 94 Mio pour la cour (budget du tas : 18 Gio) : blocs de VMA réservés et
+non remplis, pipelines, descripteurs (G1201).
+
+Le travail du processeur (`cpuWorkMs`, image moins attente) est dans chaque rapport ; il n'est pas reporté ici : sur ce
+processeur à cœurs P et E, il varie du simple au double d'un lancement à l'autre selon le cœur choisi par le système (G1204).
+Ordres de grandeur : 0,1 à 0,4 ms pour la cour, 1,1 à 1,3 ms pour `anim` (1 000 agents animés), 6 ms (Vulkan) et 10 ms
+(OpenGL) pour `lighting`.
+
+**Budgets proposés** (1080p, ce GPU) : cour sans effet ≤ 1 ms d'image ; `valley` ≤ 2 ms ; `anim` ≤ 1,5 ms d'image et ≤ 1,5 ms
+de travail CPU ; `lighting` ≤ 33 ms (30 images par seconde ; 16,6 ms demanderait d'alléger la passe de scène, G1209).
+
+## Effets de la cour (`default`, 1920 × 1080)
+
+Même méthode, scène `default --ui off`, un effet à la fois ; « coût » : passes GPU avec l'effet moins passes GPU de la scène
+seule (0,30 ms sous OpenGL, 0,35 ms sous Vulkan dans cette série). Le post-traitement complet (`--post full`) est la base des
+lignes d'anticrénelage et de mise à l'échelle.
+
+| Effet (options) | OpenGL : passes GPU (ms) | coût | Vulkan : passes GPU (ms) | coût | Mémoire RHI OpenGL / Vulkan (Mio) | Passes les plus chères (OpenGL / Vulkan, ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Ombres en cascades (`--shadows on`) | 1,90 | +1,60 | 1,59 | +1,24 | 152,0 / 165,3 | scene 1,42 / 1,19, shadow.atlas 0,48 / 0,40 |
+| Ombres douces PCSS (`--shadows on --soft-shadows on`) | 2,59 | +2,30 | 1,49 | +1,14 | 152,0 / 165,3 | scene 2,16 / 1,10 |
+| Ombres de contact (`--shadows on --contact-shadows on`) | 2,71 | +2,41 | 2,05 | +1,71 | 159,9 / 173,9 | scene 1,94 / 1,41, shadow.contact.depth 0,26 / 0,25 |
+| Fondu des cascades (`--shadows on --cascade-blend 0.1`) | 1,93 | +1,63 | 1,64 | +1,29 | 152,0 / 165,3 | scene 1,47 / 1,25 |
+| HDR et tonemapping (`--post hdr`) | 1,18 | +0,89 | 1,13 | +0,78 | 47,8 / 52,9 | post.tonemap 0,29 / 0,31, post.tonemap.copy 0,26 / 0,29 |
+| Post-traitement complet (`--post full`) | 3,97 | +3,68 | 3,73 | +3,38 | 53,1 / 58,4 | post.auto-exposure 1,22 / 1,01, copies 0,3 chacune |
+| FXAA (`--post full --aa fxaa`) | 4,42 | +0,45 | 4,33 | +0,60 | 53,1 / 58,4 | aa.fxaa 0,30 / 0,30 |
+| SMAA (`--post full --aa smaa`) | 5,16 | +1,19 | 4,74 | +1,01 | 64,9 / 70,4 | aa.smaa.* |
+| TAA (`--post full --aa taa`) | 4,62 | +0,65 | 4,47 | +0,74 | 163,8 / 170,4 | aa.taa.resolve 1,06 / 1,06 |
+| FSR1 à 0,67 (`--post full --upscale fsr1 --render-scale 0.67`) | 4,82 | +0,85 | 2,47 | −1,26 | 44,1 / 49,6 | upscale 1,52 / 0,90 |
+| TAAU à 0,67 (`--post full --upscale taau --render-scale 0.67`) | 6,19 | +2,22 | 3,48 | −0,25 | 95,2 / 101,3 | upscale 2,98 / 1,89 |
+| TAAU à 1 (`--post full --upscale taau`) | 6,18 | +2,21 | 5,73 | +2,00 | 124,2 / 130,4 | upscale 2,19 / 2,22 |
+| 64 lumières en forward (`--lights 64`) | 6,16 | +5,86 | 6,72 | +6,37 | 24,0 / 28,8 | scene 6,16 / 6,72 |
+| 64 lumières en forward+ (`--lighting forwardplus --lights 64`) | 0,87 | +0,57 | 1,13 | +0,78 | 25,7 / 30,5 | scene 0,68 / 0,70, depth-prepass 0,18 / 0,24 |
+| 10 000 instances, culling CPU (`--instances 10000`) | 0,77 | +0,47 | 0,86 | +0,51 | 24,5 / 33,3 | scene |
+| 10 000 instances, GPU-driven (`--instances 10000 --gpu-driven on`) | 1,84 | +1,54 | 1,16 | +0,81 | 40,6 / 46,8 | gpudriven.cull 1,01 / 0,12, gpudriven.hiz 0,09 / 0,45 |
+
+Les lignes FXAA à TAAU donnent le coût **par rapport à `--post full`** (3,97 / 3,73 ms). Sous Vulkan, FSR1 et TAAU à 0,67
+rendent la scène et les post-traitements à environ 1286 × 724 : le total baisse (−1,26 et −0,25 ms) ; sous OpenGL, les passes de
+mise à l'échelle coûtent plus (1,5 et 3,0 ms) et le total monte. Les durées des passes de calcul sous OpenGL (gpudriven.cull,
+gpudriven.hiz, forwardplus.clusters, lu 0,00 ms dans cette série et 0,51 ms dans la précédente) sont à prendre avec réserve :
+les requêtes de temps OpenGL encadrent mal un `dispatch` (G921).
+
+**Budgets proposés** (1080p, ce GPU, en plus de la scène) : ombres en cascades ≤ 2 ms ; PCSS et ombres de contact ≤ +1 ms
+chacune au-dessus des ombres ; post-traitement complet ≤ 4 ms (dont exposition automatique ≤ 1,5 ms, G1207) ; FXAA ≤ 0,5 ms,
+SMAA ≤ 1,5 ms, TAA ≤ 1 ms ; FSR1 ≤ 1,5 ms et TAAU ≤ 3 ms (passe `upscale`) ; forward+ à 64 lumières ≤ 1 ms.
+
+## Effets de l'éclairage avancé (`--scene lighting`, 1920 × 1080)
+
+`python3 tools/lighting_costs.py --runs 3 --frames 240 --size 1920x1080` (binaire release du lot, `--gpu-timings on`, seconde
+moitié des 240 images, médiane des images, médiane de trois lancements entrelacés ; 2026-12-12, 19 h 00 à 19 h 11, charge 3,8
+à 5,0). Coût d'un effet : total des passes avec tous les effets moins total avec cet effet seul éteint. Pendant ces images,
+l'éclairage global converge encore (les captures tournent) : c'est le cas le plus cher.
+
+| Effet, éteint seul | Vulkan : coût (ms) | dont passe `scene` | OpenGL : coût (ms) | dont passe `scene` | Passes propres (Vulkan / OpenGL, ms) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Tout allumé (total des passes) | 28,68 | 23,0 | 30,56 | 23,6 | |
+| Ombres des lumières ponctuelles | 2,82 | 2,55 | 2,78 | 2,32 | |
+| Lumières de surface (*area lights*) | 7,53 | 7,36 | 7,92 | 7,81 | |
+| Réflexions écran (SSR) | 2,58 | 0,61 | 2,66 | 0,60 | `post.ssr.trace` 0,88 / 0,95, `post.ssr.hiz` 0,71 / 0,84, `post.ssr.copy` 0,31 / 0,28 |
+| Pénombre variable (PCSS) | 1,99 | 1,87 | 2,29 | 2,27 | |
+| Objets lumineux qui éclairent | 9,19 | 8,98 | 9,63 | 9,42 | |
+| Éclairage global par sondes (pendant la convergence) | 4,16 | 2,36 | 5,99 | 3,00 | `gi.capture` 0,43 / 0,68, `gi.project` 0,36 / 0,62, `gi.reflection.capture` 0,52 / 0,54, `gi.reflection.filter` 0,44 / 0,63 |
+| Ombres dédiées | 1,21 | 1,07 | 1,44 | 1,60 | |
+
+**Budgets proposés** (1080p, ce GPU) : passe de scène de `lighting` ≤ 24 ms ; éclairage global pendant la convergence ≤ 6 ms
+(captures ≤ 1 ms) ; SSR ≤ 3 ms ; chaque ombre ≤ 3 ms. Les lumières de surface et les objets lumineux (7 à 10 ms chacun) sont
+les plus chers : à surveiller (G1209).
+
+### Après l'allègement de la passe de scène (2026-12-15, G1306)
+
+Même machine, binaire release, sans fenêtre, tous les effets ; médiane de trois lancements entrelacés en 1080p, un seul
+lancement en 2880 × 1800. Total : somme des passes GPU.
+
+| Cas | Passe `scene` avant → après (ms) | Total avant → après (ms) |
+| --- | ---: | ---: |
+| Vulkan, 1920 × 1080 | 35,6 → **10,8** | 44,3 → **18,5** |
+| OpenGL, 1920 × 1080 | 38,2 → **12,3** | 49,1 → **22,6** |
+| Vulkan, 2880 × 1800 | 91,3 → **27,9** | 106,2 → **42,2** |
+| Vulkan, 1920 × 1080, tous les effets éteints | 3,3 → **2,3** | 5,7 → **4,6** |
+
+Le « avant » est plus haut que le tableau du 2026-12-12 (23 ms) : la fréquence du GPU dépend de la limite de puissance du
+portable. Seuls des lancements entrelacés se comparent.
+
+Coût d'un effet éteint seul (`tools/lighting_costs.py --runs 3 --frames 240 --size 1920x1080`, médianes, total des passes) :
+
+| Effet | Vulkan (ms) | OpenGL (ms) |
+| --- | ---: | ---: |
+| Ombres des lumières ponctuelles | 2,67 | 2,77 |
+| Lumières de surface | 1,82 | 2,39 |
+| Réflexions écran (SSR) | 2,15 | 2,64 |
+| Pénombre variable (PCSS) | 0,99 | 1,10 |
+| Objets lumineux qui éclairent | 3,63 | 3,76 |
+| Éclairage global (pendant la convergence) | 5,84 | 7,33 |
+| Ombres dédiées | 0,77 | 0,93 |
+
+En fenêtre (1430 × 1683 pixels, taille donnée par le bureau), Vulkan, `--perf-report`, panneau absent, `--vsync off` :
+
+| Binaire | Image médiane (ms) | FPS |
+| --- | ---: | ---: |
+| debug, avant | 51 à 62 | 16 à 19 |
+| debug, après | 26 à 30 | 34 à 39 |
+| release, après | 33 à 35 | 28 à 30 |
+| debug, après, `--dynamic-resolution 15` | 20,5 à 21 | 48 à 49 |
+| release, après, `--dynamic-resolution 15` | 16,7 à 17 | 59 à 60 |
+| debug, avant, tous les effets éteints | 8,6 | 116 |
+| debug, après, tous les effets éteints | 7,6 | 132 |
+
+Le release est ici plus lent que le debug parce que le GPU y tourne moins vite (médiane 900 MHz contre 1050 à 1100, sur 2250) ;
+le pilote signale la limite de puissance de crête (`throttle/reason_pl4`). La raison de l'écart entre les deux binaires n'est pas établie.
+Avec la vsync, ce bureau descend au palier du dessous : debug après, 29 FPS avec et 39 sans ; tout éteint avant, 59 et 116.
+
+**Image** : en 1080p sous OpenGL, 59 pixels sur deux millions diffèrent de plus d'un niveau, sur le contour de la boule de verre.
+Ils viennent de `area_lights.glsl` ; le disque de PCSS n'en change aucun. La nouvelle formule des arêtes (`ltcEdge`) est la plus
+juste : pour des arêtes presque opposées, erreur médiane 0,23 avec l'ancienne (cosinus borné à −0,9999), 0,004 avec la
+nouvelle (simple précision comparée à la double, deux millions de paires).
+
+**Budget proposé** : passe de scène de `lighting` ≤ 13 ms en 1080p (au lieu de 24).
+
+## Gains du lot
+
+Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des
+dessins qui ne font que lire le stockage** (G962, G1206). Avant, une barrière précédait chaque dessin d'une passe qui lit un
+tampon de stockage dès le deuxième ; les captures de sondes (des centaines de petits dessins) en étaient sérialisées.
+
+| Mesure (1920 × 1080, OpenGL) | Avant (`1050232c`) | Après (`6d5f15cf`) | Vulkan (inchangé) |
+| --- | ---: | ---: | ---: |
+| `lighting`, image médiane (`--perf-report`) | 50,03 ms | **30,52 ms** | 29,00 → 28,93 ms |
+| `lighting`, `gi.capture` | 16,24 ms | **0,67 ms** | 0,43 ms |
+| `lighting`, `gi.reflection.capture` | 3,66 ms | **0,53 ms** | 0,51 ms |
+| `lighting`, coût de l'éclairage global (`lighting_costs.py`) | 25,03 ms | **5,99 ms** | 3,81 → 4,16 ms |
+| `lighting`, total des passes, tout allumé (`lighting_costs.py`) | 49,58 ms | **30,56 ms** | 28,31 → 28,68 ms |
+| Cour, passe de scène (`default --ui off`) | 0,32 ms | 0,27 ms | 0,35 ms |
+| `valley`, passe de scène | 1,57 ms | 1,45 ms | 1,52 ms |
+| `anim`, passe de scène | 0,99 ms | 0,88 ms | 0,89 ms |
+
+Même commande et même méthode que plus haut ; série « avant » de 17 h 54 à 18 h 23, « après » de 18 h 43 à 19 h 11, charge 3,5 à
+6,7 dans les deux.
+Cas de test : « GI GPU cost » sous OpenGL, captures 5,51 → **0,20 ms** ; « GI M10-L6b GPU cost », phase de mise à jour
+10,1 → **1,53 ms** par image (Vulkan : 0,22 et 1,77 ms).
+
+## Cas de coût des tests, au repos
+
+Chaque cas lancé seul, une fois, binaire release des tests (`apps/demo/bin/tests/tests "-tc=<cas>" -s`). Série « au repos »
+le 2026-12-12 de 18 h 25 à 18 h 28 (binaire `1050232c`, avant la correction des barrières), charge 4,8 à 5,8 ; série « après »
+de 19 h 11 à 19 h 12 (binaire `6d5f15cf`), charge 3,7 à 5,2. Colonne de droite : chiffres des lots d'origine, mesurés pendant
+que d'autres lots occupaient la machine (sections de `docs/STATUS.md`).
+
+| Cas (taille) | Au repos : OpenGL | Au repos : Vulkan | Après la correction (OpenGL) | Sous charge (lot d'origine) |
+| --- | --- | --- | --- | --- |
+| « REN-40 GPU cost » (640 × 360, 16 plans ; trié / OIT 1 passe / 2 passes) | 0,44 / 0,55 / 0,79 ms | 0,37 / 0,51 / 0,68 ms | 0,35 / 0,44 / 0,62 ms | OpenGL 0,45 / 0,56 / 0,79, Vulkan 0,37 / 0,52 / 0,69 ms (L5) |
+| « REN-20a GPU cost » (960 × 540 ; profondeur de champ / flou de mouvement) | 0,94 / 0,45 ms | 0,99 / 0,46 ms | — | OpenGL 1,3 à 1,5 / 0,42 à 0,54, Vulkan 1,1 à 2,7 / 0,57 à 0,59 ms (L2) |
+| « REN-20b FSR1 GPU cost » (vers 1080p, EASU + RCAS, échelles 0,5 à 0,77) | 1,55 à 1,56 ms | 1,60 à 1,74 ms | — | OpenGL 5,4 à 7,7, Vulkan 6,2 à 9,2 ms (L4b) |
+| « TAAU GPU cost » (vers 1080p, échelles 0,5 / 0,67 / 0,77) | 3,32 / 3,39 / 3,27 ms | 2,37 / 2,70 / 2,94 ms | — | OpenGL 3,65 / 2,92 / 2,72, Vulkan 3,25 / 4,01 / 3,76 ms (L13) |
+| « REN-19 SMAA cost » (1080 × 1080, avant / après L6) | 1,14 / 1,37 ms | 1,20 / 1,43 ms | — | après L6 : OpenGL 1,9 à 3,5, Vulkan 2,5 à 5,0 ms (L6) |
+| « M10bis-L8 indicative GPU cost » (1024² ; sans / les trois couches) | 0,61 / 1,29 ms | 0,69 / 1,49 ms | 0,61 / 1,29 ms | OpenGL 0,53 / 1,00, Vulkan 0,66 / 2,81 ms (L8) |
+| « M10bis-L9 indicative GPU cost » (1024² ; opaque / verre) | 0,58 / 1,02 ms | 0,63 / 1,36 ms | 0,56 / 1,02 ms | OpenGL 0,58 à 0,60 / 1,01 à 1,02, Vulkan 0,64 à 0,65 / 1,38 à 1,39 ms (L9) |
+| « M10bis-L10 GPU cost » (10 000 instances, 256² ; culling CPU, sans / avec AOV) | 0,37 / 0,56 ms | 0,37 / 0,58 ms | — | OpenGL 0,9 à 2,3 / 1,2 à 3,5, Vulkan 1,3 à 3,6 / 1,2 à 4,3 ms (L10) |
+| « M10bis-L11 GPU cost » (1280 × 720 ; scène, ombres de contact 12 / 24 pas) | 1,43 ms, +1,06 / +1,89 ms | 1,39 à 1,54 ms, +1,11 / +1,99 ms | 1,43 ms, +1,06 / +1,89 ms | scène 4,9 à 10,5 ms, +3 à +11 / +6 à +17 ms (L11) |
+| « PCSS GPU cost » (1280 × 720 ; PCF / PCSS haut) | 2,71 / 3,78 ms | 2,75 / 3,79 à 4,45 ms | 2,72 / 3,78 ms | OpenGL 7,2 à 7,6 / 12,3 à 13,0, Vulkan 7,5 à 7,9 / 13,0 à 17,0 ms (M10 L4) |
+| « Dedicated shadows GPU cost » (1280 × 720 ; atlas avec / sans ombres dédiées) | 0,97 / 0,61 ms | 1,06 / 0,54 ms | 0,97 / 0,61 ms | OpenGL 2,3 à 7,5 / 1,0 à 2,8, Vulkan 3,9 à 7,8 / 1,3 à 3,1 ms (M10 L8) |
+| « SSR GPU cost » (1280 × 720 ; marche linéaire / Hi-Z) | 2,08 / 1,48 ms | 2,13 / 1,46 ms | 2,08 / 1,48 ms | OpenGL 2,03 / 1,50, Vulkan 2,13 / 1,46 ms (M10 L3) |
+| « GI GPU cost » (8 sondes × 6 × 16², captures) | 5,51 ms | 0,22 ms | **0,20 ms** | OpenGL 4,1 à 5,6, Vulkan 0,21 ms (M10 L6) |
+| « GI M10-L6b GPU cost » (phase de mise à jour, par image) | 10,1 ms | 1,77 ms | **1,53 ms** | OpenGL 13 à 20, Vulkan 8,6 à 9,8 ms (M10 L6b) |
+| « EXT-03 ray-traced sun shadows » (16 142 triangles, ombres + AO × 16) | — | logiciel 1,94 à 2,01, matériel 16,0 à 16,2 ms | — | logiciel 2,0 à 3,2, matériel 17 à 17,4 ms (L7) |
+
+Au repos, les coûts de L4b, L10, L11, M10 L4 et M10 L8 sont deux à cinq fois plus bas que sous charge ; les autres changent
+peu. La correction des barrières divise par 27 les captures de sondes sous OpenGL et par 6,6 la phase de mise à jour de
+l'éclairage global ; elle enlève aussi 0,1 à 0,2 ms à l'OIT (16 dessins qui lisent les lumières) ; les autres cas sont
+inchangés (aucune barrière en trop dans leurs passes).
+
+## API-27 (changement de scène préparé), au repos
+
+`apps/demo/bin/tests/tests "-tc=API-27 a heavy scene*"`, cinq fois de suite (binaire release des tests, 2026-12-12, 18 h 23 à
+18 h 25, charge 3,7 à 5,7, avant la correction des barrières, qui ne touche pas ces programmes de façon mesurable) :
+
+| Passage | OpenGL : préparé | OpenGL : sans préparation | Vulkan : préparé | Vulkan : sans préparation |
+| --- | ---: | ---: | ---: | ---: |
+| 1 | 361 ms | 2 356 ms | 245 ms | 1 984 ms |
+| 2 | 423 ms | 1 254 ms | 223 ms | 769 ms |
+| 3 | 394 ms | 892 ms | 226 ms | 749 ms |
+| 4 | 374 ms | 906 ms | 237 ms | 762 ms |
+| 5 | 497 ms (cas en échec : > 453 ms) | 907 ms | 235 ms | 860 ms |
+
+Le chiffre d'environ 1 000 ms sous OpenGL d'un lot précédent venait de la charge de la machine ; celui de 177 à 300 ms de G1155
+ne vaut plus au repos : 361 à 497 ms sous OpenGL, 223 à 245 ms sous Vulkan (G1208).
+
+## Coût des compteurs
+
+Les compteurs de mémoire (un ajout atomique par création et par libération) et de commandes (une addition par dessin) ne
+coûtent rien de mesurable. Binaire de base (`ef54593a`, avant le lot) et binaire du lot, **sans** `--perf-report`, entrelacés :
+`--headless --size 1920x1080 --capture-frames 1000`, ligne `Perf: frameMedianMs` de la démo.
+
+| Scène | API | Base : image médiane (ms) | Lot : image médiane (ms) |
+| --- | --- | ---: | ---: |
+| `default --ui off --shadows on` | OpenGL | 2,21 (2,01 à 2,25) | 2,14 (2,06 à 2,15) |
+| | Vulkan | 1,51 (1,31 à 1,53) | 1,40 (1,29 à 1,55) |
+| `mixed --ui off` | OpenGL | 0,79 (0,79 à 0,80) | 0,80 (0,79 à 0,82) |
+| | Vulkan | 0,434 (0,432 à 0,443) | 0,434 (0,433 à 0,449) |
+
+Six passages par case, 2026-12-12, 17 h 49 à 17 h 54, charge 4,4 à 7,7.
+Les écarts restent dans le bruit d'un passage à l'autre (le binaire de base varie de 0,2 ms sur la cour). Le temps de travail
+CPU médian (`workMedianMs`) est bimodal sur les deux binaires (0,12 ou 0,30 ms selon le cœur où tombe le fil principal :
+la machine n'a que quelques cœurs en ligne, de fréquences différentes) : il ne sert pas à comparer. Un second passage épinglé
+sur un cœur (`taskset`) n'a pas pu tourner : à 19 h 14, seuls les cœurs 0, 20 et 21 étaient en ligne (G1204).
+
+## Rapports de la CI (M10 bis L21)
+
+Le workflow `.github/workflows/perf.yml` (A157 point 9, décision de l'auteur du 2026-12-12 ; choix de mise en place : A160)
+écrit les rapports `--perf-report` des scènes de la démo **à chaque push sur `dev` et sur `main`** et sur lancement manuel
+(*Actions › Performance reports › Run workflow*), jamais sur une pull request ; un push qui ne change que `site/` ou des
+fichiers Markdown ne le lance pas.
+
+- **Où les trouver** : onglet *Actions* du dépôt, workflow « Performance reports », un run par push ; en bas de la page du
+  run, artefact **`perf-reports-linux-x64-mesa`** (gardé 90 jours, ou la limite du dépôt si elle est plus courte) : un
+  `<configuration>-<api>.json` par scène et par API, la sortie de la démo (`.log`) et `summary.md`. Le même résumé
+  (tableaux de `tools/perf_report.py --passes --top 5`, pilotes, modèle du processeur) est affiché sur la page du run
+  (*Summary*). En ligne de commande : `gh run list --workflow perf.yml --branch dev`, puis
+  `gh run download <id> -n perf-reports-linux-x64-mesa`.
+- **Ce qui est mesuré** : binaire release (`make all-release`), `tools/ci-perf-reports.sh` : six configurations (`default`
+  avec `--ui off` et `--ui hud`, `mixed`, `valley`, `anim`, `lighting`), OpenGL (llvmpipe) et Vulkan (lavapipe) de Mesa
+  25.2.8, comme les tests GPU de la CI, `--headless --size 1280x720 --strict-backend`, 120 images par rapport (24 pour
+  `lighting`, qui en fait une à deux par seconde sous llvmpipe), le premier quart non mesuré.
+- **Pas de seuil** : le job n'échoue que si la démo échoue (code de sortie non nul ou rapport absent), jamais sur un temps.
+- **Lecture** : le rendu se fait sur le processeur du runner, dont le modèle change d'un run à l'autre (ligne « CPU » du
+  résumé) ; ces chiffres se comparent **entre runs de ce workflow, à processeur égal**, jamais avec les tableaux ci-dessus
+  (autre GPU). Ce qui ne dépend pas du processeur se compare directement : dessins, passes, mémoire comptée par le RHI. Deux
+  runs se comparent en mettant côte à côte `python3 tools/perf_report.py A/*.json` et `python3 tools/perf_report.py B/*.json`
+  (donnés ensemble, les rapports d'une même configuration et d'un même pilote sont réunis en une médiane), ou par `diff` des
+  JSON (clés dans un ordre fixe).
+- **En local**, même commande que la CI (Mesa 25.2.8 ou le pilote de la machine) :
+
+  ```bash
+  make all-release
+  sh tools/ci-perf-reports.sh build/perf-reports        # PERF_SCENES, PERF_APIS, PERF_SIZE, PERF_FRAMES : voir l'en-tête du script
+  ```
+
+  Binaire : `apps/demo/bin/release/Orosmo` s'il existe, sinon `apps/demo/bin/release/{{PROJECT_NAME}}` (nom dans un clone
+  propre, G1213) ; un second argument donne un autre chemin.
+- **Mesure locale du lot** (2026-12-12, Mesa 25.2.8, `LP_NUM_THREADS=4`, Intel Core Ultra 7 155H chargé par d'autres
+  compilations) : les douze rapports en 3 min 13 s (5 à 20 s par configuration de la cour, de `valley` et d'`anim`, 51 et 54 s
+  pour `lighting`) ; sur le runner, plus lent, compter 6 à 10 minutes, plus la construction (G1231).

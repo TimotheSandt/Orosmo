@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <functional>
@@ -219,6 +220,39 @@ class Profiler
     static std::chrono::nanoseconds GetMinTime(const std::string &name) { return getTimer(name).GetMin(); }
     static double GetAverageTimeMs(const std::string &name) { return static_cast<double>(GetAverageTime(name).count()) * 1e-6; }
 
+    // M10 bis L15 (--perf-report) : nombre de mesures reçues par une clé depuis le début (jamais remis à zéro), et les `count`
+    // dernières, de la plus ancienne à la plus récente (au plus kProfilerBufferSize). Une mesure GPU arrive quelques images après sa
+    // passe : la différence de deux `SampleCount` dit combien de mesures neuves lire.
+    static std::uint64_t SampleCount(const Key &key)
+    {
+        std::lock_guard<std::mutex> lock(getProfilerMutex());
+        return key.data_ != nullptr ? key.data_->count : 0;
+    }
+    static std::vector<std::chrono::nanoseconds> RecentSamples(const Key &key, std::size_t count)
+    {
+        std::vector<std::chrono::nanoseconds> out;
+        std::lock_guard<std::mutex> lock(getProfilerMutex());
+        if (key.data_ == nullptr)
+            return out;
+        const std::size_t n = std::min(count, key.data_->buffer.GetSize());
+        out.reserve(n);
+        for (std::size_t i = n; i > 0; --i)
+            out.push_back(key.data_->buffer.Get(i - 1));
+        return out;
+    }
+
+    // M10 bis L15 : `SampleCount` de toutes les clés connues (relevé avant l'exécution d'un graphe : une passe vue pour la première
+    // fois compte ses mesures à partir de ce relevé, même si la première est déjà arrivée).
+    static std::unordered_map<std::string, std::uint64_t> SampleCounts()
+    {
+        std::unordered_map<std::string, std::uint64_t> out;
+        std::lock_guard<std::mutex> lock(getProfilerMutex());
+        out.reserve(getProfilerData().size());
+        for (const auto &[name, data] : getProfilerData())
+            out.emplace(name, data.count);
+        return out;
+    }
+
     // Noms des mesures connues, triés (panneau du profileur des outils de debug, UI-04).
     static std::vector<std::string> Names()
     {
@@ -272,6 +306,7 @@ class Profiler
     {
         std::lock_guard<std::mutex> lock(getProfilerMutex());
         data.buffer.Push(time);
+        ++data.count;
         auto now = std::chrono::high_resolution_clock::now();
         data.lastSample = now;
         data.hasSample = true;
@@ -319,6 +354,7 @@ class Profiler
         std::vector<TimerData> history;
         std::chrono::high_resolution_clock::time_point lastSample{};
         bool hasSample = false;
+        std::uint64_t count = 0; // mesures reçues depuis le début (SampleCount)
     };
 
     struct QueryData

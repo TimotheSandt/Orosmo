@@ -1,15 +1,20 @@
 #include "launch_options.hpp"
 
+#include <orosmo/app/application.hpp> // REN-20 : bornes des effets de caméra, les mêmes que l'API simple
+#include <orosmo/core/parse.hpp>
 #include <orosmo/rhi/device.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <limits>
 #include <istream>
 #include <ostream>
+#include <string>
 #include <utility>
 
 namespace demo
@@ -83,6 +88,37 @@ std::string joinBackendNames()
         names += backendDisplayName(api);
     }
     return names;
+}
+
+// M10 L9 : options on|off des effets de --scene lighting (--soft-shadows est lue à part : elle sert aussi à la cour).
+struct LightingEffectFlag
+{
+    std::string_view flag;
+    bool LightingEffects::*member = nullptr;
+};
+constexpr LightingEffectFlag kLightingEffectFlags[] = {
+    {"--point-shadows", &LightingEffects::pointShadows},
+    {"--area-lights", &LightingEffects::areaLights},
+    {"--ssr", &LightingEffects::reflections},
+    {"--emissive-lighting", &LightingEffects::emissiveLighting},
+    {"--gi", &LightingEffects::globalIllumination},
+    {"--baked-lighting", &LightingEffects::bakedLighting},
+    {"--dedicated-shadows", &LightingEffects::dedicatedShadows},
+    {"--gi-volumes", &LightingEffects::giVolumes},
+    {"--gi-cascades", &LightingEffects::giCascades},
+};
+
+// L'option de `argument` (« --gi », « --gi=off »), sinon un membre nul.
+LightingEffectFlag lightingEffectOption(std::string_view argument) noexcept
+{
+    for (const LightingEffectFlag &option : kLightingEffectFlags)
+    {
+        if (argument == option.flag || (argument.size() > option.flag.size() && argument.starts_with(option.flag) && argument[option.flag.size()] == '='))
+        {
+            return option;
+        }
+    }
+    return {};
 }
 
 } // namespace
@@ -349,7 +385,9 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
 {
     LaunchOptions options;
     bool simSeedGiven = false;
+    bool perfFramesGiven = false; // M10 bis L15
     bool simStepsGiven = false;
+    std::string_view lightingOptionGiven; // M10 L9 : dernière option propre à --scene lighting (exige la scène)
     for (int index = 1; index < argc; ++index)
     {
         const std::string argument(argv[index]);
@@ -455,6 +493,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Unknown --gpu-timings value (expected auto|on|off): " + *value);
             }
             options.gpuTimings = *mode;
+            options.gpuTimingsGiven = true;
         }
         else if (argument == "--headless")
         {
@@ -642,13 +681,85 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             }
             options.antiAliasing = *mode;
         }
+        else if (matchOption("--upscale", value))
+        {
+            const auto choice = value ? parseUpscaleChoice(*value) : std::nullopt;
+            if (!choice)
+            {
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "Invalid value for --upscale (bilinear|fsr1|taau): " + (value ? *value : std::string("<missing>")));
+            }
+            options.upscale = *choice;
+        }
+        else if (matchOption("--render-scale", value))
+        {
+            // core::parseFloat : indépendant de la locale, toute la chaîne lue (comme --cascade-blend).
+            const std::optional<float> parsed = value ? orosmo::core::parseFloat(*value) : std::nullopt;
+            const float scale = parsed.value_or(0.0f);
+            if (!parsed || !std::isfinite(scale) || scale < 0.25f || scale > 1.0f)
+            {
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "Invalid value for --render-scale (0.25 to 1): " + (value ? *value : std::string("<missing>")));
+            }
+            options.renderScale = scale;
+        }
+        else if (matchOption("--dof", value)) // REN-20 : D,N[,F]
+        {
+            std::vector<float> numbers;
+            for (std::string_view rest = value ? std::string_view(*value) : std::string_view(); value;)
+            {
+                const std::size_t comma = rest.find(',');
+                const std::optional<float> number = orosmo::core::parseFloat(rest.substr(0, comma));
+                if (!number)
+                {
+                    numbers.clear();
+                    break;
+                }
+                numbers.push_back(*number);
+                if (comma == std::string_view::npos)
+                {
+                    break;
+                }
+                rest.remove_prefix(comma + 1);
+            }
+            if (numbers.size() < 2 || numbers.size() > 3)
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --dof (distance,aperture[,focal length], e.g. 6,2.8 or 6,2.8,50): " +
+                                                                  (value ? *value : std::string("<missing>")));
+            }
+            auto dof = orosmo::app::depthOfFieldSettings(numbers[0], numbers[1], numbers.size() == 3 ? numbers[2] : 0.0f);
+            if (!dof)
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --dof (" + dof.error().message + "): " + *value);
+            }
+            options.depthOfField = *dof;
+        }
+        else if (matchOption("--motion-blur", value)) // REN-20
+        {
+            const std::optional<float> parsed = value ? orosmo::core::parseFloat(*value) : std::nullopt;
+            if (!parsed || !orosmo::app::motionBlurSettings(*parsed))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --motion-blur (0 to 1): " + (value ? *value : std::string("<missing>")));
+            }
+            options.motionBlur = *parsed;
+        }
+        else if (matchOption("--dynamic-resolution", value)) // REN-20
+        {
+            const std::optional<float> parsed = value ? orosmo::core::parseFloat(*value) : std::nullopt;
+            if (!parsed || !orosmo::app::dynamicResolutionSettings(*parsed))
+            {
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "Invalid value for --dynamic-resolution (milliseconds, more than 0 and at most 1000): " + (value ? *value : std::string("<missing>")));
+            }
+            options.dynamicResolution = *parsed;
+        }
         else if (matchOption("--debug-view", value))
         {
             const auto view = value ? orosmo::renderer::debugViewFromName(*value) : std::nullopt;
             if (!view)
             {
                 return makeError(ErrorCode::kInvalidArgument,
-                                 "Invalid value for --debug-view (none|normals|albedo|overdraw|lod|wireframe|motion|uv2): " + (value ? *value : std::string("<missing>")));
+                                 "Invalid value for --debug-view (none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters): " + (value ? *value : std::string("<missing>")));
             }
             options.debugView = *view;
         }
@@ -663,6 +774,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --shadows (expected on or off)");
             }
             options.shadows = *value == "on";
+            options.shadowsGiven = true;
         }
         else if (matchOption("--shadow-quality", value))
         {
@@ -680,6 +792,51 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --soft-shadows (expected on or off)");
             }
             options.softShadows = equalsIgnoreCase(*value, "on");
+            options.softShadowsGiven = true;
+        }
+        else if (const auto effect = lightingEffectOption(argument); effect.member != nullptr && matchOption(effect.flag, value))
+        {
+            // M10 L9 : un effet de --scene lighting, on|off (casse indifférente, comme --soft-shadows).
+            if (!value || (!equalsIgnoreCase(*value, "on") && !equalsIgnoreCase(*value, "off")))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for " + std::string(effect.flag) + " (expected on or off)");
+            }
+            options.lightingEffects.*effect.member = equalsIgnoreCase(*value, "on");
+            lightingOptionGiven = effect.flag;
+        }
+        else if (argument == "--bake-lighting")
+        {
+            options.bakeLighting = true;
+            lightingOptionGiven = "--bake-lighting";
+        }
+        else if (matchOption("--contact-shadows", value))
+        {
+            if (!value || (!equalsIgnoreCase(*value, "on") && !equalsIgnoreCase(*value, "off")))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --contact-shadows (expected on or off)");
+            }
+            options.contactShadows = equalsIgnoreCase(*value, "on");
+        }
+        else if (matchOption("--cascade-blend", value))
+        {
+            const std::optional<float> blend = value ? orosmo::core::parseFloat(*value) : std::nullopt;
+            if (!blend || !(*blend >= 0.0f && *blend <= 0.5f))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --cascade-blend (expected a number from 0 to 0.5)");
+            }
+            options.cascadeBlend = *blend;
+        }
+        else if (matchOption("--lightmapper", value)) // M10 bis L14
+        {
+            if (value && equalsIgnoreCase(*value, "cpu"))
+                options.lightmapper = orosmo::renderer::Lightmapper::kCpu;
+            else if (value && equalsIgnoreCase(*value, "gpu"))
+                options.lightmapper = orosmo::renderer::Lightmapper::kGpu;
+            else if (value && equalsIgnoreCase(*value, "auto"))
+                options.lightmapper = orosmo::renderer::Lightmapper::kAuto;
+            else
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --lightmapper (expected cpu, gpu or auto)");
+            lightingOptionGiven = "--lightmapper";
         }
         else if (matchOption("--transparent-shadow", value))
         {
@@ -739,14 +896,39 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         }
         else if (matchOption("--scene", value))
         {
-            if (!value || (*value != "default" && *value != "mixed" && *value != "anim" && *value != "valley" && *value != "valley-dusk"))
+            if (!value || (*value != "default" && *value != "mixed" && *value != "anim" && *value != "valley" && *value != "valley-dusk" &&
+                           *value != "lighting"))
             {
                 return makeError(ErrorCode::kInvalidArgument,
-                                 "Invalid value for --scene (default, mixed, anim, valley or valley-dusk): " + (value ? *value : std::string()));
+                                 "Invalid value for --scene (default, mixed, anim, valley, valley-dusk or lighting): " + (value ? *value : std::string()));
             }
+            options.lightingScene = *value == "lighting";
             options.mixedScene = *value == "mixed";
             options.animScene = *value == "anim";
             options.landscape = *value == "valley" ? SceneLandscape::kValley : *value == "valley-dusk" ? SceneLandscape::kValleyDusk : SceneLandscape::kNone;
+        }
+        else if (matchOption("--perf-report", value)) // M10 bis L15
+        {
+            if (!value || value->empty())
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Missing file after --perf-report");
+            }
+            options.perfReport = *value;
+        }
+        else if (matchOption("--perf-frames", value))
+        {
+            if (!value)
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Missing value after --perf-frames");
+            }
+            const auto frames = parseUnsigned(*value, 100000U);
+            if (!frames || *frames < kMinPerfFrames)
+            {
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "Invalid frame count for --perf-frames (" + std::to_string(kMinPerfFrames) + " to 100000): " + *value);
+            }
+            options.perfFrames = *frames;
+            perfFramesGiven = true;
         }
         else if (matchOption("--capture-frames", value))
         {
@@ -764,6 +946,80 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         else
         {
             return makeError(ErrorCode::kInvalidArgument, "Unknown argument: " + argument);
+        }
+    }
+
+    if (!lightingOptionGiven.empty() && !options.lightingScene)
+    {
+        return makeError(ErrorCode::kInvalidArgument, std::string(lightingOptionGiven) + " requires --scene lighting");
+    }
+    if (options.lightingScene)
+    {
+        // La scène de l'éclairage ne lit pas les options de la cour : les refuser plutôt que de rendre une image qui ne les suit pas.
+        const std::pair<bool, const char *> courtyardOnly[] = {
+            {options.instances > 0, "--instances"},
+            {options.gpuDriven, "--gpu-driven"},
+            {options.pointLights > 0, "--lights"},
+            {options.post != PostMode::kNone, "--post"},
+            {options.antiAliasing != orosmo::renderer::AntiAliasingMode::kNone, "--aa"},
+            {options.debugView != orosmo::renderer::DebugView::kNone, "--debug-view"},
+            {options.transparentShadow.has_value(), "--transparent-shadow"},
+            {options.freezeFrustum, "--freeze-frustum"},
+            {options.lighting != LightingMode::kForward, "--lighting"},
+            {options.shadowsGiven && !options.shadows, "--shadows off"}, // la scène a toujours ses ombres
+            {options.contactShadows, "--contact-shadows"},
+            {options.cascadeBlend > 0.0f, "--cascade-blend"},
+            {options.upscale != UpscaleChoice::kBilinear, "--upscale"},
+            {options.renderScale.has_value(), "--render-scale"},
+            {options.depthOfField.has_value(), "--dof"},
+            {options.motionBlur.has_value(), "--motion-blur"},
+            {options.fpsLimit > 0, "--fps-limit"}, // l'API simple n'a pas de limite de cadence : vsync on ou off seulement (G1125)
+            {!options.hoverId.empty() || !options.clickId.empty() || !options.focusId.empty(), "--hover, --click and --focus"},
+        };
+        for (const auto &[given, flag] : courtyardOnly)
+        {
+            if (given)
+            {
+                return makeError(ErrorCode::kInvalidArgument, std::string(flag) + " is not read by --scene lighting");
+            }
+        }
+        if (options.bakeLighting && !options.captureDirectory.empty())
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--bake-lighting bakes then quits: it cannot be combined with --capture");
+        }
+        if (options.lightmapper && !options.bakeLighting)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--lightmapper chooses the lightmap baker: it requires --bake-lighting");
+        }
+        if (options.bakeLighting && options.lightingEffects.bakedLighting)
+        {
+            return makeError(ErrorCode::kInvalidArgument,
+                             "--bake-lighting writes the baked file that --baked-lighting on reads: run them in two commands");
+        }
+    }
+
+    // M10 bis L15 : --perf-report fixe lui-même le nombre d'images.
+    if (perfFramesGiven && options.perfReport.empty())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "--perf-frames requires --perf-report");
+    }
+    if (!options.perfReport.empty())
+    {
+        if (!options.captureDirectory.empty())
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--perf-report renders --perf-frames frames then quits: it cannot be combined with --capture");
+        }
+        if (options.bakeLighting)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--perf-report measures frames: it cannot be combined with --bake-lighting");
+        }
+        if (options.simAgents > 0)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--perf-report measures the rendering: it cannot be combined with --sim-agents");
+        }
+        if (!options.gpuTimingsGiven)
+        {
+            options.gpuTimings = GpuTimingsMode::kOn; // temps GPU des passes dans le rapport
         }
     }
 
@@ -808,15 +1064,43 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
     return options;
 }
 
+LightingEffects lightingEffectsFor(const LaunchOptions &options) noexcept
+{
+    LightingEffects effects = options.lightingEffects;
+    effects.softShadows = options.softShadowsGiven ? options.softShadows : true;
+    return effects;
+}
+
+std::string describeLightingEffects(const LightingEffects &effects)
+{
+    const std::pair<const char *, bool> states[] = {
+        {"point-shadows", effects.pointShadows},         {"area-lights", effects.areaLights}, {"ssr", effects.reflections},
+        {"soft-shadows", effects.softShadows},           {"emissive-lighting", effects.emissiveLighting},
+        {"gi", effects.globalIllumination},              {"baked-lighting", effects.bakedLighting},
+        {"dedicated-shadows", effects.dedicatedShadows}, {"gi-volumes", effects.giVolumes}, {"gi-cascades", effects.giCascades},
+    };
+    std::string text;
+    for (const auto &[name, on] : states)
+    {
+        text += (text.empty() ? "" : ", ");
+        text += name;
+        text += on ? " on" : " off";
+    }
+    return text;
+}
+
 void printUsage(std::ostream &out)
 {
     out << "Usage: Orosmo [--api|--backend <name>] [--strict-backend] [--choose-api] [--list-apis] [--ui off|hud|full] [--hud off|fps|full|graph]\n"
         << "              [--theme dark|light|framed|argile]"
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
-        << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2] [--freeze-frustum]\n"
-        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
-        << "              [--aa none|fxaa|smaa|taa]\n"
+        << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters] [--freeze-frustum]\n"
+        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
+        << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S] [--dynamic-resolution MS]\n"
+        << "              [--dof D,N[,F]] [--motion-blur S]\n"
+        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
+        << "              [--perf-report <file> [--perf-frames N]]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
         << "              [--capture <dir> [--capture-frames N] [--hover <id>] [--click <id>] [--focus <id>]]\n"
         << "              [--debug-tools] [--debug-tab console|widgets|entities|profiler]\n"
@@ -837,6 +1121,10 @@ void printUsage(std::ostream &out)
     out << "          without vsync on some compositors (UI missing, black areas). No effect with OpenGL or --headless.\n";
     out << "GPU timers: --gpu-timings auto (default) only measures GPU times while the HUD shows them (levels full and graph);\n";
     out << "          on / off force them (tools that read the 'Perf: RenderGraph/...' lines use on).\n";
+    out << "Perf    : --perf-report <file> renders --perf-frames N frames (default 600; the first quarter is not measured), writes a\n";
+    out << "          JSON report (CPU and GPU time of each pass, median and 95th percentile, frame time, draw calls, memory by\n";
+    out << "          category, resolution, API and driver), then quits. Turns the GPU timers on (unless --gpu-timings off). Not with\n";
+    out << "          --capture or --bake-lighting. Use --vsync off (or --headless) to measure more than the display rate.\n";
     out << "Frames  : --frames-in-flight 1|2|3 (default 2) sets how many frames the CPU may prepare ahead of the GPU; --graph-cache\n";
     out << "          on (default) keeps the render graph between frames while plugins, targets and sizes stay the same, off rebuilds it.\n";
     out << "HUD     : --hud sets the performance panel shown with --ui hud: off (nothing), fps (FPS only), full (default: every\n";
@@ -844,7 +1132,9 @@ void printUsage(std::ostream &out)
     out << "Tools   : F12 (or --debug-tools) opens the engine debug tools: console (log, commands: help, hud, camera),\n";
     out << "          widget inspector (tree, computed sizes, hover highlight), entity inspector, profiler. --debug-tab picks the tab.\n";
     out << "          Debug builds: F11 toggles borderless, F10 fullscreen.\n";
-    out << "Debug   : --debug-view shows normals, albedo, overdraw, LOD colors (needs --instances), wireframe, motion vectors or lightmap UVs (uv2);\n";
+    out << "Debug   : --debug-view shows normals, albedo, overdraw, LOD colors (needs --instances), wireframe, motion vectors, lightmap UVs (uv2),\n";
+    out << "          the shadow cascade that shades each pixel (cascades, needs --shadows on) or the lights per cluster as a heatmap\n";
+    out << "          (clusters, needs --lighting forwardplus);\n";
     out << "          --freeze-frustum freezes the culling frustum of the instanced objects (needs --instances) and draws it.\n";
     out << "Instances: --instances N adds N instanced objects around the courtyard (frustum culling, distance LOD); the draw\n";
     out << "          calls and culling statistics are logged.\n";
@@ -855,19 +1145,45 @@ void printUsage(std::ostream &out)
     out << "          --shadow-quality low|medium|high picks the shadow preset (cascade and spot resolution, cascade count, atlas size,\n";
     out << "          PCF radius, distance, update rate); high (default) is the engine defaults. Needs --shadows on.\n";
     out << "          --soft-shadows on widens the edge of the shadows with the distance to what casts them (PCSS). Off by default.\n";
+    out << "          --contact-shadows on adds short screen-space contact shadows of the sun (the scene depth becomes a texture).\n";
+    out << "          --cascade-blend F (0 to 0.5) blends each cascade into the next over that fraction of its half size. 0 by default.\n";
     out << "          --transparent-shadow none|full|masked|dithered makes the panes of --scene mixed cast a shadow of that kind\n";
     out << "          (needs --shadows on; absent: the panes cast no shadow).\n";
     out << "Post:     --post hdr renders the scene in HDR with ACES tonemapping; bloom adds bloom; full adds auto exposure,\n";
     out << "          a color grading LUT and a vignette. none (default) keeps the LDR scene unchanged.\n";
     out << "AA:       --aa fxaa|smaa run on the displayed values (after tonemapping); taa jitters the camera and accumulates\n";
     out << "          the HDR scene before the post-processing (motion vectors, history rejection). none (default): no AA.\n";
-    out << "          taa is refused with --instances (the instanced objects write no motion vectors): AA is then disabled.\n";
+    out << "Upscale : --render-scale S (0.25 to 1) renders the scene at S times the output size; --upscale picks how it is brought\n";
+    out << "          back: bilinear (default), fsr1 (AMD FSR1: edge-adaptive upsampling + sharpening) or taau (temporal upsampling:\n";
+    out << "          jittered samples accumulated in an output-size history; replaces --aa, also anti-aliases at scale 1).\n";
+    out << "          --dynamic-resolution MS lets the render scale follow the GPU time of a frame (0.5 to 1) to stay within MS\n";
+    out << "          milliseconds (GPU timers; the CPU frame time without them); it then drives the render scale of the menu.\n";
+    out << "Camera  : --dof D,N[,F] adds a depth of field: sharp at D metres, blurred nearer and farther, more with a small\n";
+    out << "          aperture N (f-stop, 0.7 to 32) and a long focal length F (mm, 1 to 1000; absent: from the field of view).\n";
+    out << "          --motion-blur S (0 to 1) blurs what moves on the screen along its motion; S is the part of a frame the\n";
+    out << "          shutter stays open (0.5: 180 degrees). Both off by default (reference captures unchanged).\n";
     out << "Anim    : --scene anim adds a skinned, animated model generated by code (written to glTF, then imported), driven by a\n";
     out << "          state machine and skinned by a compute pass, and a crowd of 1000 agents (one draw call per skinned primitive).\n";
     out << "          Its color texture (path logged) is reloaded live when the file changes on disk.\n";
     out << "Valley  : --scene valley draws a low poly landscape generated by code (seed 7) instead of the courtyard: a valley, its\n";
     out << "          river, a village, fields, autumn trees, rocks and far ridges, under a low sun (long shadows with --shadows on);\n";
     out << "          --scene valley-dusk is the same valley at dusk, lit windows and lanterns (bloom with --post bloom|full).\n";
+    out << "M10     : --scene lighting shows the advanced lighting (simple API scene): area lights, a shadowed point light, a wide\n";
+    out << "          sun (soft shadows), a glowing cube that lights, light probes and a reflection probe, screen-space reflections, a\n";
+    out << "          stool with dedicated shadows, a glass ball that refracts what is behind it. Each effect is on; --point-shadows,\n";
+    out << "          --area-lights (point lights instead), --ssr, --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off\n";
+    out << "          turn one off (same camera: compare captures).\n";
+    out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
+    out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
+    out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";
+    out << "          --baked-lighting on then reads it. --lightmapper cpu|gpu|auto chooses the lightmap baker (requires --scene\n";
+    out << "          lighting and --bake-lighting): cpu (default) gives the same bytes on every platform; gpu bakes in a compute\n";
+    out << "          shader, close to the CPU result but not the same bytes (same bytes again on the same machine), and falls back\n";
+    out << "          to the CPU without compute; auto takes the GPU when it can. --gpu-timings on prints the GPU time of each pass,\n";
+    out << "          median and 10th percentile (Perf: pass ...).\n";
+    out << "          In a window, keys 1 to 7 toggle the effects, 8 the dynamic resolution; Escape quits. At --capture-frames 120 the light probes are still\n";
+    out << "          converging (about 3900 frames here; with --gpu-timings on, Perf: gi updating=0 when done). --fps-limit N\n";
+    out << "          (N > 0) is refused (vsync on|off only); --fps-limit 0 is accepted.\n";
     out << "Lighting: --lighting forwardplus uses clustered forward+ lighting (depth pre-pass, clusters filled by a compute pass;\n";
     out << "          falls back to forward without compute shaders). --lights N adds N deterministic point lights.\n";
     out << "Simulation: --sim-agents N runs N agents on the fixed-step simulation without window nor graphics device (seed\n";
@@ -964,14 +1280,128 @@ BackendDecision resolveBackend(Backend requested, bool strict, BackendAvailabili
     return decision;
 }
 
+std::optional<UpscaleChoice> parseUpscaleChoice(std::string_view value) noexcept
+{
+    constexpr std::pair<const char *, UpscaleChoice> kChoices[] = {
+        {"bilinear", UpscaleChoice::kBilinear}, {"fsr1", UpscaleChoice::kFsr1}, {"taau", UpscaleChoice::kTaau}};
+    for (const auto &[name, choice] : kChoices)
+    {
+        if (equalsIgnoreCase(value, name))
+        {
+            return choice;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string_view upscaleChoiceName(UpscaleChoice choice) noexcept
+{
+    switch (choice)
+    {
+    case UpscaleChoice::kBilinear:
+        return "bilinear";
+    case UpscaleChoice::kFsr1:
+        return "fsr1";
+    case UpscaleChoice::kTaau:
+        break;
+    }
+    return "taau";
+}
+
+UpscaleDecision resolveUpscale(UpscaleChoice requested, orosmo::renderer::AntiAliasingMode antiAliasing, std::uint32_t instances)
+{
+    if (requested != UpscaleChoice::kTaau)
+    {
+        return {requested, antiAliasing, {}};
+    }
+    // M10 bis L10 (G169) : les objets instanciés écrivent l'AOV de mouvement : le TAAU les accepte, comme le TAA.
+    (void)instances;
+    if (antiAliasing != orosmo::renderer::AntiAliasingMode::kNone)
+    {
+        return {UpscaleChoice::kTaau, orosmo::renderer::AntiAliasingMode::kNone,
+                std::string("--upscale taau replaces the anti-aliasing: --aa ") + orosmo::renderer::toString(antiAliasing) + " ignored"};
+    }
+    return {UpscaleChoice::kTaau, antiAliasing, {}};
+}
+
 AntiAliasingDecision resolveAntiAliasing(orosmo::renderer::AntiAliasingMode requested, std::uint32_t instances)
 {
-    if (requested == orosmo::renderer::AntiAliasingMode::kTaa && instances > 0)
-    {
-        return {orosmo::renderer::AntiAliasingMode::kNone,
-                "--aa taa is not supported with --instances: the instanced objects write no motion vectors; anti-aliasing disabled"};
-    }
+    // M10 bis L10 (G169) : les objets instanciés écrivent l'AOV de mouvement (culling CPU et GPU) : le TAA est accepté avec eux.
+    (void)instances;
     return {requested, {}};
+}
+
+// M10 bis L15 : scène et réglages écrits dans le rapport de --perf-report.
+std::string perfSceneName(const LaunchOptions &options)
+{
+    if (options.lightingScene)
+    {
+        return "lighting";
+    }
+    if (options.landscape == SceneLandscape::kValley)
+    {
+        return "valley";
+    }
+    if (options.landscape == SceneLandscape::kValleyDusk)
+    {
+        return "valley-dusk";
+    }
+    if (options.animScene)
+    {
+        return "anim";
+    }
+    return options.mixedScene ? "mixed" : "default";
+}
+
+std::vector<std::pair<std::string, std::string>> perfReportOptions(const LaunchOptions &options)
+{
+    const auto onOff = [](bool on) { return std::string(on ? "on" : "off"); };
+    std::vector<std::pair<std::string, std::string>> out;
+    // `framesInFlight` n'est pas ici : PerfRecorder::report écrit celui du périphérique (la scène lighting ne lit pas
+    // --frames-in-flight ; revue de la PR #153).
+    out.emplace_back("gpuTimings", std::string(gpuTimingsModeName(options.gpuTimings)));
+    if (options.lightingScene)
+    {
+        out.emplace_back("effects", describeLightingEffects(lightingEffectsFor(options)));
+        out.emplace_back("shadowQuality", options.shadowQuality == ShadowQuality::kLow      ? "low"
+                                          : options.shadowQuality == ShadowQuality::kMedium ? "medium"
+                                                                                             : "high");
+        return out;
+    }
+    out.emplace_back("ui", options.uiMode == UiMode::kOff ? "off" : options.uiMode == UiMode::kHud ? "hud" : "full");
+    out.emplace_back("shadows", onOff(options.shadows));
+    out.emplace_back("shadowQuality", options.shadowQuality == ShadowQuality::kLow      ? "low"
+                                      : options.shadowQuality == ShadowQuality::kMedium ? "medium"
+                                                                                         : "high");
+    out.emplace_back("softShadows", onOff(options.softShadows));
+    out.emplace_back("contactShadows", onOff(options.contactShadows));
+    out.emplace_back("post", options.post == PostMode::kNone    ? "none"
+                             : options.post == PostMode::kHdr   ? "hdr"
+                             : options.post == PostMode::kBloom ? "bloom"
+                                                                : "full");
+    out.emplace_back("aa", orosmo::renderer::toString(options.antiAliasing));
+    out.emplace_back("upscale", std::string(upscaleChoiceName(options.upscale)));
+    out.emplace_back("renderScale", options.renderScale ? std::to_string(*options.renderScale) : std::string("1"));
+    out.emplace_back("dynamicResolution", options.dynamicResolution ? std::to_string(*options.dynamicResolution) : std::string("off"));
+    out.emplace_back("dof", options.depthOfField ? std::to_string(options.depthOfField->focusDistance) + "," + std::to_string(options.depthOfField->aperture) +
+                                                       "," + std::to_string(options.depthOfField->focalLength)
+                                                 : std::string("off"));
+    out.emplace_back("motionBlur", options.motionBlur ? std::to_string(*options.motionBlur) : std::string("off"));
+    out.emplace_back("lighting", options.lighting == LightingMode::kForwardPlus ? "forwardplus" : "forward");
+    out.emplace_back("lights", std::to_string(options.pointLights));
+    out.emplace_back("instances", std::to_string(options.instances));
+    out.emplace_back("gpuDriven", onOff(options.gpuDriven));
+    // Revue de la PR #153 : les autres réglages passés au renderer, pour que deux lancements différents ne se confondent pas.
+    out.emplace_back("cascadeBlend", std::to_string(options.cascadeBlend));
+    out.emplace_back("graphCache", onOff(options.graphCache));
+    out.emplace_back("fpsLimit", std::to_string(options.fpsLimit));
+    out.emplace_back("directPresentation", onOff(options.directPresentation));
+    out.emplace_back("hudLevel", std::string(hudLevelName(options.hudLevel)));
+    out.emplace_back("debugView", std::string(orosmo::renderer::debugViewName(options.debugView)));
+    out.emplace_back("freezeFrustum", onOff(options.freezeFrustum));
+    out.emplace_back("transparentShadow", options.transparentShadow ? std::string(orosmo::renderer::transparentShadowModeName(*options.transparentShadow))
+                                                                    : std::string("default"));
+    return out;
 }
 
 } // namespace demo

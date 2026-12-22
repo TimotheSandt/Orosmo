@@ -53,12 +53,17 @@ struct Box
     float x0, y0, x1, y1;
 };
 bool overlaps(const Box &a, const Box &b) { return a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1; }
-Box everything() { return {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity()}; }
+Box everything()
+{
+    return {-std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(), std::numeric_limits<float>::infinity(),
+            std::numeric_limits<float>::infinity()};
+}
 Box boxOfRect(const glm::vec2 &position, const glm::vec2 &size)
 {
-    const Box b{std::min(position.x, position.x + size.x), std::min(position.y, position.y + size.y), std::max(position.x, position.x + size.x),
-                std::max(position.y, position.y + size.y)};
-    return std::isfinite(b.x0) && std::isfinite(b.y0) && std::isfinite(b.x1) && std::isfinite(b.y1) ? b : everything(); // non fini : gêne tout
+    const Box b{std::min(position.x, position.x + size.x), std::min(position.y, position.y + size.y),
+                std::max(position.x, position.x + size.x), std::max(position.y, position.y + size.y)};
+    return std::isfinite(b.x0) && std::isfinite(b.y0) && std::isfinite(b.x1) && std::isfinite(b.y1) ? b
+                                                                                                    : everything(); // non fini : gêne tout
 }
 Box boxOfVertices(const std::vector<float> &v)
 {
@@ -117,14 +122,15 @@ void appendItem(Plan &plan, const Item &item, bool inLayer)
     std::vector<float> &d = plan.data;
     if (const auto *r = std::get_if<DrawRect>(&*item.command))
     {
-        d.insert(d.end(), {r->position.x, r->position.y, r->size.x, r->size.y, r->color.r, r->color.g, r->color.b, r->color.a, r->radius, r->borderWidth,
-                           r->softness, 0.0f, r->borderColor.r, r->borderColor.g, r->borderColor.b, r->borderColor.a});
+        d.insert(d.end(), {r->position.x, r->position.y, r->size.x, r->size.y, r->color.r, r->color.g, r->color.b, r->color.a, r->radius,
+                           r->borderWidth, r->softness, 0.0f, r->borderColor.r, r->borderColor.g, r->borderColor.b, r->borderColor.a});
     }
     else if (const auto *c = std::get_if<DrawClearRect>(&*item.command))
     {
         // Une couche contient une couleur prémultipliée : la couleur de remplacement l'est aussi (le transparent ne change pas).
         const glm::vec4 color = inLayer ? glm::vec4(glm::vec3(c->color) * c->color.a, c->color.a) : c->color;
-        d.insert(d.end(), {c->position.x, c->position.y, c->size.x, c->size.y, color.r, color.g, color.b, color.a, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f});
+        d.insert(d.end(), {c->position.x, c->position.y, c->size.x, c->size.y, color.r, color.g, color.b, color.a, 0.0f, 0.0f, 0.0f, 0.0f,
+                           0.0f, 0.0f, 0.0f, 0.0f});
     }
     else
     {
@@ -142,7 +148,8 @@ void appendItem(Plan &plan, const Item &item, bool inLayer)
         }
         for (std::size_t i = 0; i + 3 < vertices->size(); i += 4)
         {
-            d.insert(d.end(), {(*vertices)[i], (*vertices)[i + 1], (*vertices)[i + 2], (*vertices)[i + 3], color.r, color.g, color.b, color.a});
+            d.insert(d.end(),
+                     {(*vertices)[i], (*vertices)[i + 1], (*vertices)[i + 2], (*vertices)[i + 3], color.r, color.g, color.b, color.a});
         }
     }
 }
@@ -204,7 +211,8 @@ void flushSegment(Plan &plan, std::vector<Item> &segment, bool inLayer)
         }
         Batch &b = batches[target];
         b.items.push_back(index);
-        b.box = {std::min(b.box.x0, item.box.x0), std::min(b.box.y0, item.box.y0), std::max(b.box.x1, item.box.x1), std::max(b.box.y1, item.box.y1)};
+        b.box = {std::min(b.box.x0, item.box.x0), std::min(b.box.y0, item.box.y0), std::max(b.box.x1, item.box.x1),
+                 std::max(b.box.y1, item.box.y1)};
     }
     for (const Batch &b : batches)
     {
@@ -221,7 +229,8 @@ void flushSegment(Plan &plan, std::vector<Item> &segment, bool inLayer)
             appendItem(plan, segment[index], inLayer);
         }
         const std::size_t floats = plan.data.size() - op.byteOffset / sizeof(float);
-        op.count = static_cast<std::uint32_t>(floats / (b.kind == Kind::kRect || b.kind == Kind::kClearRect ? kRectInstanceFloats : kColoredVertexFloats));
+        op.count = static_cast<std::uint32_t>(
+            floats / (b.kind == Kind::kRect || b.kind == Kind::kClearRect ? kRectInstanceFloats : kColoredVertexFloats));
         plan.ops.push_back(op);
     }
     segment.clear();
@@ -362,18 +371,29 @@ core::Result<rhi::PipelineHandle> CanvasRenderer::pipeline(const ShaderProgram &
     {
         // Même mélange que l'ancien SetAlphaBlend : couleur par alpha source, alpha cumulé. Sur une couche effacée en transparent,
         // il accumule une couleur PRÉMULTIPLIÉE (rgb * a), d'où le mélange kPremultiplied pour composer la couche ensuite.
-        target.blend = {true, rhi::BlendFactor::kSrcAlpha, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd,
-                        rhi::BlendFactor::kOne, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd};
+        target.blend = {true,
+                        rhi::BlendFactor::kSrcAlpha,
+                        rhi::BlendFactor::kOneMinusSrcAlpha,
+                        rhi::BlendOp::kAdd,
+                        rhi::BlendFactor::kOne,
+                        rhi::BlendFactor::kOneMinusSrcAlpha,
+                        rhi::BlendOp::kAdd};
     }
     else if (blend == Blend::kPremultiplied)
     {
-        target.blend = {true, rhi::BlendFactor::kOne, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd,
-                        rhi::BlendFactor::kOne, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd};
+        target.blend = {true,
+                        rhi::BlendFactor::kOne,
+                        rhi::BlendFactor::kOneMinusSrcAlpha,
+                        rhi::BlendOp::kAdd,
+                        rhi::BlendFactor::kOne,
+                        rhi::BlendFactor::kOneMinusSrcAlpha,
+                        rhi::BlendOp::kAdd};
     }
     state.colorTargets.assign(1, target);
     if (layout == Layout::kRectInstances)
     {
-        state.vertexBuffers.push_back({.binding = 0, .stride = kRectInstanceFloats * sizeof(float), .stepRate = rhi::VertexStepRate::kInstance});
+        state.vertexBuffers.push_back(
+            {.binding = 0, .stride = kRectInstanceFloats * sizeof(float), .stepRate = rhi::VertexStepRate::kInstance});
         for (std::uint32_t i = 0; i < 4; ++i)
         {
             state.vertexAttributes.push_back({.location = i, .binding = 0, .format = rhi::VertexFormat::kFloat4, .offset = i * 16});
@@ -381,7 +401,8 @@ core::Result<rhi::PipelineHandle> CanvasRenderer::pipeline(const ShaderProgram &
     }
     else if (layout == Layout::kColoredVertices)
     {
-        state.vertexBuffers.push_back({.binding = 0, .stride = kColoredVertexFloats * sizeof(float), .stepRate = rhi::VertexStepRate::kVertex});
+        state.vertexBuffers.push_back(
+            {.binding = 0, .stride = kColoredVertexFloats * sizeof(float), .stepRate = rhi::VertexStepRate::kVertex});
         state.vertexAttributes.push_back({.location = 0, .binding = 0, .format = rhi::VertexFormat::kFloat4, .offset = 0});
         state.vertexAttributes.push_back({.location = 1, .binding = 0, .format = rhi::VertexFormat::kFloat4, .offset = 16});
     }
@@ -463,7 +484,8 @@ core::Result<CanvasRenderer::Atlas *> CanvasRenderer::atlasFor(const AtlasImage 
         return std::unexpected(texture.error());
     }
     rhi::BindGroupDesc desc;
-    desc.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = texture->handle(), .sampler = texture->sampler()});
+    desc.entries.push_back(
+        {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = texture->handle(), .sampler = texture->sampler()});
     desc.debugName = info.debugName;
     auto group = device_.createBindGroup(desc);
     if (!group)
@@ -503,7 +525,8 @@ core::Result<CanvasRenderer::Layer *> CanvasRenderer::layerFor(std::uint64_t id,
         return std::unexpected(target.error());
     }
     rhi::BindGroupDesc desc;
-    desc.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = target->color(0), .sampler = target->sampler()});
+    desc.entries.push_back(
+        {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = target->color(0), .sampler = target->sampler()});
     desc.debugName = info.debugName;
     auto group = device_.createBindGroup(desc);
     if (!group)
@@ -519,13 +542,17 @@ core::Result<CanvasRenderer::Layer *> CanvasRenderer::layerFor(std::uint64_t id,
     return &layers_.emplace(id, std::move(layer)).first->second;
 }
 
-CanvasRenderer::Clip CanvasRenderer::fullClip(const Surface &s) const { return {0, 0, static_cast<int>(s.px.width), static_cast<int>(s.px.height)}; }
+CanvasRenderer::Clip CanvasRenderer::fullClip(const Surface &s) const
+{
+    return {0, 0, static_cast<int>(s.px.width), static_cast<int>(s.px.height)};
+}
 
 void CanvasRenderer::applyClip(rhi::CommandEncoder &encoder, const Surface &surface)
 {
     const Clip c = surface.clips.empty() ? fullClip(surface) : surface.clips.back();
     // Repère du RHI (A26) : le rectangle de ciseau part du haut de la cible, comme l'interface. `bottom` < `top` en pixels depuis le haut.
-    encoder.setScissor({c.left, c.bottom, static_cast<std::uint32_t>(std::max(c.right - c.left, 0)), static_cast<std::uint32_t>(std::max(c.top - c.bottom, 0))});
+    encoder.setScissor({c.left, c.bottom, static_cast<std::uint32_t>(std::max(c.right - c.left, 0)),
+                        static_cast<std::uint32_t>(std::max(c.top - c.bottom, 0))});
 }
 
 void CanvasRenderer::beginPass(rhi::CommandEncoder &encoder, const Surface &surface, rhi::LoadOp load, const char *name)
@@ -577,7 +604,8 @@ core::Result<> CanvasRenderer::render(rhi::CommandEncoder &encoder, const DrawLi
     core::Result<> status;
     bool missingLayer = false;
 
-    auto scaleOf = [](const Surface &s) { return glm::vec2(static_cast<float>(s.px.width) / s.logical.x, static_cast<float>(s.px.height) / s.logical.y); };
+    auto scaleOf = [](const Surface &s)
+    { return glm::vec2(static_cast<float>(s.px.width) / s.logical.x, static_cast<float>(s.px.height) / s.logical.y); };
 
     for (const Op &op : plan.ops)
     {
@@ -595,7 +623,8 @@ core::Result<> CanvasRenderer::render(rhi::CommandEncoder &encoder, const DrawLi
             }
             if (op.kind == Kind::kRect || op.kind == Kind::kClearRect)
             {
-                auto pipe = pipeline(*rect_, surface.format, op.kind == Kind::kRect ? Blend::kStraight : Blend::kReplace, Layout::kRectInstances);
+                auto pipe =
+                    pipeline(*rect_, surface.format, op.kind == Kind::kRect ? Blend::kStraight : Blend::kReplace, Layout::kRectInstances);
                 if (!pipe)
                 {
                     status = std::unexpected(pipe.error());
@@ -673,7 +702,8 @@ core::Result<> CanvasRenderer::render(rhi::CommandEncoder &encoder, const DrawLi
             const float maxSize = static_cast<float>(device_.capabilities().maxTextureSize);
             if (!std::isfinite(begin->size.x) || !std::isfinite(begin->size.y) || begin->size.x > maxSize || begin->size.y > maxSize)
             {
-                status = makeError(ErrorCode::kOutOfRange, "CanvasRenderer::render: BeginLayer size is not finite or exceeds the device limit");
+                status =
+                    makeError(ErrorCode::kOutOfRange, "CanvasRenderer::render: BeginLayer size is not finite or exceeds the device limit");
                 continue;
             }
             const auto w = static_cast<std::uint32_t>(std::max(begin->size.x, 1.0f));
@@ -726,7 +756,8 @@ core::Result<> CanvasRenderer::render(rhi::CommandEncoder &encoder, const DrawLi
             // Parent vide : le découpage reste vide (et std::clamp n'est jamais appelé avec des bornes inversées).
             if (!parent.empty() && std::isfinite(left) && std::isfinite(bottom) && std::isfinite(right) && std::isfinite(top))
             {
-                auto clampTo = [](float v, int lo, int hi) { return static_cast<int>(std::clamp(v, static_cast<float>(lo), static_cast<float>(hi))); };
+                auto clampTo = [](float v, int lo, int hi)
+                { return static_cast<int>(std::clamp(v, static_cast<float>(lo), static_cast<float>(hi))); };
                 c.left = clampTo(left, parent.left, parent.right);
                 c.right = clampTo(right, parent.left, parent.right);
                 c.bottom = clampTo(bottom, parent.bottom, parent.top);
@@ -761,7 +792,8 @@ core::Result<> CanvasRenderer::render(rhi::CommandEncoder &encoder, const DrawLi
     }
     if (status && missingLayer)
     {
-        status = makeError(ErrorCode::kNotFound, "CanvasRenderer::render: a DrawLayerImage refers to a layer that does not exist (collect the UI again in full)");
+        status = makeError(ErrorCode::kNotFound,
+                           "CanvasRenderer::render: a DrawLayerImage refers to a layer that does not exist (collect the UI again in full)");
     }
 
     // Liste interrompue par une erreur : rien n'est évincé (une couche que la suite aurait référencée resterait sinon détruite).

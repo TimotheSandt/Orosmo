@@ -105,7 +105,7 @@ struct LightmapAtlasRect
 
 struct LightmapAtlas
 {
-    std::uint32_t pageSize = 0;  // côté commun des pages
+    std::uint32_t pageSize = 0; // côté commun des pages
     std::uint32_t pageCount = 0;
     std::vector<LightmapAtlasRect> rects; // une par instance, dans l'ordre donné
 };

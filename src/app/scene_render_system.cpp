@@ -90,56 +90,56 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
     renderer::Light light;
     switch (c.type)
     {
-    case renderer::LightType::kPoint:
-        light = renderer::pointLight({.position = position, .color = c.color, .intensity = c.intensity, .range = c.range});
-        break;
-    case renderer::LightType::kSpot:
-        light = renderer::spotLight({.position = position,
-                                     .direction = direction,
-                                     .color = c.color,
-                                     .intensity = c.intensity,
-                                     .range = c.range,
-                                     .outerAngleDegrees = c.outerAngleDegrees,
-                                     .innerAngleDegrees = c.innerAngleDegrees});
-        break;
-    case renderer::LightType::kRect:
-        light = renderer::rectLight({.position = position,
-                                     .direction = direction,
-                                     .widthAxis = rotated(t, c.widthAxis, {1.0f, 0.0f, 0.0f}),
-                                     .width = c.width,
-                                     .height = c.height,
-                                     .color = c.color,
-                                     .intensity = c.intensity,
-                                     .range = c.range,
-                                     .twoSided = c.twoSided});
-        break;
-    case renderer::LightType::kDisk:
-        light = renderer::diskLight({.position = position,
-                                     .direction = direction,
-                                     .radius = c.width * 0.5f,
-                                     .color = c.color,
-                                     .intensity = c.intensity,
-                                     .range = c.range,
-                                     .twoSided = c.twoSided});
-        break;
-    default:
-        light = renderer::directionalLight({.direction = direction, .color = c.color, .intensity = c.intensity});
-        break;
+        case renderer::LightType::kPoint:
+            light = renderer::pointLight({.position = position, .color = c.color, .intensity = c.intensity, .range = c.range});
+            break;
+        case renderer::LightType::kSpot:
+            light = renderer::spotLight({.position = position,
+                                         .direction = direction,
+                                         .color = c.color,
+                                         .intensity = c.intensity,
+                                         .range = c.range,
+                                         .outerAngleDegrees = c.outerAngleDegrees,
+                                         .innerAngleDegrees = c.innerAngleDegrees});
+            break;
+        case renderer::LightType::kRect:
+            light = renderer::rectLight({.position = position,
+                                         .direction = direction,
+                                         .widthAxis = rotated(t, c.widthAxis, {1.0f, 0.0f, 0.0f}),
+                                         .width = c.width,
+                                         .height = c.height,
+                                         .color = c.color,
+                                         .intensity = c.intensity,
+                                         .range = c.range,
+                                         .twoSided = c.twoSided});
+            break;
+        case renderer::LightType::kDisk:
+            light = renderer::diskLight({.position = position,
+                                         .direction = direction,
+                                         .radius = c.width * 0.5f,
+                                         .color = c.color,
+                                         .intensity = c.intensity,
+                                         .range = c.range,
+                                         .twoSided = c.twoSided});
+            break;
+        default:
+            light = renderer::directionalLight({.direction = direction, .color = c.color, .intensity = c.intensity});
+            break;
     }
     const renderer::ShadowMode mode = c.shadowCached ? renderer::ShadowMode::kCached : renderer::ShadowMode::kDynamic;
     light.shadowMode = c.castShadows ? mode : renderer::ShadowMode::kNone;
     // M10 L7 : mode de la lumière dans l'éclairage précalculé (rôle `renderer::lightBakeRole` rendu par mobilité et mode d'ombre).
     switch (c.lightMode)
     {
-    case renderer::LightBakeRole::kIndirect:
-        light.mobility = renderer::LightMobility::kStationary;
-        break;
-    case renderer::LightBakeRole::kFull:
-        light.mobility = renderer::LightMobility::kStatic;
-        light.shadowMode = renderer::ShadowMode::kBaked;
-        break;
-    case renderer::LightBakeRole::kNone:
-        break;
+        case renderer::LightBakeRole::kIndirect:
+            light.mobility = renderer::LightMobility::kStationary;
+            break;
+        case renderer::LightBakeRole::kFull:
+            light.mobility = renderer::LightMobility::kStatic;
+            light.shadowMode = renderer::ShadowMode::kBaked;
+            break;
+        case renderer::LightBakeRole::kNone:
+            break;
     }
     light.bakedPath = c.bakedPath && c.lightMode != renderer::LightBakeRole::kNone; // M10 L7d
     return light;
@@ -230,6 +230,8 @@ struct SceneRenderSystem::Impl
     std::unique_ptr<renderer::InstanceRenderer> instancer;
     std::unordered_map<std::uint64_t, Instanced> instanced;
     renderer::InstanceBatchBuilder batches;
+    // M10 bis L10 (G169) : modèle de l'image précédente de chaque entité instanciée (vecteurs de mouvement), par entité (entityKey).
+    std::unordered_map<std::uint64_t, renderer::TransformTrack> instanceTracks;
 
     // Réglages d'ombre d'une lumière : résolution, priorité, deux résolutions, résolution des mobiles.
     using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t, float, float>;
@@ -300,7 +302,7 @@ struct SceneRenderSystem::Impl
         bool dedicated = false; // une ombre dédiée a été donnée au plugin
     };
     std::unordered_map<std::uint64_t, EntityCaster> entityCasters; // par entité (entityKey)
-    std::vector<core::Handle<renderer::Mesh>> toPrepare; // préchauffage, au prochain `draw`
+    std::vector<core::Handle<renderer::Mesh>> toPrepare;           // préchauffage, au prochain `draw`
 
     void prepareQueued(renderer::SceneRenderer &scene)
     {
@@ -328,6 +330,7 @@ struct SceneRenderSystem::Impl
     {
         core::Handle<anim::AnimatedModel> handle;
         std::unique_ptr<anim::CrowdRenderer> renderer;
+        std::size_t rendererClips = 0; // clips copiés par `renderer` : un modèle qui en a reçu d'autres depuis fait refaire la foule
         std::vector<core::Mat4> worlds;
         std::vector<std::uint32_t> clips;
         std::vector<float> times;
@@ -340,6 +343,40 @@ struct SceneRenderSystem::Impl
     };
     std::map<std::uint64_t, Crowd> crowds;
     bool crowdWarned = false;
+    // ANIM-07 : niveaux de détail des foules (`setCrowdLod`), par modèle de base (keyOf) : la poignée de chaque niveau, sa distance
+    // et l'indice, dans ses clips, de chaque clip du modèle (mêmes noms). Niveau montré de chaque membre (entityKey) : un membre
+    // revient au niveau plus détaillé 5 % en deçà de la distance, comme `oro::Entity::setLod`, et n'oscille pas à la limite.
+    static constexpr std::uint32_t kNoClip = 0xFFFFFFFFu; // `CrowdLevel::clips` : ce niveau n'a pas ce clip
+    struct CrowdLevel
+    {
+        core::Handle<anim::AnimatedModel> model;
+        float distance = 0.0f;
+        std::vector<std::uint32_t> clips; // par clip du modèle, son indice sur le niveau (kNoClip : absent)
+        std::size_t levelClips = 0;       // clips du niveau quand `clips` a été fait
+    };
+    struct CrowdLod
+    {
+        core::Handle<anim::AnimatedModel> base;
+        std::vector<CrowdLevel> levels;
+    };
+    std::map<std::uint64_t, CrowdLod> crowdLods;
+    static void mapClips(CrowdLevel &level, const anim::AnimatedModel &base, const anim::AnimatedModel &reduced)
+    {
+        level.clips.clear();
+        for (const anim::Clip &clip : base.clips())
+        {
+            const int found = reduced.clipIndex(clip.name());
+            level.clips.push_back(found >= 0 ? static_cast<std::uint32_t>(found) : kNoClip);
+        }
+        level.levelClips = reduced.clips().size();
+    }
+    struct MemberLevel
+    {
+        std::size_t level = 0;
+        std::uint64_t frame = 0;
+    };
+    std::unordered_map<std::uint64_t, MemberLevel> memberLevels;
+    std::uint64_t drawFrame = 0;
 
     void dropCrowdShadow(Crowd &crowd)
     {
@@ -403,9 +440,21 @@ struct SceneRenderSystem::Impl
                       });
         for (auto it = instanced.begin(); it != instanced.end();)
         {
-            const renderer::Mesh *mesh = resources->meshes.get(core::Handle<renderer::Mesh>{static_cast<std::uint32_t>(it->first >> 32),
-                                                                                           static_cast<std::uint32_t>(it->first)});
+            const renderer::Mesh *mesh = resources->meshes.get(
+                core::Handle<renderer::Mesh>{static_cast<std::uint32_t>(it->first >> 32), static_cast<std::uint32_t>(it->first)});
             it = (mesh == it->second.source) ? std::next(it) : instanced.erase(it);
+        }
+        std::erase_if(crowdLods,
+                      [this](const auto &entry)
+                      {
+                          if (!resources->animatedModels.contains(entry.second.base))
+                              return true;
+                          return std::ranges::any_of(entry.second.levels, [this](const CrowdLevel &level)
+                                                     { return !resources->animatedModels.contains(level.model); });
+                      });
+        if (memberLevels.size() > 1024)
+        {
+            std::erase_if(memberLevels, [this](const auto &entry) { return entry.second.frame + 1 < drawFrame; });
         }
         for (auto it = crowds.begin(); it != crowds.end();)
         {
@@ -659,7 +708,8 @@ struct SceneRenderSystem::Impl
         const float scale = std::sqrt(stretch);
         if (!(radius * scale > 0.0f)) // objet réduit à un point : rien à cadrer
             return {};
-        return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)), radius * scale};
+        return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)),
+                radius * scale};
     }
 
     core::Result<> dedicateModel(std::uint64_t entity, core::Handle<anim::AnimatedModel> handle, const Dedicated &d)
@@ -896,7 +946,8 @@ core::Result<> SceneRenderSystem::update(float dt)
         if (model == nullptr)
             return false;
         for (const auto &material : model->renderModel().materials())
-            if (material && (material->params().emissive.x > 0.0f || material->params().emissive.y > 0.0f || material->params().emissive.z > 0.0f))
+            if (material &&
+                (material->params().emissive.x > 0.0f || material->params().emissive.y > 0.0f || material->params().emissive.z > 0.0f))
                 return true;
         return false;
     };
@@ -976,6 +1027,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     s.stats.emissiveLights = updated.emissiveLights;
     s.stats.emissiveReduced = updated.emissiveReduced;
     s.stats.emissiveDropped = updated.emissiveDropped;
+    ++s.drawFrame;
     s.forgetStale();
     s.resetCasterUse();
     s.prepareQueued(scene);
@@ -983,6 +1035,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     core::Result<> failure;
     std::unordered_map<const renderer::Mesh *, std::uint32_t> drawsOfMesh; // emplacements d'historique (vecteurs de mouvement)
     s.batches.clear();
+    const renderer::TransformHistory motion = scene.motionHistory(); // M10 bis L10 : suivi des entités instanciées
 
     // ── Maillages ─────────────────────────────────────────────────────────────
     s.world->view(s.world->transformType(), s.types.mesh)
@@ -1059,7 +1112,18 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 {
                     renderer::GpuInstance instance = renderer::makeGpuInstance(model, glm::vec4(c.color));
                     renderer::setReceivesShadows(instance, c.receiveShadows);
-                    s.batches.add({instancedAs->mesh, instancedAs->material}, instance);
+                    if (motion.frame != 0)
+                    {
+                        // Comme le maillage dessiné seul (Mesh::prepareTransform) : modèle de l'image précédente de CETTE entité.
+                        renderer::TransformTrack &track = s.instanceTracks[entityKey(entity)];
+                        track.advance(model, motion.frame);
+                        s.batches.add({instancedAs->mesh, instancedAs->material}, instance,
+                                      renderer::InstanceAovData{.previousModel = track.previousWorld, .hasPrevious = true});
+                    }
+                    else
+                    {
+                        s.batches.add({instancedAs->mesh, instancedAs->material}, instance);
+                    }
                     return;
                 }
                 if (s.lightmaps != nullptr) // M10 L7c-7 : par dessin, comme la lueur (le maillage peut être partagé)
@@ -1087,6 +1151,11 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
         return std::unexpected(failure.error());
     if (auto synced = s.syncInstanceCasters(); !synced)
         return std::unexpected(synced.error());
+    if (motion.frame != 0 && s.instanceTracks.size() > 2 * s.batches.size() + 64)
+    {
+        // Entités disparues : leur suivi est périmé (repli sur le modèle courant), il est oublié.
+        std::erase_if(s.instanceTracks, [&](const auto &entry) { return entry.second.lastFrame + 1 < motion.frame; });
+    }
     if (s.batches.size() > 0)
     {
         s.batches.build();
@@ -1126,14 +1195,51 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         ++s.stats.skipped;
                         return;
                     }
-                    Impl::Crowd &crowd = s.crowds[keyOf(c.model)];
-                    crowd.handle = c.model;
+                    // ANIM-07 : le membre est dessiné par la foule de son niveau, avec le clip de même nom, au même temps.
+                    core::Handle<anim::AnimatedModel> drawn = c.model;
+                    std::uint32_t clip = c.clip;
+                    if (const auto lod = s.crowdLods.find(keyOf(c.model)); lod != s.crowdLods.end())
+                    {
+                        const double distance = glm::length(glm::dvec3(glm::vec3(world[3])) - glm::dvec3(camera.position()));
+                        Impl::MemberLevel &member = s.memberLevels[entityKey(entity)];
+                        const std::size_t now = member.frame + 1 >= s.drawFrame ? member.level : 0;
+                        std::size_t level = 0;
+                        while (level < lod->second.levels.size() &&
+                               distance >= static_cast<double>(lod->second.levels[level].distance) * (now > level ? 0.95 : 1.0))
+                        {
+                            ++level;
+                        }
+                        member = {level, s.drawFrame};
+                        if (level > 0)
+                        {
+                            Impl::CrowdLevel &chosen = lod->second.levels[level - 1];
+                            const anim::AnimatedModel *reduced = s.resources->animatedModels.get(chosen.model);
+                            // Le modèle ou le niveau ont pu recevoir des clips depuis `setCrowdLod` (`useClipsOf`, niveau d'une
+                            // autre foule) : la correspondance est refaite par nom ; sans ce clip, ou sans le niveau, le membre reste
+                            // sur le modèle.
+                            if (reduced != nullptr &&
+                                (chosen.clips.size() != model->clips().size() || chosen.levelClips != reduced->clips().size()))
+                            {
+                                Impl::mapClips(chosen, *model, *reduced);
+                            }
+                            if (reduced != nullptr && c.clip < chosen.clips.size() && chosen.clips[c.clip] != Impl::kNoClip &&
+                                chosen.clips[c.clip] < reduced->clips().size())
+                            {
+                                drawn = chosen.model;
+                                clip = chosen.clips[c.clip];
+                                ++s.stats.crowdLodAgents;
+                            }
+                        }
+                    }
+                    Impl::Crowd &crowd = s.crowds[keyOf(drawn)];
+                    crowd.handle = drawn;
                     crowd.worlds.push_back(world);
-                    crowd.clips.push_back(c.clip);
+                    crowd.clips.push_back(clip);
                     crowd.times.push_back(c.time);
                     // M10 L8c : ombre du membre, ordinaire ou dédiée, par le caster de la foule (castCrowd, après son setAgents).
                     crowd.casts.push_back(c.castShadows ? 1 : 0);
-                    crowd.groups.push_back(c.castShadows ? Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius).group : 0);
+                    crowd.groups.push_back(c.castShadows ? Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius).group
+                                                         : 0);
                     return;
                 }
                 if (c.castShadows)
@@ -1212,6 +1318,12 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
             s.dropCrowdShadow(crowd);
             continue;
         }
+        anim::AnimatedModel *model = s.resources->animatedModels.get(crowd.handle);
+        if (crowd.renderer && model != nullptr && crowd.rendererClips != model->clips().size())
+        {
+            s.dropCrowdShadow(crowd); // clips reçus depuis sa création (`useClipsOf`) : refaite, sinon leurs indices sont refusés
+            crowd.renderer.reset();
+        }
         if (!crowd.renderer)
         {
             if (!anim::CrowdRenderer::supportedBy(s.context->device().capabilities()))
@@ -1223,11 +1335,11 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 s.stats.skipped += static_cast<std::uint32_t>(crowd.worlds.size());
                 continue;
             }
-            anim::AnimatedModel *model = s.resources->animatedModels.get(crowd.handle);
             auto created = anim::CrowdRenderer::create(*s.context, *model);
             if (!created)
                 return std::unexpected(created.error());
             crowd.renderer = std::move(*created);
+            crowd.rendererClips = model->clips().size();
         }
         if (auto set = crowd.renderer->setAgents(crowd.worlds, crowd.clips, crowd.times); !set)
             return std::unexpected(set.error());
@@ -1279,6 +1391,95 @@ void SceneRenderSystem::setModelLightmaps(scene::Entity entity, core::Handle<ani
 }
 
 void SceneRenderSystem::clearModelLightmaps() noexcept { impl_->modelLightmaps.clear(); }
+
+core::Result<> SceneRenderSystem::setCrowdLod(core::Handle<anim::AnimatedModel> model, std::vector<CrowdLodLevel> levels)
+{
+    Impl &s = *impl_;
+    const anim::AnimatedModel *base = s.resources->animatedModels.get(model);
+    if (base == nullptr)
+    {
+        return core::makeError(core::ErrorCode::kNotFound, "SceneRenderSystem::setCrowdLod: the model is not in the resources");
+    }
+    Impl::CrowdLod lod{model, {}};
+    std::vector<anim::AnimatedModel *> drawn;
+    float previous = 0.0f;
+    for (std::size_t i = 0; i < levels.size(); ++i)
+    {
+        const CrowdLodLevel &level = levels[i];
+        const std::string which = "SceneRenderSystem::setCrowdLod: level " + std::to_string(i + 1);
+        if (!std::isfinite(level.distance) || !(level.distance > previous))
+        {
+            return core::makeError(core::ErrorCode::kInvalidArgument,
+                                   which + ": distances must be finite and grow from one level to the next");
+        }
+        previous = level.distance;
+        const auto same = [&level](const CrowdLodLevel &other) { return keyOf(other.model) == keyOf(level.model); };
+        if (keyOf(level.model) == keyOf(model) || std::ranges::count_if(levels, same) > 1)
+        {
+            return core::makeError(core::ErrorCode::kInvalidArgument, which + ": a model is given twice");
+        }
+        drawn.push_back(s.resources->animatedModels.get(level.model));
+        if (drawn.back() == nullptr)
+        {
+            return core::makeError(core::ErrorCode::kNotFound, which + ": the model is not in the resources");
+        }
+    }
+    // Puis les clips de chaque niveau, préparés sans rien changer : un refus laisse tous les modèles comme avant.
+    std::vector<anim::AnimatedModel::ClipsChange> changes;
+    for (std::size_t i = 0; i < levels.size(); ++i)
+    {
+        const std::string which = "SceneRenderSystem::setCrowdLod: level " + std::to_string(i + 1);
+        auto change = drawn[i]->prepareClipsOf(*base);
+        if (!change)
+        {
+            return core::makeError(change.error().code, which + ": " + change.error().message);
+        }
+        // Un modèle d'une autre configuration (niveau ou modèle d'une autre foule) ne voit pas ses clips étirés : ceux de cette
+        // configuration-là ne tomberaient plus au même temps. Ajouter des clips (cas a) ne change pas ses indices : permis.
+        if (change->summary.stretched > 0)
+        {
+            const std::uint64_t mine = keyOf(levels[i].model);
+            for (const auto &[key, other] : s.crowdLods)
+            {
+                if (key == keyOf(model))
+                {
+                    continue; // la configuration remplacée
+                }
+                const bool used =
+                    key == mine || std::ranges::any_of(other.levels, [mine](const Impl::CrowdLevel &l) { return keyOf(l.model) == mine; });
+                if (used)
+                {
+                    return core::makeError(core::ErrorCode::kInvalidArgument,
+                                           which + ": the model is also used by the levels of another crowd model, and its clips of the "
+                                                   "same names last otherwise here (they would be stretched under the other one)");
+                }
+            }
+        }
+        changes.push_back(std::move(*change));
+    }
+    for (std::size_t i = 0; i < levels.size(); ++i)
+    {
+        drawn[i]->applyClips(std::move(changes[i]));
+        Impl::CrowdLevel made{levels[i].model, levels[i].distance, {}, 0};
+        Impl::mapClips(made, *base, *drawn[i]); // useClipsOf : chacun est là
+        lod.levels.push_back(std::move(made));
+        // Une foule déjà faite pour ce modèle a copié ses clips d'avant : refaite au prochain `draw`.
+        if (const auto before = s.crowds.find(keyOf(levels[i].model)); before != s.crowds.end())
+        {
+            s.dropCrowdShadow(before->second);
+            s.crowds.erase(before);
+        }
+    }
+    if (lod.levels.empty())
+    {
+        s.crowdLods.erase(keyOf(model));
+    }
+    else
+    {
+        s.crowdLods[keyOf(model)] = std::move(lod);
+    }
+    return {};
+}
 
 std::span<const std::uint32_t> SceneRenderSystem::modelLightmaps(scene::Entity entity) const noexcept
 {

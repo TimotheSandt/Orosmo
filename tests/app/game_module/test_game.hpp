@@ -48,8 +48,7 @@ template <> struct orosmo::core::Reflect<test_game::Counter>
     {
         using C = test_game::Counter;
         return std::make_tuple(field("value", &C::value), field("frames", &C::frames), field("reloads", &C::reloads),
-                               field("loadedVersion", &C::loadedVersion), field("shutdowns", &C::shutdowns),
-                               field("clicked", &C::clicked));
+                               field("loadedVersion", &C::loadedVersion), field("shutdowns", &C::shutdowns), field("clicked", &C::clicked));
     }
 };
 
@@ -65,8 +64,8 @@ template <> struct orosmo::core::Reflect<test_game::CounterV3>
     {
         using C = test_game::CounterV3;
         return std::make_tuple(field("value", &C::value), field("bonus", &C::bonus), field("frames", &C::frames),
-                               field("reloads", &C::reloads), field("loadedVersion", &C::loadedVersion),
-                               field("shutdowns", &C::shutdowns), field("clicked", &C::clicked));
+                               field("reloads", &C::reloads), field("loadedVersion", &C::loadedVersion), field("shutdowns", &C::shutdowns),
+                               field("clicked", &C::clicked));
     }
 };
 

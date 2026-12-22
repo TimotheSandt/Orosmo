@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace orosmo::anim
@@ -39,8 +41,8 @@ AnimatedModel::~AnimatedModel()
     render_.reset();
 }
 
-core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context, const std::filesystem::path &path,
-                                                                   const AnimatedModelOptions &options)
+core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context,
+                                                                   const std::filesystem::path &path, const AnimatedModelOptions &options)
 {
     auto loader = assets::ModelLoader::create(context);
     if (!loader)
@@ -67,8 +69,8 @@ core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const rendere
     return create(context, loader, std::move(*model), options);
 }
 
-core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context, assets::ModelLoader &loader, assets::Model model,
-                                                                   const AnimatedModelOptions &options)
+core::Result<std::unique_ptr<AnimatedModel>> AnimatedModel::create(const renderer::RenderContext &context, assets::ModelLoader &loader,
+                                                                   assets::Model model, const AnimatedModelOptions &options)
 {
     std::unique_ptr<AnimatedModel> out(new AnimatedModel());
     out->context_ = &context;
@@ -146,7 +148,8 @@ core::Result<> AnimatedModel::buildRender()
             {
                 if (j.x >= joints || j.y >= joints || j.z >= joints || j.w >= joints)
                 {
-                    return makeError(ErrorCode::kInvalidArgument, "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' uses a joint beyond its skin");
+                    return makeError(ErrorCode::kInvalidArgument,
+                                     "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' uses a joint beyond its skin");
                 }
             }
             CpuEntry e;
@@ -158,7 +161,8 @@ core::Result<> AnimatedModel::buildRender()
             e.weights.assign(prim.weights.begin(), prim.weights.end());
             if (e.weights.size() != e.joints.size() || render->mesh(item.mesh).vertexBufferSize() != e.rest.size() * sizeof(float))
             {
-                return makeError(ErrorCode::kInvalidArgument, "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' does not match its primitive");
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "AnimatedModel: mesh '" + model_.meshes[src.mesh].name + "' does not match its primitive");
             }
             cpu.push_back(std::move(e));
         }
@@ -175,6 +179,106 @@ core::Result<> AnimatedModel::buildRender()
 }
 
 core::Result<> AnimatedModel::rebuild() { return buildRender(); }
+
+core::Result<> AnimatedModel::setMaterial(std::size_t index, assets::MaterialData material)
+{
+    auto change = prepareMaterial(index, std::move(material));
+    if (!change)
+    {
+        return std::unexpected(change.error());
+    }
+    applyMaterial(std::move(*change));
+    return {};
+}
+
+core::Result<AnimatedModel::MaterialChange> AnimatedModel::prepareMaterial(std::size_t index, assets::MaterialData material) const
+{
+    if (index >= model_.materials.size() || render_ == nullptr || index >= render_->materials().size())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::setMaterial: the model has no material " + std::to_string(index));
+    }
+    // Les textures citées, comme `Model::validate` les vérifie (-1 : aucune ; un autre négatif ferait échouer le prochain `rebuild`).
+    const auto known = [this](const assets::TextureRef &ref)
+    { return ref.texture >= -1 && ref.texture < static_cast<int>(model_.textures.size()); };
+    const bool texturesKnown =
+        known(material.baseColor) && known(material.metallicRoughness) && known(material.normal) && known(material.occlusion) &&
+        known(material.emissive) &&
+        (!material.clearcoat ||
+         (known(material.clearcoat->texture) && known(material.clearcoat->roughnessTexture) && known(material.clearcoat->normalTexture))) &&
+        (!material.sheen || (known(material.sheen->colorTexture) && known(material.sheen->roughnessTexture))) &&
+        (!material.transmission || known(material.transmission->texture)) &&
+        (!material.volume || known(material.volume->thicknessTexture)) && (!material.parallax || known(material.parallax->heightMap));
+    if (!texturesKnown)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "AnimatedModel::setMaterial: a texture of material " + std::to_string(index) + " is not in the model");
+    }
+    auto desc = assets::pbrMaterialDesc(model_, material, loader_->textures(), options_.render.sourceKey);
+    if (!desc)
+    {
+        return makeError(desc.error().code, "AnimatedModel::setMaterial: " + desc.error().message);
+    }
+    auto made = renderer::PbrMaterial::create(context_->device(), std::move(*desc), loader_->defaults(), options_.render.shadows);
+    if (!made)
+    {
+        return makeError(made.error().code, "AnimatedModel::setMaterial: " + made.error().message);
+    }
+    auto render = render_->prepareMaterial(index, std::move(*made), loader_->shaders());
+    if (!render)
+    {
+        return makeError(render.error().code, "AnimatedModel::setMaterial: " + render.error().message);
+    }
+    // Les textures que le groupe préparé lie, notées maintenant : `applyMaterial` ne relit pas les poignées (revue de #156).
+    std::vector<rhi::TextureHandle> textures;
+    for (const auto &map : render->material->desc().maps)
+    {
+        textures.push_back(map ? map->handle() : rhi::TextureHandle{});
+    }
+    return MaterialChange{.data = std::move(material), .render = std::move(*render), .textures = std::move(textures)};
+}
+
+void AnimatedModel::applyMaterial(MaterialChange change)
+{
+    const std::size_t index = change.render.index;
+    if (render_ == nullptr || index >= model_.materials.size() || change.render.material == nullptr)
+    {
+        return; // pas préparé par `prepareMaterial`
+    }
+    // Seules les textures de ce matériau sont notées à jour (revue de #156) : un instantané de tout le modèle cacherait une
+    // texture rechargée d'un autre matériau, dont le groupe lie encore l'ancienne, et `reloadChanged` ne le referait pas.
+    // Ce sont les poignées relevées à `prepareMaterial` (celles que lie le groupe préparé), pas celles d'aujourd'hui.
+    const std::size_t count = change.textures.size();
+    const std::size_t first = index * count;
+    render_->applyMaterial(std::move(change.render));
+    model_.materials[index] = std::move(change.data);
+    if (installedTextures_.size() == render_->materials().size() * count)
+    {
+        for (std::size_t m = 0; m < count; ++m)
+        {
+            installedTextures_[first + m] = change.textures[m];
+        }
+    }
+}
+
+int AnimatedModel::addTexture(assets::ImageData image)
+{
+    if (!image.path.empty() && image.encoded.empty())
+    {
+        for (std::size_t t = 0; t < model_.textures.size(); ++t)
+        {
+            const assets::TextureData &texture = model_.textures[t];
+            if (texture.sampler == -1 && texture.image >= 0 && static_cast<std::size_t>(texture.image) < model_.images.size() &&
+                model_.images[static_cast<std::size_t>(texture.image)].path == image.path &&
+                model_.images[static_cast<std::size_t>(texture.image)].encoded.empty())
+            {
+                return static_cast<int>(t); // le même fichier : sa texture d'avant
+            }
+        }
+    }
+    model_.images.push_back(std::move(image));
+    model_.textures.push_back({.image = static_cast<int>(model_.images.size() - 1), .sampler = -1});
+    return static_cast<int>(model_.textures.size() - 1);
+}
 
 core::Result<std::size_t> AnimatedModel::reloadChanged()
 {
@@ -301,6 +405,239 @@ core::Result<> AnimatedModel::followPlayer(const AnimatedModel &other)
     return update(0.0f);
 }
 
+core::Result<LevelClips> AnimatedModel::useClipsOf(const AnimatedModel &base)
+{
+    auto change = prepareClipsOf(base);
+    if (!change)
+    {
+        return std::unexpected(change.error());
+    }
+    const LevelClips done = change->summary;
+    applyClips(std::move(*change));
+    return done;
+}
+
+core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const AnimatedModel &base) const
+{
+    ClipsChange change;
+    LevelClips &done = change.summary;
+    for (const Clip &clip : base.clips_)
+    {
+        if (!std::isfinite(clip.duration()))
+        {
+            return makeError(ErrorCode::kInvalidArgument,
+                             "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the model has a duration that is not finite");
+        }
+    }
+    for (const Clip &clip : clips_)
+    {
+        if (!std::isfinite(clip.duration()))
+        {
+            return makeError(ErrorCode::kInvalidArgument,
+                             "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the level has a duration that is not finite");
+        }
+    }
+    std::vector<const Clip *> missing; // clips de `base` que ce modèle n'a pas (cas a)
+    for (std::size_t c = 0; c < base.clips_.size(); ++c)
+    {
+        const Clip &clip = base.clips_[c];
+        if (clipIndex(clip.name()) < 0 && base.clipIndex(clip.name()) == static_cast<int>(c)) // un nom : le premier clip, comme `play`
+        {
+            missing.push_back(&clip);
+        }
+    }
+
+    // Cas (a) : nœuds de `base` -> nœuds de ce modèle, par noms (le premier de chaque nom ; un nom vide ne s'apparie pas).
+    std::vector<int> nodeMap(base.model_.nodes.size(), -1);
+    std::vector<Clip> shared;
+    std::string problem;
+    if (!missing.empty())
+    {
+        const auto byName = [](const assets::Model &model)
+        {
+            std::unordered_map<std::string, int> out;
+            for (std::size_t n = 0; n < model.nodes.size(); ++n)
+            {
+                if (!model.nodes[n].name.empty())
+                {
+                    out.try_emplace(model.nodes[n].name, static_cast<int>(n));
+                }
+            }
+            return out;
+        };
+        const std::unordered_map<std::string, int> mineByName = byName(model_);
+        const std::unordered_map<std::string, int> baseByName = byName(base.model_);
+        const auto firstNamed = [&](const assets::Model &model, const std::string &name)
+        {
+            const auto &names = &model == &model_ ? mineByName : baseByName;
+            const auto found = names.find(name);
+            return found != names.end() ? found->second : -1;
+        };
+        // « Pas de parent » (racine) est distinct d'un « parent sans nom » : sinon un os racine d'un côté et pendu à un nœud anonyme
+        // de l'autre serait jugé au même endroit.
+        const auto parentName = [](const assets::Model &model, int node) -> std::optional<std::string>
+        {
+            const int parent = model.nodes[static_cast<std::size_t>(node)].parent;
+            if (parent < 0)
+            {
+                return std::nullopt;
+            }
+            return model.nodes[static_cast<std::size_t>(parent)].name;
+        };
+        const auto describe = [](const std::optional<std::string> &parent)
+        {
+            if (!parent)
+            {
+                return std::string("nothing");
+            }
+            return parent->empty() ? std::string("an unnamed node") : "'" + *parent + "'";
+        };
+        for (std::size_t b = 0; b < base.model_.nodes.size(); ++b)
+        {
+            const int mine = firstNamed(model_, base.model_.nodes[b].name);
+            if (mine >= 0 && firstNamed(base.model_, base.model_.nodes[b].name) == static_cast<int>(b))
+            {
+                nodeMap[b] = mine;
+            }
+        }
+        // Nœuds qui doivent suivre `base` : les os des peaux de ce modèle, et ceux qui recevront des pistes.
+        std::vector<char> checked(model_.nodes.size(), 0);
+        for (const assets::SkinData &skin : model_.skins)
+        {
+            for (const int joint : skin.joints)
+            {
+                if (joint >= 0 && static_cast<std::size_t>(joint) < checked.size())
+                {
+                    checked[static_cast<std::size_t>(joint)] = 1;
+                }
+            }
+        }
+        std::size_t landed = 0;
+        for (const Clip *clip : missing)
+        {
+            for (const assets::AnimationChannel &ch : clip->data().channels)
+            {
+                // A kWeights track is not played and its node is not checked by Clip::fromData (as in remapped / sample).
+                if (ch.path == assets::AnimationPath::kWeights || ch.node < 0 || static_cast<std::size_t>(ch.node) >= nodeMap.size())
+                {
+                    continue;
+                }
+                if (const int to = nodeMap[static_cast<std::size_t>(ch.node)]; to >= 0)
+                {
+                    checked[static_cast<std::size_t>(to)] = 1;
+                    ++landed;
+                }
+            }
+        }
+        std::vector<std::string> absent;
+        std::vector<std::string> moved;
+        for (std::size_t n = 0; n < model_.nodes.size(); ++n)
+        {
+            if (checked[n] == 0)
+            {
+                continue;
+            }
+            const std::string &name = model_.nodes[n].name;
+            const int other = firstNamed(base.model_, name);
+            if (other < 0)
+            {
+                absent.push_back(name.empty() ? "(node " + std::to_string(n) + ", no name)" : "'" + name + "'");
+                continue;
+            }
+            const std::optional<std::string> here = parentName(model_, static_cast<int>(n));
+            const std::optional<std::string> there = parentName(base.model_, other);
+            if (here != there)
+            {
+                moved.push_back("'" + name + "' hangs from " + describe(here) + " here, from " + describe(there) + " in the model");
+            }
+        }
+        const auto listed = [](const std::vector<std::string> &items)
+        {
+            std::string out;
+            for (std::size_t i = 0; i < items.size() && i < 8; ++i)
+            {
+                out += (i == 0 ? "" : ", ") + items[i];
+            }
+            if (items.size() > 8)
+            {
+                out += " and " + std::to_string(items.size() - 8) + " more";
+            }
+            return out;
+        };
+        if (!absent.empty())
+        {
+            problem = "bones missing from the model: " + listed(absent);
+        }
+        if (!moved.empty())
+        {
+            problem += (problem.empty() ? "" : "; ") + listed(moved);
+        }
+        if (problem.empty() && landed == 0)
+        {
+            problem = "no node of the same name as those the clips animate";
+        }
+        if (problem.empty())
+        {
+            for (const Clip *clip : missing)
+            {
+                auto made = clip->remapped(nodeMap, model_.nodes.size());
+                if (!made)
+                {
+                    return makeError(made.error().code, "AnimatedModel::useClipsOf: clip '" + clip->name() + "': " + made.error().message);
+                }
+                shared.push_back(std::move(*made));
+            }
+        }
+        else
+        {
+            std::vector<std::string> names;
+            for (const Clip *clip : missing)
+            {
+                names.push_back("'" + clip->name() + "'");
+            }
+            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::useClipsOf: the level has neither the clips " + listed(names) +
+                                                              " of the model nor a skeleton that can play them (" + problem + ")");
+        }
+    }
+
+    // Cas (b) : ses clips aux noms de ceux de `base`, à la même durée. Les indices ne changent pas (la pile de couches les garde).
+    for (std::size_t c = 0; c < base.clips_.size(); ++c)
+    {
+        const Clip &clip = base.clips_[c];
+        const int index = clipIndex(clip.name());
+        if (index < 0 || base.clipIndex(clip.name()) != static_cast<int>(c))
+        {
+            continue;
+        }
+        ++done.own;
+        const Clip &own = clips_[static_cast<std::size_t>(index)];
+        // Une autre durée, nulle comprise (`Clip::stretched` tient alors la pose, ou ramène tout à 0) : la même que celle de `base`.
+        if (&own != &clip && own.duration() != clip.duration())
+        {
+            change.replaced.emplace_back(static_cast<std::size_t>(index), own.stretched(clip.duration()));
+            ++done.stretched;
+        }
+    }
+    done.shared = shared.size();
+    change.added = std::move(shared);
+    return change;
+}
+
+void AnimatedModel::applyClips(ClipsChange change)
+{
+    for (auto &[index, clip] : change.replaced)
+    {
+        if (index < clips_.size())
+        {
+            clips_[index] = std::move(clip);
+        }
+    }
+    for (Clip &clip : change.added)
+    {
+        clips_.push_back(std::move(clip));
+    }
+}
+
 core::Result<> AnimatedModel::update(float dt)
 {
     if (!std::isfinite(dt))
@@ -308,7 +645,7 @@ core::Result<> AnimatedModel::update(float dt)
         return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::update: the time step is not finite");
     }
     dt = paused_ ? 0.0f : std::max(dt, 0.0f);
-    layers_.advance(dt); // API-39 (lot 2)
+    layers_.advance(dt);                // API-39 (lot 2)
     if (currentClip_ >= 0 || previous_) // API-39 : un fondu vers la pose de repos avance aussi
     {
         if (currentClip_ >= 0)
@@ -319,7 +656,8 @@ core::Result<> AnimatedModel::update(float dt)
         if (previous_)
         {
             const Clip &prev = clips_[static_cast<std::size_t>(previous_->clip)];
-            previous_->time = advanceClipTime(previous_->time, dt * previous_->options.speed, prev.duration(), previous_->options.loop).time;
+            previous_->time =
+                advanceClipTime(previous_->time, dt * previous_->options.speed, prev.duration(), previous_->options.loop).time;
             fadeElapsed_ += dt;
             if (fadeElapsed_ >= fadeDuration_)
             {
@@ -454,7 +792,8 @@ Playback AnimatedModel::playback() const
 
 core::Result<> AnimatedModel::setPlayback(const Playback &state)
 {
-    for (const float value : {state.time, state.options.speed, state.fromTime, state.fromOptions.speed, state.fadeElapsed, state.fadeDuration})
+    for (const float value :
+         {state.time, state.options.speed, state.fromTime, state.fromOptions.speed, state.fadeElapsed, state.fadeDuration})
     {
         if (!std::isfinite(value))
         {
@@ -480,9 +819,8 @@ core::Result<> AnimatedModel::setPlayback(const Playback &state)
         return applyPose();
     }
     // Temps ramené dans le clip de ce modèle (un clip plus court en boucle reprend à la même phase, comme `followPlayer`).
-    const auto within = [this](int index, float time, const PlayOptions &options) {
-        return advanceClipTime(time, 0.0f, clips_[static_cast<std::size_t>(index)].duration(), options.loop).time;
-    };
+    const auto within = [this](int index, float time, const PlayOptions &options)
+    { return advanceClipTime(time, 0.0f, clips_[static_cast<std::size_t>(index)].duration(), options.loop).time; };
     currentClip_ = clip;
     currentOptions_ = state.options;
     currentTime_ = clip >= 0 ? within(clip, state.time, state.options) : 0.0f;
@@ -544,7 +882,8 @@ core::Result<> AnimatedModel::playLayer(int layer, std::string_view clip, float 
     {
         if (options.blend != LayerBlend::kReplace || options.weight != 1.0f || options.bones != LayerBones::kAll || !options.only.empty())
         {
-            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::playLayer: layer 0 is the whole body (replace, weight 1, every node)");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "AnimatedModel::playLayer: layer 0 is the whole body (replace, weight 1, every node)");
         }
         return crossFade(clip, seconds, options.play);
     }
@@ -595,7 +934,10 @@ bool AnimatedModel::layerFinished(int layer) const { return layer == 0 ? finishe
 
 bool AnimatedModel::layerInTransition(int layer) const { return layer == 0 ? inTransition() : layers_.inTransition(layer); }
 
-core::Result<> AnimatedModel::setLayerSpeed(int layer, float speed) { return layer == 0 ? setSpeed(speed) : layers_.setSpeed(layer, speed); }
+core::Result<> AnimatedModel::setLayerSpeed(int layer, float speed)
+{
+    return layer == 0 ? setSpeed(speed) : layers_.setSpeed(layer, speed);
+}
 
 void AnimatedModel::setLayerLoop(int layer, LoopMode loop) noexcept
 {

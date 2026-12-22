@@ -204,12 +204,15 @@ template <typename T> class ResourceCache
     struct Acquired
     {
         Handle<T> handle;
-        bool needsLoad;     // l'appelant doit appeler runLoad lui-même
-        std::uint64_t op;   // numéro de l'opération de chargement initial
-        TaskHandle task;    // chargement déjà en cours à attendre (load() sur un chemin déjà demandé)
+        bool needsLoad;   // l'appelant doit appeler runLoad lui-même
+        std::uint64_t op; // numéro de l'opération de chargement initial
+        TaskHandle task;  // chargement déjà en cours à attendre (load() sur un chemin déjà demandé)
     };
 
-    Slot *slot(Handle<T> h) { return (h.valid() && h.index < mSlots.size() && mSlots[h.index].generation == h.generation) ? &mSlots[h.index] : nullptr; }
+    Slot *slot(Handle<T> h)
+    {
+        return (h.valid() && h.index < mSlots.size() && mSlots[h.index].generation == h.generation) ? &mSlots[h.index] : nullptr;
+    }
     const Slot *slot(Handle<T> h) const { return const_cast<ResourceCache *>(this)->slot(h); }
 
     // Retrouve ou crée l'emplacement du chemin. Avec async et un TaskSystem, la tâche de chargement est soumise ici,
@@ -263,10 +266,12 @@ template <typename T> class ResourceCache
         if (a.task.valid() && mTasks)
             mTasks->wait(a.task);
         std::unique_lock lock(mMutex);
-        mLoaded.wait(lock, [&] {
-            const Slot *s = slot(a.handle);
-            return !s || s->state != ResourceState::kLoading;
-        });
+        mLoaded.wait(lock,
+                     [&]
+                     {
+                         const Slot *s = slot(a.handle);
+                         return !s || s->state != ResourceState::kLoading;
+                     });
     }
 
     void runLoad(Handle<T> handle, const std::string &path, std::uint64_t op)

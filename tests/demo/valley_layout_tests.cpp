@@ -3,7 +3,7 @@
 // partout prouve que la géométrie est la même sur toutes les plateformes (seulement + - * / sqrt, -ffp-contract=off).
 #include <doctest/doctest.h>
 
-#include "Scene/valley_layout.hpp"
+#include "scene/valley_layout.hpp"
 #include "launch_options.hpp"
 
 #include <orosmo/core/hash.hpp>

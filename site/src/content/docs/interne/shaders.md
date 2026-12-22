@@ -38,6 +38,12 @@ Les variantes d'un shader sont choisies par macros de préprocesseur (`OROSMO_SH
 [Conventions GLSL](/reference/conventions-glsl/). Chaque combinaison est un programme distinct : le renderer doit être configuré
 (plugins, AOV, vue de debug) avant la compilation des programmes de maillage.
 
+Le compilateur du pilote copie (*inline*) chaque fonction à chaque appel. Une grande fonction partagée, comme
+`orosmoLightShadow` (`shadow_receiver.glsl` : cascades, projecteurs, ponctuelles, ombres douces, ombres dédiées), n'est appelée
+qu'à un seul endroit par shader : la radiance de chaque genre de lumière est calculée d'abord, l'ombre est multipliée une fois à
+la fin. Trois appels triplaient le temps de liaison d'un programme récepteur (environ 110 ms au lieu de 35 ms sous OpenGL,
+Mesa), payé à la première image d'une scène (G1155).
+
 ## Cache et rechargement à chaud
 
 - **`ShaderCache`** : clé = hachage du source *prétraité* (includes et macros développés) + étage + version du cache ; en

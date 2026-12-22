@@ -50,7 +50,7 @@ struct LightmapUvReport
 {
     std::uint32_t chartCount = 0;
     std::uint32_t atlasSize = 0; // côté de l'atlas de xatlas en texels ; UV2 = position dans l'atlas / atlasSize
-    UvDistortion distortion;      // mesurée sur le résultat gardé
+    UvDistortion distortion;     // mesurée sur le résultat gardé
     std::uint32_t attempts = 0;  // essais faits (1 à kLightmapUvAttempts)
 };
 
@@ -79,12 +79,14 @@ struct RefusedLightmapUvPrimitive
 
 struct ModelLightmapUvReport
 {
-    std::size_t generated = 0;                      // primitives dépliées (0 : rien à faire, ou toutes refusées)
+    std::size_t generated = 0;                       // primitives dépliées (0 : rien à faire, ou toutes refusées)
     std::vector<RefusedLightmapUvPrimitive> refused; // dans l'ordre des maillages puis des primitives
 };
 
-core::Result<ModelLightmapUvReport> generateModelLightmapUvs(Model &model, const LightmapUvOptions &options = {}, std::string_view who = {});
+core::Result<ModelLightmapUvReport> generateModelLightmapUvs(Model &model, const LightmapUvOptions &options = {},
+                                                             std::string_view who = {});
 
-UvDistortion measureUvDistortion(std::span<const core::Vec3> positions, std::span<const core::Vec2> uvs, std::span<const std::uint32_t> indices);
+UvDistortion measureUvDistortion(std::span<const core::Vec3> positions, std::span<const core::Vec2> uvs,
+                                 std::span<const std::uint32_t> indices);
 
 } // namespace orosmo::assets

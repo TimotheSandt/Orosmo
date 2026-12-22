@@ -91,18 +91,21 @@ std::vector<float> nineSliceVertices(const ImageStyle &image, const Rect &rect)
     w.quad(x0, y2, x1, y3, 0, sb, sl, H);
     w.quad(x2, y2, x3, y3, sr, sb, W, H);
     // Bords : haut et bas le long de x, gauche et droite le long de y.
-    tile(image.edges, x1, x2, sl, sr, s, [&](float a, float b, float u0, float u1) {
-        w.quad(a, y0, b, y1, u0, 0, u1, st);
-        w.quad(a, y2, b, y3, u0, sb, u1, H);
-    });
-    tile(image.edges, y1, y2, st, sb, s, [&](float a, float b, float v0, float v1) {
-        w.quad(x0, a, x1, b, 0, v0, sl, v1);
-        w.quad(x2, a, x3, b, sr, v0, W, v1);
-    });
+    tile(image.edges, x1, x2, sl, sr, s,
+         [&](float a, float b, float u0, float u1)
+         {
+             w.quad(a, y0, b, y1, u0, 0, u1, st);
+             w.quad(a, y2, b, y3, u0, sb, u1, H);
+         });
+    tile(image.edges, y1, y2, st, sb, s,
+         [&](float a, float b, float v0, float v1)
+         {
+             w.quad(x0, a, x1, b, 0, v0, sl, v1);
+             w.quad(x2, a, x3, b, sr, v0, W, v1);
+         });
     // Centre : sur les deux axes.
-    tile(image.center, y1, y2, st, sb, s, [&](float a, float b, float v0, float v1) {
-        tile(image.center, x1, x2, sl, sr, s, [&](float c, float d, float u0, float u1) { w.quad(c, a, d, b, u0, v0, u1, v1); });
-    });
+    tile(image.center, y1, y2, st, sb, s, [&](float a, float b, float v0, float v1)
+         { tile(image.center, x1, x2, sl, sr, s, [&](float c, float d, float u0, float u1) { w.quad(c, a, d, b, u0, v0, u1, v1); }); });
     return out;
 }
 

@@ -7,6 +7,7 @@
 #include "orosmo/rhi/handle.hpp"
 #include "orosmo/rhi/types.hpp"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <optional>
@@ -60,7 +61,21 @@ class CommandEncoder
     virtual void copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy &region) = 0;
     virtual void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) = 0;
     virtual void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) = 0;
+    // RHI-05 : copie directe d'une région de texture dans une autre (ou dans un autre niveau ou d'autres couches de la même), hors
+    // passe, sans dessin ni conversion. Source avec l'usage CopySrc, destination avec CopyDst ; formats compatibles
+    // (`textureCopyCompatible`, sinon kInvalidArgument) ; région dans les deux niveaux (sinon kOutOfRange). Refusés (kUnsupported) :
+    // formats compressés, même niveau et couches communes d'une même texture, backbuffer de fenêtre OpenGL. Le RHI pose les
+    // barrières et les changements de disposition.
+    virtual void copyTexture(TextureHandle src, TextureHandle dst, const TextureToTextureCopy &region) = 0;
     virtual void generateMips(TextureHandle texture) = 0;
+
+    // EXT-03 : construit (kBuild) ou met à jour en place (kUpdate) une structure d'accélération, hors passe. Une BLAS lit ses
+    // tampons de géométrie ; une TLAS lit les instances posées par `Device::setTopLevelInstances` (chacune vers une BLAS vivante
+    // et déjà construite dans un encodeur enregistré avant). Le RHI pose les barrières : construction -> lecture par un shader,
+    // construction d'une BLAS -> construction d'une TLAS. Le backend gère le scratch buffer. Sans `Capabilities::
+    // accelerationStructure` : erreur kUnsupported (rendue par `Device::submit`).
+    virtual void buildAccelerationStructure(AccelerationStructureHandle handle,
+                                            AccelerationStructureBuildMode mode = AccelerationStructureBuildMode::kBuild) = 0;
 
     // RHI-11
     virtual void beginDebugGroup(const char *name) = 0;
@@ -71,8 +86,23 @@ class CommandEncoder
     // Vide si tout va bien. Les commandes invalides sont ignorées et journalisées ; `Device::submit` renvoie cette erreur.
     virtual const std::optional<Error> &error() const noexcept = 0;
 
+    // M10 bis L15 : commandes enregistrées dans cet encodeur (règles de `DeviceStats::drawCalls`), ajoutées aux totaux du
+    // périphérique par `submit`.
+    struct Counters
+    {
+        std::uint64_t drawCalls = 0;
+        std::uint64_t dispatches = 0;
+    };
+    const Counters &counters() const noexcept { return counters_; }
+
+  protected:
+    // Appelés par le backend pour une commande acceptée.
+    void countDraws(std::uint64_t count) noexcept { counters_.drawCalls += count; }
+    void countDispatch() noexcept { ++counters_.dispatches; }
+
   private:
     std::uint64_t id_;
+    Counters counters_{};
 };
 
 struct SurfaceDesc
@@ -94,6 +124,9 @@ struct DeviceDesc
     Backend backend = Backend::kOpenGL;
     SurfaceDesc surface{};
     bool validation = true; // GL_KHR_debug / couches de validation Vulkan ; les messages d'erreur sont comptés
+    // Avec `validation`, sous Vulkan : validation de synchronisation en plus (barrières, accès concurrents). Chère : de 15 à 20 ms
+    // par image pour quelques centaines de dessins (G1307). La variable ENGINE_VULKAN_SYNC_VALIDATION, si elle est posée, l'emporte.
+    bool syncValidation = true;
     bool vsync = false;
     // Dessin direct dans l'image présentée (Vulkan, G185) au lieu d'une image hors écran copiée à la présentation : une copie
     // en moins par image. Peut faire scintiller l'image (interface absente, zones noires) à très haute cadence sans vsync sur
@@ -102,6 +135,11 @@ struct DeviceDesc
     // A61 G : de 1 à kMaxFramesInFlight ; une autre valeur est refusée par `createDevice` (kInvalidArgument).
     std::uint32_t framesInFlight = kDefaultFramesInFlight;
     std::string appName = "engine";
+    // EXT-03 (M10 bis L1) : demande les ray queries matérielles. Vulkan active alors VK_KHR_acceleration_structure,
+    // VK_KHR_ray_query, VK_KHR_deferred_host_operations et bufferDeviceAddress s'ils sont TOUS présents (sinon les capacités
+    // restent fausses, sans erreur). Faux (défaut) : mêmes extensions et même allocateur qu'avant, `Capabilities::rayQuery` faux.
+    // Sans effet sur OpenGL (jamais de ray queries).
+    bool enableRayQuery = false;
 };
 
 // Compteurs de ressources vivantes (diagnostic et tests de fuite). `pendingDestruction` : détruites mais pas encore libérées.
@@ -114,7 +152,61 @@ struct DeviceStats
     std::uint32_t pipelines = 0;
     std::uint32_t bindGroups = 0;
     std::uint32_t queryPools = 0;
+    std::uint32_t accelerationStructures = 0; // EXT-03
     std::uint32_t pendingDestruction = 0;
+    // M10 bis L15 : commandes soumises depuis la création (`Device::submit`, même refusé : OpenGL a déjà exécuté), pour un nombre de
+    // dessins par image (différence de deux relevés). `drawCalls` : draw et drawIndexed comptent 1, drawIndirect et drawIndexedIndirect
+    // comptent `drawCount` (les commandes lues dans le tampon, même celles que le GPU écarte avec un nombre d'instances nul). `dispatches`
+    // : dispatch et dispatchIndirect. Une commande refusée à l'enregistrement (erreur d'usage) ne compte pas.
+    std::uint64_t drawCalls = 0;
+    std::uint64_t dispatches = 0;
+};
+
+// M10 bis L15 : mémoire comptée par le RHI (memory accounting), par catégorie. Chaque backend ajoute les octets d'une ressource à sa
+// création et les retire quand il la libère vraiment (après la destruction différée : une ressource détruite reste comptée tant
+// qu'elle attend sa libération). Vulkan compte la taille des allocations (VMA, alignement compris) ; OpenGL compte la taille des
+// données (`BufferDesc::size`, `textureBytes`), le pilote pouvant réserver plus.
+enum class MemoryCategory : std::uint8_t
+{
+    kBuffer,                // tampons de `createBuffer` (toutes les `MemoryKind`)
+    kTexture,               // textures sans `TextureUsage::kRenderTarget`
+    kRenderTarget,          // textures avec `kRenderTarget`, et l'image de fond hors écran du périphérique (pas la chaîne d'échange)
+    kStaging,               // tampons de transfert internes du backend (Vulkan : anneau d'envoi, tampons dédiés, relectures) ; OpenGL : 0
+    kAccelerationStructure, // EXT-03 (Vulkan) : mémoire de la structure, scratch buffer, instances d'une TLAS
+};
+inline constexpr std::size_t kMemoryCategoryCount = 5;
+const char *toString(MemoryCategory category) noexcept; // "buffer", "texture", "renderTarget", "staging", "accelerationStructure"
+
+struct MemoryCategoryStats
+{
+    std::uint64_t bytes = 0; // octets vivants
+    std::uint32_t allocations = 0;
+    std::uint64_t peakBytes = 0; // plus haut niveau de `bytes` depuis la création du périphérique
+};
+
+// Budget d'un tas de mémoire du GPU (heap), donné par le pilote : Vulkan `VK_EXT_memory_budget`. Taille du tas, part que le
+// processus peut utiliser sans dégrader le système (budget), part qu'il utilise (usage, toutes allocations du processus).
+struct MemoryHeapBudget
+{
+    std::uint64_t size = 0;
+    std::uint64_t budget = 0;
+    std::uint64_t usage = 0;
+    bool deviceLocal = false;
+};
+
+struct MemoryStats
+{
+    std::array<MemoryCategoryStats, kMemoryCategoryCount> categories{};
+    // Vide sans `Capabilities::memoryBudget` (jamais supposé : OpenGL, Vulkan sans l'extension).
+    std::vector<MemoryHeapBudget> heaps;
+    // M10 bis L20 (A157 point 1) : pic du total (peak total), le plus haut niveau de `totalBytes()` atteint depuis la création du
+    // périphérique, suivi à chaque création par le backend (Vulkan, OpenGL). Ce n'est pas la somme des `peakBytes` des catégories
+    // (leurs pics ne tombent pas au même moment) : sum(peakBytes) >= peakTotalBytes >= totalBytes().
+    std::uint64_t peakTotalBytes = 0;
+
+    const MemoryCategoryStats &operator[](MemoryCategory category) const noexcept { return categories[static_cast<std::size_t>(category)]; }
+    std::uint64_t totalBytes() const noexcept;
+    std::uint32_t totalAllocations() const noexcept;
 };
 
 class Device
@@ -145,6 +237,16 @@ class Device
     virtual void destroy(PipelineHandle handle) = 0;
     virtual void destroy(BindGroupHandle handle) = 0;
     virtual void destroy(QueryPoolHandle handle) = 0;
+
+    // EXT-03 (M10 bis L1) : structures d'accélération de rayons (types.hpp). Un backend sans ray tracing n'a rien à écrire : ces
+    // fonctions refusent par défaut avec kUnsupported (OpenGL, Metal, Vulkan sans `Capabilities::accelerationStructure`).
+    // La création réserve la mémoire (structure, scratch buffer, tampon d'instances d'une TLAS) ; rien n'est construit avant
+    // `CommandEncoder::buildAccelerationStructure`. Destruction différée comme les autres ressources.
+    virtual Result<AccelerationStructureHandle> createAccelerationStructure(const AccelerationStructureDesc &desc);
+    virtual void destroy(AccelerationStructureHandle handle);
+    // Instances d'une TLAS (au plus `maxInstances`), lues par sa prochaine construction. Appliqué comme `updateBuffer` : avant la
+    // prochaine soumission, dans l'ordre. Chaque instance désigne une BLAS vivante (kNotFound sinon).
+    virtual Result<> setTopLevelInstances(AccelerationStructureHandle tlas, std::span<const AccelerationStructureInstance> instances);
 
     // Description réelle d'une texture vivante (niveaux de mips résolus, couches, taille courante du backbuffer).
     virtual Result<TextureDesc> textureDesc(TextureHandle texture) const = 0;
@@ -186,15 +288,27 @@ class Device
     // couches Vulkan). Les tests exigent 0 (définition de « terminé », CLAUDE.md).
     virtual std::uint64_t validationErrorCount() const noexcept = 0;
     virtual DeviceStats stats() const noexcept = 0;
+    // M10 bis L15 : octets alloués par catégorie (MemoryStats) et budgets du pilote si `Capabilities::memoryBudget`. Lecture sans
+    // appel bloquant ; compteurs tenus à chaque création et libération (sans coût mesurable).
+    virtual MemoryStats memoryStats() const = 0;
 };
+
+// EXT-03 : validation sans périphérique (formes, tailles, champs refusés) d'une description de structure d'accélération et d'une
+// instance de TLAS ; le backend vérifie en plus les tampons (vivants, usage, plages) et les limites de `Capabilities`.
+// kInvalidArgument, ou kOutOfRange pour une taille hors limite, avec la raison.
+Result<> validateAccelerationStructureDesc(const AccelerationStructureDesc &desc);
+Result<> validateAccelerationStructureInstance(const AccelerationStructureInstance &instance);
+// Triangles d'une géométrie (indexCount / 3, ou vertexCount / 3 sans indices).
+std::uint32_t triangleCount(const AccelerationStructureGeometry &geometry) noexcept;
 
 // Crée le périphérique du backend demandé. Un backend non compilé ou indisponible sur la machine renvoie kUnsupported
 // avec la raison (RHI-04).
 Result<std::unique_ptr<Device>> createDevice(const DeviceDesc &desc);
 
 // À appeler par la couche fenêtre AVANT de créer la fenêtre que `SurfaceDesc::nativeWindow` recevra : pose les attributs de
-// contexte que le backend exige (OpenGL : 4.3 core, contexte de debug si `desc.validation`, backbuffer RGBA8 linéaire (préférence ; le backend coupe la conversion sRGB à l'écriture dans la fenêtre), double tampon).
-// N'efface pas les attributs déjà posés (taille, bordure, visibilité restent ceux de l'appelant).
+// contexte que le backend exige (OpenGL : 4.3 core, contexte de debug si `desc.validation`, backbuffer RGBA8 linéaire (préférence ; le
+// backend coupe la conversion sRGB à l'écriture dans la fenêtre), double tampon). N'efface pas les attributs déjà posés (taille, bordure,
+// visibilité restent ceux de l'appelant).
 Result<> prepareWindowHints(const DeviceDesc &desc);
 
 // Backends compilés dans cette bibliothèque.

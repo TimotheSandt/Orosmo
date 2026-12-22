@@ -272,7 +272,8 @@ TEST_SUITE("app/simple/gpu")
             Driven34 d(backend);
             d.game.enableShadows();
             Entity box{};
-            d.steps().start = [&box](Scene &scene) {
+            d.steps().start = [&box](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 box = s.cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}}).setName("box");
@@ -290,7 +291,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(box.exists());
             CHECK_FALSE(d.drawn(box));
             const auto inactive = d.picture();
-            CHECK(darkerPixels(active, inactive) > 100); // son ombre est partie
+            CHECK(darkerPixels(active, inactive) > 100);     // son ombre est partie
             CHECK(box.position().y == doctest::Approx(2.0)); // sa place reste
 
             box.setActive(true).setVisible(false); // caché seulement : la même image
@@ -312,7 +313,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven34 d(backend);
             Entity box{}, arm{}, sun{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 box = s.cube();
                 arm = s.model(makeArm34());
@@ -364,7 +366,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven34 d(backend);
             Entity car{}, other{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 s.placeCamera({0, 0, 0}, {0, 0, -1});
                 car = s.cube({.position = {0, 0, -8}});
@@ -427,7 +430,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven34 d(backend);
             Entity car{}, wall{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 s.placeCamera({0, 0, 0}, {0, 0, -1});
                 car = s.cube({.position = {0, 0, -8}});
@@ -456,7 +460,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven34 d(backend);
             Entity arm{};
-            d.steps().start = [&arm](Scene &scene) {
+            d.steps().start = [&arm](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 s.placeCamera({0, 1, 4}, {0, 1, 0});
                 s.ambientLight(1.0f);
@@ -473,7 +478,7 @@ TEST_SUITE("app/simple/gpu")
 
             arm.setActive(false);
             d.frames(30);
-            CHECK(player->currentTime() == before); // frozen
+            CHECK(player->currentTime() == before);          // frozen
             d.scene().play(arm, "bend").loop().speed(0.25f); // asked while inactive : from 0, still frozen
             d.frames(5);
             CHECK(player->currentTime() == 0.0f);
@@ -500,7 +505,8 @@ TEST_SUITE("app/simple/gpu")
             Driven34 d(backend, true);
             d.game.setDebugTools(true);
             Entity boss{};
-            d.steps().start = [&boss](Scene &scene) {
+            d.steps().start = [&boss](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 boss = s.model(makeArm34()).setName("boss").setActive(false);
                 s.cube().setName("crate");
@@ -523,7 +529,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(tools != nullptr);
             const auto listed = tools->console().execute("objects");
             REQUIRE(listed.has_value());
-            const auto lineOf = [&listed](const std::string &name) {
+            const auto lineOf = [&listed](const std::string &name)
+            {
                 const std::size_t at = listed->find("\"" + name + "\"");
                 return at == std::string::npos ? std::string() : listed->substr(at, listed->find('\n', at) - at);
             };
@@ -552,7 +559,8 @@ TEST_SUITE("app/simple/gpu")
             Driven34 d(backend);
             Group boss;
             Entity body{}, arm{}, own{}, outside{}, lamp{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 boss = s.group("boss");
                 body = boss.cube();
@@ -574,7 +582,7 @@ TEST_SUITE("app/simple/gpu")
             }
             CHECK(own.active()); // chose itself
             CHECK(outside.active());
-            CHECK_FALSE(lamp.active()); // API-40 (API-34 : not concerned)
+            CHECK_FALSE(lamp.active());      // API-40 (API-34 : not concerned)
             const Entity late = boss.cube(); // made after : inactive like the group
             CHECK_FALSE(late.active());
 
@@ -624,7 +632,8 @@ TEST_SUITE("app/simple/gpu")
             Group decor;
             bool activeMeanwhile = true;
             bool groupActiveMeanwhile = true;
-            d.steps().desync = [&](Scene &scene) {
+            d.steps().desync = [&](Scene &scene)
+            {
                 Probe34 &s = static_cast<Probe34 &>(scene);
                 boss = s.model(rock).setName("boss").setActive(false);
                 waiting = s.model(rock).setActive(false);

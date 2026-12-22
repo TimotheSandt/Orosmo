@@ -25,14 +25,15 @@ enum class BlendMode : std::uint8_t
     kTransmission,  // verre qui réfracte la scène opaque ; composé comme kBlend, lit la copie de la scène
 };
 
-inline constexpr BlendMode kAllBlendModes[] = {BlendMode::kOpaque,   BlendMode::kMask,          BlendMode::kMaskA2C,    BlendMode::kDithered,
-                                               BlendMode::kBlend,    BlendMode::kAdditive,      BlendMode::kPremultiplied, BlendMode::kTransmission};
+inline constexpr BlendMode kAllBlendModes[] = {BlendMode::kOpaque,        BlendMode::kMask,        BlendMode::kMaskA2C,
+                                               BlendMode::kDithered,      BlendMode::kBlend,       BlendMode::kAdditive,
+                                               BlendMode::kPremultiplied, BlendMode::kTransmission};
 
 // Ce que le mode impose au pipeline et au renderer.
 struct BlendModeState
 {
-    rhi::BlendState blend{};  // appliqué à chaque cible couleur de la passe
-    bool depthWrite = true;   // false pour tous les transparents : test de profondeur sans écriture
+    rhi::BlendState blend{};      // appliqué à chaque cible couleur de la passe
+    bool depthWrite = true;       // false pour tous les transparents : test de profondeur sans écriture
     bool alphaToCoverage = false; // le pipeline doit activer l'alpha-to-coverage (le RHI actuel n'a pas ce champ : voir applyBlendMode)
     bool discardInShader = false; // le shader rejette des pixels (kMask : seuil ; kDithered : trame)
     bool needsSorting = false;    // tri arrière vers avant nécessaire (kBlend, kPremultiplied, kTransmission)

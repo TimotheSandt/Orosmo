@@ -2,7 +2,7 @@
 // qui rendrait la vue indéfinie (nulle ou parallèle à `up`) est refusée.
 #include <doctest/doctest.h>
 
-#include "Game/debug_world.hpp"
+#include "demo_game/debug_world.hpp"
 
 #include <glm/geometric.hpp>
 

@@ -127,7 +127,10 @@ class DrawList
         commands.emplace_back(DrawRect{.position = position, .size = size, .color = color});
     }
     void rect(const DrawRect &shape) { commands.emplace_back(shape); }
-    void clearRect(const glm::vec2 &position, const glm::vec2 &size) { commands.emplace_back(DrawClearRect{position, size, glm::vec4(0.0f)}); }
+    void clearRect(const glm::vec2 &position, const glm::vec2 &size)
+    {
+        commands.emplace_back(DrawClearRect{position, size, glm::vec4(0.0f)});
+    }
     void glyphs(DrawGlyphs run) { commands.emplace_back(std::move(run)); }
     void image(DrawImage image) { commands.emplace_back(std::move(image)); }
     void layerImage(const DrawLayerImage &image) { commands.emplace_back(image); }

@@ -48,6 +48,7 @@ machine renvoie `ErrorCode::kUnsupported` avec la raison.
 | `surface.nativeWindow` | `void *` | `nullptr` | fenêtre à adopter (`Window::getWindow()`) ; nul : périphérique hors écran |
 | `surface.size` | `Extent2D` | `{1, 1}` | taille du backbuffer hors écran ; ignoré avec une fenêtre |
 | `validation` | `bool` | `true` | `GL_KHR_debug` ou couches de validation Vulkan ; les erreurs sont comptées |
+| `syncValidation` | `bool` | `true` | avec `validation`, sous Vulkan : validation de synchronisation en plus (barrières) ; chère en temps CPU |
 | `vsync` | `bool` | `false` | synchronisation verticale au départ ; réglable ensuite par `setVSync` |
 | `directPresentation` | `bool` | `true` | Vulkan : dessin direct dans l'image de la fenêtre au lieu d'une copie ; sans effet sur OpenGL et hors écran |
 | `appName` | `std::string` | `"engine"` | nom de l'application transmis au backend |
@@ -101,7 +102,8 @@ de commande : `--api vulkan|opengl`, `--list-apis`, `--choose-api`
 | `timestampQueries` | minuteries GPU |
 | `anisotropy`, `wireframe`, `shaderFloat64`, `spirvShaders` | fonctions de rendu et de shaders |
 | `bc7Textures`, `astcTextures` | formats compressés échantillonnables |
-| `rayQuery`, `accelerationStructure`, `bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources` | réservés : toujours `false` |
+| `rayQuery`, `accelerationStructure` | ray queries matérielles et structures d'accélération : Vulkan seulement, avec `DeviceDesc::enableRayQuery` ([détails](/interne/rhi/#ray-queries-et-structures-daccélération)) |
+| `bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources` | réservés : toujours `false` |
 
 ```cpp
 const rhi::Capabilities &caps = device.capabilities();
@@ -139,8 +141,9 @@ testez avant de créer.
 | `IblFeature` (environnement) | `compute` | pas d'éclairage par environnement |
 | textures KTX2 compressées | `bc7Textures` ou `astcTextures` | décodage en RGBA8 |
 
-Les capacités optionnelles du tableau précédent (ray tracing, bindless, shaders de maillage) sont toujours fausses : le
-moteur ne les utilise pas.
+Les capacités réservées du tableau précédent (bindless, shaders de maillage) sont toujours fausses : le moteur ne les utilise
+pas. Les ray queries ne sont vraies que si l'application les demande à la création du périphérique ; le moteur ne s'en sert
+pas encore.
 
 ## Validation
 

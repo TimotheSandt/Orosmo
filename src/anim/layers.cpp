@@ -18,7 +18,8 @@ bool finite(const LayerOptions &options) { return std::isfinite(options.play.spe
 
 bool finite(const LayerClip &c)
 {
-    return std::isfinite(c.time) && std::isfinite(c.fadeStart) && std::isfinite(c.fadeElapsed) && std::isfinite(c.fadeDuration) && finite(c.options);
+    return std::isfinite(c.time) && std::isfinite(c.fadeStart) && std::isfinite(c.fadeElapsed) && std::isfinite(c.fadeDuration) &&
+           finite(c.options);
 }
 
 const std::string kNone;
@@ -46,7 +47,10 @@ LayerStack::LayerStack(const assets::Model &model, const std::vector<Clip> &clip
     }
 }
 
-LayerStack::Entry *LayerStack::Layer::current() noexcept { return !entries.empty() && !entries.back().state.leaving ? &entries.back() : nullptr; }
+LayerStack::Entry *LayerStack::Layer::current() noexcept
+{
+    return !entries.empty() && !entries.back().state.leaving ? &entries.back() : nullptr;
+}
 
 const LayerStack::Entry *LayerStack::Layer::current() const noexcept
 {
@@ -116,7 +120,8 @@ core::Result<LayerStack::Entry> LayerStack::makeEntry(const LayerClip &state, bo
         for (std::size_t i = 0; i < count; ++i)
         {
             std::size_t steps = 0;
-            for (int n = static_cast<int>(i); n >= 0 && static_cast<std::size_t>(n) < count && steps <= count; n = parents_[static_cast<std::size_t>(n)], ++steps)
+            for (int n = static_cast<int>(i); n >= 0 && static_cast<std::size_t>(n) < count && steps <= count;
+                 n = parents_[static_cast<std::size_t>(n)], ++steps)
             {
                 if (roots[static_cast<std::size_t>(n)] != 0)
                 {
@@ -153,7 +158,8 @@ core::Result<> LayerStack::play(int layer, std::string_view clip, float fadeSeco
     }
     if (!std::isfinite(fadeSeconds) || !finite(options) || options.weight < 0.0f)
     {
-        return makeError(ErrorCode::kInvalidArgument, "LayerStack::play: the fade, the speed or the weight is not finite, or the weight is negative");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "LayerStack::play: the fade, the speed or the weight is not finite, or the weight is negative");
     }
     const bool fade = fadeSeconds > 0.0f;
     LayerClip state;
@@ -390,7 +396,8 @@ core::Result<> LayerStack::setPlayback(std::span<const LayerPlayback> layers)
             // Temps ramené dans le clip de ce modèle (comme `AnimatedModel::setPlayback`).
             if (e->clip >= 0)
             {
-                e->state.time = advanceClipTime(c.time, 0.0f, (*clips_)[static_cast<std::size_t>(e->clip)].duration(), c.options.play.loop).time;
+                e->state.time =
+                    advanceClipTime(c.time, 0.0f, (*clips_)[static_cast<std::size_t>(e->clip)].duration(), c.options.play.loop).time;
             }
             e->state.fadeElapsed = std::max(c.fadeElapsed, 0.0f);
             e->state.fadeStart = std::clamp(c.fadeStart, 0.0f, 1.0f);

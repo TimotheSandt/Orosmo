@@ -28,7 +28,10 @@ runs:
         found=false
         while IFS= read -r p; do
           p="${p/#\~/$HOME}"
-          [ -n "$p" ] && [ -d "$p" ] && [ -n "$(ls -A "$p" 2>/dev/null)" ] && found=true
+          # `if` plutôt qu'une liste `&&` : le statut de la boucle ne dépend pas de l'exemption de `bash -e` pour les listes.
+          if [ -n "$p" ] && [ -d "$p" ] && [ -n "$(ls -A "$p" 2>/dev/null)" ]; then
+            found=true
+          fi
         done <<< "$PATHS"
         echo "found=$found" >> "$GITHUB_OUTPUT"
         [ "$found" = true ] || echo "nothing to save in: $PATHS (previous entry kept)"
