@@ -125,7 +125,7 @@ _DEPS_RC := $(shell TRIPLET=$(_DEPS_TRIPLET) sh tools/setup-linux-deps.sh 1>&2; 
 ifneq ($(_DEPS_RC),0)
 # Without vcpkg's glm the compiler would silently take /usr/include/glm (libglm-dev), if it is still installed.
 ifneq ($(shell g=vcpkg_installed/$(_DEPS_TRIPLET)/include/glm; [ -f $$g/glm.hpp ] && [ ! -L $$g ] && echo ok),ok)
-$(error glm now comes from vcpkg: run '~/vcpkg/vcpkg install' at the repository root, then 'make fclean demo-fclean', then make again)
+$(error glm now comes from vcpkg and is missing: do what the message above says, then 'make fclean demo-fclean', then make again)
 endif
 $(warning tools/setup-linux-deps.sh failed (see above): install the apt packages and run 'vcpkg install' as described in README.md)
 endif

@@ -591,6 +591,9 @@ class SceneRenderer
     bool depthPrepass_ = false;
     bool prepassThisFrame_ = false; // depthPrepass_ lu au beginFrame (ou éclairage à demi-résolution)
     std::uint32_t halfTiles_ = 0;   // G1312 : tuiles de l'image ouverte
+    // Plugins qui en remplissent, figés à beginFrame avec les définitions des programmes : un réglage changé pendant l'image vaut pour
+    // la suivante.
+    std::vector<RenderFeature *> halfFeatures_;
     HalfLighting half_;
     HalfLightingEdges halfEdges_ = HalfLightingEdges::kExact;
     bool cameraRelative_ = false;

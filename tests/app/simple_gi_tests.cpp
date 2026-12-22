@@ -289,6 +289,7 @@ TEST_SUITE("app/simple/gpu")
             early.start();
             REQUIRE(early.application->globalIllumination() != nullptr);
             CHECK(early.application->globalIllumination()->settings().halfResolution);
+            CHECK(early.game.globalIlluminationHalfResolution());
             early.picture();
             CHECK(early.application->device().validationErrorCount() == 0);
             CHECK(early.game.error().empty());

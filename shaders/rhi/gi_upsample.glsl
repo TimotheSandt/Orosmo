@@ -6,12 +6,17 @@
 
 vec3 giIrradianceUpsampled(vec3 pos, vec3 n, vec3 toEye, out float weight)
 {
-#ifdef OROSMO_GI_HALF
+#if defined(OROSMO_GI_HALF) && defined(OROSMO_HALF_LIGHTING)
     if (orosmoHalfUsable)
     {
         const vec4 light = orosmoHalfRead(OROSMO_HALF_GI_TILE); // déjà multipliée par son poids
-        weight = light.a;
-        return light.a > 0.0 ? light.rgb / light.a : vec3(0.0);
+        if (light.a > 0.0)
+        {
+            weight = light.a;
+            return light.rgb / light.a;
+        }
+        // Aucun voisin dans une grille : le pixel peut être dans un volume plus étroit que leur écart. Hors de tout volume, le calcul
+        // entier s'arrête au test des boîtes.
     }
 #endif
     return giIrradiance(pos, n, toEye, weight);
