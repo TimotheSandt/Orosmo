@@ -622,9 +622,9 @@ void main()
                 REQUIRE(s.gpu.device);
                 rd::Mesh back = background(s);
                 rd::MeshBuilder plate(rd::MeshLayout::kPbr);
-                plate.addPlane({2.0f, 2.0f});
+                plate.addPlane({0.8f, 0.8f}); // la boîte est agrandie de l'épaisseur : une plaque plus grande lirait presque toute l'image
                 rd::Mesh glass = tests::valueOf(plate.create(*s.gpu.device));
-                glass.setMaterial(s.material(glassDesc(0.6f, 0.0f, {1.0f, 0.6f, 0.3f}, 1.0f)));
+                glass.setMaterial(s.material(glassDesc(0.2f, 0.0f, {1.0f, 0.6f, 0.3f}, 1.0f)));
                 glass.setModelMatrix(glassMatrix());
                 const auto partial = s.render({&back, &glass});
                 const Rect area = s.renderer->transmissionCopyArea();
@@ -633,7 +633,7 @@ void main()
 
                 // Sommets réécrits (mêmes valeurs) : boîte plus sûre, copie entière et tous les mips.
                 rd::Mesh moved = tests::valueOf(plate.create(*s.gpu.device));
-                moved.setMaterial(s.material(glassDesc(0.6f, 0.0f, {1.0f, 0.6f, 0.3f}, 1.0f)));
+                moved.setMaterial(s.material(glassDesc(0.2f, 0.0f, {1.0f, 0.6f, 0.3f}, 1.0f)));
                 moved.setModelMatrix(glassMatrix());
                 CHECK(moved.staticVertices());
                 REQUIRE(moved.updateVertices({}).has_value());
@@ -648,7 +648,7 @@ void main()
 
                 // Verre dépoli : niveaux 2 et au-delà lus, copie entière.
                 rd::Mesh frosted = tests::valueOf(plate.create(*s.gpu.device));
-                frosted.setMaterial(s.material(glassDesc(0.6f, 0.5f, {1.0f, 0.6f, 0.3f}, 1.0f)));
+                frosted.setMaterial(s.material(glassDesc(0.2f, 0.5f, {1.0f, 0.6f, 0.3f}, 1.0f)));
                 frosted.setModelMatrix(glassMatrix());
                 (void)s.render({&back, &frosted, &glass});
                 CHECK(s.renderer->transmissionCopyArea().width == side);
