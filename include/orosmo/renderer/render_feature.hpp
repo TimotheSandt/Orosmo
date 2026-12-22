@@ -15,7 +15,9 @@
 #include "orosmo/rhi/types.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <initializer_list>
 #include <optional>
 #include <string>
 #include <vector>
@@ -140,6 +142,15 @@ constexpr std::uint64_t mixPassSignature(std::uint64_t seed, std::uint64_t value
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
     return z ^ (z >> 31);
 }
+// Réglages en virgule flottante, par leurs bits.
+constexpr std::uint64_t mixPassSignature(std::uint64_t seed, std::initializer_list<float> values) noexcept
+{
+    for (const float v : values)
+    {
+        seed = mixPassSignature(seed, std::uint64_t{std::bit_cast<std::uint32_t>(v)});
+    }
+    return seed;
+}
 template <typename Handle>
 constexpr std::uint64_t mixPassSignature(std::uint64_t seed, Handle handle) noexcept
     requires requires {
@@ -224,9 +235,9 @@ class RenderFeature
     // rend la même valeur qu'à l'image précédente (et que plugins, cibles et tailles du renderer ne changent pas), le renderer
     // garde le graphe : `declarePasses` n'est PAS rappelé, les passes déjà déclarées s'exécutent de nouveau. Leurs fonctions lisent
     // donc l'état de l'image au moment de l'exécution (membres du plugin, `ctx.texture`, `ctx.frame()`), jamais une valeur de
-    // l'image de déclaration copiée dans la capture, et `declarePasses` ne fait aucun travail par image (envoi, création d'un
-    // groupe : dans `prepare` ou dans la passe). `std::nullopt` (défaut, plugins d'avant M8) : pas de cache, le graphe entier est
-    // reconstruit à chaque image. Voir `mixPassSignature`.
+    // l'image de déclaration copiée dans la capture (sauf si elle entre dans la signature : réglages d'un effet), et `declarePasses` ne
+    // fait aucun travail par image (envoi, création d'un groupe : dans `prepare` ou dans la passe). `std::nullopt` (défaut, plugins d'avant
+    // M8) : pas de cache, le graphe entier est reconstruit à chaque image. Voir `mixPassSignature`.
     virtual std::optional<std::uint64_t> passSignature() const { return std::nullopt; }
     // M10 bis L20 (A153 point 4) : « receveur de transparents » (transparent receiver ; la file « Transparent » d'Unity, la passe
     // « Translucency » d'Unreal). Vrai : le renderer peut confier à ce plugin, par `receiveTransparent`, un maillage mélangé qu'il ne

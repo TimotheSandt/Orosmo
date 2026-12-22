@@ -44,6 +44,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/bind_group_cache.hpp"
 #include "orosmo/renderer/gi_cascade.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
@@ -423,7 +424,7 @@ class GiFeature final : public RenderFeature
     std::vector<glm::vec3> batchPositions_;   // leurs positions (repère des shaders)
     std::uint32_t reflectionCursor_ = 0;
     std::optional<std::uint32_t> reflectionSlot_; // couche capturée à cette image
-    std::vector<rhi::BindGroupHandle> frameGroups_;
+    BindGroupCache frameGroups_;
     GiStats stats_;
 };
 

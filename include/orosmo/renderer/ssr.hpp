@@ -193,6 +193,7 @@ class SsrFeature final : public PostEffect
   private:
     explicit SsrFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
     core::Result<std::shared_ptr<ShaderProgram>> traceProgram(SsrTrace trace, bool environment, bool probes);
 
     SsrSettings settings_;

@@ -556,20 +556,6 @@ bool SceneRenderer::needsHistory() const noexcept
            (frameGenMode_ != nullptr && frameGenMode_->description().needsHistory);
 }
 
-namespace
-{
-bool sameEntries(const std::vector<rhi::BindGroupEntry> &a, const std::vector<rhi::BindGroupEntry> &b)
-{
-    return std::ranges::equal(a, b,
-                              [](const rhi::BindGroupEntry &x, const rhi::BindGroupEntry &y)
-                              {
-                                  return x.binding == y.binding && x.type == y.type && x.buffer == y.buffer && x.offset == y.offset &&
-                                         x.size == y.size && x.dynamicOffset == y.dynamicOffset && x.texture == y.texture &&
-                                         x.sampler == y.sampler && x.mipLevel == y.mipLevel;
-                              });
-}
-} // namespace
-
 core::Result<> SceneRenderer::rebuildFrameGroup(LightManager &lights, bool featuresDeclared)
 {
     // Un groupe 0 par zone de l'anneau (son tampon change d'une zone à l'autre), refait seulement si une de ses liaisons change.
@@ -578,7 +564,7 @@ core::Result<> SceneRenderer::rebuildFrameGroup(LightManager &lights, bool featu
     SlotGroups &slot = slotGroups_[ring_.slot()];
     const rhi::BufferHandle buffer = ring_.buffer();
     if (!slot.frame.isNull() && slot.buffer == buffer && slot.lights == lights.buffer().handle() &&
-        (!featuresDeclared || sameEntries(slot.features, featureFrameBindings_)))
+        (!featuresDeclared || slot.features == featureFrameBindings_))
     {
         frameGroup_ = slot.frame;
         frameResources_.group = frameGroup_;

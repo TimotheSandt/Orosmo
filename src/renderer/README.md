@@ -1,4 +1,4 @@
-# renderer
+#renderer
 
 Couche 3 de `docs/03` : ce qui se construit **sur** le RHI. Archive : `librenderer.a` (`src/renderer/`), API publique
 `include/orosmo/renderer/`. Dépend de `rhi`, `platform` et `core` seulement. Namespace `orosmo::renderer`.
@@ -36,6 +36,7 @@ en B6. Aucune ne se « lie » : tout passe par des handles RHI, des groupes de l
 | `mesh.hpp` | `Mesh` : sommets, index (chacun vérifié contre le nombre de sommets), instances optionnelles, attributs décrits par leurs tailles en flottants, transformation (translation, rotations X/Y/Z, échelle, ou matrice donnée par `setModelMatrix` depuis M6) et matrice des normales (inverse transposée, calculée par objet), faces éliminées (`setCullMode`, défaut `kNone`), textures liées (groupe 1), constantes de shader (push constants) |
 | `material.hpp` | REN-10 / REN-11 (M6) : `PbrMaterial` (bloc de paramètres std140 + groupe 1 : couleur de base, métal/rugosité, normale, occlusion, émission, bloc à la liaison 5, ombres en 6 et 7 ; **M10 bis L8** : vernis, tissu et parallaxe en 9 à 14, voir « Vernis, tissu et parallaxe »), `PbrDefaults` (textures neutres), `PbrMaterialDesc::features` → `pbrDefines` (variantes par définitions, A48, A71), `instantiate` (instance qui surcharge les paramètres), `setParams`, `rebuild` (nouvel atlas d'ombres) ; `PbrShaderCache` (un programme `mesh_pbr.vert` + `mesh_pbr.frag` par combinaison) ; `kPbrVertexAttributeSizes` (position, normale, uv, tangente, couleur) |
 | `ibl.hpp` | REN-13 (M6) : `EquirectImage`, `equirectUv`/`equirectDirection` (−Z au centre, +Y en haut), `ShIrradiance` et `projectEquirect` (harmoniques sphériques d'ordre 2, irradiance / π), `computeBrdfLut` (A, B du split-sum, même BRDF que `pbr.glsl`), `ProbeSet` (16 sondes au plus, poids (1 − d/r)², l'environnement complète), `IblFeature` (plugin : `setEnvironment`, `setIntensity`, `setProbes` ; liaisons de l'image 5 cube préfiltré, 6 table BRDF, 7 bloc `IblBlock`), `iblDefines()` pour un `PbrMaterial` éclairé par l'environnement |
+| `bind_group_cache.hpp` | `BindGroupCache` : groupes de liaison qu'une passe décrit à chaque image, gardés tant que leurs entrées ne changent pas (`get`), libérés après `kKeepFrames` images sans servir (`frameEnded`, à la fin de chaque image) ; post-traitements, éclairage global, ombres et repère de la demi-résolution |
 | `fullscreen_blit.hpp` | `FullscreenBlit` : copie plein écran par triangle (le RHI n'a pas de commande de blit) ; `draw` respecte le viewport et le ciseau actifs ; `compose` pose une source prémultipliée sur la cible |
 | `upscaling.hpp` | extensions de fin d'image : `IUpscaleMode` (avec `initialize`/`shutdown`), `IAdvancedUpscaleMode`, `IPostProcessPass`, `IFrameGenerationMode`, `BilinearBlitUpscaleMode` |
 | `dynamic_resolution.hpp` | **REN-20b (M10 bis L4, noyau)** : `DynamicResolution` (contrôleur de résolution dynamique : `create`, `validate`, `setSettings`, `update`, `scale`, `level`, `levelCount`, `scaleOfLevel`, `reset`, `stats`, `setEnabled`, `attachGpuTimer`, `beginFrame` / `endFrame`), `DynamicResolutionSettings` (`targetFrameTimeMs`, `minScale`, `maxScale`, `scaleStep`, `historyFrames`, `headroom`, `cooldownFrames`, `maxStepsDown`, `maxStepsUp`), `DynamicResolutionStats`. Voir « Résolution dynamique » plus bas |
@@ -103,8 +104,8 @@ const RgTexture scene = builder.resources().sceneColor;                     // r
 const RgTexture bright = graph.createTexture("bloom.bright", {.format = rhi::Format::kRGBA16Float,
                                                                .size = builder.resources().renderSize}); // transitoire
 graph.addPass("bloom.extract", PassType::kRaster, [=](RenderPassContext &ctx) -> core::Result<> {
-         ctx.encoder().setBindGroup(0, ctx.frame()->group);                 // groupe 0 : caméra, lumières, FrameData
-         /* lier ctx.texture(scene) au groupe 1, dessiner un triangle plein écran */ return {};
+    ctx.encoder().setBindGroup(0, ctx.frame()->group); // groupe 0 : caméra, lumières, FrameData
+    /* lier ctx.texture(scene) au groupe 1, dessiner un triangle plein écran */ return {};
      })
     .read(scene)                 // entrée : la scène telle qu'elle est à ce point de la déclaration
     .writeColor(bright);         // sortie : attachement (le graphe ouvre et referme la passe de rendu)
@@ -163,8 +164,10 @@ ressources GPU de l'image (`RenderGraph::setImportedTexture`), les liaisons du g
 renderer lisent les valeurs de l'image à l'exécution (`passOutput_`, historique). Un plugin sans signature (`std::nullopt`, défaut,
 plugins d'avant M8), une image en échec, `setRenderGraphCaching(false)` (`SceneRendererConfig::cacheRenderGraph`) : graphe
 reconstruit. `prepare` de chaque plugin est appelé à chaque image, tous avant les `declarePasses` d'une reconstruction. Plugins du
-moteur avec signature : ombres, forward+, IBL, couche 2D, transparents, vue de debug des AOV ; sans (reconstruit à chaque image,
-G340) : post-traitements, GPU-driven, vues. Compteurs : `graphBuildCount()`, `graphReused()`, `RenderGraph::compileCount()`.
+moteur avec signature : ombres, forward+, IBL, éclairage global, couche 2D, transparents, vue de debug des AOV, bloom, tonemap,
+étalonnage, vignettage, réflexions écran (`PostEffect::declareSignature` : tout ce que `declare` copie dans ses passes), et tout effet
+éteint ; sans (reconstruit à chaque image tant qu'il est allumé, G340) : exposition automatique, anticrénelage, TAA, profondeur de
+champ, flou de mouvement, GPU-driven, vues. Compteurs : `graphBuildCount()`, `graphReused()`, `RenderGraph::compileCount()`.
 Tests : `tests/renderer/graph_cache_tests.cpp` (suites `renderer/graph-cache`, `renderer/frames-in-flight`) et le cas A61 C de
 `render_graph_tests.cpp`.
 
@@ -486,7 +489,8 @@ leurs données (taille et niveaux réglés sur le fichier), lumières en `kLoade
 
 ```cpp
 auto bake = GiBake::begin(*gi, lights, {.bounces = 4});       // gi : GiFeature avec setVolume / addReflectionProbe
-while (!bake->done()) { bake->update(); /* une image */ }
+while (!bake->done()) {
+    bake->update(); /* une image */ }
 auto data = bake->finish();                                    // BakedLighting
 (void)saveBakedLighting("scene.oglight", *data);
 // Plus tard, même sans compute :
@@ -871,9 +875,9 @@ if (scene->supported()) {
     auto box = scene->addMesh(rd::MeshBuilder().addBox({0.5f, 0.5f, 0.5f}).build()).value();
     auto id = scene->addInstance({.mesh = box, .transform = model, .instanceId = 7}).value();
     // Shader : #include "orosmo/ray_query.glsl" juste après #version, compilé avec scene->shaderDefines().
-    scene->commit(encoder);                                    // avant le dispatch, dans le même encodeur
+    scene->commit(encoder); // avant le dispatch, dans le même encodeur
     rhi::BindGroupDesc group;
-    scene->appendBindings(group.entries, 0);                   // liaisons 0 à 3 ; celles du plugin à partir de 4
+    scene->appendBindings(group.entries, 0); // liaisons 0 à 3 ; celles du plugin à partir de 4
 }
 ```
 

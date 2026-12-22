@@ -50,6 +50,12 @@ core::Result<std::unique_ptr<BloomFeature>> BloomFeature::create(std::shared_ptr
     return feature;
 }
 
+std::optional<std::uint64_t> BloomFeature::declareSignature() const
+{
+    const BloomSettings &s = settings_;
+    return mixPassSignature(mixPassSignature(0, {s.threshold, s.knee, s.intensity, s.radius, s.maxLuminance}), std::uint64_t{s.levels});
+}
+
 core::Result<> BloomFeature::declare(RenderGraphBuilder &builder)
 {
     RenderGraph &graph = builder.graph();

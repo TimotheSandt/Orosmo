@@ -170,11 +170,7 @@ GiFeature::GiFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache 
 {
 }
 
-GiFeature::~GiFeature()
-{
-    frameEnded();
-    release();
-}
+GiFeature::~GiFeature() { release(); }
 
 void GiFeature::release() noexcept
 {
@@ -1666,25 +1662,9 @@ std::optional<std::uint64_t> GiFeature::passSignature() const
     return mixPassSignature(signature, std::uint64_t{reflectionLevels_});
 }
 
-void GiFeature::frameEnded() noexcept
-{
-    for (const rhi::BindGroupHandle group : frameGroups_)
-    {
-        device_.destroy(group);
-    }
-    frameGroups_.clear();
-}
+void GiFeature::frameEnded() noexcept { frameGroups_.frameEnded(); }
 
-core::Result<rhi::BindGroupHandle> GiFeature::frameGroup(const rhi::BindGroupDesc &desc)
-{
-    auto group = device_.createBindGroup(desc);
-    if (!group)
-    {
-        return std::unexpected(group.error());
-    }
-    frameGroups_.push_back(*group);
-    return *group;
-}
+core::Result<rhi::BindGroupHandle> GiFeature::frameGroup(const rhi::BindGroupDesc &desc) { return frameGroups_.get(device_, desc); }
 
 core::Result<std::shared_ptr<ShaderProgram>> GiFeature::captureProgram(std::uint32_t variant)
 {
