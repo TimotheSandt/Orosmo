@@ -1646,12 +1646,13 @@ bool ShadowFeature::halfChannelsSuffice() const noexcept
     {
         return false;
     }
-    // La directionnelle a toujours sa voie ; une locale qui demande une ombre en prend une, même si le budget ne la sert pas.
+    // La directionnelle a toujours sa voie ; une locale qui demande une ombre en prend une, même si le budget ne la sert pas. Une
+    // lumière cuite chargée n'a plus d'ombre en temps réel : elle n'en prend pas.
     std::uint32_t channels = 1;
     for (const Light &light : lights_->lights())
     {
         const bool local = light.type != LightType::kNone && light.type != LightType::kAmbient && light.type != LightType::kDirectional;
-        channels += local && light.shadowMode != ShadowMode::kNone ? 1u : 0u;
+        channels += local && resolveShadowBehavior(light.mobility, light.shadowMode, lights_->bakedLighting()).realtime ? 1u : 0u;
     }
     return channels <= kHalfShadowLights;
 }

@@ -809,6 +809,18 @@ TEST_SUITE("app/simple/gpu")
             d.picture();
             CHECK(all); // the sun and three spot lights : a channel each
 
+            // A baked light whose data is loaded has no shadow of its own any more : no channel, nothing remembered.
+            d.application->lights().setBakedLighting(orosmo::renderer::BakedLightingState::kLoaded);
+            const Entity baked = d.scene().spotLight({0.7f, 3.0f, 2.0f}, {-0.2f, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f);
+            baked.setLightMode(LightMode::Baked);
+            d.frames(2);
+            CHECK(all);
+            baked.setActive(false);
+            d.frames(1);
+            d.application->lights().setBakedLighting(orosmo::renderer::BakedLightingState::kNone);
+            d.frames(1);
+            CHECK(all);
+
             const Entity fifth = d.scene().spotLight({-0.7f, 3.0f, 2.0f}, {0.2f, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f);
             fifth.setShadow(Shadow::Cast);
             d.frames(1);

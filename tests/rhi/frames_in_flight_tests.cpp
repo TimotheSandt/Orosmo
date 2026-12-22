@@ -111,7 +111,7 @@ TEST_SUITE("rhi/backend/frames-in-flight")
     {
         // Détruit avant la soumission de son encodeur, le groupe ne portait que la série de la soumission d'avant : une ressource
         // créée entre deux images (avant l'attente de `beginFrame`) le libérait pendant que le GPU le lisait. Le calcul est long
-        // pour être encore en cours à ce moment ; plus court, le test passe sans rien prouver (jamais l'inverse).
+        // pour être encore en cours à ce moment, ce que l'horodatage écrit après lui confirme ; s'il est déjà fini, rien à vérifier.
         FOR_EACH_BACKEND(backend)
         {
             for (std::uint32_t n = 1; n <= kMaxFramesInFlight; ++n)
@@ -139,11 +139,27 @@ void main()
                 encoder->bindComputePipeline(*pipe);
                 encoder->setBindGroup(0, *group);
                 encoder->dispatch(256, 1, 1);
+                QueryPoolHandle end;
+                if (gpu->capabilities().timestampQueries)
+                {
+                    auto pool = gpu->createQueryPool(1, "end of the long dispatch");
+                    REQUIRE(pool.has_value());
+                    end = *pool;
+                    encoder->writeTimestamp(end, 0);
+                }
                 gpu->destroy(*group); // l'encodeur n'est pas encore soumis
                 REQUIRE(gpu->submit(std::move(encoder)).has_value());
                 for (std::uint32_t presents = 0; presents < n; ++presents)
                     REQUIRE(gpu->present().has_value());
                 (void)gpu.buffer(BufferUsage::kVertex, {}, 16); // libère ce qui est prêt, sans attendre le GPU
+                const std::size_t pending = gpu->stats().pendingDestruction;
+                if (!end.isNull())
+                {
+                    auto finished = gpu->timestampsReady(end, 0, 1); // lu APRÈS le compte : pas fini ici, donc pas fini à la création
+                    REQUIRE(finished.has_value());
+                    if (!*finished)
+                        CHECK(pending == 1);
+                }
                 gpu->waitIdle();
                 CHECK(gpu->stats().pendingDestruction == 0);
                 gpu.expectNoValidationErrors();
