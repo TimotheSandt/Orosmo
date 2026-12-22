@@ -148,7 +148,7 @@ class LightingScene final : public oro::Scene
 
         placeCamera(kCameraPosition, kCameraLookAt);
         apply();
-        if (setup.dynamicResolutionMs)
+        if (setup.dynamicResolutionMs && (!setup.dynamicResolutionNeedsGpuTimer || app().device().capabilities().timestampQueries))
         {
             setDynamicResolutionOn(true);
             LOG_INFO("Lighting scene: dynamic resolution ", dynamicResolutionOn() ? "on" : "off", " at start, GPU budget ",
@@ -508,6 +508,15 @@ void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes, Time
     out.unsetf(std::ios::floatfield);
 }
 
+std::optional<float> startingDynamicResolutionMs(const LightingRun &run)
+{
+    if (run.dynamicResolutionMs)
+        return run.dynamicResolutionMs;
+    const bool played = !run.headless && run.captureDirectory.empty() && !run.setup.bake;
+    const bool measured = !run.perfReport.empty() || run.gpuTimings;
+    return played && !measured ? std::optional<float>(kDefaultDynamicResolutionMs) : std::nullopt;
+}
+
 int runLightingDemo(const LightingRun &run)
 {
     app::ApplicationSettings settings;
@@ -554,11 +563,9 @@ int runLightingDemo(const LightingRun &run)
     setup.hudLevel = run.hudLevel;
     setup.gpuTimings = run.gpuTimings ? GpuTimingsMode::kOn : run.gpuTimingsMode;
     setup.vsync = settings.vsync;
-    setup.dynamicResolutionMs = run.dynamicResolutionMs;
-    // Jouée en fenêtre : résolution dynamique allumée d'office (touche 8 : éteinte), sans elle un GPU intégré reste loin de 60 images
-    // par seconde (G1306). Captures, cuisson et mesures (--perf-report, --gpu-timings on) : pleine résolution.
-    if (!setup.dynamicResolutionMs && liveToggles && run.perfReport.empty() && !run.gpuTimings)
-        setup.dynamicResolutionMs = kDefaultDynamicResolutionMs;
+    // Jouée en fenêtre : allumée d'office (touche 8 : éteinte), sans elle un GPU intégré reste loin de 60 images par seconde (G1306).
+    setup.dynamicResolutionMs = startingDynamicResolutionMs(run);
+    setup.dynamicResolutionNeedsGpuTimer = !run.dynamicResolutionMs;
     prepareLightingGame(game, setup);
 
     auto created = app::Application::create(game.settings());
