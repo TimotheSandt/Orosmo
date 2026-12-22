@@ -397,6 +397,7 @@ TEST_SUITE("renderer/area-light")
         CHECK_FALSE(merges(changed([](auto &f) { f[0].twoSided = true; })));
         CHECK_FALSE(merges(changed([](auto &f) { f[2].position.x += 0.05f; })));
         CHECK_FALSE(merges(changed([](auto &f) { f[1].halfWidth *= 1.2f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[1].a *= 4.0f; }))); // portées différentes de part et d'autre (revue de #194)
         CHECK_FALSE(merges(changed([](auto &f) { std::swap(f[1], f[2]); })));
         glm::mat4 sheared(1.0f);
         sheared[1][0] = 0.4f; // parallélépipède penché : ses faces ne sont pas des rectangles
@@ -793,8 +794,17 @@ void main()
                 // ne sait pas mesurer en simple précision (G1365).
                 p += lights[light].direction * 0.02f;
             }
-            const glm::vec3 n = direction();
+            glm::vec3 n = direction();
             const glm::vec3 v = direction();
+            if (light != 3 && k < 256)
+            {
+                // Devant la lampe, à peine assez loin pour le calcul de loin, horizon au travers de son centre : la moitié éclaire (revue
+                // de #194).
+                const rd::Light &l = lights[light];
+                const float across = std::sqrt(20.0f * (l.halfWidth * l.halfWidth + l.halfHeight * l.halfHeight));
+                p = at + l.direction * across * (1.01f + 0.2f * static_cast<float>(k) / 256.0f);
+                n = glm::normalize(glm::cross(l.direction, n));
+            }
             in.emplace_back(p, static_cast<float>(light));
             in.emplace_back(n, 0.0f);
             in.emplace_back(glm::dot(n, v) < 0.0f ? -v : v, 0.0f);
@@ -884,9 +894,9 @@ void main()
                 const float *w = worst[light];
                 MESSAGE(names[light], ": form factor ", w[0], ", lobe ", w[1], ", form factor alone ", w[2], ", window ", w[3],
                         ", wide lobe ", w[4], ", matrix ", w[5], ", far ", far[light], ", lit ", lit[light]);
-                CHECK(w[0] < 8e-4f);
+                CHECK(w[0] < 2e-4f);
                 CHECK(w[1] < 6e-4f);
-                CHECK(w[2] < 8e-4f);
+                CHECK(w[2] < 2e-4f);
                 CHECK(w[3] < (light == 3 ? 0.03f : 1e-4f)); // pavé : distance prise à sa sphère, plus à celle de chaque face
                 CHECK(w[4] < 1e-2f);                        // compte pour 1/17 dans mesh.frag
                 CHECK(w[5] < 6.5e-3f);

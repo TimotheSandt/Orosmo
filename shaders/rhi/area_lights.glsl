@@ -208,7 +208,7 @@ bool areaBoxFace(vec3 center, vec3 depth, float offset, out vec3 face)
 //   aire / π × |q · N| / s² × (q.z + k / s × (24 q.z ((q · T)² + (q · B)²) / s - 8 (T.z q · T + B.z q · B) - 4 q.z (|T|² + |B|²)))
 // Tout y est produit scalaire : ni repère local ni matrice pour les demi-axes. Un pavé est la somme de ses faces, un rectangle allongé celle
 // de `parts` morceaux. Au-delà de kAreaFarRatio fois |T|² + |B|² (le double si la surface traverse l'horizon), l'écart avec l'intégrale
-// exacte reste sous 6e-4 ; en deçà : ltcIntegrate.
+// exacte reste sous 4e-4 (facteur de forme : 1e-4) ; en deçà : ltcIntegrate.
 const float kAreaFarRatio = 10.0;
 const float kAreaFarLobeRatio = 4.0;     // lobe large, pondéré par 1/17 (OROSMO_LOBE_POINT)
 const float kAreaFarFineLobeRatio = 8.0; // lobe d'un matériau PBR (OROSMO_LOBE_FINE)
@@ -254,7 +254,11 @@ float areaSecondOrder(float z, float s, float k, float qT, float qB, float tz, f
 {
     float i = 1.0 / s;
     float bend = z * (24.0 * i * (qT * qT + qB * qB) - 4.0 * extent2) - 8.0 * (tz * qT + bz * qB);
-    return max(z + k * i * bend, 0.0) * i * i;
+    float h = z + k * i * bend;
+    // Surface qui traverse l'horizon : seule la partie au-dessus éclaire. Moyenne de max(z, 0) sur des hauteurs réparties également sur
+    // ± w, w de même variance que celles de la surface (exact quand un demi-axe est couché).
+    float w = sqrt(6.0 * k * (tz * tz + bz * bz));
+    return (abs(h) < w ? (h + w) * (h + w) / (4.0 * w) : max(h, 0.0)) * i * i;
 }
 
 // Un morceau : centre `q` (|q|² = s), demi-axes `t` et `b` (|t|² = tt, |b|² = bb), qT = q · t, qB = q · b. Ajoute à `sum` (diffus, lobe),

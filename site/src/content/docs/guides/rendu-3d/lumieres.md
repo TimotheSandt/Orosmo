@@ -83,7 +83,7 @@ lights.addLight(rd::diskLight({.position = {3.0f, 2.5f, 0.0f}, .direction = {0.0
   shader les calcule à part, avant l'éclairage global et les ombres ; une seule lampe ombrée les ramène toutes dans la boucle commune.
 
 Le calcul suit les *Linearly Transformed Cosines* (Heitz et al., 2016) : près de la lampe, le diffus est exact (facteur de forme
-du polygone) ; au-delà d'environ trois fois sa demi-diagonale, un développement autour de son centre le remplace, à 6e-4 près pour un
+du polygone) ; au-delà d'environ trois fois sa demi-diagonale, un développement autour de son centre le remplace, à 1e-4 près pour un
 facteur de forme de 0 à 1. Le reflet GGX utilise une table précalculée (`kLtcTable`, 32 × 32, générée par `tools/ltc_fit.py`). Un disque
 est intégré comme un polygone de 16 côtés de même aire. Les deux programmes de maillage (`mesh.frag`, `mesh_pbr.frag`) les
 rendent, en forward comme en forward+, sous Vulkan et OpenGL ; voir

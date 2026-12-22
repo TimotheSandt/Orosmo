@@ -231,7 +231,8 @@ bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept
         const glm::vec3 apart = 0.5f * (front.position - back.position);
         const float along = glm::dot(apart, front.direction);
         const bool paired = glm::length(front.direction + back.direction) <= kBoxTolerance && front.halfWidth == back.halfWidth &&
-                            front.halfHeight == back.halfHeight && std::abs(glm::dot(front.direction, next.direction)) <= kBoxTolerance &&
+                            front.halfHeight == back.halfHeight && front.a == back.a &&
+                            std::abs(glm::dot(front.direction, next.direction)) <= kBoxTolerance &&
                             std::abs(glm::dot(front.axis, next.direction)) >= kAlignedCosine &&
                             std::abs(glm::dot(back.axis, next.direction)) >= kAlignedCosine;
         const bool fits = nearlyEqual(front.halfWidth, after.halfHeight) && nearlyEqual(front.halfHeight, next.halfWidth) &&
