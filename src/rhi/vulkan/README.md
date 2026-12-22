@@ -35,7 +35,10 @@ Un seul sémaphore à chronologie ; chaque soumission le fait croître de 1 (`Se
 suite (il devient périmé) et met la libération en file avec la série courante : elle s'exécute quand le GPU a atteint cette
 série (`collectReleases`) **et** que `framesInFlight()` images (A61 G, `DeviceDesc::framesInFlight`) ont été présentées depuis (même compteur que le backend OpenGL :
 `DeviceStats::pendingDestruction` évolue pareil) ; `waitIdle` libère sans attendre d'image, les tampons de transfert internes
-n'attendent que le GPU. `beginFrame` attend la série de l'image N - 2 (2 images d'avance au plus).
+n'attendent que le GPU. `beginFrame` (et `present` sans `beginFrame`) attend la série de l'image N - 2 (2 images d'avance au plus).
+
+Une ressource détruite **pendant** une image, avant la soumission de l'encodeur qui la lit, attend la dernière soumission de cette
+image : `finishFrame`, appelée par `present`, relève sa série (G1390).
 
 ## Tampons de commandes
 
@@ -161,7 +164,8 @@ L'état d'un `VkCommandBuffer` dure d'un dessin à l'autre et d'une passe à l'a
 - Requêtes de temps : une requête Vulkan doit être remise à zéro avant d'être réécrite. Hors passe, `vkCmdResetQueryPool` juste
   avant l'écriture ; dans une passe (interdit), la remise à zéro va dans un **prologue** soumis juste avant l'encodeur, et la même
   requête ne peut pas y être écrite deux fois par le même encodeur (`kUnsupported`).
-- Une ressource utilisée par un encodeur doit vivre jusqu'à son `submit` (la libération différée compte depuis la destruction).
+- Une ressource utilisée par un encodeur peut être détruite avant son `submit` si l'encodeur est soumis avant le `present` de la même
+  image (G1390). `waitIdle` entre les deux la libère quand même : elle doit alors vivre jusqu'au `submit`.
 
 ## Structures d'accélération (vk_acceleration.cpp, EXT-03, M10 bis L1)
 

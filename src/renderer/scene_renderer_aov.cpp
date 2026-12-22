@@ -95,7 +95,7 @@ class DebugViewFeature final : public RenderFeature
 
 } // namespace
 
-AovSet SceneRenderer::activeAovs() const
+AovSet SceneRenderer::requestedAovs() const
 {
     AovSet set = aovDeclared_;
     if (motionVectorsEnabled_)
@@ -106,6 +106,12 @@ AovSet SceneRenderer::activeAovs() const
     {
         set = set | feature->requiredAovs();
     }
+    return set;
+}
+
+AovSet SceneRenderer::activeAovs() const
+{
+    AovSet set = requestedAovs();
     if (halfLightingTiles() != 0) // G1312 : normales de la pré-passe
     {
         set.add(Aov::kNormals);

@@ -750,6 +750,20 @@ void VulkanDevice::queueRelease(std::function<void()> release, bool waitFrames)
     pending_.push_back({serial, frame_, waitFrames, std::move(release)});
 }
 
+void VulkanDevice::finishFrame(Serial serial)
+{
+    frameSerials_[frame_ % framesInFlight_] = serial;
+    // Une ressource détruite pendant l'enregistrement de l'image porte la série de la soumission d'avant : son encodeur n'était pas
+    // encore soumis. Elle attend désormais la dernière soumission de l'image (G1390) ; sinon une création de ressource entre deux
+    // images, avant l'attente de `beginFrame`, la libérait pendant que le GPU la lisait.
+    for (Pending &p : pending_)
+    {
+        if (p.waitFrames && p.frame == frame_)
+            p.serial = std::max(p.serial, serial);
+    }
+    ++frame_;
+}
+
 void VulkanDevice::collectReleases(bool ignoreFrames)
 {
     if (pending_.empty())
