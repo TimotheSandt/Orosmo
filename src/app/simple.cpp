@@ -856,6 +856,19 @@ Game &Game::setGlobalIllumination(bool on)
     return *this;
 }
 
+Game &Game::setGlobalIlluminationHalfResolution(bool on)
+{
+    giHalf_ = on;
+    rd::GiFeature *gi = app_ != nullptr ? app_->globalIllumination() : nullptr;
+    if (gi == nullptr || gi->settings().halfResolution == on)
+        return *this;
+    rd::GiSettings settings = gi->settings();
+    settings.halfResolution = on;
+    if (auto set = gi->setSettings(settings); !set)
+        LOG_WARNING("setGlobalIlluminationHalfResolution: ", set.error().message);
+    return *this;
+}
+
 Game &Game::enableBakedLighting(BakedLightingQuality quality)
 {
     bakedAsked_ = true;
@@ -1254,6 +1267,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         rd::GiSettings gi;
         gi.probesPerFrame = giQuality_ == GlobalIlluminationQuality::Low ? 4u : giQuality_ == GlobalIlluminationQuality::High ? 16u : 8u;
         gi.captureResolution = giQuality_ == GlobalIlluminationQuality::Low ? 8u : 16u;
+        gi.halfResolution = giHalf_;
         const bool dynamic = giAsked_ || baking;
         gi.dynamicUpdates = dynamic;
         auto added = app_->enableGlobalIllumination(gi);

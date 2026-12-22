@@ -2472,6 +2472,12 @@ class Game
     // Shown or not (after `enableGlobalIllumination` ; any time, from the main thread).
     Game &setGlobalIllumination(bool on);
     bool globalIllumination() const noexcept { return giAsked_ && giOn_; }
+    // G1312 : the light that bounces computed for one pixel out of four, then enlarged along the surfaces (Unity HDRP's half
+    // resolution) : three to four times cheaper, no visible difference (the edges of the objects are computed whole). Any time, from
+    // the main thread, with `enableGlobalIllumination` or `enableBakedLighting` ; off by default. Needs compute shaders (without
+    // them : no effect).
+    Game &setGlobalIlluminationHalfResolution(bool on);
+    bool globalIlluminationHalfResolution() const noexcept { return giHalf_; }
     // M10 L7 : the scenes read their baked lighting (`Scene::bakedLighting`), made beforehand by running the program with
     // `--bake-lighting` (Unity's Baked Global Illumination). Before `run` / `attach`. Without `enableGlobalIllumination` the
     // light bounces only where it was baked ; with it, the scenes without a baked file keep the real-time bounces. Off by default.
@@ -3125,6 +3131,7 @@ class Game
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
     std::string giBakedFile_;                       // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
     bool giOn_ = true;
+    bool giHalf_ = false;  // G1312
     bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
     GlobalIlluminationQuality giQuality_ = GlobalIlluminationQuality::Medium;
     const void *giScene_ = nullptr;            // the scene whose volume and probes were given last

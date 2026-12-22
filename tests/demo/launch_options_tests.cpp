@@ -370,7 +370,7 @@ TEST_SUITE("Demo launch options")
         AssertEqual(
             demo::describeLightingEffects(all),
             std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
-                        "dedicated-shadows on, gi-volumes off, gi-cascades off, glass on"),
+                        "dedicated-shadows on, gi-volumes off, gi-cascades off, half-gi on, glass on"),
             "describeLightingEffects");
 
         // Chaque option éteint son effet seul ; la forme « = » et la casse sont acceptées.
@@ -383,6 +383,7 @@ TEST_SUITE("Demo launch options")
             {"--gi", &demo::LightingEffects::globalIllumination},
             {"--dedicated-shadows", &demo::LightingEffects::dedicatedShadows},
             {"--glass", &demo::LightingEffects::glass},
+            {"--half-gi", &demo::LightingEffects::halfGi},
         };
         for (const auto &[flag, member] : flags)
         {

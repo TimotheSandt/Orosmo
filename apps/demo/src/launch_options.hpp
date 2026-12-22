@@ -96,6 +96,7 @@ struct LightingEffects
     // M10 bis L12 (désactivés par défaut : l'image de la démo reste celle d'avant).
     bool giVolumes = false;  // --gi-volumes : un second volume de sondes, plus fin, chevauche le premier (le plus fin l'emporte)
     bool giCascades = false; // --gi-cascades : cascades de sondes qui suivent la caméra (Scene::probeCascades)
+    bool halfGi = true;      // --half-gi : éclairage global à demi-résolution (G1312) ; off : pour chaque pixel
     bool glass = true;       // --glass : la boule de verre (transmission) ; off : ni elle ni son socle (mesure du transparent)
 };
 
