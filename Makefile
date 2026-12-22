@@ -114,11 +114,13 @@ ifneq ($(_DEPS_TRIPLET),)
 # Goals that compile nothing, or that install the dependencies: skipped only when every goal is one of them (`make fclean all-debug`
 # is not).
 _DEPS_FREE_GOALS := clean clean-all fclean demo-clean demo-fclean check check-repo check-layers check-api check-headers \
-    check-determinism check-game-static info help setup setup-run install-deps install-deps-all
+    check-determinism check-game-static info help setup setup-run install-deps install-deps-demo \
+    install-deps-all
 ifneq ($(filter-out $(_DEPS_FREE_GOALS),$(or $(MAKECMDGOALS),all)),)
-_DEPS_OLD_GLM := $(shell [ -L vcpkg_installed/$(_DEPS_TRIPLET)/include/glm ] && echo yes)
-ifneq ($(_DEPS_OLD_GLM)$(if $(wildcard vcpkg_installed/$(_DEPS_TRIPLET)/.apt-linked),,missing),)
-$(info [deps] apt packages not linked yet (or include/glm still links to apt): running tools/setup-linux-deps.sh)
+# `bad` : glm missing (even with the marker), or still a link to apt's.
+_DEPS_GLM := $(shell g=vcpkg_installed/$(_DEPS_TRIPLET)/include/glm; [ -f $$g/glm.hpp ] && [ ! -L $$g ] || echo bad)
+ifneq ($(_DEPS_GLM)$(if $(wildcard vcpkg_installed/$(_DEPS_TRIPLET)/.apt-linked),,missing),)
+$(info [deps] apt packages not linked yet, or glm of vcpkg missing: running tools/setup-linux-deps.sh)
 _DEPS_RC := $(shell TRIPLET=$(_DEPS_TRIPLET) sh tools/setup-linux-deps.sh 1>&2; echo $$?)
 ifneq ($(_DEPS_RC),0)
 # Without vcpkg's glm the compiler would silently take /usr/include/glm (libglm-dev), if it is still installed.

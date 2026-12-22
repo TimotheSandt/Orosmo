@@ -285,7 +285,7 @@ l'exposition automatique mesure toute l'image (pas de pondération centrale) ; p
 
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
-| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramides de la profondeur la plus proche et la plus lointaine : niveau 0 = AOV profondeur linéaire (0 → `kSsrFar` dans la plus proche, 0 dans la plus lointaine), puis minimum et maximum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau pour les deux (`ssr_hiz.comp`) | AOV `linear-depth` → transitoires `post.ssr.hiz` et `post.ssr.hiz.far` (R32F, chaîne complète) |
+| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramides de la profondeur la plus proche et la plus lointaine : niveau 0 = AOV profondeur linéaire, lue sur place (0 → `kSsrFar` dans la plus proche, 0 dans la plus lointaine ; les textures commencent au niveau 1, G1310), puis minimum et maximum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau pour les deux (`ssr_hiz.comp`) | AOV `linear-depth` → transitoires `post.ssr.hiz` et `post.ssr.hiz.far` (R32F, chaîne complète) |
 | `post.ssr.trace` (plein écran) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, couleur touchée lue sur le cône du reflet, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramides ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F) |
 | `post.ssr.copy` | recopie dans la scène | `post.ssr.out` → scène |
 

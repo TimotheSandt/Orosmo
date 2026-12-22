@@ -178,6 +178,49 @@ nouvelle (simple précision comparée à la double, deux millions de paires).
 
 **Budget proposé** : passe de scène de `lighting` ≤ 13 ms en 1080p (au lieu de 24).
 
+### Coût de chaque effet seul (2026-12-21, G1308 à G1311)
+
+Chaque effet seul, tout le reste éteint. Release, Vulkan, 1430 × 1683, sans fenêtre, 300 images, 10e centile, meilleur de deux tours
+entrelacés avant / après (script d'essai, hors du dépôt), un navigateur ouvert à côté. Pour refaire la mesure sur une version :
+`python3 tools/lighting_costs.py --isolated --api vulkan --size 1430x1683 --frames 300 --runs 3` ; l'outil garde la médiane des tours,
+pas le meilleur, donc des valeurs un peu plus hautes. Les postes que le lot ne touche pas varient jusqu'à 0,9 ms d'une série à l'autre : c'est le bruit.
+
+| Effet seul | Ajouté avant (ms) | Ajouté après (ms) | Où |
+| --- | ---: | ---: | --- |
+| Objets lumineux qui éclairent | 4,0 | 3,3 | passe `scene` (six lumières de surface pour le cube) |
+| Éclairage global (pendant la convergence) | 3,5 | 3,1 | `scene` 1,8, passes `gi.*` 1,2 |
+| Lumières de surface | 2,3 | **0,5** | `scene` |
+| Réflexions écran (SSR) | 2,0 | 2,8 (bruit) | `post.ssr.*` 3,0, moins sur `scene` (pré-passe de profondeur) |
+| Ombres des lumières ponctuelles | 0,9 | 0,9 | `scene` |
+| Ombres dédiées, ombres douces, boule de verre | 0,2 à 0,8 | dans le bruit | `scene`, `transmission.copy` pour le verre |
+| Aucun effet (base) | 5,1 | 5,2 | `scene` 3,2 |
+| **Tout allumé (total)** | **19,8** | **18,1** | `scene` 12,4 → 10,9 |
+
+En fenêtre (1430 × 1683, gamescope sans affichage, `--vsync off`, deux lancements) : 36 à 37 images par seconde avant, 39 à 43 après,
+**71 à 74** avec la résolution dynamique (`--dynamic-resolution 15`), que la scène allume maintenant d'office en fenêtre.
+
+### Essai : découper le shader de la scène (2026-12-21, G1311)
+
+Shaders modifiés à la main, moteur inchangé, rien de gardé. Vulkan, 1430 × 1683, tous les effets, passe `scene`, 10e centile de 300
+images, meilleur de deux tours entrelacés. Chaque morceau seul comprend le tracé des objets et les AOV (moins de 0,9 ms).
+
+| Passe de scène | Pleine résolution (ms) | Demi-résolution (ms) |
+| --- | ---: | ---: |
+| Shader actuel, d'un bloc | 12,1 à 12,6 | |
+| Sans le calcul des ombres | 7,7 | |
+| Sans les ombres ni l'éclairage global | 4,6 | |
+| Ombres seules | 4,7 | 1,1 à 1,4 |
+| Éclairage global seul | 2,5 | 0,7 |
+| Sans les deux, avec l'agrandissement de deux textures (quatre voisins, poids par la profondeur) | 4,0 à 4,6 | |
+
+- **Séparer en pleine résolution ne rapporte rien** : 7,7 + 4,7 = 12,4 ms. Les morceaux seuls ne passent pas non plus en SIMD16.
+- **À demi-résolution**, estimation par addition : 4,0 à 4,6 + 1,1 à 1,4 + 0,7, soit environ 6 ms au lieu de 12, et environ 14 ms de GPU
+  par image au lieu de 20.
+- **Image** (simulée : quatre calculs aux centres des pixels de demi-résolution, sur le plan de la surface, puis interpolés) :
+  éclairage global, 32 pixels sur 2,4 millions au-delà d'un niveau (5/255 au plus) ; ombres, 0,08 % au-delà de 8 niveaux (43/255 au plus),
+  dans les pénombres et au pied des objets.
+- Non mesuré : les fuites aux silhouettes (la simulation reste sur la même surface), la caméra en mouvement, OpenGL.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

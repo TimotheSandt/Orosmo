@@ -1,7 +1,8 @@
 #version 450
 // REN-15 (M10 L3) : pyramides de la profondeur la plus PROCHE et la plus LOINTAINE pour la marche Hi-Z des réflexions écran
-// (SsrFeature, passe « post.ssr.hiz »). Niveau 0 (OROSMO_SSR_FROM_DEPTH) : la profondeur linéaire de l'AOV ; sans géométrie (0),
-// kSsrFar dans la plus proche et 0 dans la plus lointaine. Niveau i : minimum (et maximum) des texels 2x..2x+1 du niveau i - 1 ;
+// (SsrFeature, passe « post.ssr.hiz »). Le niveau 0 est la profondeur linéaire de l'AOV elle-même, lue sur place (sans
+// géométrie, 0 : kSsrFar pour la plus proche, 0 pour la plus lointaine) : les textures commencent au niveau 1, fait depuis elle
+// (OROSMO_SSR_FROM_DEPTH). Niveau i : minimum (et maximum) des texels 2x..2x+1 du niveau i - 1 ;
 // sur un bord de taille impaire, le dernier texel prend aussi la colonne (ou la ligne) restante (même règle que ssrBuildPyramid
 // et ssrBuildFarthestPyramid, ssr.cpp, et que hiz_build.comp). M10 bis : la plus lointaine laisse le Hi-Z sauter les cases où le
 // rayon passe derrière tout.
@@ -28,11 +29,10 @@ void main()
         return;
     }
 #ifdef OROSMO_SSR_FROM_DEPTH
-    float d = texelFetch(linearDepth, texel, 0).r;
-    imageStore(destination, texel, vec4(d > 0.0 ? d : kSsrFar));
-    imageStore(destinationFar, texel, vec4(d > 0.0 ? d : 0.0));
+    ivec2 sourceSize = textureSize(linearDepth, 0);
 #else
     ivec2 sourceSize = imageSize(source);
+#endif
     ivec2 first = min(texel * 2, sourceSize - 1);
     ivec2 last = min(texel * 2 + 1, sourceSize - 1);
     if (texel.x == size.x - 1)
@@ -49,11 +49,16 @@ void main()
     {
         for (int x = first.x; x <= last.x; ++x)
         {
+#ifdef OROSMO_SSR_FROM_DEPTH
+            float d = texelFetch(linearDepth, ivec2(x, y), 0).r;
+            closest = min(closest, d > 0.0 ? d : kSsrFar);
+            farthest = max(farthest, d);
+#else
             closest = min(closest, imageLoad(source, ivec2(x, y)).r);
             farthest = max(farthest, imageLoad(sourceFar, ivec2(x, y)).r);
+#endif
         }
     }
     imageStore(destination, texel, vec4(closest));
     imageStore(destinationFar, texel, vec4(farthest));
-#endif
 }
