@@ -79,9 +79,12 @@ lights.addLight(rd::diskLight({.position = {3.0f, 2.5f, 0.0f}, .direction = {0.0
   de la portée autour de la lumière, et pour une lumière à une face, seulement devant elle).
 - **Ombres** : avec le plugin d'ombres, celle d'un projecteur placé au centre, ouvert à 75° de l'axe. C'est une
   approximation : bord net, rien hors de ce cône ni derrière une lumière double face.
+- **Coût** : une lampe sans ombre (`shadowMode` à `kNone`) coûte nettement moins. Si aucune lumière de surface de la scène n'a d'ombre, le
+  shader les calcule à part, avant l'éclairage global et les ombres ; une seule lampe ombrée les ramène toutes dans la boucle commune.
 
-Le calcul suit les *Linearly Transformed Cosines* (Heitz et al., 2016) : le diffus est exact (facteur de forme du
-polygone), le reflet GGX utilise une table précalculée (`kLtcTable`, 32 × 32, générée par `tools/ltc_fit.py`). Un disque
+Le calcul suit les *Linearly Transformed Cosines* (Heitz et al., 2016) : près de la lampe, le diffus est exact (facteur de forme
+du polygone) ; au-delà d'environ trois fois sa demi-diagonale, un développement autour de son centre le remplace, à 6e-4 près pour un
+facteur de forme de 0 à 1. Le reflet GGX utilise une table précalculée (`kLtcTable`, 32 × 32, générée par `tools/ltc_fit.py`). Un disque
 est intégré comme un polygone de 16 côtés de même aire. Les deux programmes de maillage (`mesh.frag`, `mesh_pbr.frag`) les
 rendent, en forward comme en forward+, sous Vulkan et OpenGL ; voir
 [`tests/renderer/area_light_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/area_light_tests.cpp),
@@ -128,6 +131,8 @@ rd::GlowLightStats stats = rd::glowLights(sources, rd::kDefaultGlowLightBudget, 
 - **Budget** : `glowLights` donne d'abord une lumière à chaque objet, du plus puissant au moins puissant, puis leur forme
   complète si le budget le permet, sinon une ponctuelle ; au-delà, plus rien (`GlowLightStats::reduced`, `dropped`).
   `SceneRenderSystem::setEmissiveLightBudget` règle ce budget (32 par défaut).
+- **Un cube coûte une lumière** : ses six rectangles comptent dans le budget, mais le tampon du GPU les réunit en un pavé, et un pixel ne
+  calcule que les faces tournées vers lui (trois au plus).
 
 Voir [`tests/renderer/glow_light_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/glow_light_tests.cpp)
 (apport nul sur les faces de l'objet, facteur de forme et r² / d²).

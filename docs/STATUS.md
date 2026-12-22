@@ -33,6 +33,21 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, performances : lumières de surface et objets lumineux (`fix/M10bis-perf-lampes`, G1361 à G1365)
+
+Branche `fix/M10bis-perf-lampes` (2026-12-22), depuis `dev`.
+- **Pavé en une lumière** (G1361) : les six rectangles d'un cube qui luit sont réunis à l'envoi (`packLights`, `boxLightFromFaces`,
+  `light.cpp`) ; portée calculée sur le processeur, lumières vides sautées (`GpuLight::next`).
+- **Calcul de loin** (G1363) : développement au second ordre (`areaLightFar`, `area_lights.glsl`), polygone exact de près ; matrice du lobe
+  de `mesh.frag` en polynôme (G1362).
+- **Boucle à part** (G1364) : `OROSMO_AREA_LIGHTS_APART`, si aucune lumière de surface n'a d'ombre (`LightManager::areaLightShadows`).
+- **Mesuré** (`docs/PERF_BUDGETS.md`), scène `lighting`, 1430 × 1683, pleine résolution : temps GPU de l'image −21 %
+  sous Vulkan, −18 % sous OpenGL ; passe de scène 5,9 → 3,2 ms, total 15,3 → 12,4 ms (Vulkan, machine calme).
+- **Image** : 12 pixels sur 2,4 millions changent de plus de 1/255, dont 4 de plus de 8 (34 au plus), au bord de la boule de verre, où
+  Vulkan et OpenGL différaient déjà autant avant ce changement.
+- **Tests** : cas « G1361 », « G1363 » (`tests/renderer/area_light_tests.cpp`), « G1364 » (`tests/app/simple_light_tests.cpp`), Vulkan et
+  OpenGL. Démo : `apps/demo/bin/release/Orosmo --scene lighting`.
+
 ## M10 bis, performances : ombres à demi-résolution (`feat/M10bis-ombres-demi`, G1314)
 
 Branche `feat/M10bis-ombres-demi` (2026-12-21), PR #192 vers `dev`, construite sur la PR #191 (à fusionner avant).

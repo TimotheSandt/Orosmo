@@ -241,6 +241,38 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Lumières de surface et objets lumineux (2026-12-22, G1361 à G1364)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, pleine résolution, 10e centile de 300 images, médiane de trois tours entrelacés.
+« Avant » : `e3faee37`. La machine servait à d'autres travaux pendant ces séries et la fréquence du GPU changeait d'un tour à l'autre : les
+temps sont donc rapportés à une passe témoin du même lancement, que le changement ne touche pas (`post.bloom.composite`).
+
+| Temps rapporté au témoin | Avant | Après | Écart |
+| --- | ---: | ---: | ---: |
+| Vulkan, total des passes | 49,5 | 39,2 | **−21 %** |
+| Vulkan, passe `scene` | 20,5 | 11,1 | −46 % |
+| OpenGL, total des passes | 55,2 | 45,1 | **−18 %** |
+| Vulkan, total, une lumière de surface ombrée (boucle commune, G1364) | 49,9 | 43,8 | −12 % |
+
+En millisecondes, série calme de la nuit du 2026-12-22 (même calcul, avant la fusion de `dev`) : passe `scene` 5,89 → 3,17 ms, passe
+`transmission` 0,64 → 0,49 ms, total 15,26 → 12,44 ms. Le même programme sans aucune lumière de surface : `scene` 1,74 ms. Le néon, le disque
+et le cube coûtaient donc 4,1 ms dans cette passe, et en coûtent 1,4.
+
+Étapes, passe `scene` rapportée au reste de l'image (chaque ligne : sa propre série ; la première, bruitée : meilleur de deux tours) :
+
+| Étape | Avant | Après |
+| --- | ---: | ---: |
+| Calcul de loin au second ordre au lieu des sept points, pavé et boucle à part compris (G1361 à G1364) | 0,60 | 0,40 |
+| Vue, matrice du lobe et décalage de la caméra calculés une fois par pixel | 0,40 | 0,36 |
+| Tout, mais dans la boucle commune | 0,70 | 0,50 |
+
+Image : 12 pixels de plus de 1/255 sur 2 406 690 (Vulkan ; 13 sous OpenGL), 34/255 au plus, au bord de la boule de verre. Avant ce
+changement, Vulkan et OpenGL différaient déjà de plus de 1/255 sur 16 pixels, au même endroit.
+
+Essayé sans gain : une seule copie de l'intégrale pour le diffus et le spéculaire, et une seule boucle pour les polygones coupés et
+entiers. Le programme est plus court (5 920 instructions au lieu de 6 389), mais pas plus rapide : dans la boucle commune, il perd tout le
+gain du pavé réuni.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des
