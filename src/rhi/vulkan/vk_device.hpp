@@ -319,6 +319,10 @@ class VulkanDevice final : public Device
     BindGroupRes *get(BindGroupHandle h) { return bindGroups_.get(h); }
     QueryPoolRes *get(QueryPoolHandle h) { return queryPools_.get(h); }
     AccelerationStructureRes *get(AccelerationStructureHandle h) { return accelerationStructures_.get(h); }
+    // Révision des ressources qu'un groupe de liaison peut viser : change à chaque destruction (tampon, texture, échantillonneur,
+    // groupe, structure d'accélération), quand une TLAS reçoit d'autres instances et quand une poignée change d'image (image de fond).
+    // Un groupe vérifié à cette révision l'est encore tant qu'elle n'a pas changé (VkEncoder).
+    std::uint64_t resourceEpoch() const noexcept { return resourceEpoch_; }
     // EXT-03 : extensions des structures d'accélération et des ray queries activées (DeviceDesc::enableRayQuery et support).
     bool rayQueryEnabled() const noexcept { return rayQueryEnabled_; }
     // M10 bis L15 : compte de la mémoire. Taille réelle d'une allocation (0 pour une allocation nulle : image de la chaîne
@@ -609,6 +613,7 @@ class VulkanDevice final : public Device
     std::array<Serial, kMaxFramesInFlight> frameSerials_{};
     bool vsync_ = false;
     std::atomic<std::uint64_t> validationErrors_{0};
+    std::uint64_t resourceEpoch_ = 1; // 0 : jamais vérifié
 
     HandlePool<BufferTag, BufferRes> buffers_;
     HandlePool<TextureTag, TextureRes> textures_;

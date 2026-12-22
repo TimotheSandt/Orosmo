@@ -725,11 +725,11 @@ Result<BindGroupHandle> VulkanDevice::createBindGroup(const BindGroupDesc &desc)
     std::uint32_t seen = 0;
     for (const BindGroupEntry &e : desc.entries)
     {
-        const std::string where = " (bind group " + desc.debugName + ", binding " + std::to_string(e.binding) + ")";
+        const auto where = [&] { return " (bind group " + desc.debugName + ", binding " + std::to_string(e.binding) + ")"; };
         if (e.binding >= kBindingsPerGroup)
-            return makeError(ErrorCode::kOutOfRange, "createBindGroup: binding >= kBindingsPerGroup" + where);
+            return makeError(ErrorCode::kOutOfRange, "createBindGroup: binding >= kBindingsPerGroup" + where());
         if ((seen & (1u << e.binding)) != 0)
-            return makeError(ErrorCode::kAlreadyExists, "createBindGroup: duplicate binding" + where);
+            return makeError(ErrorCode::kAlreadyExists, "createBindGroup: duplicate binding" + where());
         seen |= 1u << e.binding;
         switch (e.type)
         {
@@ -738,43 +738,43 @@ Result<BindGroupHandle> VulkanDevice::createBindGroup(const BindGroupDesc &desc)
             {
                 const BufferRes *b = buffers_.get(e.buffer);
                 if (b == nullptr)
-                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null buffer" + where);
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null buffer" + where());
                 const BufferUsage need = e.type == BindingType::kUniformBuffer ? BufferUsage::kUniform : BufferUsage::kStorage;
                 if (!hasFlag(b->desc.usage, need))
-                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: buffer lacks the Uniform/Storage usage" + where);
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: buffer lacks the Uniform/Storage usage" + where());
                 const std::uint64_t align = e.type == BindingType::kUniformBuffer ? caps_.minUniformAlignment : caps_.minStorageAlignment;
                 if (e.offset % align != 0 || e.offset > b->desc.size || e.size > b->desc.size - e.offset)
-                    return makeError(ErrorCode::kOutOfRange, "createBindGroup: offset misaligned or range exceeds the buffer" + where);
+                    return makeError(ErrorCode::kOutOfRange, "createBindGroup: offset misaligned or range exceeds the buffer" + where());
                 break;
             }
             case BindingType::kSampledTexture:
             {
                 const TextureRes *t = textures_.get(e.texture);
                 if (t == nullptr || samplers_.get(e.sampler) == nullptr)
-                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture/sampler" + where);
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture/sampler" + where());
                 if (!hasFlag(t->desc.usage, TextureUsage::kSampled))
-                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Sampled usage" + where);
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Sampled usage" + where());
                 break;
             }
             case BindingType::kStorageImage:
             {
                 const TextureRes *t = textures_.get(e.texture);
                 if (t == nullptr)
-                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture" + where);
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture" + where());
                 if (!hasFlag(t->desc.usage, TextureUsage::kStorage))
-                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Storage usage" + where);
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Storage usage" + where());
                 break;
             }
             case BindingType::kAccelerationStructure:
             {
                 if (!caps_.rayQuery)
                     return makeError(ErrorCode::kUnsupported,
-                                     "createBindGroup: acceleration structures need Capabilities::rayQuery" + where);
+                                     "createBindGroup: acceleration structures need Capabilities::rayQuery" + where());
                 const AccelerationStructureRes *a = accelerationStructures_.get(e.accelerationStructure);
                 if (a == nullptr)
-                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null acceleration structure" + where);
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null acceleration structure" + where());
                 if (a->desc.type != AccelerationStructureType::kTopLevel)
-                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: shaders trace a TLAS, not a BLAS" + where);
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: shaders trace a TLAS, not a BLAS" + where());
                 break;
             }
         }
@@ -881,14 +881,14 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         for (std::uint32_t i = 0; i < b.count; ++i)
         {
             const std::uint32_t binding = b.binding + i;
-            const std::string where = " (bind group " + group->debugName + ", binding " + std::to_string(binding) + ")";
+            const auto where = [&] { return " (bind group " + group->debugName + ", binding " + std::to_string(binding) + ")"; };
             auto it =
                 std::find_if(group->entries.begin(), group->entries.end(), [&](const BindGroupEntry &e) { return e.binding == binding; });
             if (it == group->entries.end())
                 return makeError(ErrorCode::kInvalidArgument,
-                                 "bind group: the pipeline needs a binding the group does not provide" + where);
+                                 "bind group: the pipeline needs a binding the group does not provide" + where());
             if (it->type != b.type)
-                return makeError(ErrorCode::kInvalidArgument, "bind group: the binding type differs from the shader's" + where);
+                return makeError(ErrorCode::kInvalidArgument, "bind group: the binding type differs from the shader's" + where());
             Write w{b.binding, i, toVk(b.type), {}, {}, VK_NULL_HANDLE};
             switch (b.type)
             {
@@ -897,7 +897,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                 {
                     const BufferRes *buffer = buffers_.get(it->buffer);
                     if (buffer == nullptr)
-                        return makeError(ErrorCode::kNotFound, "bind group: a buffer of the group was destroyed" + where);
+                        return makeError(ErrorCode::kNotFound, "bind group: a buffer of the group was destroyed" + where());
                     // Taille 0 : jusqu'à la fin du tampon, décalage dynamique déduit au moment de la liaison (VK_WHOLE_SIZE).
                     w.buffer = {buffer->buffer, it->offset, it->size != 0 ? it->size : VK_WHOLE_SIZE};
                     break;
@@ -907,7 +907,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                     const SamplerRes *sampler = samplers_.get(it->sampler);
                     const TextureRes *texture = textures_.get(it->texture);
                     if (sampler == nullptr || texture == nullptr)
-                        return makeError(ErrorCode::kNotFound, "bind group: a texture or sampler of the group was destroyed" + where);
+                        return makeError(ErrorCode::kNotFound, "bind group: a texture or sampler of the group was destroyed" + where());
                     const VkImageLayout rest = texture->restLayout;
                     auto view = fullView(it->texture);
                     if (!view)
@@ -919,9 +919,9 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                 {
                     const TextureRes *texture = textures_.get(it->texture);
                     if (texture == nullptr)
-                        return makeError(ErrorCode::kNotFound, "bind group: a texture of the group was destroyed" + where);
+                        return makeError(ErrorCode::kNotFound, "bind group: a texture of the group was destroyed" + where());
                     if (it->mipLevel >= texture->levels)
-                        return makeError(ErrorCode::kOutOfRange, "bind group: storage image mip level out of range" + where);
+                        return makeError(ErrorCode::kOutOfRange, "bind group: storage image mip level out of range" + where());
                     ImageViewKey key;
                     key.baseMip = it->mipLevel;
                     key.mipCount = 1;
@@ -953,7 +953,8 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                 {
                     const AccelerationStructureRes *a = accelerationStructures_.get(it->accelerationStructure);
                     if (a == nullptr)
-                        return makeError(ErrorCode::kNotFound, "bind group: an acceleration structure of the group was destroyed" + where);
+                        return makeError(ErrorCode::kNotFound,
+                                         "bind group: an acceleration structure of the group was destroyed" + where());
                     w.structure = a->structure;
                     break;
                 }

@@ -283,6 +283,7 @@ Result<> VulkanDevice::acquireDirect()
         // prochaine soumission, qui attend aussi l'acquisition (submitRaw).
         TextureRes *slot = textures_.get(backbuffer_);
         std::swap(*slot, directImages_[imageIndex]);
+        ++resourceEpoch_;
         slot->layoutInitialized = false;
         markPendingInitialization(backbuffer_);
         acquiredImage_ = imageIndex;
@@ -299,6 +300,7 @@ void VulkanDevice::restoreOffscreenBackbuffer() noexcept
         return;
     TextureRes *slot = textures_.get(backbuffer_);
     std::swap(*slot, directImages_[*acquiredImage_]);
+    ++resourceEpoch_;
     directImages_[*acquiredImage_].layoutInitialized = false;
     acquiredImage_.reset();
 }

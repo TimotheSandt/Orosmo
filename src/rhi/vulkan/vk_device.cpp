@@ -1282,6 +1282,7 @@ void VulkanDevice::destroy(BufferHandle handle)
     auto buffer = buffers_.remove(handle);
     if (!buffer)
         return;
+    ++resourceEpoch_;
     queueRelease(
         [this, b = *buffer]()
         {
@@ -1309,6 +1310,7 @@ void VulkanDevice::destroy(TextureHandle handle)
     auto texture = textures_.remove(handle);
     if (!texture)
         return;
+    ++resourceEpoch_;
     queueRelease([this, t = std::move(*texture)]() mutable { destroyTextureNow(t); });
 }
 
@@ -1317,6 +1319,7 @@ void VulkanDevice::destroy(SamplerHandle handle)
     auto sampler = samplers_.remove(handle);
     if (!sampler)
         return;
+    ++resourceEpoch_;
     queueRelease([this, s = *sampler]() { vkDestroySampler(device_, s.sampler, nullptr); });
 }
 
@@ -1341,6 +1344,7 @@ void VulkanDevice::destroy(BindGroupHandle handle)
     auto group = bindGroups_.remove(handle);
     if (!group)
         return;
+    ++resourceEpoch_;
     queueRelease(
         [this, g = std::move(*group)]()
         {

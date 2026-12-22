@@ -1,4 +1,4 @@
-# rhi/vulkan : backend Vulkan 1.3 du RHI (M4)
+#rhi / vulkan : backend Vulkan 1.3 du RHI(M4)
 
 Seul endroit (avec `src/rhi/opengl/`) où existent `Vk*`, `vk*`, volk et VMA. Même contrat que le backend OpenGL (`include/orosmo/rhi/device.hpp`) :
 **le comportement observable (résultats, codes d'erreur, validations) doit être celui de `src/rhi/opengl/`**, qui sert de référence
@@ -10,8 +10,10 @@ Seul endroit (avec `src/rhi/opengl/`) où existent `Vk*`, `vk*`, volk et VMA. M�
 | `vk_device.cpp` | instance, GPU, périphérique logique, VMA, capacités, séries de soumission, libération différée, réserves de tampons de commandes, lot et anneau de transferts |
 | `vk_resources.cpp` | tampons, textures, échantillonneurs, requêtes de temps ; `update*` / `read*` synchrones |
 | `vk_pipelines.cpp` | shaders (réflexion SPIR-V), dispositions de descripteurs, pipelines, groupes de liaison, cache de pipelines |
-| `vk_encoder.{hpp,cpp}` | `CommandEncoder` : enregistrement, passes, barrières, `Device::submit` |
-| `vk_swapchain.{hpp,cpp}` | surface, chaîne d'échange, image de fond, `beginFrame` / `present` / `resize` / `setVSync` |
+| `vk_encoder.{
+    hpp, cpp}` | `CommandEncoder` : enregistrement, passes, barrières, `Device::submit` |
+| `vk_swapchain.{
+    hpp, cpp}` | surface, chaîne d'échange, image de fond, `beginFrame` / `present` / `resize` / `setVSync` |
 | `vk_translate.hpp` | tables RHI -> Vulkan ; `vk_region.hpp` région de texture ; `vk_sync.hpp` barrières ; `vk_util.hpp` `makeStruct` |
 | `vk_vma.cpp` | implémentation de VMA (une seule unité) |
 
@@ -108,6 +110,23 @@ Trois groupes (`kGroupCount`), liaisons < `kBindingsPerGroup` (docs/03 §4) ; gr
   `kInvalidArgument` (OpenGL lirait la liaison laissée par un dessin précédent ; Vulkan n'a pas de liaison par défaut).
 - Réserves de descripteurs (`FREE_DESCRIPTOR_SET_BIT`, 256 jeux) créées à la demande quand la dernière est pleine.
 
+## Liaisons déjà enregistrées
+
+L'état d'un `VkCommandBuffer` dure d'un dessin à l'autre et d'une passe à l'autre : l'encodeur garde ce qu'il a déjà enregistré
+(`recordedBindings_`, `recordedPipeline_`, `recordedVertex_`, `recordedIndex_`, `recordedPush_`, `recordedViewport_`,
+`recordedScissor_`) et n'enregistre une liaison que si elle change. Chaque appel compte double en debug, où les couches de validation le vérifient.
+
+- **Jeux de descripteurs** : un jeu N reste lié d'un pipeline à l'autre si les dispositions des groupes 0 à N et la plage de push
+  constants sont les mêmes (« pipeline layout compatibility ») ; sinon les jeux à partir du premier groupe différent sont liés de
+  nouveau. Les dispositions sont dédupliquées, la comparaison se fait donc par adresse. État séparé pour le graphique et le calcul.
+- **Push constants** : poussées si les valeurs, la taille ou les étages changent. **Viewport et ciseau** : enregistrés au dessin.
+- **Vérification d'un groupe** (`setBindGroup`, `descriptorSetFor`) : faite une fois par `resourceEpoch()`, un compteur du périphérique
+  qui avance à chaque destruction (tampon, texture, échantillonneur, groupe, structure d'accélération), à `setTopLevelInstances` et
+  quand l'image de fond change d'image. Une ressource détruite entre deux liaisons identiques est donc toujours relevée. **Toute
+  nouvelle façon de rendre un groupe périmé doit avancer `resourceEpoch_`.**
+- **Messages d'erreur** : `check(condition, code, message)` reçoit un texte littéral ou une fonction, appelée seulement en cas d'échec
+  (`../lazy_message.hpp`, aussi pour OpenGL). Une commande correcte n'alloue rien.
+
 ## Shaders, pipelines et groupes de liaison (vk_pipelines.cpp)
 
 - `createShader` n'accepte que `ShaderLanguage::kSpirv` (`createShaderFromGlsl` livre déjà du SPIR-V aux backends qui l'annoncent
@@ -167,7 +186,8 @@ Trois groupes (`kGroupCount`), liaisons < `kBindingsPerGroup` (docs/03 §4) ; gr
 ## Repère (A26)
 
 Origine en haut à gauche, y = +1 en haut en NDC, profondeur [0, 1], reverse-Z côté caméra. Vulkan : viewport à **hauteur
-négative** (`{x, y + h, w, -h}`, noyau 1.1), ce qui garde `kCounterClockwise` du RHI = `COUNTER_CLOCKWISE`. Le ciseau part du haut
+négative** (`{
+    x, y + h, w, -h}`, noyau 1.1), ce qui garde `kCounterClockwise` du RHI = `COUNTER_CLOCKWISE`. Le ciseau part du haut
 nativement. `readTexture` : première ligne = haut.
 
 ## Présentation
