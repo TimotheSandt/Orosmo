@@ -379,7 +379,8 @@ void LightManager::setBakedLighting(BakedLightingState state) noexcept
 
 bool LightManager::areaLightShadows() const noexcept
 {
-    return std::ranges::any_of(lights_, [](const Light &l) { return isAreaLight(l.type) && l.shadowMode != ShadowMode::kNone; });
+    return std::ranges::any_of(lights_, [this](const Light &l)
+                               { return isAreaLight(l.type) && resolveShadowBehavior(l.mobility, l.shadowMode, baked_).realtime; });
 }
 
 core::Result<> LightManager::upload()

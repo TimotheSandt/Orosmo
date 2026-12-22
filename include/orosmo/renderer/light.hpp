@@ -213,7 +213,7 @@ class LightManager
     // Envoie les changements au GPU (agrandit le tampon au besoin ; le handle change alors : relire `buffer()`).
     core::Result<> upload();
 
-    // G1364 : une lumière de surface au moins demande une ombre (ShadowFeature::shaderDefines).
+    // G1364 : une lumière de surface au moins a une ombre en temps réel (ShadowFeature::shaderDefines) ; une lumière cuite chargée : non.
     bool areaLightShadows() const noexcept;
 
     const GpuBuffer &buffer() const noexcept { return buffer_; }
