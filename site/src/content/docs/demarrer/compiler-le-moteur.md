@@ -44,7 +44,7 @@ Le compilateur du langage d'interface (`tools/cui-rs`) demande **Rust 1.85 ou pl
 Au premier `make`, le script `tools/setup-linux-deps.sh` relie les paquets apt au dossier `vcpkg_installed/` ; il n'y a rien
 d'autre à lancer. Si le dépôt est sur un disque monté sans bit exécutable, lancez les scripts avec `sh`.
 
-Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et s'arrête en demandant de relancer `~/vcpkg/vcpkg install`. Lancez ensuite `make fclean demo-fclean` avant de recompiler : les objets faits avec l'ancien glm ne sont pas refaits tout seuls (`libglm-dev` peut rester installé, il n'est plus lu).
+Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et s'arrête en demandant de relancer `~/vcpkg/vcpkg install`. Si `vcpkg install` a tourné avant que ce lien soit retiré, il a noté glm comme installé sans pouvoir l'écrire : supprimez `vcpkg_installed/` (dossier généré) et relancez-le. Lancez ensuite `make fclean demo-fclean` avant de recompiler : les objets faits avec l'ancien glm ne sont pas refaits tout seuls (`libglm-dev` peut rester installé, il n'est plus lu).
 
 ## Windows et macOS
 

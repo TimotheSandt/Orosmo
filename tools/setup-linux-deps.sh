@@ -52,7 +52,15 @@ if [ -L "$DEST/include/glm" ]; then
 fi
 [ -f "$DEST/include/glm/glm.hpp" ] || {
     rm -f "$DEST/.apt-linked"
-    echo "glm (vcpkg) introuvable : lancer 'vcpkg install' à la racine du dépôt ($ROOT), puis make" >&2; exit 1; }
+    # `vcpkg install` lancé alors que l'ancien lien était en place : il n'a pas pu écrire glm (dossier de root) mais l'a noté comme
+    # installé ; le relancer ne fait rien.
+    if ls "$(dirname "$DEST")"/vcpkg/info/glm_*_"$TRIPLET".list >/dev/null 2>&1; then
+        echo "glm (vcpkg) introuvable, mais noté comme installé : supprimer $(dirname "$DEST") (dossier généré)," \
+             "relancer '$VCPKG_ROOT/vcpkg install' à la racine du dépôt ($ROOT), puis make" >&2
+    else
+        echo "glm (vcpkg) introuvable : lancer '$VCPKG_ROOT/vcpkg install' à la racine du dépôt ($ROOT), puis make" >&2
+    fi
+    exit 1; }
 for f in /usr/include/stb/stb_image.h /usr/include/shaderc/shaderc.hpp /usr/include/freetype2/ft2build.h \
          "$DOCTEST_INC/doctest.h" "$SYSLIB/libshaderc.so"; do
     [ -e "$f" ] || { echo "manquant : $f (paquets apt : voir l'en-tête de ce script)" >&2; exit 1; }

@@ -148,7 +148,7 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg           # vcpkg au commit épinglé par vc
 make all-debug                           # relie les paquets apt tout seul, puis moteur -> démo (debug)
 ```
 
-Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et s'arrête en demandant de relancer `~/vcpkg/vcpkg install`. Lancez ensuite `make fclean demo-fclean` avant de recompiler : les objets faits avec l'ancien glm ne sont pas refaits tout seuls (`libglm-dev` peut rester installé, il n'est plus lu).
+Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et s'arrête en demandant de relancer `~/vcpkg/vcpkg install`. Si `vcpkg install` a tourné avant que ce lien soit retiré, il a noté glm comme installé sans pouvoir l'écrire : supprimez `vcpkg_installed/` (dossier généré) et relancez-le. Lancez ensuite `make fclean demo-fclean` avant de recompiler : les objets faits avec l'ancien glm ne sont pas refaits tout seuls (`libglm-dev` peut rester installé, il n'est plus lu).
 
 Dans un terminal, `make` affiche une barre de progression (`tools/build_progress.py`) au lieu des commandes : fichiers compilés,
 en cours, restants et à jour (sautés), puis un résumé ; les avertissements, erreurs et sorties des tests s'affichent au-dessus.
