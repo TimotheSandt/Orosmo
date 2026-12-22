@@ -224,11 +224,11 @@ Les réflexions écran (*screen-space reflections*) relisaient et réécrivaient
 boule de verre reflètent : un cinquième des pixels. Elles ne parcourent plus que les carrés de l'image où quelque chose peut refléter. La
 boucle qui suit chaque rayon, elle, ne fait plus aucune division.
 
-Dans la scène `lighting`, à la même fréquence du GPU, les réflexions coûtent **45 % de moins** et l'image entière 7 % de moins. L'image ne
+Dans la scène `lighting`, les réflexions passent de 3,7 à **1,9 ms** et l'ensemble des passes du GPU coûte 7 % de moins. L'image ne
 change pas : 65 pixels isolés sur 2,4 millions bougent de plus d'un niveau sur 255.
 
 En option, les **rayons guides** (`SsrSettings::guideSpacing`) : un rayon complet tous les quatre pixels, les autres partent juste avant le
-point que leurs voisins ont touché. Encore 12 % de moins sur les réflexions, au risque de perdre un objet très fin dans un reflet. Éteints
+point que leurs voisins ont touché. Encore 11 % de moins sur les réflexions, au risque de perdre un objet très fin dans un reflet. Éteints
 par défaut.
 
 ## Tout le code formaté d'un coup

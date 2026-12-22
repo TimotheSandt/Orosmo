@@ -39,7 +39,8 @@ Branche `fix/M10bis-perf-ssr` (2026-12-22), vers `dev`. L'état des identifiants
 l'auteur).
 - **Changé** : seuls les carrés de l'image où quelque chose reflète sont parcourus, pyramide en deux dispatchs, boucle de marche sans
   division (`src/renderer/post/ssr.cpp`, `shaders/rhi/post/ssr*.{comp,frag,vert,glsl}`).
-- **Mesuré** (`docs/PERF_BUDGETS.md`) : réflexions −45 %, de 4,99 à 2,72 ms à la même fréquence du GPU (bridé), image entière −7 % (Vulkan).
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : réflexions 3,69 → 1,91 ms sous Vulkan (−45 % rapporté à la passe `scene`), somme des passes −7 % ;
+  OpenGL, environ un tiers de moins sur les réflexions.
 - **Image** : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus, isolés au bord des reflets (arrondi de rayons rasants).
 - **Option éteinte** : `SsrSettings::guideSpacing` (G1353), à décider par l'auteur.
 - **Tests** : suites `renderer/ssr` et `renderer/ssr/gpu` (14 cas, OpenGL et Vulkan) ; nouveaux : « SSR Hi-Z skips nothing it should hit »,
