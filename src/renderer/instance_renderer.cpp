@@ -318,12 +318,28 @@ core::Result<> InstanceRenderer::preparePipeline(const SceneDrawInfo &info, std:
     }
     GraphicsState state = instancedGraphicsState(*meshes_[mesh], materials_[material].cull, info, false, **program);
     state.debugName = (*program)->name() + ".instanced"; // comme `draw` (le nom n'entre pas dans la clé du cache)
+    if (info.prepassFlag != 0 && state.depth.write)
+    {
+        state.depth = kAfterPrepassDepth;
+        if (auto prepass = prepassPipeline(**program, state, info); !prepass)
+        {
+            return std::unexpected(prepass.error());
+        }
+    }
     auto pipeline = pipelines_.graphics(**program, state);
     if (!pipeline)
     {
         return std::unexpected(pipeline.error());
     }
     return {};
+}
+
+core::Result<rhi::PipelineHandle> InstanceRenderer::prepassPipeline(const ShaderProgram &program, const GraphicsState &scene,
+                                                                    const SceneDrawInfo &info)
+{
+    GraphicsState state = depthPrepassState(scene, info.prepassFlag, AovLayout(info.aovs).index(Aov::kNormals));
+    state.debugName += ".prepass";
+    return pipelines_.graphics(program, state);
 }
 
 core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, const InstanceBatchBuilder &batches, bool wireframe)
@@ -400,7 +416,9 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
     };
     std::vector<Command> commands;
     commands.reserve(batches.batches().size() * (wireframe ? 2 : 1));
+    std::vector<Command> prepassCommands; // les mêmes, dans la pré-passe de profondeur s'il y en a une
     rhi::PipelineHandle current;
+    rhi::PipelineHandle currentPrepass;
     for (int pass = 0; pass < (wireframe ? 2 : 1); ++pass)
     {
         const bool lines = pass == 1;
@@ -412,6 +430,11 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
 
             GraphicsState state = instancedGraphicsState(mesh, material.cull, *info, lines, program);
             state.debugName = program.name() + ".instanced" + (lines ? ".lines" : "");
+            const bool prepass = info->prepassFlag != 0 && !lines && state.depth.write; // vue de debug sans profondeur : pas de pré-passe
+            if (prepass)
+            {
+                state.depth = kAfterPrepassDepth;
+            }
             auto pipeline = pipelines_.graphics(program, state);
             if (!pipeline)
             {
@@ -432,6 +455,23 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
             command.indexCount = mesh.indexCount();
             command.instanceCount = batch.instanceCount;
             command.firstInstance = batch.firstInstance;
+            if (prepass)
+            {
+                auto depthOnly = prepassPipeline(program, state, *info);
+                if (!depthOnly)
+                {
+                    return std::unexpected(depthOnly.error());
+                }
+                Command early = command;
+                early.pipeline = *depthOnly != currentPrepass ? *depthOnly : rhi::PipelineHandle{};
+                currentPrepass = *depthOnly;
+                if (early.pushConstants.size() >= sizeof(std::int32_t))
+                {
+                    std::memcpy(early.pushConstants.data(), &info->prepassFlag, sizeof(std::int32_t)); // comme SceneRenderer::playDraws
+                }
+                prepassCommands.push_back(std::move(early));
+                ++stats.prepassDrawCalls;
+            }
             commands.push_back(std::move(command));
             ++stats.drawCalls;
             stats.instances += batch.instanceCount;
@@ -439,10 +479,11 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
     }
 
     const rhi::BufferHandle instances = instanceBuffer_.handle();
-    auto record = scene.drawCustom(
-        [commands = std::move(commands), instances](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
+    const auto play = [instances](std::vector<Command> list) -> SceneDrawCallback
+    {
+        return [list = std::move(list), instances](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
         {
-            for (const Command &c : commands)
+            for (const Command &c : list)
             {
                 if (!c.pipeline.isNull())
                 {
@@ -467,7 +508,10 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
                 e.drawIndexed(c.indexCount, c.instanceCount, 0, 0, c.firstInstance);
             }
             return {};
-        });
+        };
+    };
+    auto record =
+        scene.drawCustom(play(std::move(commands)), prepassCommands.empty() ? SceneDrawCallback{} : play(std::move(prepassCommands)));
     if (!record)
     {
         return std::unexpected(record.error());

@@ -46,6 +46,7 @@ struct InstanceDrawStats
     std::uint32_t instances = 0;
     std::uint32_t pipelineChanges = 0;
     std::uint64_t uploadedBytes = 0;
+    std::uint32_t prepassDrawCalls = 0; // les mêmes lots dans la pré-passe de profondeur (0 sans pré-passe, G1312)
 };
 
 // État de pipeline d'un dessin instancié : attributs de `layoutOf` (emplacements 0..7, liaison 0) + GpuInstance (emplacements 8..15,
@@ -119,6 +120,8 @@ class InstanceRenderer
         : device_(device), library_(library), pipelines_(pipelines), shaderDirectory_(std::move(shaderDirectory))
     {
     }
+    // Pipeline de la pré-passe de profondeur pour un lot dont l'état de la passe de scène est `scene`.
+    core::Result<rhi::PipelineHandle> prepassPipeline(const ShaderProgram &program, const GraphicsState &scene, const SceneDrawInfo &info);
     core::Result<> upload(const InstanceBatchBuilder &batches, const SceneDrawInfo &info, bool history, InstanceDrawStats &stats);
 
     rhi::Device &device_;

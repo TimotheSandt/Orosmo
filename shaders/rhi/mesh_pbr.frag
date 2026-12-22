@@ -1,19 +1,19 @@
 #version 450
 // Matériau PBR métal/rugosité (REN-10) : BRDF GGX / Smith / Schlick de pbr.glsl, lumières de lights.glsl (mêmes types et même
 // atténuation que mesh.frag), cartes optionnelles (OROSMO_PBR_*_MAP), alpha masqué ou mélangé, double face, sans éclairage
-// (KHR_materials_unlit), éclairage par l'environnement et sondes (OROSMO_IBL, ibl.glsl, REN-13). Groupe 1 : material.hpp. Unités : une lumière de force 1 éclaire une surface blanche mate de face à 1
-// (radiance × π × BRDF), comme le diffus de mesh.frag.
-// M10 bis L8 (REN-12b), seulement dans les variantes qui les demandent (un matériau sans ces extensions compile le même code) :
-// vernis (OROSMO_PBR_CLEARCOAT, KHR_materials_clearcoat : lobe GGX de F0 0,04 sur la normale du vernis, la couche du dessous
-// atténuée par facteur × Fresnel), tissu (OROSMO_PBR_SHEEN, KHR_materials_sheen : Charlie, couche de base atténuée par
-// 1 - max(couleur) × albédo analytique), parallaxe (OROSMO_PBR_PARALLAX : parallax occlusion mapping, toutes les cartes lues aux UV
-// décalées). Les deux couches reçoivent les mêmes lumières, ombres, ambiante, grille, lightmap et environnement que la base.
-// M10 bis L9 (REN-12c, REN-38), seulement dans la variante OROSMO_PBR_TRANSMISSION (dessinée par la passe « transmission » de
-// SceneRenderer, après la copie de la scène opaque) : transmission (KHR_materials_transmission), volume (KHR_materials_volume) et
-// ior : le diffus de la base est remplacé, pour la part `transmission`, par la scène lue derrière l'objet dans la copie, au point de
-// sortie du rayon réfracté (épaisseur × échelle du modèle), floue selon la rugosité (niveau de mip) et atténuée par Beer-Lambert
-// (transmission.glsl). OROSMO_OIT (1, 2, 3) : accumulation de l'OIT pondéré (TransparentFeature, M10 bis L9), comme mesh.frag.
-// Push constants : premier entier = fil de fer (1) ou pré-passe (2), convention de SceneRenderer.
+// (KHR_materials_unlit), éclairage par l'environnement et sondes (OROSMO_IBL, ibl.glsl, REN-13). Groupe 1 : material.hpp. Unités : une
+// lumière de force 1 éclaire une surface blanche mate de face à 1 (radiance × π × BRDF), comme le diffus de mesh.frag. M10 bis L8
+// (REN-12b), seulement dans les variantes qui les demandent (un matériau sans ces extensions compile le même code) : vernis
+// (OROSMO_PBR_CLEARCOAT, KHR_materials_clearcoat : lobe GGX de F0 0,04 sur la normale du vernis, la couche du dessous atténuée par facteur
+// × Fresnel), tissu (OROSMO_PBR_SHEEN, KHR_materials_sheen : Charlie, couche de base atténuée par 1 - max(couleur) × albédo analytique),
+// parallaxe (OROSMO_PBR_PARALLAX : parallax occlusion mapping, toutes les cartes lues aux UV décalées). Les deux couches reçoivent les
+// mêmes lumières, ombres, ambiante, grille, lightmap et environnement que la base. M10 bis L9 (REN-12c, REN-38), seulement dans la variante
+// OROSMO_PBR_TRANSMISSION (dessinée par la passe « transmission » de SceneRenderer, après la copie de la scène opaque) : transmission
+// (KHR_materials_transmission), volume (KHR_materials_volume) et ior : le diffus de la base est remplacé, pour la part `transmission`, par
+// la scène lue derrière l'objet dans la copie, au point de sortie du rayon réfracté (épaisseur × échelle du modèle), floue selon la
+// rugosité (niveau de mip) et atténuée par Beer-Lambert (transmission.glsl). OROSMO_OIT (1, 2, 3) : accumulation de l'OIT pondéré
+// (TransparentFeature, M10 bis L9), comme mesh.frag. Push constants : premier entier = fil de fer (1) ou pré-passe (2), convention de
+// SceneRenderer.
 
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/lights.glsl"
@@ -40,6 +40,12 @@
 // M10 L6 (REN-15) : éclairage global par sondes (GiFeature) : ambiante et diffus de l'IBL remplacés par la grille, spéculaire de
 // l'environnement remplacé par les sondes de reflet (dans ibl.glsl avec l'IBL, approximation de Karis sans elle).
 #include "gi.glsl"
+#endif
+#ifdef OROSMO_HALF_LIGHTING
+#include "half_lighting.glsl" // G1312 : éclairage calculé à demi-résolution avant la scène
+#endif
+#ifdef OROSMO_GI
+#include "gi_upsample.glsl"
 #endif
 #include "aov.glsl"
 #ifdef OROSMO_AOV_NORMALS
@@ -74,16 +80,15 @@ layout(location = 1) out vec4 OitRevealage;
 #endif
 #endif
 
-layout(push_constant) uniform Push
-{
-    int wireframe;
-} pc;
+layout(push_constant) uniform Push { int wireframe; }
+pc;
 
 layout(set = 0, binding = 0, std140) uniform CamBlock
 {
     vec3 position;
     mat4 matrix;
-} camera;
+}
+camera;
 
 layout(set = 1, binding = 0) uniform sampler2D baseColorMap;
 layout(set = 1, binding = 1) uniform sampler2D metallicRoughnessMap;
@@ -104,7 +109,8 @@ layout(set = 1, binding = 5, std140) uniform MaterialBlock
     vec4 transmission; // M10 bis L9 : facteur, ior, épaisseur (espace du maillage), distance d'atténuation (0 : infinie)
     vec4 attenuation;  // couleur d'atténuation (linéaire)
 #endif
-} material;
+}
+material;
 // M10 bis L8 : cartes des extensions (liaisons 9 à 14, déclarées seulement par les variantes qui les lisent ; material.hpp).
 #ifdef OROSMO_PBR_CLEARCOAT_MAP
 layout(set = 1, binding = 9) uniform sampler2D clearcoatMap; // R : facteur ; G : rugosité si OROSMO_PBR_CLEARCOAT_ROUGHNESS_PACKED
@@ -131,7 +137,7 @@ layout(location = 3) flat in vec3 modelScale;
 #endif
 #ifdef OROSMO_PBR_PARALLAX
 layout(set = 1, binding = 14) uniform sampler2D heightMap; // R : hauteur (1 = surface)
-vec2 surfaceUv; // UV vues à travers le relief, posées au début de main()
+vec2 surfaceUv;                                            // UV vues à travers le relief, posées au début de main()
 #else
 #define surfaceUv uv
 #endif
@@ -139,10 +145,7 @@ vec2 surfaceUv; // UV vues à travers le relief, posées au début de main()
 #ifdef OROSMO_SHADOWS
 #include "shadow_receiver.glsl"
 #else
-float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
-{
-    return 1.0;
-}
+float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye) { return 1.0; }
 #endif
 
 struct Surface
@@ -160,9 +163,9 @@ struct Surface
     vec3 sheenResponse; // sheenAlbedo × occlusion (ambiante, grille, lightmap, diffus de l'environnement)
 #endif
 #ifdef OROSMO_PBR_CLEARCOAT
-    vec3 coatN;          // normale du vernis : géométrique, ou sa propre carte (pas celle de la base, spec glTF)
+    vec3 coatN; // normale du vernis : géométrique, ou sa propre carte (pas celle de la base, spec glTF)
     float coatRoughness;
-    float coat;          // facteur × Fresnel(n_vernis · v) : poids du lobe du vernis, et ce qu'il retire à ce qui est dessous
+    float coat; // facteur × Fresnel(n_vernis · v) : poids du lobe du vernis, et ce qu'il retire à ce qui est dessous
 #endif
 };
 
@@ -380,7 +383,8 @@ vec2 parallaxUv(vec2 dx, vec2 dy)
     vec3 viewTs = vec3(dot(v, t), dot(v, b), dot(v, n));
     int layers;
     int steps;
-    return parallaxOcclusionUv(heightMap, uv, viewTs, material.parallax.x, int(material.parallax.y), int(material.parallax.z), dx, dy, layers, steps);
+    return parallaxOcclusionUv(heightMap, uv, viewTs, material.parallax.x, int(material.parallax.y), int(material.parallax.z), dx, dy,
+                               layers, steps);
 }
 #endif
 
@@ -477,9 +481,15 @@ void main()
 #ifdef OROSMO_PBR_ALPHA_BLEND
     alpha = base.a;
 #endif
-    if (pc.wireframe == 2)
+    if (pc.wireframe >= 2)
     {
         FragColor = vec4(0.0); // pré-passe de profondeur : couleur masquée
+#ifdef OROSMO_AOV_NORMALS
+        if (pc.wireframe == 3)
+        {
+            aovNormals = octEncode(shadingNormal()); // G1312 : lues par l'éclairage à demi-résolution
+        }
+#endif
         return;
     }
     if (pc.wireframe == 1)
@@ -580,6 +590,9 @@ void main()
     s.coatN = clearcoatNormal();
     s.coat = coatFactor * clearcoatFresnel(max(dot(s.coatN, s.v), 1e-4));
 #endif
+#ifdef OROSMO_HALF_LIGHTING
+    orosmoHalfPrepare(crntPos, s.n);
+#endif
 #ifdef OROSMO_GI
     float giWeight;
 #ifdef OROSMO_LIGHTMAP
@@ -591,10 +604,10 @@ void main()
     }
     else
     {
-        giLight = giIrradiance(crntPos, s.n, s.v, giWeight);
+        giLight = giIrradianceUpsampled(crntPos, s.n, s.v, giWeight);
     }
 #else
-    vec3 giLight = giIrradiance(crntPos, s.n, s.v, giWeight);
+    vec3 giLight = giIrradianceUpsampled(crntPos, s.n, s.v, giWeight);
 #endif
     vec3 color = mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight) * s.ambientResponse;
 #ifdef OROSMO_PBR_LAYERS

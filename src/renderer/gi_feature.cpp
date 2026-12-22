@@ -3,6 +3,7 @@
 // CPU des conventions et des formules : probe_volume.cpp (tests/renderer/probe_volume_tests.cpp, tests/renderer/gi_tests.cpp).
 #include "orosmo/renderer/gi_feature.hpp"
 
+#include "orosmo/renderer/half_lighting.hpp"
 #include "orosmo/renderer/ibl.hpp"
 #include "orosmo/renderer/mesh.hpp"
 
@@ -14,6 +15,7 @@
 #include <cmath>
 #include <cstring>
 #include <numbers>
+#include <span>
 #include <string>
 
 namespace orosmo::renderer
@@ -1322,6 +1324,7 @@ core::Result<> GiFeature::setSettings(const GiSettings &settings)
     scheduling.prioritizeCamera = settings_.prioritizeCamera;
     scheduling.maxProbeAge = settings_.maxProbeAge;
     scheduling.reflectionProbesPerFrame = settings_.reflectionProbesPerFrame;
+    scheduling.halfResolution = settings_.halfResolution; // G1312 : les sondes ne changent pas
     const bool changesImage = !(scheduling == settings_);
     const bool capturing = settings.dynamicUpdates != settings_.dynamicUpdates;
     const bool wasActive = cascadesActive();
@@ -1416,7 +1419,20 @@ rhi::TextureUsage GiFeature::storageUsage() const noexcept
 
 bool GiFeature::wantsSceneGeometry() const noexcept { return capturesVolume() || capturesReflection(); }
 
-std::vector<Define> GiFeature::shaderDefines() const { return enabled_ ? giDefines() : std::vector<Define>{}; }
+std::uint32_t GiFeature::halfLightingTiles() const noexcept
+{
+    return enabled_ && compute_ && settings_.halfResolution && !grids_.empty() ? halfTileBit(kHalfGiTile) : 0;
+}
+
+std::vector<Define> GiFeature::shaderDefines() const
+{
+    std::vector<Define> defines = enabled_ ? giDefines() : std::vector<Define>{};
+    if (halfLightingTiles() != 0)
+    {
+        defines.emplace_back("OROSMO_GI_HALF", "1");
+    }
+    return defines;
+}
 
 glm::vec3 GiFeature::relative(const glm::vec3 &world) const noexcept { return glm::vec3(glm::dvec3(world) - shaderOrigin_); }
 
@@ -1645,6 +1661,7 @@ std::optional<std::uint64_t> GiFeature::passSignature() const
     signature = mixPassSignature(signature, std::uint64_t{settings_.captureResolution});
     signature = mixPassSignature(signature, std::uint64_t{reflectionSlot_.has_value()});
     signature = mixPassSignature(signature, std::uint64_t{settings_.reflectionCaptureResolution});
+    signature = mixPassSignature(signature, std::uint64_t{halfLightingTiles()});
     return mixPassSignature(signature, std::uint64_t{reflectionLevels_});
 }
 
@@ -1897,6 +1914,62 @@ core::Result<> GiFeature::recordReflectionFilter(RenderPassContext &ctx, RgTextu
     return {};
 }
 
+core::Result<> GiFeature::declareHalfLighting(RenderGraphBuilder &builder, const HalfLightingTargets &targets)
+{
+    if (halfProgram_ == nullptr)
+    {
+        auto program = library_.loadCompute(shaderDirectory_ / "gi_half.comp");
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        halfProgram_ = *program;
+    }
+    // Les données de la grille (écrites par « gi.project ») sont déclarées lues dans declarePasses, qui les importe.
+    builder.graph()
+        .addPass(kHalfPass, PassType::kGeneric,
+                 [this, targets](RenderPassContext &ctx) -> core::Result<>
+                 {
+                     if (ctx.frame() == nullptr || ctx.frame()->group.isNull())
+                     {
+                         return makeError(ErrorCode::kInvalidArgument, "gi.half: the frame has no group 0 (FrameData)");
+                     }
+                     auto pipeline = pipelines_.compute(*halfProgram_);
+                     if (!pipeline)
+                     {
+                         return std::unexpected(pipeline.error());
+                     }
+                     rhi::BindGroupDesc desc;
+                     desc.debugName = "gi.half";
+                     desc.entries = {{.binding = 0,
+                                      .type = rhi::BindingType::kSampledTexture,
+                                      .texture = ctx.texture(targets.depth),
+                                      .sampler = targets.sampler},
+                                     {.binding = 1,
+                                      .type = rhi::BindingType::kSampledTexture,
+                                      .texture = ctx.texture(targets.normals),
+                                      .sampler = targets.sampler},
+                                     {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = ctx.texture(targets.target)}};
+                     auto group = frameGroup(desc);
+                     if (!group)
+                     {
+                         return std::unexpected(group.error());
+                     }
+                     const HalfLightingPush push = halfLightingPush(targets.tileSize, kHalfGiTile);
+                     rhi::CommandEncoder &e = ctx.encoder();
+                     e.bindComputePipeline(*pipeline);
+                     e.setBindGroup(0, ctx.frame()->group);
+                     e.setBindGroup(1, *group);
+                     e.setPushConstants(std::as_bytes(std::span(&push, 1)));
+                     e.dispatch(groupsFor(targets.tileSize.width, kHalfWorkgroup), groupsFor(targets.tileSize.height, kHalfWorkgroup), 1);
+                     return {};
+                 })
+        .read(targets.depth)
+        .read(targets.normals)
+        .write(targets.target);
+    return {};
+}
+
 core::Result<> GiFeature::declarePasses(RenderGraphBuilder &builder)
 {
     if (!enabled_)
@@ -1988,6 +2061,10 @@ core::Result<> GiFeature::declarePasses(RenderGraphBuilder &builder)
             .read(atlas)
             .write(atlas)
             .write(reflections);
+    }
+    if (auto half = graph.pass(kHalfPass)) // G1312 : après la projection de cette image, comme la scène
+    {
+        half->readFinal(data).readFinal(visibility);
     }
     builder.addSceneInput(data);
     builder.addSceneInput(visibility);

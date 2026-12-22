@@ -1,7 +1,8 @@
 #version 450
 // Éclairage : ambiante, directionnelles, ponctuelles et projecteurs (REN-05, lights.glsl).
 // Convention des programmes de maillage : le premier entier du bloc push_constant est le drapeau « fil de fer » (1), ou 2 dans la
-// pré-passe de profondeur de SceneRenderer (couleur masquée : le programme peut sauter son éclairage).
+// pré-passe de profondeur de SceneRenderer (couleur masquée : le programme peut sauter son éclairage), 3 si la pré-passe écrit aussi
+// l'AOV des normales (G1312, éclairage à demi-résolution).
 // Variantes : OROSMO_FORWARD_PLUS (REN-04) lit les lumières du cluster du fragment (clusters.glsl, ForwardPlusLighting) au lieu de
 // toutes les lumières ; OROSMO_CLUSTER_DEBUG (avec OROSMO_FORWARD_PLUS) affiche le nombre de lumières par cluster ;
 // OROSMO_CASCADE_DEBUG (avec OROSMO_SHADOWS, M10 bis G1043) teinte chaque pixel par la cascade d'ombre qui l'ombre.
@@ -20,6 +21,12 @@
 #ifdef OROSMO_GI
 // M10 L6 (REN-15) : éclairage global par sondes (GiFeature) : l'ambiante devient l'irradiance de la grille, reflet des sondes.
 #include "gi.glsl"
+#endif
+#ifdef OROSMO_HALF_LIGHTING
+#include "half_lighting.glsl" // G1312 : éclairage calculé à demi-résolution avant la scène
+#endif
+#ifdef OROSMO_GI
+#include "gi_upsample.glsl"
 #endif
 #ifdef OROSMO_AOV_NORMALS
 #include "../include/orosmo/coords.glsl"
@@ -70,28 +77,25 @@ layout(push_constant) uniform Push
     float alpha;
     float cutoff;
     int mode;
-} pc;
+}
+pc;
 #else
-layout(push_constant) uniform Push
-{
-    int wireframe;
-} pc;
+layout(push_constant) uniform Push { int wireframe; }
+pc;
 #endif
 
 layout(set = 0, binding = 0, std140) uniform CamBlock
 {
     vec3 position;
     mat4 matrix;
-} camera;
+}
+camera;
 
 // REN-06 à REN-08 : ombres (variante OROSMO_SHADOWS : groupe 1, bindings 6 à 8, voir shadow_receiver.glsl). Sans elle : 1.
 #ifdef OROSMO_SHADOWS
 #include "shadow_receiver.glsl"
 #else
-float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
-{
-    return 1.0;
-}
+float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye) { return 1.0; }
 #endif
 
 vec4 directLight(vec3 lightDirection, vec3 lightColor, float lightIntensity)
@@ -111,10 +115,7 @@ vec4 directLight(vec3 lightDirection, vec3 lightColor, float lightIntensity)
     return vec4(lightColor, 1.0f) * (diffuse + specular) * lightIntensity;
 }
 
-vec4 wireframeRender()
-{
-    return vec4(0.0f);
-}
+vec4 wireframeRender() { return vec4(0.0f); }
 
 // Apport de la lumière i (même fonction en forward et en forward+ : même image). Un seul appel à orosmoLightShadow, à la fin : le
 // compilateur du pilote copie la fonction (grande avec les ombres douces, ponctuelles et dédiées) à chaque appel, et un programme
@@ -140,8 +141,8 @@ vec4 lightContribution(int i)
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         const bool spot = lght.type == 4;
         // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
-        radiance = vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal, camera.position,
-                                           spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot),
+        radiance = vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal,
+                                           camera.position, spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot),
                         0.0f);
     }
     else if (isAreaLight(lght.type))
@@ -194,6 +195,9 @@ vec3 giSurfaceReflection(vec3 base, vec3 n, vec3 toEye)
 
 vec4 fillRender()
 {
+#ifdef OROSMO_HALF_LIGHTING
+    orosmoHalfPrepare(crntPos, normalize(normal));
+#endif
 #ifdef OROSMO_GI
     // Dans la grille, l'ambiante est remplacée par la lumière indirecte captée par les sondes (fondu vers l'ambiante au bord).
     vec3 giN = normalize(normal);
@@ -210,11 +214,11 @@ vec4 fillRender()
     }
     else
     {
-        giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
+        giLight = giIrradianceUpsampled(crntPos, giN, giToEye, giWeight);
         l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
     }
 #else
-    vec3 giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
+    vec3 giLight = giIrradianceUpsampled(crntPos, giN, giToEye, giWeight);
     vec4 l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
 #endif
 #else
@@ -269,7 +273,8 @@ void writeAovs()
 #endif
 #ifdef OROSMO_AOV_MATERIAL
     // Rugosité, métal : ceux du dessin (Mesh::setSurface : bit 1 de shadowFlags, octets 1 et 2), sinon (0,5 ; 0) comme avant.
-    aovMaterial = (shadowFlags & 2u) != 0u ? vec2(float((shadowFlags >> 8) & 255u), float((shadowFlags >> 16) & 255u)) / 255.0 : vec2(0.5, 0.0);
+    aovMaterial =
+        (shadowFlags & 2u) != 0u ? vec2(float((shadowFlags >> 8) & 255u), float((shadowFlags >> 16) & 255u)) / 255.0 : vec2(0.5, 0.0);
 #endif
 #ifdef OROSMO_AOV_OBJECT_ID
     aovObjectId = objectId;
@@ -305,7 +310,7 @@ void main()
         }
     }
 #endif
-    if (pc.wireframe == 2)
+    if (pc.wireframe >= 2)
     {
         FragColor = vec4(0.0f); // pré-passe de profondeur (REN-04) : couleur masquée, aucun éclairage à calculer
     }

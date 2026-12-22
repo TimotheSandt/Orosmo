@@ -221,6 +221,22 @@ images, meilleur de deux tours entrelacés. Chaque morceau seul comprend le trac
   dans les pénombres et au pied des objets.
 - Non mesuré : les fuites aux silhouettes (la simulation reste sur la même surface), la caméra en mouvement, OpenGL.
 
+### Éclairage à demi-résolution (2026-12-21, G1312)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683. Sans fenêtre : somme des passes GPU, 10e centile de 300 images, meilleur de deux
+tours entrelacés (un seul sous OpenGL). En fenêtre : gamescope sans affichage, `--vsync off`, pleine résolution, trois lancements.
+
+| | Tout par pixel | Éclairage global à demi-résolution |
+| --- | ---: | ---: |
+| Vulkan, passe `scene` | 12,9 ms | 10,1 ms |
+| Vulkan, total | 20,6 ms | **18,6 ms** |
+| OpenGL, total | 25,0 ms | 24,2 ms |
+| Vulkan, en fenêtre | 38 à 39 images/s | 41 à 42 images/s |
+
+Passes ajoutées (Vulkan) : `half.guide` 0,15 ms, `gi.half` 0,57 ms. L'essai de G1311 annonçait plus : il ne comptait ni les bords refaits en
+entier (environ 3 % des pixels), ni la recherche des voisins de la même surface. Image : 9 pixels sur 2,4 millions au-delà d'un niveau,
+2/255 au plus.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

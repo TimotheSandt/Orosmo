@@ -14,6 +14,7 @@
 #include "orosmo/renderer/frame_ring.hpp"
 #include "orosmo/renderer/fullscreen_blit.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
+#include "orosmo/renderer/half_lighting.hpp"
 #include "orosmo/renderer/light.hpp"
 #include "orosmo/renderer/material.hpp"
 #include "orosmo/renderer/mesh.hpp"
@@ -71,7 +72,16 @@ struct SceneDrawInfo
     std::vector<Define> defines;
     TransformHistory history;
     DebugView debugView = DebugView::kNone;
+    // Pré-passe de profondeur de l'image : 0 aucune ; sinon la valeur du drapeau des programmes de maillage (premier entier des
+    // constantes poussées) : 2, ou 3 si elle écrit aussi l'AOV des normales (G1312). Un dessin externe y entre en donnant son second
+    // rappel à `drawCustom` : pipeline de `depthPrepassState`, et pipeline de scène testé avec `kAfterPrepassDepth`.
+    std::int32_t prepassFlag = 0;
 };
+// État du même dessin dans la pré-passe : mêmes attachements, profondeur écrite, aucune couleur, sauf les normales si `prepassFlag`
+// vaut 3 (`normals` : leur attachement, `AovLayout::index`).
+GraphicsState depthPrepassState(GraphicsState state, std::int32_t prepassFlag, std::optional<std::uint32_t> normals);
+// Test de profondeur du dessin de scène d'un objet déjà dans la pré-passe : sa profondeur est retrouvée, pas réécrite.
+inline constexpr rhi::DepthState kAfterPrepassDepth{true, false, rhi::CompareOp::kGreaterEqual};
 using SceneDrawCallback = std::function<core::Result<>(rhi::CommandEncoder &encoder, rhi::BindGroupHandle frameGroup)>;
 
 struct FrameOptions
@@ -171,11 +181,16 @@ class SceneRenderer
 
     // REN-04 : pré-passe de profondeur (docs/03 §9 : « pré-passe de profondeur -> clusters -> passe principale »). Activée, la passe
     // « depth-prepass » joue les maillages (`drawMesh`, hors fil de fer) sans écrire la couleur, puis la passe « scene » garde cette
-    // profondeur (test « plus grand ou égal », sans écriture) : chaque pixel n'est éclairé qu'une fois. Les dessins externes
-    // (`drawCustom`) et les lignes de debug ne sont pas dans la pré-passe (ils testent et écrivent la profondeur comme avant). Prise
+    // profondeur (test « plus grand ou égal », sans écriture) : chaque pixel n'est éclairé qu'une fois. Les lots
+    // d'instances (`InstanceRenderer`) y sont aussi ; les autres dessins externes (`drawCustom` sans second rappel : foules, objets
+    // pilotés par le GPU) et les lignes de debug n'y sont pas (ils testent et écrivent la profondeur comme avant). Prise
     // en compte au `beginFrame` suivant. Désactivée par défaut (image et coût inchangés).
     void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
     bool depthPrepass() const noexcept { return depthPrepass_; }
+    // G1312 : tuiles de l'éclairage à demi-résolution demandées par les plugins (`RenderFeature::halfLightingTiles`) ; 0 : aucune, ou
+    // périphérique sans compute. Non nul : pré-passe, normales et profondeur échantillonnable, même sans `setDepthPrepass`.
+    std::uint32_t halfLightingTiles() const noexcept;
+    const HalfLighting &halfLighting() const noexcept { return half_; }
 
     // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
     // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
@@ -300,7 +315,10 @@ class SceneRenderer
     // M10 bis L10 : historique de mouvement de l'image ouverte, celui que `drawMesh` donne à `Mesh::prepareTransform` : numéro
     // d'image non nul seulement si l'AOV de mouvement est actif (à donner à `VisibilityOptions::motionFrame` ou `TransformTrack`).
     TransformHistory motionHistory() const noexcept;
-    core::Result<> drawCustom(SceneDrawCallback draw);
+    // `prepass` (facultatif) : le même dessin pour la pré-passe de profondeur, joué seulement s'il y en a une
+    // (`SceneDrawInfo::prepassFlag`). Sans lui, le dessin n'est pas dans la pré-passe : il n'a pas l'éclairage à demi-résolution (calcul
+    // entier, même image).
+    core::Result<> drawCustom(SceneDrawCallback draw, SceneDrawCallback prepass = {});
     // Copie le bloc du modèle de `mesh` (celui de son dernier `prepareTransform` / `uploadTransform`) dans une tranche propre à un dessin
     // de l'image et rend son décalage dynamique dans `FrameResources::modelGroup` (groupe 2). Chaque dessin garde ainsi SA transformation
     // jusqu'à sa lecture par le GPU, même si le maillage est redessiné ailleurs dans l'image. Entre beginFrame et endFrame.
@@ -349,6 +367,7 @@ class SceneRenderer
         bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
         float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
         SceneDrawCallback custom;  // dessin externe (drawCustom) : tout le reste est ignoré
+        SceneDrawCallback customPrepass; // le même dans la pré-passe (vide : absent de la pré-passe)
     };
 
     SceneRenderer(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines)
@@ -377,6 +396,7 @@ class SceneRenderer
     // Format de la couleur de la cible de l'image en cours (celui de beginFrame, même si setSceneColorFormat a changé depuis).
     rhi::Format frameColorFormat() const noexcept { return sceneTarget_.valid() ? sceneTarget_.info().colorFormats[0] : sceneColorFormat_; }
     core::Result<> playDraws(rhi::CommandEncoder &encoder, bool prepass = false, bool transmission = false);
+    std::int32_t prepassFlag() const noexcept; // SceneDrawInfo::prepassFlag de l'image ouverte
     // M10 bis L9 : copie de la scène (avec mips) à la taille de rendu et au format de la couleur ; recréée si l'un change.
     core::Result<> ensureTransmissionColor(rhi::Extent2D size, rhi::Format format);
     core::Result<> copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor);
@@ -466,6 +486,8 @@ class SceneRenderer
         bool history = false;
         bool previousHistory = false;
         bool transmission = false;                            // M10 bis L9 : passes « transmission.copy » et « transmission »
+        std::uint32_t halfTiles = 0;                          // G1312
+        rhi::TextureHandle halfTexture{};                     // refaite quand sa taille change
         std::vector<std::optional<std::uint64_t>> signatures; // une par plugin, dans l'ordre d'enregistrement
         bool operator==(const GraphKey &) const = default;
     };
@@ -562,7 +584,12 @@ class SceneRenderer
 
     bool motionVectorsEnabled_ = false;
     bool depthPrepass_ = false;
-    bool prepassThisFrame_ = false; // depthPrepass_ lu au beginFrame
+    bool prepassThisFrame_ = false; // depthPrepass_ lu au beginFrame (ou éclairage à demi-résolution)
+    std::uint32_t halfTiles_ = 0;   // G1312 : tuiles de l'image ouverte
+    // Plugins qui en remplissent, figés à beginFrame avec les définitions des programmes : un réglage changé pendant l'image vaut pour
+    // la suivante.
+    std::vector<RenderFeature *> halfFeatures_;
+    HalfLighting half_;
     bool cameraRelative_ = false;
     glm::vec3 cameraOrigin_{0.0f};
     bool depthAsTextureEnabled_ = false;

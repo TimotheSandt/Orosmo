@@ -1097,6 +1097,8 @@ void start() override
 - Les murs épais (au moins un cinquième de l'écart des sondes) gardent la lumière de leur côté.
 - `reflectionProbe` : les formes brillantes (`roughness` bas) de sa boîte reflètent la pièce vue depuis la sonde, même ce qui est hors
   de l'écran.
+- `game.setGlobalIlluminationHalfResolution(true)` calcule cette lumière pour un pixel sur quatre, puis l'agrandit en suivant les
+  surfaces (*half resolution*) : plus rapide, sans différence visible. Éteint par défaut.
 - `game.setGlobalIllumination(bool)` à tout moment. Comme pour les réflexions, chaque forme est ensuite dessinée seule. Sans
   `enableGlobalIllumination`, `irradianceVolume` et `reflectionProbe` ne changent rien. Détail :
   [Éclairage global](/guides/rendu-3d/eclairage-global/).

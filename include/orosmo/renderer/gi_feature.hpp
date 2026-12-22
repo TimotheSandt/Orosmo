@@ -127,6 +127,10 @@ struct GiSettings
     // Images au plus entre deux captures d'une sonde pendant une phase (120 : 2 s à 60 images/s) ; relevé à
     // ceil(sondes / probesPerFrame) s'il est plus petit (intenable sinon). Dans [1, kMaxProbeAgeLimit = 65535], sinon refusé.
     std::uint32_t maxProbeAge = 120;
+    // G1312 : irradiance de la grille calculée pour un pixel sur quatre avant la scène, puis agrandie en suivant les surfaces (calcul
+    // entier aux bords des objets et pour les transparents). Trois à quatre fois moins cher ; la lumière indirecte varie lentement, la
+    // différence ne se voit pas. Demande le compute ; la pré-passe de profondeur tourne alors toujours (half_lighting.hpp).
+    bool halfResolution = false;
     // Sondes de reflet.
     float reflectionIntensity = 1.0f;
     std::uint32_t reflectionSize = 128;             // côté de la carte octaédrique d'une sonde (niveau 0)
@@ -164,6 +168,7 @@ class GiFeature final : public RenderFeature
 {
   public:
     static constexpr const char *kName = "gi";
+    static constexpr const char *kHalfPass = "gi.half"; // G1312
     using ReflectionProbeId = std::uint32_t;
 
     // kUnsupported sans compute si `dynamicUpdates` est vrai (sans compute : données cuites seulement, M10 L7) ;
@@ -187,6 +192,8 @@ class GiFeature final : public RenderFeature
     std::vector<Define> shaderDefines() const override;
     core::Result<> prepare(const FrameData &frame) override;
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
+    std::uint32_t halfLightingTiles() const noexcept override; // G1312
+    core::Result<> declareHalfLighting(RenderGraphBuilder &builder, const HalfLightingTargets &targets) override;
     std::optional<std::uint64_t> passSignature() const override;
     void frameEnded() noexcept override;
     // M10 L6b : un résumé différent de celui de l'image précédente ouvre (ou relance) une phase de mise à jour.
@@ -393,6 +400,7 @@ class GiFeature final : public RenderFeature
     std::vector<GpuBuffer> filterParams_; // FilterBlock par niveau (gi_reflection_filter.comp)
 
     std::shared_ptr<ShaderProgram> projectProgram_;
+    std::shared_ptr<ShaderProgram> halfProgram_; // gi_half.comp, chargé à la première image à demi-résolution (G1312)
     std::shared_ptr<ShaderProgram> filterProgram_;
     std::array<std::shared_ptr<ShaderProgram>, 2> skyPrograms_; // [avec IBL]
     std::map<std::uint32_t, std::shared_ptr<ShaderProgram>> capturePrograms_;

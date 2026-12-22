@@ -1,0 +1,34 @@
+#version 450
+// G1312 : irradiance des sondes à demi-résolution (GiFeature, passe « gi.half ») : giIrradiance au pixel (2x, 2y), multipliée par son
+// poids (rgb), et le poids (a) ; l'agrandissement (giIrradianceUpsampled) redivise. Groupe 0 : image (caméra 0, FrameData 2, GI 8 à 10).
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/coords.glsl"
+#include "frame_data.glsl"
+#include "gi.glsl"
+#include "half_common.glsl"
+
+layout(set = 0, binding = 0, std140) uniform CamBlock
+{
+    vec3 position;
+    mat4 matrix;
+} camera;
+
+void main()
+{
+    bool inTile;
+    vec3 position;
+    vec3 normal;
+    const bool surface = halfSurface(inTile, position, normal);
+    if (!inTile)
+    {
+        return;
+    }
+    if (!surface)
+    {
+        halfStore(vec4(0.0));
+        return;
+    }
+    float weight;
+    const vec3 light = giIrradiance(position, normal, normalize(camera.position - position), weight);
+    halfStore(vec4(light * weight, weight));
+}

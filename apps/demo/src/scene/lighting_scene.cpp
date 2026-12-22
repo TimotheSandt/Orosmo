@@ -416,6 +416,7 @@ void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
         game.enableReflections(oro::ReflectionQuality::High);
     if (setup.effects.globalIllumination || setup.liveToggles)
         game.enableGlobalIllumination(oro::GlobalIlluminationQuality::Medium);
+    game.setGlobalIlluminationHalfResolution(setup.effects.halfGi);
     if (setup.effects.bakedLighting || setup.bake)
         game.enableBakedLighting(oro::BakedLightingQuality::Medium);
 }

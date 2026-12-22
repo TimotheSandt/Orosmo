@@ -856,6 +856,31 @@ Game &Game::setGlobalIllumination(bool on)
     return *this;
 }
 
+Game &Game::setGlobalIlluminationHalfResolution(bool on)
+{
+    giHalf_ = on;
+    giHalfAsked_ = true;
+    applyGlobalIlluminationHalfResolution();
+    return *this;
+}
+
+void Game::applyGlobalIlluminationHalfResolution()
+{
+    rd::GiFeature *gi = app_ != nullptr ? app_->globalIllumination() : nullptr;
+    if (!giHalfAsked_ || gi == nullptr || gi->settings().halfResolution == giHalf_)
+        return;
+    rd::GiSettings settings = gi->settings();
+    settings.halfResolution = giHalf_;
+    if (auto set = gi->setSettings(settings); !set)
+        LOG_WARNING("setGlobalIlluminationHalfResolution: ", set.error().message);
+}
+
+bool Game::globalIlluminationHalfResolution() const noexcept
+{
+    const rd::GiFeature *gi = app_ != nullptr ? app_->globalIllumination() : nullptr;
+    return gi != nullptr ? gi->settings().halfResolution : giHalf_;
+}
+
 Game &Game::enableBakedLighting(BakedLightingQuality quality)
 {
     bakedAsked_ = true;
@@ -1254,6 +1279,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         rd::GiSettings gi;
         gi.probesPerFrame = giQuality_ == GlobalIlluminationQuality::Low ? 4u : giQuality_ == GlobalIlluminationQuality::High ? 16u : 8u;
         gi.captureResolution = giQuality_ == GlobalIlluminationQuality::Low ? 8u : 16u;
+        gi.halfResolution = giHalf_;
         const bool dynamic = giAsked_ || baking;
         gi.dynamicUpdates = dynamic;
         auto added = app_->enableGlobalIllumination(gi);
@@ -1271,6 +1297,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         else
             LOG_WARNING("enableGlobalIllumination: ", added.error().message, " (no global illumination)");
     }
+    applyGlobalIlluminationHalfResolution(); // an application that already had its own
     giScene_ = nullptr;
     giReflections_.clear();
     // REN-20 : before the first scene makes its shapes (the motion blur and the TAAU have them write how they move).
