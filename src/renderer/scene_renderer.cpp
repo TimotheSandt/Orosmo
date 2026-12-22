@@ -4,6 +4,8 @@
 #include "orosmo/renderer/image.hpp"
 #include "orosmo/core/log.hpp"
 
+#include <glm/gtc/type_ptr.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -810,6 +812,35 @@ core::Result<> SceneRenderer::ensureTransmissionColor(rhi::Extent2D size, rhi::F
 
 core::Result<> SceneRenderer::copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor)
 {
+    transmissionRead_ = transmissionRead();
+    if (transmissionRead_.levels > 0)
+    {
+        // G1340 : seulement les texels que les dessins transmissifs lisent. Niveau 0 au plus proche ; niveau 1 depuis la scène
+        // elle-même (même contenu que le niveau 0) au filtre linéaire, comme `generateMips`. Le reste de la texture n'est pas écrit.
+        const auto level = [&](std::uint32_t mip, const rhi::Rect &area, rhi::SamplerHandle sampler) -> core::Result<>
+        {
+            rhi::RenderPassDesc pass;
+            pass.colors.push_back({.texture = transmissionColor_, .mipLevel = mip, .load = rhi::LoadOp::kDontCare});
+            pass.debugName = "transmission.copy";
+            ctx.encoder().beginRenderPass(pass);
+            ctx.encoder().setScissor(area);
+            auto r = blit_->draw(ctx.encoder(), ctx.texture(sceneColor), sampler, transmissionFormat_);
+            ctx.encoder().endRenderPass();
+            return r;
+        };
+        const rhi::Rect &area = transmissionRead_.area;
+        if (auto r = level(0, area, blit_->nearestSampler()); !r || transmissionRead_.levels < 2)
+        {
+            return r;
+        }
+        const std::int32_t x = area.x / 2;
+        const std::int32_t y = area.y / 2;
+        const auto end = [](std::int32_t from, std::uint32_t extent, std::uint32_t size)
+        { return std::min((from + static_cast<std::int32_t>(extent) + 1) / 2, static_cast<std::int32_t>(std::max(size / 2, 1u))); };
+        const std::int32_t right = std::max(end(area.x, area.width, transmissionSize_.width), x + 1);
+        const std::int32_t bottom = std::max(end(area.y, area.height, transmissionSize_.height), y + 1);
+        return level(1, {x, y, static_cast<std::uint32_t>(right - x), static_cast<std::uint32_t>(bottom - y)}, blit_->linearSampler());
+    }
     // Copie 1:1 (texels au centre : échantillonneur au plus proche), puis la chaîne de mips (filtre linéaire du backend).
     if (auto r = blit_->copy(ctx.encoder(), ctx.texture(sceneColor), blit_->nearestSampler(), transmissionColor_, transmissionFormat_,
                              "transmission.copy");
@@ -819,6 +850,42 @@ core::Result<> SceneRenderer::copyTransmissionColor(RenderPassContext &ctx, RgTe
     }
     ctx.encoder().generateMips(transmissionColor_);
     return {};
+}
+
+SceneRenderer::TransmissionRead SceneRenderer::transmissionRead() const
+{
+    // Le tri linéaire entre niveaux lit les niveaux floor(lod) et floor(lod) + 1, quatre texels de chacun : au niveau 1, jusqu'à deux
+    // texels de lui de part et d'autre, soit quatre du niveau 0 ; le reste de la marge couvre le décalage des tailles impaires et le
+    // sous-pixel de la caméra (jitter).
+    constexpr std::int32_t kMargin = 8;
+    const glm::mat4 viewProjection = glm::make_mat4(cameraData_.matrix);
+    TransmissionRead read{.area = {}, .levels = 1};
+    for (const SceneDraw &draw : draws_)
+    {
+        if (!draw.transmission)
+        {
+            continue;
+        }
+        if (draw.material == nullptr || !draw.transmissionBox.valid())
+        {
+            return {};
+        }
+        const PbrParams &params = draw.material->params();
+        // Rugosité la plus forte du matériau (la carte ne fait que la réduire ; mesh_pbr.frag la borne à 0,03).
+        const float roughness = std::clamp(params.roughness, 0.03f, 1.0f);
+        const float lod = transmissionLod(roughness, params.ior, static_cast<float>(transmissionSize_.width));
+        if (!(lod < 1.0f)) // verre dépoli : niveaux 2 et au-delà
+        {
+            return {};
+        }
+        if (lod > 0.0f)
+        {
+            read.levels = 2;
+        }
+        read.area = rectUnion(read.area, transmissionReadRect(draw.transmissionBox, params.thickness * draw.transmissionScale,
+                                                              viewProjection, transmissionSize_, kMargin));
+    }
+    return read;
 }
 
 core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset, bool lightmapped)
@@ -909,6 +976,15 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     {
         const glm::vec3 toCamera = mesh.position() - glm::vec3(cameraWorld_);
         draw.distance2 = glm::dot(toCamera, toCamera);
+        if (&program == &drawProgram && mesh.program() == nullptr && mesh.material() != nullptr && !mesh.instanced() &&
+            mesh.staticVertices() && mesh.localBounds().valid())
+        {
+            glm::mat4 model = mesh.modelMatrix(); // comme prepareTransform : relatif à l'origine de la caméra
+            model[3] -= glm::vec4(cameraOrigin_, 0.0f);
+            draw.transmissionBox = mesh.localBounds().transformed(model);
+            draw.transmissionScale =
+                std::max({glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[1])), glm::length(glm::vec3(model[2]))});
+        }
     }
     draw.textureGroup = mesh.textureGroup();
     draw.material = mesh.material(); // revue PR #37 : un setMaterial avant endFrame ne détruit pas le groupe de CE dessin

@@ -220,6 +220,13 @@ class SceneRenderer
     // plus (ex. OROSMO_OIT pour l'accumulation de TransparentFeature). Entre beginFrame et endFrame.
     core::Result<std::shared_ptr<ShaderProgram>> pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines);
 
+    // G1340 : partie de cette copie écrite à la dernière image (texels du niveau 0) : le rectangle d'écran que les dessins
+    // transmissifs peuvent lire, niveaux 0 et 1 seulement, quand leurs matériaux sont lisses (niveau de mip sous 1) et leurs sommets
+    // fixes ; sinon toute l'image et tous ses mips. Hors de ce rectangle, le contenu de la copie est quelconque.
+    rhi::Rect transmissionCopyArea() const noexcept
+    {
+        return transmissionRead_.levels > 0 ? transmissionRead_.area : rhi::Rect{0, 0, transmissionSize_.width, transmissionSize_.height};
+    }
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
     // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
     // (kUnsupported) si `supports` est faux, (kAlreadyExists) si un plugin du même nom existe, (kBusy) pendant une image (entre
@@ -371,7 +378,11 @@ class SceneRenderer
         bool debugLines = false;
         bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
         float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
-        SceneDrawCallback custom;  // dessin externe (drawCustom) : tout le reste est ignoré
+        // G1340 : boîte d'un dessin transmissif (repère de la caméra de l'image) et plus grande échelle de sa matrice, pour ne copier
+        // que ce qu'il lit de la scène ; boîte vide : inconnue (sommets animés, instances, programme imposé), copie entière.
+        Aabb transmissionBox = Aabb::empty();
+        float transmissionScale = 1.0f;
+        SceneDrawCallback custom;        // dessin externe (drawCustom) : tout le reste est ignoré
         SceneDrawCallback customPrepass; // le même dans la pré-passe (vide : absent de la pré-passe)
     };
 
@@ -410,6 +421,13 @@ class SceneRenderer
     core::Result<> buildGraph(const UpscaleTarget &output, bool hadHistory);
     core::Result<> declareGraph(const UpscaleTarget &output, bool intoOutput);
     core::Result<> refreshGraphImports(const UpscaleTarget &output);
+    // G1340 : partie de la copie que lisent les dessins transmissifs de l'image, et niveaux de mip utiles.
+    struct TransmissionRead
+    {
+        rhi::Rect area;           // texels du niveau 0
+        std::uint32_t levels = 0; // 1 ou 2 : ces niveaux seuls, dans `area` ; 0 : toute l'image et toute la chaîne
+    };
+    TransmissionRead transmissionRead() const;
     // Mélange et profondeur du matériau (REN-41) puis effets du mode de debug, sur les cibles déjà préparées.
     void configureMaterialState(GraphicsState &state, BlendMode blend, bool lines) const;
     bool replacesMeshProgram() const noexcept { return debugViewReplacesProgram(debugView_); }
@@ -621,6 +639,7 @@ class SceneRenderer
 // REN-35 : état de pipeline d'un mode d'affichage de debug, appliqué aux dessins de la passe de scène (maillages et, M10 bis L10,
 // objets instanciés) : kOverdraw additionne chaque fragment sans test de profondeur (sauf le passage filaire) ; sinon rien. Vrai si
 // l'état a été changé.
+    TransmissionRead transmissionRead_; // G1340 : calculée par la passe « transmission.copy »
 bool applyDebugViewState(GraphicsState &state, DebugView view, bool lines);
 
 } // namespace orosmo::renderer

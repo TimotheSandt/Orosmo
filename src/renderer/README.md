@@ -1623,8 +1623,10 @@ les passes, les programmes et les octets sont ceux d'avant (aucune texture allou
   `MaterialBlock` de 160 octets (deux `vec4` : facteur, ior, épaisseur, distance ; couleur d'atténuation). `PbrMaterial::blend()` vaut
   `BlendMode::kTransmission` pour un matériau transmissif. Paramètres vérifiés (`kInvalidArgument`).
 - **Passes** (`SceneRenderer`) : un dessin dont le mode lit la scène (`blendModeState(kTransmission).readsSceneColor`) n'est pas joué
-  par la passe `scene`. Après elle, `transmission.copy` copie la couleur de la scène opaque dans `scene.transmission` (même format,
-  toute la chaîne de mips, `generateMips`), liée à la **liaison 12 du groupe 0** (`kTransmissionColorBinding`, `transmission.hpp`,
+  par la passe `scene`. Après elle, `transmission.copy` copie la couleur de la scène opaque dans `scene.transmission` (même format) :
+  seulement le rectangle d'écran que les objets transmissifs peuvent lire (boîte projetée, agrandie de l'épaisseur du volume,
+  `transmissionReadRect`), niveaux 0 et 1, quand tous sont lisses (niveau de mip sous 1 : rugosité sous 0,1 environ) et à sommets fixes ;
+  sinon toute l'image et toute la chaîne de mips (`generateMips`) (G1340, `transmissionCopyArea()`). Elle est liée à la **liaison 12 du groupe 0** (`kTransmissionColorBinding`, `transmission.hpp`,
   échantillonneur trilinéaire borné au bord) ; puis `transmission` dessine ces objets de l'arrière vers l'avant (distance du centre à la
   caméra), mélange `SrcAlpha`, test de profondeur sans écriture, AOV en `Load`. `transmissionDrawCount()`, `transmissionColor()`.
 - **Shader** (`shaders/include/orosmo/transmission.glsl`, appelé à **un seul endroit** de `mesh_pbr.frag`, `transmittedLight`, sous

@@ -569,6 +569,94 @@ void main()
         }
     }
 
+    TEST_CASE("G1340 rectangle read by a transmissive object: projected box, reach, margin, picture bounds")
+    {
+        rd::Camera camera;
+        camera.setAspect(200, 100);
+        camera.setFovDegrees(90.0f);
+        camera.setNearPlane(0.1f);
+        camera.setPosition({0.0f, 0.0f, 0.0f});
+        camera.setForward({0.0f, 0.0f, -1.0f});
+        const glm::mat4 viewProj = camera.projectionMatrix() * camera.viewMatrix();
+        const Extent2D size{200, 100};
+        // Demi-hauteur visible à la distance d : d. Boîte de 1 à la distance 5 (face avant à 4,5) : ±0,5 / 4,5 de la demi-hauteur.
+        const rd::Aabb box{{-0.5f, -0.5f, -5.5f}, {0.5f, 0.5f, -4.5f}};
+        const Rect r = rd::transmissionReadRect(box, 0.0f, viewProj, size, 0);
+        const auto half = static_cast<double>(0.5f / 4.5f * 50.0f);
+        CHECK(r.x == static_cast<int>(std::floor(100.0 - half)));
+        CHECK(r.y == static_cast<int>(std::floor(50.0 - half)));
+        CHECK(static_cast<int>(r.width) == static_cast<int>(std::ceil(100.0 + half)) - r.x);
+        CHECK(static_cast<int>(r.height) == static_cast<int>(std::ceil(50.0 + half)) - r.y);
+        // Portée et marge l'agrandissent de chaque côté.
+        const Rect grown = rd::transmissionReadRect(box, 1.0f, viewProj, size, 3);
+        CHECK(grown.x < r.x - 3);
+        CHECK(grown.width > r.width + 6);
+        // Au-dessus à droite : ligne 0 en haut.
+        const Rect up = rd::transmissionReadRect({{2.0f, 2.0f, -5.5f}, {3.0f, 3.0f, -4.5f}}, 0.0f, viewProj, size, 0);
+        CHECK(up.x > 100);
+        CHECK(up.y + static_cast<int>(up.height) < 50);
+        // Hors de l'image : un bord au moins, jamais vide ni dehors ; autour de l'œil : toute l'image.
+        const Rect outside = rd::transmissionReadRect({{-90.0f, -0.5f, -5.5f}, {-80.0f, 0.5f, -4.5f}}, 0.0f, viewProj, size, 0);
+        CHECK(outside.x == 0);
+        CHECK(outside.width >= 1);
+        const Rect right = rd::transmissionReadRect({{80.0f, -0.5f, -5.5f}, {90.0f, 0.5f, -4.5f}}, 0.0f, viewProj, size, 0);
+        CHECK(right.x + static_cast<int>(right.width) <= 200);
+        CHECK(right.width >= 1);
+        const Rect around = rd::transmissionReadRect({{-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}}, 0.0f, viewProj, size, 0);
+        CHECK((around.x == 0 && around.y == 0 && around.width == 200 && around.height == 100));
+        const Rect unknown = rd::transmissionReadRect(rd::Aabb::empty(), 0.0f, viewProj, size, 0);
+        CHECK((unknown.width == 200 && unknown.height == 100));
+        const Rect both = rd::rectUnion({10, 20, 5, 5}, {30, 10, 10, 4});
+        CHECK((both.x == 10 && both.y == 10 && both.width == 30 && both.height == 15));
+        CHECK(rd::rectUnion({}, {3, 4, 5, 6}).width == 5);
+    }
+
+    TEST_CASE("G1340 only the texels read by smooth static glass are copied: same picture as the whole copy, on odd sizes too")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            for (const std::uint32_t side : {128u, 131u})
+            {
+                CAPTURE(side);
+                GlassScene s(backend, side);
+                REQUIRE(s.gpu.device);
+                rd::Mesh back = background(s);
+                rd::MeshBuilder plate(rd::MeshLayout::kPbr);
+                plate.addPlane({2.0f, 2.0f});
+                rd::Mesh glass = tests::valueOf(plate.create(*s.gpu.device));
+                glass.setMaterial(s.material(glassDesc(0.6f, 0.0f, {1.0f, 0.6f, 0.3f}, 1.0f)));
+                glass.setModelMatrix(glassMatrix());
+                const auto partial = s.render({&back, &glass});
+                const Rect area = s.renderer->transmissionCopyArea();
+                MESSAGE(std::string(tests::backendName(backend)), " ", side, ": copied ", area.width, " x ", area.height);
+                CHECK(area.width * area.height < side * side * 3 / 4);
+
+                // Sommets réécrits (mêmes valeurs) : boîte plus sûre, copie entière et tous les mips.
+                rd::Mesh moved = tests::valueOf(plate.create(*s.gpu.device));
+                moved.setMaterial(s.material(glassDesc(0.6f, 0.0f, {1.0f, 0.6f, 0.3f}, 1.0f)));
+                moved.setModelMatrix(glassMatrix());
+                CHECK(moved.staticVertices());
+                REQUIRE(moved.updateVertices({}).has_value());
+                CHECK_FALSE(moved.staticVertices());
+                const auto whole = s.render({&back, &moved});
+                CHECK(s.renderer->transmissionCopyArea().width == side);
+                REQUIRE(whole.size() == partial.size());
+                int worst = 0;
+                for (std::size_t i = 0; i < whole.size(); ++i)
+                    worst = std::max(worst, std::abs(int(whole[i]) - int(partial[i])));
+                CHECK(worst <= 1);
+
+                // Verre dépoli : niveaux 2 et au-delà lus, copie entière.
+                rd::Mesh frosted = tests::valueOf(plate.create(*s.gpu.device));
+                frosted.setMaterial(s.material(glassDesc(0.6f, 0.5f, {1.0f, 0.6f, 0.3f}, 1.0f)));
+                frosted.setModelMatrix(glassMatrix());
+                (void)s.render({&back, &frosted, &glass});
+                CHECK(s.renderer->transmissionCopyArea().width == side);
+                s.gpu.expectNoValidationErrors();
+            }
+        }
+    }
+
     TEST_CASE("M10bis-L9 transmission 0 gives the material and the image of before, byte for byte; parameters are checked")
     {
         FOR_EACH_BACKEND(backend)
