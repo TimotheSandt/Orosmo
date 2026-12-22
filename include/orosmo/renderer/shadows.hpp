@@ -226,8 +226,9 @@ float pcssOrthoHeight(float tanAngle, float texels, float texelWorld) noexcept;
 // distance `d` le long de l'axe de la vue (m). Orthographique (soleil) : la profondeur de l'atlas est déjà linéaire.
 float pcssPerspectiveLinearDepth(float atlasDepth, float nearPlane, float farPlane) noexcept;
 // Recherche des bloqueurs : `samples` = (profondeur lue dans l'atlas, profondeur du récepteur sous l'échantillon), toutes deux
-// linéaires. Profondeur moyenne des échantillons plus proches de la lumière que le récepteur ; aucun : nullopt (point éclairé, le
-// shader sort sans filtrer). Même suite d'opérations que le shader.
+// dans la même unité. Profondeur moyenne des échantillons plus proches de la lumière que le récepteur ; aucun : nullopt (point éclairé,
+// sans filtre). Même suite d'opérations que le shader, qui la fait depuis G1316 sur les profondeurs de l'atlas : la pénombre leur est
+// proportionnelle, leur moyenne donne la moyenne des pénombres.
 std::optional<float> pcssAverageBlockerDepth(std::span<const glm::vec2> samples) noexcept;
 // Rayon du noyau du filtre (texels) : la pénombre bornée à [minTexels, maxTexels] (minTexels : rayon du PCF ordinaire).
 float pcssFilterRadius(float penumbra, float minTexels, float maxTexels) noexcept;

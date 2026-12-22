@@ -232,7 +232,7 @@ vec4 fillRender()
 #endif
 #ifdef OROSMO_HALF_LIGHTING
     orosmoHalfPrepare(crntPos, normalize(normal));
-    orosmoHalfShadowPrepare();
+    orosmoHalfShadowPrepare(crntPos, normalize(normal), camera.position);
 #endif
 #ifdef OROSMO_GI
     // Dans la grille, l'ambiante est remplacée par la lumière indirecte captée par les sondes (fondu vers l'ambiante au bord).

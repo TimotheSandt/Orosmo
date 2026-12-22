@@ -83,7 +83,8 @@ maillage, celui que le compute de skinning réécrit au début de l'image : l'om
 :::caution
 En mode `kCached`, une ombre mobile n'est redessinée que si la matrice d'un caster change. Un personnage qui s'anime sur
 place (bras qui bougent, même position) garde alors l'ombre d'une ancienne pose. Pour un personnage animé, donnez au soleil
-`sun.shadowMode = rd::ShadowMode::kDynamic` : chaque vue due est redessinée à chaque image. Vérifié à la main avec le
+`sun.shadowMode = rd::ShadowMode::kDynamic` : chaque vue due est redessinée à chaque image (sauf avec `keepUnchangedViews`, éteint par
+défaut ici). Vérifié à la main avec le
 programme du [tutoriel](/demarrer/tutoriel-jeu-3d/) (en `kCached`, l'ombre ne bouge plus ; en `kDynamic`, elle suit la
 pose) ; aucun test automatique ni la démo ne couvrent encore ce cas.
 :::
@@ -229,8 +230,8 @@ projecteurs, lumières ponctuelles et lumières de surface. Éteint par défaut 
 ```cpp
 rd::ShadowSettings settings;
 settings.softShadows = true;      // pénombre variable
-settings.softSamples = 16;        // échantillons du filtre (4 à 64)
-settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32), une lecture de profondeur chacun
+settings.softSamples = 16;        // échantillons du filtre (4 à 64, arrondi au pair au-dessus)
+settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32, pair), une lecture de profondeur chacun
 settings.softMaxRadius = 8.0f;    // rayon maximal du flou, en texels de l'atlas (1 à 32)
 shadows->setSettings(settings);
 
@@ -353,6 +354,7 @@ identiques, le mode `kInstanced` les réunit en un appel instancié par vue
 | `cascadeBlend` | `float` | `0` | Fondu entre cascades : fraction du demi-côté de la tuile (0 à 0,5). |
 | `cascadeCacheTexels` | `uint32_t` | `32` | Cellule du cache des cascades (texels) ; `0` : redessiné à chaque texel. |
 | `contactShadows` | `bool` | `false` | Ombres de contact du soleil (demande la profondeur en texture). |
+| `keepUnchangedViews` | `bool` | `false` | Une lumière `Dynamic` dont rien n'a changé (place, casters, sommets) garde son image d'ombre au lieu de la redessiner. `true` dans l'API simple. À laisser à `false` si un shader écrit les sommets d'un caster sans `setCasterRevision`. |
 | `contactLength`, `contactSteps`, `contactThickness` | `float`, `uint32_t`, `float` | `0.25`, `12`, `0.15` | Longueur (m), pas et épaisseur (m) de la marche. |
 
 Les réglages se passent à `ShadowFeature::create(..., settings)` ou à `setSettings`. Un changement de `atlasSize` recrée

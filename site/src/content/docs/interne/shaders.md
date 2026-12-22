@@ -44,6 +44,10 @@ qu'à un seul endroit par shader : la radiance de chaque genre de lumière est c
 la fin. Trois appels triplaient le temps de liaison d'un programme récepteur (environ 110 ms au lieu de 35 ms sous OpenGL,
 Mesa), payé à la première image d'une scène (G1155).
 
+Même règle à l'intérieur : `orosmoSlotShadow` parcourt toutes les vues d'ombre d'une lumière dans une seule boucle et n'écrit son filtre
+qu'une fois (G1316). Le C++ leur donne à toutes la même forme (`packShadowReceiver`). Un programme court tient aussi dans moins de
+registres : sur Intel, le compilateur peut alors traiter 16 pixels à la fois au lieu de 8.
+
 ## Cache et rechargement à chaud
 
 - **`ShaderCache`** : clé = hachage du source *prétraité* (includes et macros développés) + étage + version du cache ; en

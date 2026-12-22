@@ -652,7 +652,7 @@ void main()
 #endif
 #ifdef OROSMO_HALF_LIGHTING
     orosmoHalfPrepare(crntPos, s.n);
-    orosmoHalfShadowPrepare();
+    orosmoHalfShadowPrepare(crntPos, s.n, camera.position);
 #endif
 #ifdef OROSMO_GI
     float giWeight;

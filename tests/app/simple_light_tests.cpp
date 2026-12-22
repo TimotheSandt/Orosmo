@@ -726,7 +726,15 @@ TEST_SUITE("app/simple/gpu")
             const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
             CHECK(rank("shadow.half") < rank("scene"));
             CHECK(rank("half.guide") < rank("scene"));
-            CHECK(rank("shadow.atlas") < static_cast<std::ptrdiff_t>(order.size()));
+            // A still scene keeps its shadow images (G1317) ; redrawn, they come before the half-resolution pass that reads them.
+            CHECK(std::ranges::count(order, "shadow.atlas") == 0);
+            d.application->shadows()->invalidate();
+            d.frames(1);
+            const std::vector<std::string> redrawn = passes();
+            const auto atlas = std::ranges::find(redrawn, "shadow.atlas");
+            REQUIRE(atlas != redrawn.end());
+            CHECK(atlas < std::ranges::find(redrawn, "shadow.half"));
+            CHECK(largestDifference(d.picture(), half) == 0);
             std::size_t apart = 0;
             for (std::size_t i = 0; i < whole.rgba.size(); i += 4)
                 apart += std::abs(int{whole.rgba[i + 1]} - int{half.rgba[i + 1]}) > 24 ? 1u : 0u;

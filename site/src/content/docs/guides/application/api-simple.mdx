@@ -581,8 +581,8 @@ Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne conv
 
 - `Cached` (sur une lumière) : ses images d'ombre gardent la géométrie fixe dans une image à part ; à chaque mise à jour, cette
   image est recopiée et seuls les objets mobiles sont redessinés par-dessus. Rien ne bouge : rien n'est redessiné. La lumière
-  ou la caméra bouge assez pour changer le cadrage : tout est redessiné, puis gardé de nouveau. Sans `Cached` (défaut), tout
-  est redessiné à chaque mise à jour, et `Static` ne change rien.
+  ou la caméra bouge assez pour changer le cadrage : tout est redessiné, puis gardé de nouveau. Sans `Cached` (défaut), une image
+  où quelque chose a changé est redessinée en entier (sinon elle est gardée), et `Static` ne change rien.
 - `Static` (sur une forme) : l'objet compte dans la géométrie fixe des lumières `Cached`. **S'il bouge quand même**, son ombre
   reste juste : le moteur garde une empreinte des objets fixes (identifiant et matrice de chacun), la voit changer, et
   **redessine toute la géométrie fixe** des images d'ombre concernées (chaque cascade du soleil qui le voit), à chaque image où
