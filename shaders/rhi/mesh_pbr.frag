@@ -197,6 +197,79 @@ void layerDiffuse(vec3 light, Surface s)
 }
 #endif
 
+// REN-42 : ce que les lumières de surface lisent du matériau, une fois par pixel : lobe de la base, et celui du vernis.
+struct AreaSurface
+{
+    AreaView view;
+    vec2 magnitude;
+#ifdef OROSMO_PBR_CLEARCOAT
+    AreaView coatView;
+    vec2 coatMagnitude;
+#endif
+};
+
+AreaSurface areaSurface(Surface s)
+{
+    AreaSurface a;
+    mat3 inverse = ltcInverse(s.roughness, dot(s.n, s.v), a.magnitude);
+    a.view = areaView(s.n, s.v, inverse);
+#ifdef OROSMO_PBR_CLEARCOAT
+    inverse = ltcInverse(s.coatRoughness, dot(s.coatN, s.v), a.coatMagnitude);
+    a.coatView = areaView(s.coatN, s.v, inverse);
+#endif
+    return a;
+}
+
+// Apport d'une lumière de surface, sans son ombre : diffus = albédo × (1 - métal) × facteur de forme ; spéculaire GGX par LTC
+// (area_lights.glsl). Couches ajoutées à `sheen` et `coat`.
+vec3 areaLightRadiance(LightStruct lght, vec3 offset, Surface s, AreaSurface a, inout vec3 sheen, inout vec3 coat)
+{
+    vec3 center = lght.position - offset;
+    float window = areaLightWindow(lght, center, crntPos);
+    if (window <= 0.0 || areaLightFacesAway(lght, center, crntPos))
+    {
+        return vec3(0.0);
+    }
+    float formFactor;
+    float specular;
+    areaLightLobes(lght, center, crntPos, a.view, OROSMO_LOBE_FINE, formFactor, specular);
+    vec3 f0 = baseReflectance(s.albedo, s.metallic);
+    vec3 surface = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (a.magnitude.x - a.magnitude.y) + a.magnitude.y);
+    vec3 incoming = lght.color * lght.strength * window;
+    // Tissu : son albédo × le facteur de forme (comme un diffus) ; vernis : le même LTC avec sa normale et sa rugosité, sans Fresnel
+    // (porté par s.coat).
+#ifdef OROSMO_PBR_SHEEN
+    sheen += incoming * formFactor * s.sheenAlbedo;
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT
+    float coatForm;
+    float coatSpecular;
+    areaLightLobes(lght, center, crntPos, a.coatView, OROSMO_LOBE_FINE, coatForm, coatSpecular);
+    coat += incoming * (s.coat * coatSpecular * a.coatMagnitude.x);
+#endif
+    return incoming * surface;
+}
+
+#ifdef OROSMO_AREA_LIGHTS_APART
+vec3 areaLights(Surface s)
+{
+    const AreaSurface a = areaSurface(s);
+    const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
+    vec3 sum = vec3(0.0);
+    vec3 sheen = vec3(0.0);
+    vec3 coat = vec3(0.0);
+    for (int i = lights.firstArea; i < lights.size; i = lights.lights[i].next)
+    {
+        sum += areaLightRadiance(lights.lights[i], offset, s, a, sheen, coat);
+    }
+#ifdef OROSMO_PBR_LAYERS
+    sheenLight += sheen;
+    coatLight += coat;
+#endif
+    return sum;
+}
+#endif
+
 // Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul. Un seul appel à
 // orosmoLightShadow, à la fin : le pilote copie la fonction à chaque appel (G1155, voir mesh.frag). Les couches (tissu, vernis)
 // sont accumulées sans l'ombre, puis multipliées par elle avec la base.
@@ -230,7 +303,7 @@ vec3 lightContribution(int i, Surface s)
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         vec3 toPoint = (lght.position - offset) - crntPos;
         float d = length(toPoint);
-        float attenuation = lightAttenuation(d, lght.a, lght.b, lightRange(lght.color, lght.strength, lght.a, lght.b));
+        float attenuation = lightAttenuation(d, lght.a, lght.b, lght.range);
         if (attenuation <= 0.0)
         {
             return vec3(0.0);
@@ -246,40 +319,19 @@ vec3 lightContribution(int i, Surface s)
 #endif
         radiance = lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
     }
+#ifndef OROSMO_AREA_LIGHTS_APART
     else if (isAreaLight(lght.type))
     {
-        // REN-42 : diffus = albédo × (1 - métal) × facteur de forme ; spéculaire GGX par LTC (area_lights.glsl). Ombre : celle du
-        // projecteur placé au centre (ShadowFeature), s'il y en a une.
+        // Ombre : projecteur au centre (ShadowFeature).
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        vec3 center = lght.position - offset;
-        float window = areaLightWindow(lght, center, crntPos);
-        if (window <= 0.0 || areaLightFacesAway(lght, center, crntPos))
-        {
-            return vec3(0.0);
-        }
-        float formFactor;
-        float specular;
-        vec2 magnitude;
-        areaLightIntegrals(lght, center, crntPos, s.n, s.v, s.roughness, formFactor, specular, magnitude);
-        vec3 f0 = baseReflectance(s.albedo, s.metallic);
-        vec3 surface = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (magnitude.x - magnitude.y) + magnitude.y);
-        vec3 incoming = lght.color * lght.strength * window;
 #ifdef OROSMO_PBR_LAYERS
-        // Tissu : son albédo × le facteur de forme (comme un diffus) ; vernis : le même LTC avec sa normale et sa rugosité, sans
-        // Fresnel (porté par s.coat).
-#ifdef OROSMO_PBR_SHEEN
-        sheenHere += incoming * formFactor * s.sheenAlbedo;
+        radiance = areaLightRadiance(lght, offset, s, areaSurface(s), sheenHere, coatHere);
+#else
+        vec3 none = vec3(0.0);
+        radiance = areaLightRadiance(lght, offset, s, areaSurface(s), none, none);
 #endif
-#ifdef OROSMO_PBR_CLEARCOAT
-        float coatForm;
-        float coatSpecular;
-        vec2 coatMagnitude;
-        areaLightIntegrals(lght, center, crntPos, s.coatN, s.v, s.coatRoughness, coatForm, coatSpecular, coatMagnitude);
-        coatHere += incoming * (s.coat * coatSpecular * coatMagnitude.x);
-#endif
-#endif
-        radiance = incoming * surface;
     }
+#endif
     else
     {
         return vec3(0.0);
@@ -591,6 +643,13 @@ void main()
     s.coatN = clearcoatNormal();
     s.coat = coatFactor * clearcoatFresnel(max(dot(s.coatN, s.v), 1e-4));
 #endif
+#ifdef OROSMO_AREA_LIGHTS_APART
+    const vec3 area = areaLights(s);
+    const int lightsEnd = lights.firstArea;
+#else
+    const vec3 area = vec3(0.0);
+    const int lightsEnd = lights.size;
+#endif
 #ifdef OROSMO_HALF_LIGHTING
     orosmoHalfPrepare(crntPos, s.n);
     orosmoHalfShadowPrepare();
@@ -667,11 +726,12 @@ void main()
         color += lightContribution(int(clusterLight(cluster, k)), s);
     }
 #else
-    for (int i = 0; i < lights.size; i++)
+    for (int i = lights.first; i != lightsEnd; i = lights.lights[i].next)
     {
         color += lightContribution(i, s);
     }
 #endif
+    color += area;
 #ifdef OROSMO_PBR_TRANSMISSION
     color += transmittedLight(s, base.rgb, transmission, thickness); // partie de la base : sous le tissu et le vernis
 #endif

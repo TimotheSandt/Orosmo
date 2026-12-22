@@ -1629,6 +1629,10 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     {
         defines.emplace_back("OROSMO_CONTACT_SHADOWS", "1");
     }
+    if (lights_ != nullptr && !lights_->areaLightShadows())
+    {
+        defines.emplace_back("OROSMO_AREA_LIGHTS_UNSHADOWED", "1"); // G1364 : leur boucle est à part, sans ombre (area_lights.glsl)
+    }
     if (halfLightingTiles() != 0)
     {
         defines.emplace_back("OROSMO_SHADOW_HALF", "1");
