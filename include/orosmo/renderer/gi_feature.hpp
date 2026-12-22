@@ -184,6 +184,7 @@ class GiFeature final : public RenderFeature
     GiFeature &operator=(const GiFeature &) = delete;
 
     std::string name() const override { return kName; }
+    bool leavesSceneColor() const noexcept override { return true; }
     bool supports(const rhi::Capabilities &capabilities) const noexcept override
     {
         return capabilities.compute || !settings_.dynamicUpdates;

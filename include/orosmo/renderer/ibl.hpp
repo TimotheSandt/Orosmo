@@ -152,6 +152,7 @@ class IblFeature final : public RenderFeature
     IblFeature &operator=(const IblFeature &) = delete;
 
     std::string name() const override { return kName; }
+    bool leavesSceneColor() const noexcept override { return true; }
     bool supports(const rhi::Capabilities &capabilities) const noexcept override { return capabilities.compute; }
     // Origine des shaders de l'image (position monde de la caméra en rendu relatif, 0 sinon) : les sondes sont envoyées
     // relatives à elle (soustraction en double), le bloc est réécrit quand elle change.

@@ -204,7 +204,7 @@ historique par emplacement (`gpu_cull.comp`, liaison 7). En 2D : `Renderer2D` (l
 profondeur linéaire et albédo (`requiredAovs`, tant qu'il est enregistré), lie le groupe 0 de l'image (FrameData, et l'IBL si un
 plugin déclaré avant lui l'y a mis : `RenderGraphBuilder::hasFrameBinding`) et déclare trois passes : `post.ssr.hiz` (pyramide de
 la profondeur la plus proche, en compute, seulement en Hi-Z), `post.ssr.trace` (plein écran : rayon réfléchi, marche Hi-Z ou
-linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la scène). Les marches ont une référence CPU
+linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la scène, seulement si elle n'est pas en RGBA16F : sinon les deux couleurs de la cible de scène s'échangent). Les marches ont une référence CPU
 (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
 `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
 

@@ -173,8 +173,12 @@ Tests : `tests/renderer/graph_cache_tests.cpp` (suites `renderer/graph-cache`, `
 sont jamais écartées ; l'atlas est lié au groupe 1 des matériaux qui le lisent. Ni le graphe, ni le renderer, ni les backends n'ont changé.
 
 **Ajouter un post-traitement ou un effet HDR (REN-17 à 19, REN-21 ; exemples réels : section « HDR et post-traitements »).** Un plugin qui lit `resources().sceneColor` avec `read` (et
-`sceneDepth`, `motionVectors` au besoin), écrit une texture transitoire, puis une passe qui la réécrit dans `sceneColor` (`write`) :
-elle s'exécute après `scene` et avant `upscale`, `frame-generation` et `history`, qui lisent la scène avec `readFinal` bien qu'elles
+`sceneDepth`, `motionVectors` au besoin), écrit le résultat dans `builder.nextSceneColor(format)`, puis appelle
+`builder.replaceSceneColor()` (G1341) : les plugins suivants, la mise à l'échelle et l'historique lisent cette texture, sans recopie. Les
+deux couleurs de la cible de scène alternent (`RenderTarget::alternateColor`), `sceneTarget().color(0)` est toujours l'image finie ; la
+seconde n'existe que si un effet s'en sert. `nextSceneColor` est invalide si la scène n'a pas ce format : écrire alors une texture
+transitoire, puis une passe qui la réécrit dans `sceneColor` (`write`) ; `PostEffect::sceneOutput` et `declareCopyToScene` font les deux
+cas. Un effet qui complète la scène la réécrit simplement (`writeColor` en `kLoad`). Dans tous les cas, il s'exécute après `scene` et avant `upscale`, `frame-generation` et `history`, qui lisent la scène avec `readFinal` bien qu'elles
 soient déclarées avant les plugins. Pour écrire **après** la mise à l'échelle (interface, superpositions), une passe qui écrit
 `resources().output` : les écrivains de la sortie suivent leur ordre de déclaration, et les plugins sont déclarés après `upscale`.
 C'est ainsi que la démo branche l'interface (`CanvasRenderer`) et la présentation (`apps/demo/src/demo_game/frame_overlay.hpp`,
@@ -186,7 +190,12 @@ A63 : `setRenderIntoOutput(true)` (désactivé par défaut) supprime aussi la co
 sortie, qui devient la couleur de scène du graphe — quand rien d'autre n'a besoin de la cible de scène (pas de mise à l'échelle ni
 de mode, d'historique, de génération d'images, de post-traitement ni d'AOV, sortie de même format et taille) ; `renderedIntoOutput()`
 dit si la dernière image l'a fait. Pas sur le framebuffer de fenêtre OpenGL (il refuse la profondeur de la scène). La démo l'active
-en Vulkan et sans fenêtre, hors capture.
+en Vulkan et sans fenêtre, hors capture ; `app::Application` toujours, sauf pour l'image de `--capture`. **Dernier effet droit dans la
+sortie** (G1344) : avec un post-traitement et la même option, le dernier effet écrit la sortie lui-même, à la place de `upscale`, s'il
+sait le faire (`RenderFeature::canPresentScene`, `presentScene` ; aujourd'hui `TonemapFeature`). Le renderer déclare pour lui une passe
+raster à son nom, avant les plugins (les superpositions passent donc après), et l'effet y ajoute ses lectures
+(`RenderGraphBuilder::presentPass`). Mêmes conditions que ci-dessus, mais tout format de sortie et AOV permis, et aucun plugin enregistré
+après l'effet ne touche à la scène (`RenderFeature::leavesSceneColor`, faux par défaut : prudent).
 
 ### Sorties auxiliaires et modes de debug (M5 : REN-21, REN-41, REN-35)
 
@@ -244,9 +253,9 @@ d'enregistrement. Tout s'exécute à la résolution de rendu, entre `scene` et `
 | Effet (nom du plugin) | Passes | Entrées → sorties |
 | --- | --- | --- |
 | `AutoExposureFeature` (`post.auto-exposure`, exige `Capabilities::compute`) | `post.auto-exposure` (générique : 3 dispatchs, remise à zéro, histogramme par tuiles 16×16 en mémoire partagée, moyenne géométrique + exposition visée `key / moyenne` bornée + adaptation `1 - exp(-dt × vitesse)`) | scène → tampons importés `post.histogram` (256 uint) et `post.exposure` (vec4 : exposition, moyenne, visée, valide), persistants (adaptation) ; `readHistogram` / `readExposure` / `resetAdaptation` |
-| `BloomFeature` (`post.bloom`) | `post.bloom.down<i>` (13 échantillons ; seuil doux et borne anti-lucioles au premier), `post.bloom.up<i>` (tente 3×3, additif), `post.bloom.composite` (additif sur la scène, alpha intact) | scène → transitoires `post.bloom.<i>` (RGBA16F, 1/2 à 1/2^n) → scène |
-| `TonemapFeature` (`post.tonemap`) | `post.tonemap`, `post.tonemap.copy` | scène (+ `post.exposure` s'il est dans le graphe) → transitoire `post.tonemap.out` → scène. Exposition = `FrameData::exposure.x` (`FrameEnvironment::exposure`) × 2^`exposureEv` × exposition automatique ; opérateur ; sRGB en sortie (`encodeSrgb`) |
-| `ColorGradingFeature` (`post.color-grading`) | `post.color-grading`, `post.color-grading.copy` | scène + LUT 3D (RGBA16F, trilinéaire aux centres des texels, identité 16³ au départ, `setLut`, `setStrength`) → `post.color-grading.out` → scène |
+| `BloomFeature` (`post.bloom`) | `post.bloom.down<i>` (13 échantillons ; seuil doux et borne anti-lucioles au premier), `post.bloom.up<i>` (tente 3×3, additif), `post.bloom.composite` (additif sur la scène, alpha intact ; absente quand le tonemapping est enregistré juste après et actif : il ajoute le bloom dans sa passe, G1343) | scène → transitoires `post.bloom.<i>` (RGBA16F, 1/2 à 1/2^n) → scène |
+| `TonemapFeature` (`post.tonemap`) | `post.tonemap` (+ `post.tonemap.copy` seulement si la scène n'est pas en RGBA16F) | scène, `post.bloom.0` si le bloom est juste avant (+ `post.exposure` s'il est dans le graphe) → couleur de rechange de la scène, ou la sortie (G1344). Exposition = `FrameData::exposure.x` (`FrameEnvironment::exposure`) × 2^`exposureEv` × exposition automatique ; opérateur ; sRGB en sortie (`encodeSrgb`) |
+| `ColorGradingFeature` (`post.color-grading`) | `post.color-grading` (+ `post.color-grading.copy` si la scène n'est pas en RGBA16F) | scène + LUT 3D (RGBA16F, trilinéaire aux centres des texels, identité 16³ au départ, `setLut`, `setStrength`) → couleur de rechange de la scène |
 | `VignetteFeature` (`post.vignette`) | `post.vignette` (mélange multiplicatif, alpha intact) | scène (`writeColor` en `kLoad`) |
 
 **Cible HDR.** `SceneRenderer::setSceneColorFormat(kRGBA16Float)` (ou kRGBA32Float) ; défaut kRGBA8Unorm. `PostEffects::sync(renderer)`
@@ -271,7 +280,7 @@ Démo : `apps/demo/bin/debug/main --post none|hdr|bloom|full` (défaut `none`) ;
 Tests : `tests/renderer/post_effects_tests.cpp` (suites `post/math` sans GPU et `renderer/post` sur chaque backend).
 
 Limites : les couleurs des matériaux de la démo ne sont pas linéarisées (sRGB traités comme linéaires) : l'image HDR est donc plus
-claire que l'image LDR ; chaque effet qui relit la scène y recopie sa sortie (une copie plein écran par effet, pas de ping-pong) ;
+claire que l'image LDR ; sur une scène RGBA8, un effet qui la relit y recopie encore sa sortie (une copie plein écran par effet) ;
 l'exposition automatique mesure toute l'image (pas de pondération centrale) ; pas de LUT d'étalonnage HDR (log) ni de sortie HDR
 (écran PQ/scRGB) ; l'anticrénelage (REN-19) est décrit plus bas. Les AOV (REN-21) restent corrects avec la scène RGBA16F : seul l'attachement 0 change de format ; la pré-passe forward+ n'écrit aucun AOV.
 
@@ -287,7 +296,7 @@ l'exposition automatique mesure toute l'image (pas de pondération centrale) ; p
 | --- | --- | --- |
 | `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramides de la profondeur la plus proche et la plus lointaine : niveau 0 = AOV profondeur linéaire, lue sur place (0 → `kSsrFar` dans la plus proche, 0 dans la plus lointaine ; les textures commencent au niveau 1, G1310), puis minimum et maximum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau pour les deux (`ssr_hiz.comp`) | AOV `linear-depth` → transitoires `post.ssr.hiz` et `post.ssr.hiz.far` (R32F, chaîne complète) |
 | `post.ssr.trace` (plein écran) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, couleur touchée lue sur le cône du reflet, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramides ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F) |
-| `post.ssr.copy` | recopie dans la scène | `post.ssr.out` → scène |
+| `post.ssr.copy` | recopie dans la scène, seulement si elle n'est pas en RGBA16F (sinon `post.ssr.trace` écrit la couleur de rechange, G1341) | `post.ssr.out` → scène |
 
 Les AOV `normals`, `material`, `linear-depth` et `albedo` sont demandés tant que l'effet est enregistré (`requiredAovs`), allumé ou
 non : allumer ou éteindre l'effet ne recompile aucun programme de maillage. Désactivé (`setEnabled(false)`) ou absent : aucune passe,

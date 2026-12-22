@@ -744,6 +744,7 @@ class EffectFeature final : public rd::RenderFeature
     std::string name() const override { return kName; }
     bool supports(const rhi::Capabilities &capabilities) const noexcept override { return capabilities.compute; }
     bool postProcessesScene() const noexcept override { return hub_.effectCount() > 0; }
+    bool leavesSceneColor() const noexcept override { return hub_.effectCount() == 0; }
     std::optional<std::uint64_t> passSignature() const override { return rd::mixPassSignature(0x0A42u, std::uint64_t{hub_.effectCount()}); }
     core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
     {

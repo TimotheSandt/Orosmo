@@ -603,7 +603,7 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
     const TracePush push{
         {s.roughnessFadeStart, s.maxRoughness, s.edgeFade, std::max(s.intensity, 0.0f)},
         {std::max(s.maxDistance, 0.0f), std::max(s.thickness, 0.0f), static_cast<float>(clampSteps(s.steps)), static_cast<float>(levels)}};
-    const RgTexture out = graph.createTexture("post.ssr.out", {.format = rhi::Format::kRGBA16Float, .size = size});
+    const RgTexture out = sceneOutput(builder, "post.ssr.out");
     auto pass = graph.addPass(
         "post.ssr.trace", PassType::kRaster,
         [this, scene, normals, material, depth, albedo, pyramid, farthest, push,

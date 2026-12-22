@@ -125,9 +125,13 @@ class SceneRenderer
     // (`kSampled`). Ces images-là, la couleur de scène vue par les plugins EST la sortie (même ressource du graphe) et
     // la cible de scène (`sceneTarget`, `saveColorPng`) n'est pas écrite. La sortie doit pouvoir servir de cible avec la
     // profondeur de la scène : pas le framebuffer de fenêtre OpenGL (refusé par le backend).
+    // G1344 : avec un post-traitement, la scène garde sa cible, mais le dernier effet, s'il sait le faire
+    // (`RenderFeature::canPresentScene` : tonemapping), écrit la sortie lui-même au lieu de la scène, sans copie « upscale » : mêmes
+    // conditions, tout format de sortie, AOV permis, et aucun plugin enregistré après lui ne touche à la scène
+    // (`leavesSceneColor`). La cible de scène garde alors l'image d'avant cet effet.
     void setRenderIntoOutput(bool enabled) noexcept { renderIntoOutput_ = enabled; }
     bool renderIntoOutput() const noexcept { return renderIntoOutput_; }
-    // Vrai si la dernière image construite par endFrame a dessiné la scène dans la sortie (sans copie).
+    // Vrai si la dernière image construite par endFrame a dessiné la scène, ou son dernier effet, dans la sortie (sans copie).
     bool renderedIntoOutput() const noexcept { return renderedIntoOutput_; }
 
     void registerUpscaleMode(std::unique_ptr<IUpscaleMode> mode); // les modes enregistrés vivent autant que le renderer
@@ -401,6 +405,7 @@ class SceneRenderer
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
+    RenderFeature *scenePresenter(const UpscaleTarget &output) const; // G1344
     // `lightmapped` (M10 L7c-6) : `meshProgram` lit l'UV2 (variante OROSMO_LIGHTMAP) : le second flux de sommets est ajouté.
     core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset, bool lightmapped);
     core::Result<> drawMeshWith(Mesh &mesh, bool wireframe, bool resolve);
@@ -500,6 +505,7 @@ class SceneRenderer
         AovSet aovs;
         bool depth = false;
         bool intoOutput = false;
+        const RenderFeature *presenter = nullptr; // G1344
         bool prepass = false;
         bool clearDepth = true;
         std::array<float, 4> clearColor{};
@@ -519,6 +525,8 @@ class SceneRenderer
     {
         RgTexture output;
         RgTexture sceneColor;
+        RgTexture nextScene; // G1341 : couleur de rechange de la cible de scène (invalide si aucun effet ne l'a demandée)
+        bool sceneReplaced = false;
         RgTexture sceneDepth;
         RgTexture previousHistory;
         RgTexture nextHistory;
@@ -580,8 +588,9 @@ class SceneRenderer
     int outputHeight_ = 0;
     float renderScale_ = 1.0f;
     bool upscalingEnabled_ = false;
-    bool renderIntoOutput_ = false;   // A63
-    bool renderedIntoOutput_ = false; // dernière image : scène dessinée dans la sortie
+    bool renderIntoOutput_ = false;      // A63
+    bool renderedIntoOutput_ = false;    // dernière image : scène dessinée dans la sortie
+    RenderFeature *presenter_ = nullptr; // G1344 : dernier effet de l'image en cours, qui écrit la sortie lui-même (nul : aucun)
     int frameWidth_ = 0;
     int frameHeight_ = 0;
 

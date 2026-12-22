@@ -1762,6 +1762,9 @@ core::Result<bool> Application::frame()
         ok = s.onRender(*this, render);
     }
     const renderer::UpscaleTarget output{composed.color(0), rhi::Format::kRGBA8Unorm, size};
+    // G1344 : pas de copie « upscale » entre la scène (ou son dernier effet) et `composed`, sauf pour l'image de la capture :
+    // scene.png lit la cible de scène.
+    s.scene->setRenderIntoOutput(!capturing || s.frame + 1 < cfg.captureFrames);
     if (ok)
         ok = s.scene->endFrame(output);
     else

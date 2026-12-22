@@ -57,6 +57,7 @@ class LightmapFeature final : public RenderFeature
     LightmapFeature &operator=(const LightmapFeature &) = delete;
 
     std::string name() const override { return kName; }
+    bool leavesSceneColor() const noexcept override { return true; }
     std::vector<Define> lightmapShaderDefines() const override;
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     std::optional<std::uint64_t> passSignature() const override;
