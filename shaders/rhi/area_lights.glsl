@@ -63,6 +63,45 @@ float ltcEdge(vec3 v1, vec3 v2)
     return (v1.x * v2.y - v1.y * v2.x) * k;
 }
 
+// Surface au-dessus de l'horizon et assez loin (|centre|² > kLtcFarRatio × (|T|² + |B|²)) : sept points d'une règle de degré 5 au
+// lieu des arêtes du polygone, sans racine ni branche (G1308). Écart avec l'intégrale exacte : 1e-5 pour un facteur de forme de 0
+// à 1, 0,1 % au plus.
+const float kLtcFarRatio = 8.0;
+
+float ltcFarPoint(vec3 q)
+{
+    float d2 = dot(q, q);
+    return q.z / (d2 * d2);
+}
+
+float ltcFar(AreaLightFrame f, bool rectangle)
+{
+    float sum;
+    if (rectangle)
+    {
+        // Radon : centre (2/7), (0, ± √(14/15)) (5/63), (± √(3/5), ± √(1/3)) (5/36) ; aire 4 |T × B|.
+        vec3 b1 = 0.96609178 * f.b;
+        vec3 t2 = 0.77459667 * f.t;
+        vec3 b2 = 0.57735027 * f.b;
+        sum = 0.28571429 * ltcFarPoint(f.center) + 0.07936508 * (ltcFarPoint(f.center + b1) + ltcFarPoint(f.center - b1)) +
+              0.13888889 * (ltcFarPoint(f.center + t2 + b2) + ltcFarPoint(f.center + t2 - b2) + ltcFarPoint(f.center - t2 + b2) +
+                            ltcFarPoint(f.center - t2 - b2));
+        sum *= 1.27323954; // 4 / π
+    }
+    else
+    {
+        // Disque de même aire que le polygone : centre (1/4), hexagone de rayon √(2/3) (1/8 par sommet).
+        vec3 t = (0.81649658 / kDiskPolygonScale) * f.t;
+        vec3 t1 = 0.5 * t;
+        vec3 b1 = (0.70710678 / kDiskPolygonScale) * f.b;
+        sum = 0.25 * ltcFarPoint(f.center) + 0.125 * (ltcFarPoint(f.center + t) + ltcFarPoint(f.center - t) +
+                                                      ltcFarPoint(f.center + t1 + b1) + ltcFarPoint(f.center + t1 - b1) +
+                                                      ltcFarPoint(f.center - t1 + b1) + ltcFarPoint(f.center - t1 - b1));
+        sum *= 1.0 / (kDiskPolygonScale * kDiskPolygonScale);
+    }
+    return sum * dot(f.center, cross(f.t, f.b));
+}
+
 // Intégrale normalisée du cosinus sur la surface (repère où le cosinus est autour de +z), coupée à l'horizon z = 0
 // (Sutherland-Hodgman en flux). Vue de dos : 0, ou la valeur absolue si `twoSided`.
 float ltcIntegrate(AreaLightFrame f, bool rectangle, bool twoSided)
@@ -72,6 +111,14 @@ float ltcIntegrate(AreaLightFrame f, bool rectangle, bool twoSided)
     if (f.center.z + extent <= 0.0)
     {
         return 0.0;
+    }
+    // Un bord qui dépasse à peine sous l'horizon (lampe posée sur la surface éclairée) compte pour le carré de ce qui dépasse :
+    // négligé jusqu'à un vingtième de l'étendue.
+    float reach = dot(f.t, f.t) + dot(f.b, f.b);
+    if (f.center.z >= 0.95 * extent && dot(f.center, f.center) > kLtcFarRatio * reach)
+    {
+        float far = ltcFar(f, rectangle);
+        return twoSided ? abs(far) : max(far, 0.0);
     }
     bool clipped = f.center.z - extent < 0.0;
     int count = rectangle ? 4 : OROSMO_AREA_LIGHT_MAX_VERTICES;

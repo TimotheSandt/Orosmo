@@ -30,7 +30,7 @@ layout(set = 1, binding = 2) uniform sampler2D aovMaterial; // rugosité, métal
 layout(set = 1, binding = 3) uniform sampler2D aovDepth;    // profondeur linéaire ; 0 : pas de géométrie
 layout(set = 1, binding = 4) uniform sampler2D aovAlbedo;
 #ifdef OROSMO_SSR_HIZ
-layout(set = 1, binding = 5) uniform sampler2D hiz;    // minimum de la profondeur linéaire (kSsrFar sans géométrie), mips
+layout(set = 1, binding = 5) uniform sampler2D hiz;    // minimum de la profondeur linéaire (kSsrFar sans géométrie), à partir du niveau 1
 layout(set = 1, binding = 6) uniform sampler2D hizFar; // maximum (0 sans géométrie), mêmes mips
 #endif
 
@@ -136,8 +136,18 @@ float traceHiZ(SsrRay ray, ivec2 size, int steps, float thickness, int levels, o
         }
         float tExit = t + max(exitT, 0.0);
         float tEnd = min(tExit, ray.tMax);
-        float closest = texelFetch(hiz, cell, level).r;
-        float farthest = texelFetch(hizFar, cell, level).r;
+        float closest;
+        float farthest;
+        if (level == 0)
+        {
+            farthest = texelFetch(aovDepth, cell, 0).r; // 0 : pas de géométrie
+            closest = farthest > 0.0 ? farthest : kSsrFar;
+        }
+        else
+        {
+            closest = texelFetch(hiz, cell, level - 1).r;
+            farthest = texelFetch(hizFar, cell, level - 1).r;
+        }
         float r0 = ssrRayDepth(ray, t);
         float r1 = ssrRayDepth(ray, tEnd);
         // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut.

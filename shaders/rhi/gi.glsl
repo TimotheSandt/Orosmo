@@ -40,9 +40,10 @@ float giVolumeWeight(int v, vec3 pos)
 // (probe_volume.cpp). M10 bis L12 : sondes rangées à partir de counts.w, cascades en rangement torique (scroll).
 vec3 giVolumeIrradiance(int v, vec3 pos, vec3 n, vec3 toEye, inout float weight)
 {
-    vec3 biased = pos + n * gi.volumes[v].cell.w + toEye * gi.volumes[v].bias.x;
-    vec3 local = (biased - gi.volumes[v].origin.xyz) / gi.volumes[v].cell.xyz;
-    ivec3 counts = gi.volumes[v].counts.xyz;
+    const GiVolume grid = gi.volumes[v]; // lue une fois : le compilateur ne sort pas ces lectures de la boucle (G1309)
+    vec3 biased = pos + n * grid.cell.w + toEye * grid.bias.x;
+    vec3 local = (biased - grid.origin.xyz) / grid.cell.xyz;
+    ivec3 counts = grid.counts.xyz;
     ivec3 base = clamp(ivec3(floor(local)), ivec3(0), counts - 2);
     vec3 alpha = saturate(local - vec3(base));
     float y[9];
@@ -53,13 +54,14 @@ vec3 giVolumeIrradiance(int v, vec3 pos, vec3 n, vec3 toEye, inout float weight)
     {
         ivec3 offset = ivec3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
         ivec3 c = base + offset;
-        ivec3 s = (c + gi.volumes[v].scroll.xyz) % counts; // c dans [0, counts - 1] : s = c pour un volume manuel
-        int index = gi.volumes[v].counts.w + s.x + counts.x * (s.y + counts.y * s.z);
-        if (gi.sh[index * 9].w != 1.0)
+        ivec3 s = (c + grid.scroll.xyz) % counts; // c dans [0, counts - 1] : s = c pour un volume manuel
+        int index = grid.counts.w + s.x + counts.x * (s.y + counts.y * s.z);
+        const vec4 first = gi.sh[index * 9]; // w : état de la sonde
+        if (first.w != 1.0)
         {
             continue;
         }
-        vec3 probePos = gi.volumes[v].origin.xyz + vec3(c) * gi.volumes[v].cell.xyz;
+        vec3 probePos = grid.origin.xyz + vec3(c) * grid.cell.xyz;
         vec3 trilinear = mix(vec3(1.0) - alpha, alpha, vec3(offset));
         // Point confondu avec la sonde : normalize(vec3(0)) est indéfini (NaN) ; repli sur la normale (sonde « devant »).
         vec3 toProbe = probePos - pos;
@@ -76,8 +78,8 @@ vec3 giVolumeIrradiance(int v, vec3 pos, vec3 n, vec3 toEye, inout float weight)
             w *= w * w / 0.04;
         }
         w *= trilinear.x * trilinear.y * trilinear.z;
-        vec3 e = vec3(0.0);
-        for (int k = 0; k < 9; ++k)
+        vec3 e = first.rgb * y[0];
+        for (int k = 1; k < 9; ++k)
         {
             e += gi.sh[index * 9 + k].rgb * y[k];
         }
@@ -89,7 +91,7 @@ vec3 giVolumeIrradiance(int v, vec3 pos, vec3 n, vec3 toEye, inout float weight)
         weight = 0.0;
         return vec3(0.0);
     }
-    return sum / total * gi.volumes[v].origin.w;
+    return sum / total * grid.origin.w;
 }
 
 // Irradiance / π au point, lue dans toutes les grilles (M10 bis L12, A139 Q15) : la plus fine d'abord (ordre de l'en-tête), à

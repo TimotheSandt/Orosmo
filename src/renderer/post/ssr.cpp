@@ -535,9 +535,10 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
     RgTexture farthest;
     if (trace == SsrTrace::kHiZ)
     {
+        // Le niveau 0 serait une copie de la profondeur de l'AOV : la marche la lit elle-même, la pyramide commence au niveau 1 (G1310).
         const RgTextureDesc pyramidDesc{.format = rhi::Format::kR32Float,
-                                        .size = size,
-                                        .mipLevels = levels,
+                                        .size = {std::max(size.width >> 1, 1u), std::max(size.height >> 1, 1u)},
+                                        .mipLevels = std::max(levels - 1, 1u),
                                         .usage = rhi::TextureUsage::kStorage | rhi::TextureUsage::kSampled};
         pyramid = graph.createTexture(kPyramidTexture, pyramidDesc);
         farthest = graph.createTexture(kFarthestPyramidTexture, pyramidDesc);
@@ -558,11 +559,11 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
                          const rhi::TextureHandle texture = ctx.texture(pyramid);
                          const rhi::TextureHandle textureFar = ctx.texture(farthest);
                          rhi::CommandEncoder &e = ctx.encoder();
-                         for (std::uint32_t level = 0; level < levels; ++level)
+                         for (std::uint32_t level = 1; level < levels; ++level)
                          {
                              rhi::BindGroupDesc desc;
                              desc.debugName = "post.ssr.hiz";
-                             if (level == 0)
+                             if (level == 1)
                              {
                                  desc.entries.push_back({.binding = 0,
                                                          .type = rhi::BindingType::kSampledTexture,
@@ -572,14 +573,14 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
                              else
                              {
                                  desc.entries.push_back(
-                                     {.binding = 0, .type = rhi::BindingType::kStorageImage, .texture = texture, .mipLevel = level - 1});
+                                     {.binding = 0, .type = rhi::BindingType::kStorageImage, .texture = texture, .mipLevel = level - 2});
                                  desc.entries.push_back(
-                                     {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = textureFar, .mipLevel = level - 1});
+                                     {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = textureFar, .mipLevel = level - 2});
                              }
                              desc.entries.push_back(
-                                 {.binding = 1, .type = rhi::BindingType::kStorageImage, .texture = texture, .mipLevel = level});
+                                 {.binding = 1, .type = rhi::BindingType::kStorageImage, .texture = texture, .mipLevel = level - 1});
                              desc.entries.push_back(
-                                 {.binding = 3, .type = rhi::BindingType::kStorageImage, .texture = textureFar, .mipLevel = level});
+                                 {.binding = 3, .type = rhi::BindingType::kStorageImage, .texture = textureFar, .mipLevel = level - 1});
                              auto group = frameGroup(desc);
                              if (!group)
                              {
@@ -587,7 +588,7 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
                              }
                              const std::uint32_t w = std::max(size.width >> level, 1u);
                              const std::uint32_t h = std::max(size.height >> level, 1u);
-                             e.bindComputePipeline(level == 0 ? *fromDepth : *reduce);
+                             e.bindComputePipeline(level == 1 ? *fromDepth : *reduce);
                              e.setBindGroup(0, *group);
                              e.dispatch(groupsFor(w, kPyramidWorkgroup), groupsFor(h, kPyramidWorkgroup), 1);
                          }
