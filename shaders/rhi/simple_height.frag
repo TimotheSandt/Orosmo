@@ -36,7 +36,7 @@ void main()
     }
     vec3 l = lights.AmbientLightColor.rgb * lights.AmbientLightStrength;
     const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-    for (int i = 0; i < lights.size; i++)
+    for (int i = lights.first; i < lights.size; i = lights.lights[i].next)
     {
         const LightStruct light = lights.lights[i];
         if (light.type == 1)
@@ -50,8 +50,8 @@ void main()
         else if (light.type == 3 || light.type == 4)
         {
             const bool spot = light.type == 4;
-            l += localLightRadiance(light.position - offset, light.color, light.strength, light.a, light.b, crntPos, n, camera.position,
-                                    spot ? 64.0 : 16.0, light.direction, light.outerCone, light.innerCone, spot);
+            l += localLightRadianceInRange(light.position - offset, light.color, light.strength, light.a, light.b, light.range, crntPos, n,
+                                           camera.position, spot ? 64.0 : 16.0, light.direction, light.outerCone, light.innerCone, spot);
         }
         else if (isAreaLight(light.type))
         {

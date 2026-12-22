@@ -473,6 +473,7 @@ struct BindGroupEntry
         0; // kStorageImage ; tableaux, cubes et 3D sont liés en entier (toutes les couches) ; un cube se lit en imageCube
     // kAccelerationStructure : une TLAS construite (une BLAS est refusée).
     AccelerationStructureHandle accelerationStructure{};
+    friend bool operator==(const BindGroupEntry &, const BindGroupEntry &) = default;
 };
 
 struct BindGroupDesc

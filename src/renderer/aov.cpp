@@ -97,19 +97,22 @@ AovSet aovWrites(const AovMaterial &material, const AovSet &active) noexcept
 void aovColorTargets(std::vector<rhi::ColorTargetState> &targets, const AovLayout &layout, rhi::Format sceneColor, const AovSet &writes,
                      std::uint32_t programColorOutputs)
 {
-    const std::vector<rhi::Format> formats = layout.colorFormats(sceneColor);
-    const std::vector<Aov> aovs = layout.set().list();
-    targets.resize(formats.size());
-    for (std::size_t i = 0; i < formats.size(); ++i)
+    // Appelée à chaque dessin : aucune liste intermédiaire.
+    targets.resize(layout.attachmentCount());
+    targets[0].format = sceneColor;
+    targets[0].writeMask = rhi::ColorWriteMask::kAll;
+    std::size_t i = 1;
+    for (std::size_t a = 0; a < kAovCount; ++a)
     {
-        targets[i].format = formats[i];
-        if (i == 0)
+        const auto aov = static_cast<Aov>(a);
+        if (!layout.set().has(aov))
         {
-            targets[i].writeMask = rhi::ColorWriteMask::kAll;
             continue;
         }
-        const bool written = writes.has(aovs[i - 1]) && i < programColorOutputs;
+        targets[i].format = aovInfo(aov).format;
+        const bool written = writes.has(aov) && i < programColorOutputs;
         targets[i].writeMask = written ? rhi::ColorWriteMask::kAll : rhi::ColorWriteMask::kNone;
+        ++i;
     }
 }
 

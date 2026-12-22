@@ -7,6 +7,7 @@
 #include "rhi/gpu_fixture.hpp"
 #include "support/temp_dir.hpp"
 
+#include <orosmo/renderer/bind_group_cache.hpp>
 #include <orosmo/renderer/fullscreen_blit.hpp>
 #include <orosmo/renderer/gpu_buffer.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
@@ -16,6 +17,7 @@
 #include <orosmo/renderer/shader_library.hpp>
 #include <orosmo/renderer/texture.hpp>
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -103,6 +105,55 @@ TEST_SUITE("renderer/buffer")
             CHECK(gpu->stats().buffers == 0); // détruit à la sortie du bloc
             BufferDesc bad;
             CHECK_FALSE(rd::GpuBuffer::create(*gpu.device, bad).has_value());
+            gpu.expectNoValidationErrors();
+        }
+    }
+}
+
+TEST_SUITE("renderer/bind-group-cache")
+{
+    TEST_CASE("BindGroupCache: same entries give the same group; an unused group is released after kKeepFrames frames")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const std::array<float, 4> value{1, 2, 3, 4};
+            const BufferHandle a = gpu.buffer(BufferUsage::kUniform, bytesOf(value), 0, "a");
+            const BufferHandle b = gpu.buffer(BufferUsage::kUniform, bytesOf(value), 0, "b");
+            const auto desc = [](BufferHandle buffer, std::uint64_t size)
+            {
+                return BindGroupDesc{.entries = {{.binding = 0, .type = BindingType::kUniformBuffer, .buffer = buffer, .size = size}},
+                                     .debugName = "cached"};
+            };
+            const std::uint32_t before = gpu->stats().bindGroups;
+            {
+                orosmo::renderer::BindGroupCache cache;
+                auto first = cache.get(*gpu.device, desc(a, 16));
+                REQUIRE(first.has_value());
+                auto same = cache.get(*gpu.device, desc(a, 16));
+                REQUIRE(same.has_value());
+                CHECK((*first == *same));
+                auto other = cache.get(*gpu.device, desc(b, 16));
+                REQUIRE(other.has_value());
+                CHECK_FALSE((*other == *first));
+                CHECK(cache.size() == 2);
+                CHECK(gpu->stats().bindGroups == before + 2);
+                // Refus du RHI : rendu tel quel, rien n'est gardé.
+                CHECK((tests::errorOf(cache.get(*gpu.device, desc(a, 4096))) == ErrorCode::kOutOfRange));
+                CHECK(cache.size() == 2);
+                // `a` sert à chaque image, `b` plus jamais.
+                for (std::uint64_t frame = 0; frame <= orosmo::renderer::BindGroupCache::kKeepFrames; ++frame)
+                {
+                    auto kept = cache.get(*gpu.device, desc(a, 16));
+                    REQUIRE(kept.has_value());
+                    CHECK((*kept == *first));
+                    cache.frameEnded();
+                }
+                CHECK(cache.size() == 1);
+                CHECK(gpu->stats().bindGroups == before + 1);
+            }
+            CHECK(gpu->stats().bindGroups == before); // le cache détruit rend ses groupes
             gpu.expectNoValidationErrors();
         }
     }

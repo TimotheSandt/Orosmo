@@ -627,7 +627,8 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
                 {
                     *stats = s;
                 }
-                CHECK(scene.shadows->shaderDefines().size() == (contact ? 1u : 0u));
+                CHECK(std::ranges::any_of(scene.shadows->shaderDefines(),
+                                          [](const rd::Define &define) { return define.first == "OROSMO_CONTACT_SHADOWS"; }) == contact);
                 const std::vector<int> img = scene.image();
                 const auto at = [&](const glm::vec3 &p)
                 {

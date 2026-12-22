@@ -59,7 +59,7 @@ vec3 directLight(vec3 n, vec3 eye)
 {
     vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
     vec3 sum = vec3(0.0);
-    for (int i = 0; i < lights.size; i++)
+    for (int i = lights.first; i < lights.size; i = lights.lights[i].next)
     {
         LightStruct l = lights.lights[i];
         if (l.type == 1)
@@ -79,7 +79,7 @@ vec3 directLight(vec3 n, vec3 eye)
             const bool spot = l.type == 4;
             vec3 toPoint = l.position - offset - crntPos;
             float d = length(toPoint);
-            float attenuation = lightAttenuation(d, l.a, l.b, lightRange(l.color, l.strength, l.a, l.b));
+            float attenuation = lightAttenuation(d, l.a, l.b, l.range);
             if (attenuation <= 0.0)
             {
                 continue;

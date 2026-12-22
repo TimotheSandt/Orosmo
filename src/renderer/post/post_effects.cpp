@@ -83,22 +83,10 @@ core::Result<std::shared_ptr<ShaderProgram>> PostContext::computeProgram(const s
 
 // ── PostEffect ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-PostEffect::~PostEffect()
-{
-    for (const rhi::BindGroupHandle group : groups_)
-    {
-        context_->device().destroy(group);
-    }
-}
+PostEffect::~PostEffect() = default;
 
 core::Result<> PostEffect::declarePasses(RenderGraphBuilder &builder)
 {
-    // Les groupes de l'image précédente ne servent plus (leur destruction est différée par le RHI jusqu'à la fin de son exécution).
-    for (const rhi::BindGroupHandle group : groups_)
-    {
-        context_->device().destroy(group);
-    }
-    groups_.clear();
     if (!enabled_ || !builder.resources().sceneColor.valid())
     {
         return {};
@@ -106,16 +94,17 @@ core::Result<> PostEffect::declarePasses(RenderGraphBuilder &builder)
     return declare(builder);
 }
 
-core::Result<rhi::BindGroupHandle> PostEffect::frameGroup(const rhi::BindGroupDesc &desc)
+std::optional<std::uint64_t> PostEffect::passSignature() const
 {
-    auto group = context_->device().createBindGroup(desc);
-    if (!group)
+    if (!enabled_)
     {
-        return std::unexpected(group.error());
+        return 0; // rien n'est déclaré, quels que soient les réglages
     }
-    groups_.push_back(*group);
-    return *group;
+    const std::optional<std::uint64_t> declared = declareSignature();
+    return declared ? std::optional(mixPassSignature(1, *declared)) : std::nullopt;
 }
+
+core::Result<rhi::BindGroupHandle> PostEffect::frameGroup(const rhi::BindGroupDesc &desc) { return groups_.get(context_->device(), desc); }
 
 core::Result<rhi::PipelineHandle> PostEffect::fullscreenPipeline(const ShaderProgram &program, rhi::Format format,
                                                                  const rhi::BlendState &blend, rhi::ColorWriteMask mask)
@@ -186,6 +175,13 @@ core::Result<> TonemapFeature::prepare(const FrameData &frame)
 {
     frameExposure_ = frame.exposure.x;
     return {};
+}
+
+std::optional<std::uint64_t> TonemapFeature::declareSignature() const
+{
+    const std::uint64_t s = mixPassSignature(0, {frameExposure_, settings_.exposureEv, settings_.whitePoint});
+    return mixPassSignature(s, (static_cast<std::uint64_t>(settings_.tonemapper) << 2) | (settings_.encodeSrgb ? 2u : 0u) |
+                                   (settings_.useAutoExposure ? 1u : 0u));
 }
 
 core::Result<> TonemapFeature::declare(RenderGraphBuilder &builder)
@@ -364,6 +360,13 @@ core::Result<> ColorGradingFeature::setLut(const ColorLut &lut)
     return {};
 }
 
+std::optional<std::uint64_t> ColorGradingFeature::declareSignature() const
+{
+    // La LUT en attente devient la LUT active à la déclaration : même signature avant et après.
+    const std::uint64_t s = mixPassSignature(mixPassSignature(0, {strength_}), pendingLut_ ? pendingLut_ : lut_);
+    return mixPassSignature(s, std::uint64_t{pendingLut_ ? lutSize_ : activeLutSize_});
+}
+
 core::Result<> ColorGradingFeature::declare(RenderGraphBuilder &builder)
 {
     RenderGraph &graph = builder.graph();
@@ -430,6 +433,11 @@ core::Result<std::unique_ptr<VignetteFeature>> VignetteFeature::create(std::shar
     }
     feature->program_ = *program;
     return feature;
+}
+
+std::optional<std::uint64_t> VignetteFeature::declareSignature() const
+{
+    return mixPassSignature(0, {settings_.intensity, settings_.radius, settings_.softness, settings_.roundness});
 }
 
 core::Result<> VignetteFeature::declare(RenderGraphBuilder &builder)

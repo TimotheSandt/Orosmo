@@ -166,6 +166,7 @@ floor.setSurface(0.05f, 1.0f);                                  // maillage par 
 | `thickness` | `float` | `0.5` | Épaisseur supposée d'une surface : un point touché s'efface de la moitié de l'épaisseur à l'épaisseur derrière la surface vue (`ssrThicknessFade`) ; au-delà, le rayon passe. |
 | `edgeFade` | `float` | `0.1` | Part de l'image, depuis chaque bord, où la réflexion s'efface. |
 | `preferHiZ` | `bool` | `true` | Marche par pyramides de profondeur la plus proche et la plus lointaine (compute) ; sans compute ou à `false`, marche linéaire. |
+| `guideSpacing` | `uint32_t` | `1` | Rayons guides (Hi-Z) : 2, 4 ou 8, un rayon complet tous les 2, 4 ou 8 pixels, les autres partent près du point que leurs voisins ont touché. Moins cher ; un objet très fin peut manquer dans le reflet. 1 : aucun. |
 
 Un rayon qui sort de l'image, va trop loin ou ne touche rien laisse le pixel tel quel : avec l'IBL, le matériau garde le reflet de
 l'environnement. Désactivé (`setEnabled(false)`), l'effet ne déclare aucune passe et l'image ne change pas ; tant qu'il est

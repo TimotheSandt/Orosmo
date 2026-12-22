@@ -12,6 +12,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/bind_group_cache.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/fullscreen_blit.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
@@ -24,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -75,7 +77,7 @@ class PostContext
     rhi::SamplerHandle nearest_;
 };
 
-// Base des effets : activation, groupes de liaison de l'image (détruits à l'image suivante, destruction différée par le RHI).
+// Base des effets : activation, groupes de liaison gardés d'une image à l'autre (BindGroupCache).
 class PostEffect : public RenderFeature
 {
   public:
@@ -87,10 +89,16 @@ class PostEffect : public RenderFeature
     bool postProcessesScene() const noexcept override { return enabled_; }
     bool leavesSceneColor() const noexcept override { return !enabled_; }
     core::Result<> declarePasses(RenderGraphBuilder &builder) final;
+    std::optional<std::uint64_t> passSignature() const final;
+    void frameEnded() noexcept final { groups_.frameEnded(); }
 
   protected:
     explicit PostEffect(std::shared_ptr<PostContext> context) : context_(std::move(context)) {}
     virtual core::Result<> declare(RenderGraphBuilder &builder) = 0;
+    // Tout ce que `declare` lit de l'effet et copie dans ses passes (réglages, ressources, valeurs de `prepare`) : tant que la valeur
+    // ne change pas, le graphe est gardé et `declare` n'est pas rappelée (RenderFeature::passSignature). `std::nullopt` (défaut) :
+    // graphe refait à chaque image tant que l'effet est actif.
+    virtual std::optional<std::uint64_t> declareSignature() const { return std::nullopt; }
     // Groupe de liaison valable pour l'image en cours.
     core::Result<rhi::BindGroupHandle> frameGroup(const rhi::BindGroupDesc &desc);
     // G1341 : cible RGBA16F de la taille de rendu où un effet écrit la scène remplacée : la texture de rechange du renderer quand
@@ -108,7 +116,7 @@ class PostEffect : public RenderFeature
 
   private:
     bool enabled_ = true;
-    std::vector<rhi::BindGroupHandle> groups_;
+    BindGroupCache groups_;
 };
 
 // ── REN-18 : exposition automatique par histogramme (compute) ─────────────────────────────────────────────────────────
@@ -187,6 +195,7 @@ class BloomFeature final : public PostEffect
   private:
     explicit BloomFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
 
     BloomSettings settings_;
     std::shared_ptr<ShaderProgram> down_;
@@ -220,6 +229,7 @@ class TonemapFeature final : public PostEffect
     explicit TonemapFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
     core::Result<> draw(RenderPassContext &ctx, rhi::Format format);
+    std::optional<std::uint64_t> declareSignature() const override;
 
     struct Push
     {
@@ -264,6 +274,7 @@ class ColorGradingFeature final : public PostEffect
   private:
     explicit ColorGradingFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
 
     std::shared_ptr<ShaderProgram> program_;
     rhi::TextureHandle lut_;          // LUT utilisée par les passes déclarées
@@ -286,6 +297,7 @@ class VignetteFeature final : public PostEffect
   private:
     explicit VignetteFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
 
     VignetteSettings settings_;
     std::shared_ptr<ShaderProgram> program_;

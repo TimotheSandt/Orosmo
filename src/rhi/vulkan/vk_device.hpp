@@ -321,6 +321,10 @@ class VulkanDevice final : public Device
     BindGroupRes *get(BindGroupHandle h) { return bindGroups_.get(h); }
     QueryPoolRes *get(QueryPoolHandle h) { return queryPools_.get(h); }
     AccelerationStructureRes *get(AccelerationStructureHandle h) { return accelerationStructures_.get(h); }
+    // Révision des ressources qu'un groupe de liaison peut viser : change à chaque destruction (tampon, texture, échantillonneur,
+    // groupe, structure d'accélération), quand une TLAS reçoit d'autres instances et quand une poignée change d'image (image de fond).
+    // Un groupe vérifié à cette révision l'est encore tant qu'elle n'a pas changé (VkEncoder).
+    std::uint64_t resourceEpoch() const noexcept { return resourceEpoch_; }
     // EXT-03 : extensions des structures d'accélération et des ray queries activées (DeviceDesc::enableRayQuery et support).
     bool rayQueryEnabled() const noexcept { return rayQueryEnabled_; }
     // M10 bis L15 : compte de la mémoire. Taille réelle d'une allocation (0 pour une allocation nulle : image de la chaîne
@@ -350,6 +354,8 @@ class VulkanDevice final : public Device
     // Série de la dernière soumission faite ; série terminée par le GPU (lecture du sémaphore à chronologie).
     Serial lastSubmitted() const noexcept { return lastSubmitted_; }
     Serial completedSerial() const;
+    // Vrai si le GPU a fini `serial` : le pilote n'est interrogé que si la dernière valeur lue ne suffit pas.
+    bool serialDone(Serial serial) const { return serial <= completedSeen_ || serial <= completedSerial(); }
     Result<> waitSerial(Serial serial);
     // Exécute `release` quand le GPU a fini tout ce qui a été soumis jusqu'ici (série `lastSubmitted()` à cet instant).
     // Comme le backend OpenGL, la libération attend aussi framesInFlight() images présentées (`present`) après la destruction ;
@@ -525,6 +531,8 @@ class VulkanDevice final : public Device
 
     VkSemaphore timeline_ = VK_NULL_HANDLE;
     Serial lastSubmitted_ = 0;
+    mutable Serial completedSeen_ =
+        0; // plus grande série finie déjà lue (elle ne fait que croître) ; un seul fil, comme tout le périphérique
     // Réserves de tampons de commandes (README.md, « Tampons de commandes ») : une réserve courante donne ses tampons dans
     // l'ordre ; elle est remise à zéro EN BLOC (vkResetCommandPool) quand elle n'est plus courante, que tous ses tampons sont
     // rendus (`outstanding` nul) et que le GPU a fini la plus grande série de ses soumissions (`lastSerial`).
@@ -613,6 +621,7 @@ class VulkanDevice final : public Device
     std::array<Serial, kMaxFramesInFlight> frameSerials_{};
     bool vsync_ = false;
     std::atomic<std::uint64_t> validationErrors_{0};
+    std::uint64_t resourceEpoch_ = 1; // 0 : jamais vérifié
 
     HandlePool<BufferTag, BufferRes> buffers_;
     HandlePool<TextureTag, TextureRes> textures_;

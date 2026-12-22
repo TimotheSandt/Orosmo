@@ -265,6 +265,84 @@ changent de plus d'un niveau, 13/255 au plus) ; pré-passe sans effacement des c
 
 **Budget proposé** : tout ce qui suit la scène, réflexions exceptées, ≤ 1 ms à cette taille (2,2 ms avant).
 
+### Réflexions écran (2026-12-22, G1350 à G1354)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, Vulkan, sans fenêtre : 10e centile de 300 images, médiane de trois tours entrelacés.
+Le GPU était bridé en puissance (650 à 900 MHz environ) : la part de la passe `scene` du même lancement se compare d'une série à l'autre, les
+millisecondes non. « Après » comprend `dev` du même jour.
+
+| Passe | Avant | Après | Avec les rayons guides (4 pixels, option) |
+| --- | ---: | ---: | ---: |
+| `post.ssr.hiz`, part de `scene` | 0,047 | 0,028 | 0,028 |
+| `post.ssr.guide` | — | — | 0,029 |
+| `post.ssr.trace` | 0,342 | 0,191 | 0,136 |
+| `post.ssr.copy`, puis `post.ssr.composite` | 0,034 | 0,012 | 0,013 |
+| Réflexions, part de `scene` | **0,422** | **0,230** (0,230 à 0,246) | 0,206 |
+| Réflexions | 3,69 ms | 1,91 ms | 1,71 ms |
+| Somme des passes | 21,3 ms | 18,7 ms | 18,5 ms |
+
+Cinq autres séries, GPU plus bridé encore, donnent 0,41 à 0,44 avant et 0,22 à 0,25 après. En fenêtre (gamescope, `--vsync off`, quatre paires
+de lancements, machine chargée) : 23,0 à 27,2 ms par image avant, 20,9 à 24,3 après, soit 37 à 44 puis 41 à 48 images par seconde.
+OpenGL (médianes de 300 images, deux tours) : 0,35 à 0,38 de la passe `scene` avant, 0,24 à 0,25 après ; tout le gain vient de la marche et
+du report, la pyramide y coûte autant qu'avant (0,06).
+
+Image par défaut : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus. Avec les guides : 13 pixels de plus
+d'un niveau d'écart avec elle, 18/255 au plus.
+
+### Travail du processeur (2026-12-22, G1370 à G1374)
+
+Scène `lighting`, tous les effets. Le temps du processeur dépend de la charge et du cœur où tombe le fil ; les comptes ci-dessous n'en
+dépendent pas : fil principal, sans fenêtre, 640 × 400, pilote logiciel lavapipe (Mesa), 35 images après les 20 premières (18 en debug),
+instructions du mode utilisateur (compteur du processeur, pilote compris). Image identique à l'octet.
+
+| Par image | Release avant | Release après | Debug avant | Debug après |
+| --- | ---: | ---: | ---: | ---: |
+| Instructions | 25,1 millions | **1,7 million** | 74,4 millions | **16,4 millions** |
+| Allocations | 67 370 | **751** | 97 330 | **12 530** (couche de validation comprise) |
+| Appels Vulkan | 6 598 | **1 820** | 6 599 | **1 811** |
+
+En OpenGL (llvmpipe, 40 images moins 20) : 61,7 → 31,1 millions d'instructions, 47 500 → 1 710 allocations par image.
+
+En fenêtre (gamescope sans affichage, 1430 × 1683, Vulkan, `--vsync off`, `--perf-report`), deux tours entrelacés, machine chargée par
+d'autres compilations : debug 27 et 42 → **49 et 52 images/s** (travail du processeur 29,0 et 20,7 → 12,8 et 11,2 ms) ; release 55 et 53 →
+56 et 54 images/s (12,6 et 10,3 → **2,4 et 2,8 ms**) : le GPU y fixe la cadence. À titre indicatif : la mesure sur une machine au repos
+manque encore.
+
+En debug, le moteur seul coûte 2,0 millions d'instructions par image ; le reste est la validation Vulkan, qui se paie à l'appel. Les
+options de compilation du debug (`-O1 -g`) n'y changent donc presque rien.
+
+### Lumières de surface et objets lumineux (2026-12-22, G1361 à G1364)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, pleine résolution, 10e centile de 300 images, médiane de trois tours entrelacés.
+« Avant » : `e3faee37`. La machine servait à d'autres travaux pendant ces séries et la fréquence du GPU changeait d'un tour à l'autre : les
+temps sont donc rapportés à une passe témoin du même lancement, que le changement ne touche pas (`post.bloom.composite`).
+
+| Temps rapporté au témoin | Avant | Après | Écart |
+| --- | ---: | ---: | ---: |
+| Vulkan, total des passes | 49,5 | 39,2 | **−21 %** |
+| Vulkan, passe `scene` | 20,5 | 11,1 | −46 % |
+| OpenGL, total des passes | 55,2 | 45,1 | **−18 %** |
+| Vulkan, total, une lumière de surface ombrée (boucle commune, G1364) | 49,9 | 43,8 | −12 % |
+
+En millisecondes, série calme de la nuit du 2026-12-22 (même calcul, avant la fusion de `dev`) : passe `scene` 5,89 → 3,17 ms, passe
+`transmission` 0,64 → 0,49 ms, total 15,26 → 12,44 ms. Le même programme sans aucune lumière de surface : `scene` 1,74 ms. Le néon, le disque
+et le cube coûtaient donc 4,1 ms dans cette passe, et en coûtent 1,4.
+
+Étapes, passe `scene` rapportée au reste de l'image (chaque ligne : sa propre série ; la première, bruitée : meilleur de deux tours) :
+
+| Étape | Avant | Après |
+| --- | ---: | ---: |
+| Calcul de loin au second ordre au lieu des sept points, pavé et boucle à part compris (G1361 à G1364) | 0,60 | 0,40 |
+| Vue, matrice du lobe et décalage de la caméra calculés une fois par pixel | 0,40 | 0,36 |
+| Tout, mais dans la boucle commune | 0,70 | 0,50 |
+
+Image : 12 pixels de plus de 1/255 sur 2 406 690 (Vulkan ; 13 sous OpenGL), 34/255 au plus, au bord de la boule de verre. Avant ce
+changement, Vulkan et OpenGL différaient déjà de plus de 1/255 sur 16 pixels, au même endroit.
+
+Essayé sans gain : une seule copie de l'intégrale pour le diffus et le spéculaire, et une seule boucle pour les polygones coupés et
+entiers. Le programme est plus court (5 920 instructions au lieu de 6 389), mais pas plus rapide : dans la boucle commune, il perd tout le
+gain du pavé réuni.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

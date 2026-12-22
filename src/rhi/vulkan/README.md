@@ -122,6 +122,23 @@ Trois groupes (`kGroupCount`), liaisons < `kBindingsPerGroup` (docs/03 §4) ; gr
   `kInvalidArgument` (OpenGL lirait la liaison laissée par un dessin précédent ; Vulkan n'a pas de liaison par défaut).
 - Réserves de descripteurs (`FREE_DESCRIPTOR_SET_BIT`, 256 jeux) créées à la demande quand la dernière est pleine.
 
+## Liaisons déjà enregistrées
+
+L'état d'un `VkCommandBuffer` dure d'un dessin à l'autre et d'une passe à l'autre : l'encodeur garde ce qu'il a déjà enregistré
+(`recordedBindings_`, `recordedPipeline_`, `recordedVertex_`, `recordedIndex_`, `recordedPush_`, `recordedViewport_`,
+`recordedScissor_`) et n'enregistre une liaison que si elle change. Chaque appel compte double en debug, où les couches de validation le vérifient.
+
+- **Jeux de descripteurs** : un jeu N reste lié d'un pipeline à l'autre si les dispositions des groupes 0 à N et la plage de push
+  constants sont les mêmes (« pipeline layout compatibility ») ; sinon les jeux à partir du premier groupe différent sont liés de
+  nouveau. Les dispositions sont dédupliquées, la comparaison se fait donc par adresse. État séparé pour le graphique et le calcul.
+- **Push constants** : poussées si les valeurs, la taille ou les étages changent. **Viewport et ciseau** : enregistrés au dessin.
+- **Vérification d'un groupe** (`setBindGroup`, `descriptorSetFor`) : faite une fois par `resourceEpoch()`, un compteur du périphérique
+  qui avance à chaque destruction (tampon, texture, échantillonneur, groupe, structure d'accélération), à `setTopLevelInstances` et
+  quand l'image de fond change d'image. Une ressource détruite entre deux liaisons identiques est donc toujours relevée. **Toute
+  nouvelle façon de rendre un groupe périmé doit avancer `resourceEpoch_`.**
+- **Messages d'erreur** : `check(condition, code, message)` reçoit un texte littéral ou une fonction, appelée seulement en cas d'échec
+  (`../lazy_message.hpp`, aussi pour OpenGL). Une commande correcte n'alloue rien.
+
 ## Shaders, pipelines et groupes de liaison (vk_pipelines.cpp)
 
 - `createShader` n'accepte que `ShaderLanguage::kSpirv` (`createShaderFromGlsl` livre déjà du SPIR-V aux backends qui l'annoncent
