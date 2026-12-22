@@ -492,7 +492,7 @@ TEST_SUITE("renderer/ssr")
         CHECK_FALSE(rd::ssrMakeRay(glm::vec3(0, 0, 0.5f), up, scene.projection, 10.0f, scene.nearZ).valid); // derrière la caméra
     }
 
-    TEST_CASE("SSR pyramid: nearest depth per cell, empty pixels far, odd edges keep the remainder")
+    TEST_CASE("SSR pyramid: nearest depth per cell, empty pixels far, a cell of an odd edge covers the pixels that are left")
     {
         rd::SsrDepthImage image;
         image.width = 5;
@@ -501,22 +501,30 @@ TEST_SUITE("renderer/ssr")
                        9, 0, 9, 9, 9, //
                        9, 9, 9, 2, 9};
         const std::vector<rd::SsrDepthImage> pyramid = rd::ssrBuildPyramid(image);
-        REQUIRE(pyramid.size() == 3);
+        // Case (x, y) du niveau i : les pixels de x << i à (x + 1) << i, bornés à l'image (ssr_hiz.comp).
+        REQUIRE(pyramid.size() == 4);
         CHECK(pyramid[0].at(1, 1) == rd::kSsrFar);
-        CHECK(pyramid[1].width == 2);
-        CHECK(pyramid[1].height == 1);
-        CHECK(pyramid[1].at(0, 0) == 3.0f); // colonnes 0-1, lignes 0-2 (la dernière ligne aussi : bord impair)
-        CHECK(pyramid[1].at(1, 0) == 1.0f); // colonnes 2-4 : la colonne 4 restante comprise
-        CHECK(pyramid[2].at(0, 0) == 1.0f);
+        CHECK(pyramid[1].width == 3);
+        CHECK(pyramid[1].height == 2);
+        CHECK(pyramid[1].at(0, 0) == 3.0f); // colonnes 0-1, lignes 0-1, le pixel vide ne compte pas
+        CHECK(pyramid[1].at(1, 0) == 9.0f);
+        CHECK(pyramid[1].at(2, 0) == 1.0f); // colonne 4 seule
+        CHECK(pyramid[1].at(1, 1) == 2.0f); // ligne 2 seule
+        CHECK(pyramid[1].at(2, 1) == 9.0f); // un seul pixel
+        CHECK(pyramid[2].width == 2);
+        CHECK(pyramid[2].height == 1);
+        CHECK(pyramid[2].at(0, 0) == 2.0f);
+        CHECK(pyramid[2].at(1, 0) == 1.0f);
+        CHECK(pyramid[3].at(0, 0) == 1.0f);
 
         // M10 bis : la plus lointaine, mêmes cases ; un pixel vide reste 0 (rien à toucher derrière).
         const std::vector<rd::SsrDepthImage> farthest = rd::ssrBuildFarthestPyramid(image);
-        REQUIRE(farthest.size() == 3);
+        REQUIRE(farthest.size() == 4);
         CHECK(farthest[0].at(1, 1) == 0.0f);
-        CHECK(farthest[1].width == 2);
+        CHECK(farthest[1].width == 3);
         CHECK(farthest[1].at(0, 0) == 9.0f);
-        CHECK(farthest[1].at(1, 0) == 9.0f);
-        CHECK(farthest[2].at(0, 0) == 9.0f);
+        CHECK(farthest[1].at(2, 0) == 9.0f);
+        CHECK(farthest[3].at(0, 0) == 9.0f);
         rd::SsrDepthImage empty;
         empty.width = 2;
         empty.height = 2;
@@ -632,6 +640,159 @@ TEST_SUITE("renderer/ssr")
     }
 }
 
+TEST_SUITE("renderer/ssr")
+{
+    TEST_CASE("SSR Hi-Z skips nothing it should hit: every floor ray gives the hit of the walk without a pyramid (texel by texel), in far "
+              "fewer iterations")
+    {
+        for (const auto &[width, height] : {std::pair{320u, 240u}, std::pair{143u, 169u}}) // la seconde : tailles impaires à chaque niveau
+        {
+            CAPTURE(width);
+            const OccluderScene scene(width, height);
+            const std::vector<rd::SsrDepthImage> nearest = rd::ssrBuildPyramid(scene.depth);
+            const std::vector<rd::SsrDepthImage> farthest = rd::ssrBuildFarthestPyramid(scene.depth);
+            constexpr float kThickness = 0.1f;
+            int rays = 0;
+            int hits = 0;
+            int differences = 0;
+            std::uint64_t iterations = 0;
+            std::uint64_t texelIterations = 0;
+            for (std::uint32_t y = 0; y < height; ++y)
+            {
+                for (std::uint32_t x = 0; x < width; ++x)
+                {
+                    const rd::SsrRay ray = scene.floorRay(x, y);
+                    if (!ray.valid)
+                    {
+                        continue;
+                    }
+                    const rd::SsrHit hit = rd::ssrTraceHiZ(ray, nearest, farthest, 256, kThickness);
+                    const rd::SsrHit texel = // un seul niveau : la même marche, sans rien sauter
+                        rd::ssrTraceHiZ(ray, std::span(nearest).first(1), std::span(farthest).first(1), 256, kThickness);
+                    ++rays;
+                    hits += hit.hit ? 1 : 0;
+                    iterations += hit.iterations;
+                    texelIterations += texel.iterations;
+                    const glm::vec2 apart = glm::abs(hit.uv - texel.uv) * glm::vec2(width, height);
+                    if (hit.hit != texel.hit || std::max(apart.x, apart.y) > 0.05f || std::abs(hit.penetration - texel.penetration) > 1e-3f)
+                    {
+                        ++differences;
+                    }
+                }
+            }
+            const double mean = static_cast<double>(iterations) / rays;
+            const double texelMean = static_cast<double>(texelIterations) / rays;
+            MESSAGE(width, "x", height, ": ", rays, " rays, ", hits, " hits, ", differences, " differences; iterations per ray ", mean,
+                    " (texel by texel ", texelMean, ")");
+            REQUIRE(rays > 1000);
+            CHECK(hits > rays / 10);
+            CHECK(differences == 0);
+            CHECK(mean < 0.5 * texelMean);
+        }
+    }
+}
+
+TEST_SUITE("renderer/ssr")
+{
+    TEST_CASE("SSR guide rays: spacing, start and misses given by the four rays around a pixel")
+    {
+        CHECK(rd::ssrGuideSpacing(0) == 1);
+        CHECK(rd::ssrGuideSpacing(1) == 1);
+        CHECK(rd::ssrGuideSpacing(2) == 2);
+        CHECK(rd::ssrGuideSpacing(3) == 2);
+        CHECK(rd::ssrGuideSpacing(4) == 4);
+        CHECK(rd::ssrGuideSpacing(100) == 8);
+        rd::SsrRay ray; // 100 pixels vers le haut, dans une image de 200 × 200
+        ray.s0 = {0.5f, 0.9f};
+        ray.s1 = {0.5f, 0.4f};
+        ray.tMax = 1.0f;
+        ray.valid = true;
+        const glm::vec2 size(200.0f);
+        const auto start = [&](const std::array<glm::vec2, 4> &guides) { return rd::ssrGuidedStart(ray, guides, size, 2); };
+        const glm::vec2 miss(rd::kSsrGuideMiss);
+        const glm::vec2 none(rd::kSsrGuideNone);
+        // D'accord : un pixel avant le plus proche des quatre (y = 0,51, à 78 pixels).
+        const rd::SsrGuidedStart agreed = start({glm::vec2(0.5f, 0.5f), {0.505f, 0.5f}, {0.5f, 0.51f}, {0.505f, 0.51f}});
+        CHECK_FALSE(agreed.missed);
+        CHECK(agreed.t == doctest::Approx(0.77f));
+        CHECK(start({miss, miss, miss, miss}).missed);
+        // Pas d'accord : départ au pixel (0).
+        for (const auto &guides : {std::array{glm::vec2(0.5f, 0.5f), glm::vec2(0.5f, 0.5f), glm::vec2(0.5f, 0.5f), miss},
+                                   std::array{miss, miss, miss, none}, std::array{none, none, none, none},
+                                   std::array{glm::vec2(0.5f, 0.5f), glm::vec2(0.5f, 0.5f), glm::vec2(0.5f, 0.5f), glm::vec2(0.5f, 0.6f)}})
+        {
+            CHECK_FALSE(start(guides).missed);
+            CHECK(start(guides).t == 0.0f);
+        }
+        CHECK(start({glm::vec2(0.5f, 0.9f), {0.5f, 0.9f}, {0.5f, 0.9f}, {0.5f, 0.9f}}).t ==
+              doctest::Approx(0.01f)); // jamais avant le premier pixel
+    }
+
+    TEST_CASE("SSR guide rays: starting next to the guides' hits gives the hit of the whole march, in fewer iterations")
+    {
+        constexpr std::uint32_t kWidth = 320;
+        constexpr std::uint32_t kHeight = 240;
+        constexpr float kThickness = 0.1f;
+        const OccluderScene scene(kWidth, kHeight);
+        const std::vector<rd::SsrDepthImage> nearest = rd::ssrBuildPyramid(scene.depth);
+        const std::vector<rd::SsrDepthImage> farthest = rd::ssrBuildFarthestPyramid(scene.depth);
+        const auto march = [&](const rd::SsrRay &ray, float start)
+        { return rd::ssrTraceHiZ(ray, nearest, farthest, 64, kThickness, start); };
+        for (const std::uint32_t spacing : {2u, 4u})
+        {
+            CAPTURE(spacing);
+            const std::uint32_t columns = (kWidth + spacing - 1) / spacing;
+            const std::uint32_t rows = (kHeight + spacing - 1) / spacing;
+            std::vector<glm::vec2> guides(std::size_t{columns} * rows, glm::vec2(rd::kSsrGuideNone));
+            std::uint64_t guideIterations = 0;
+            for (std::uint32_t y = 0; y < rows; ++y)
+            {
+                for (std::uint32_t x = 0; x < columns; ++x)
+                {
+                    const rd::SsrRay ray = scene.floorRay(x * spacing, y * spacing);
+                    if (ray.valid)
+                    {
+                        const rd::SsrHit hit = march(ray, 0.0f);
+                        guides[std::size_t{y} * columns + x] = hit.hit ? hit.uv : glm::vec2(rd::kSsrGuideMiss);
+                        guideIterations += hit.iterations;
+                    }
+                }
+            }
+            int rays = 0;
+            int differences = 0;
+            std::uint64_t whole = 0;
+            std::uint64_t guided = guideIterations;
+            for (std::uint32_t y = 0; y < kHeight; ++y)
+            {
+                for (std::uint32_t x = 0; x < kWidth; ++x)
+                {
+                    const rd::SsrRay ray = scene.floorRay(x, y);
+                    if (!ray.valid)
+                    {
+                        continue;
+                    }
+                    const auto guide = [&](std::uint32_t i, std::uint32_t j)
+                    { return guides[std::size_t{std::min(y / spacing + j, rows - 1)} * columns + std::min(x / spacing + i, columns - 1)]; };
+                    const rd::SsrGuidedStart start =
+                        rd::ssrGuidedStart(ray, {guide(0, 0), guide(1, 0), guide(0, 1), guide(1, 1)}, {kWidth, kHeight}, spacing);
+                    const rd::SsrHit reference = march(ray, 0.0f);
+                    const rd::SsrHit hit = start.missed ? rd::SsrHit{} : march(ray, start.t);
+                    ++rays;
+                    whole += reference.iterations;
+                    guided += hit.iterations;
+                    const glm::vec2 apart = glm::abs(hit.uv - reference.uv) * glm::vec2(kWidth, kHeight);
+                    differences += hit.hit != reference.hit || std::max(apart.x, apart.y) > 0.05f ? 1 : 0;
+                }
+            }
+            MESSAGE("spacing ", spacing, ": ", rays, " rays, ", differences, " differences; iterations ", guided,
+                    " (guides included) instead of ", whole);
+            REQUIRE(rays > 1000);
+            CHECK(differences == 0);
+            CHECK(guided * 10 < whole * 7);
+        }
+    }
+}
+
 TEST_SUITE("renderer/ssr/gpu")
 {
     TEST_CASE("SSR on a mirror floor: the red cube appears in the floor with SSR (linear and Hi-Z) and not without; registered but "
@@ -736,6 +897,91 @@ TEST_SUITE("renderer/ssr/gpu")
         }
     }
 
+    TEST_CASE("SSR Hi-Z and linear give the same picture on an odd-sized target, in perspective and in orthographic: no reflective tile is "
+              "missed, no cell of the pyramid is wrong")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            SsrScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            if (!scene.gpu.device->capabilities().compute)
+            {
+                MESSAGE("no compute: no Hi-Z");
+                continue;
+            }
+            constexpr std::uint32_t kWidth = 203; // ni l'un ni l'autre multiple de 16 (carrés réfléchissants) ou de 256 (pyramide)
+            constexpr std::uint32_t kHeight = 149;
+            scene.renderer->setOutputResolution(kWidth, kHeight);
+            scene.camera.setAspect(kWidth, kHeight);
+            auto cube = makeMesh(scene, box({0.0f, 0.6f, 0.0f}, glm::vec3(0.5f), {1.0f, 0.0f, 0.0f}, "ssr.cube"));
+            auto floor = makeMesh(scene, floorQuad({0.2f, 0.2f, 0.2f}));
+            floor->setSurface(0.0f, 1.0f);
+            const auto picture = [&](std::optional<bool> hiZ, std::uint32_t guideSpacing = 1)
+            {
+                scene.renderer->removeFeature(rd::SsrFeature::kName);
+                if (hiZ)
+                {
+                    scene.addSsr(*hiZ);
+                    scene.ssr->settings().steps = 256; // la marche linéaire avance alors d'un pixel à la fois
+                    scene.ssr->settings().thickness = 0.2f;
+                    scene.ssr->settings().guideSpacing = guideSpacing;
+                }
+                const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kWidth, kHeight}, "ssr.odd");
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                        REQUIRE(scene.renderer->drawMesh(*floor).has_value());
+                        REQUIRE(scene.renderer->drawMesh(*cube).has_value());
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kWidth, kHeight}}).has_value());
+                    });
+                auto bytes = scene.gpu.device->readTexture(out);
+                REQUIRE(bytes.has_value());
+                REQUIRE(bytes->size() == std::size_t{kWidth} * kHeight * 4);
+                return std::move(*bytes);
+            };
+            const auto differing = [](const std::vector<std::byte> &a, const std::vector<std::byte> &b)
+            {
+                int count = 0;
+                for (std::size_t i = 0; i < a.size(); i += 4)
+                {
+                    int most = 0;
+                    for (std::size_t c = 0; c < 3; ++c)
+                    {
+                        most = std::max(most, std::abs(std::to_integer<int>(a[i + c]) - std::to_integer<int>(b[i + c])));
+                    }
+                    count += most > 8 ? 1 : 0;
+                }
+                return count;
+            };
+            for (const bool orthographic : {false, true})
+            {
+                CAPTURE(orthographic);
+                if (orthographic)
+                {
+                    scene.camera.setOrthographic(4.0f);
+                }
+                const std::vector<std::byte> without = picture(std::nullopt);
+                const std::vector<std::byte> linear = picture(false);
+                const int reflected = differing(without, linear);
+                CHECK(reflected > 1000);
+                for (const std::uint32_t spacing : {1u, 2u, 4u}) // sans rayon guide, puis un tous les deux et quatre pixels
+                {
+                    CAPTURE(spacing);
+                    const std::vector<std::byte> hiZ = picture(true, spacing);
+                    CHECK((scene.ssr->lastTrace() == rd::SsrTrace::kHiZ));
+                    const int different = differing(linear, hiZ);
+                    MESSAGE(std::string(tests::backendName(backend)), std::string(orthographic ? " orthographic: " : " perspective: "),
+                            reflected, " pixels reflect the cube, ", different, " differ between the linear march and Hi-Z, guide spacing ",
+                            spacing);
+                    CHECK(different <= reflected / 50); // les bords du reflet, trouvés à une fraction de pixel près par la dichotomie
+                }
+            }
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("SSR GPU cost: per-pass time of the trace (linear and Hi-Z) at 1280x720, measured with the GPU timers")
     {
         FOR_EACH_BACKEND(backend)
@@ -794,12 +1040,12 @@ TEST_SUITE("renderer/ssr/gpu")
                 }
                 const auto trace = core::Profiler::GetLastTime(prefix + "post.ssr.trace");
                 const auto pyramid = core::Profiler::GetLastTime(prefix + "post.ssr.hiz");
-                const auto copy = core::Profiler::GetLastTime(prefix + "post.ssr.copy");
+                const auto composite = core::Profiler::GetLastTime(prefix + "post.ssr.composite");
                 const auto sceneTime = core::Profiler::GetLastTime(prefix + "scene");
                 MESSAGE(std::string(tests::backendName(backend)), " ", std::string(rd::toString(scene.ssr->lastTrace())),
                         " 1280x720: trace ", std::chrono::duration<double, std::milli>(trace).count(), " ms, pyramid ",
-                        std::chrono::duration<double, std::milli>(pyramid).count(), " ms, copy ",
-                        std::chrono::duration<double, std::milli>(copy).count(), " ms (scene pass ",
+                        std::chrono::duration<double, std::milli>(pyramid).count(), " ms, composite ",
+                        std::chrono::duration<double, std::milli>(composite).count(), " ms (scene pass ",
                         std::chrono::duration<double, std::milli>(sceneTime).count(), " ms)");
                 CHECK(trace.count() > 0);
             }

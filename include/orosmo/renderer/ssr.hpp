@@ -4,10 +4,11 @@
 // en espace écran (interpolation correcte en perspective, McGuire et Mara 2014) et compare sa profondeur à la profondeur linéaire
 // de la scène. Le point touché donne la couleur réfléchie (couleur de la scène de cette image, avant les effets suivants).
 // Deux marches (règle 11, `ssrTraceFor`) :
-//   - Hi-Z : deux pyramides construites en compute, la profondeur la plus PROCHE (minimum) et la plus LOINTAINE (maximum) de
-//     chaque case. Le rayon monte d'un niveau quand il passe devant toute la case ou derrière toute la case au-delà de
-//     l'épaisseur, et descend sinon ; au niveau 0, le point touché est l'intersection avec la profondeur du texel (sous-pixel).
-//     Chemin choisi si le périphérique a le compute (`Capabilities::compute`) et si `preferHiZ` ;
+//   - Hi-Z : une pyramide construite en compute, la profondeur la plus PROCHE (minimum) et la plus LOINTAINE (maximum) de
+//     chaque case. Le rayon saute la case et monte d'un niveau quand il passe devant tout ce qu'elle couvre, ou derrière tout au-delà
+//     de l'épaisseur ; sinon il avance jusqu'à la profondeur la plus proche de la case et descend ; au niveau 0, le point touché est
+//     l'intersection avec la profondeur du texel (sous-pixel). Chemin choisi si le périphérique a le compute (`Capabilities::compute`) et
+//     si `preferHiZ` ;
 //   - linéaire : pas réguliers d'au moins un pixel (le pas grandit avec la longueur du rayon à l'écran pour tenir en `steps` pas),
 //     puis recherche par dichotomie entre les deux derniers pas. Chemin de repli, sans compute ni mip de profondeur.
 // Un rayon qui passe derrière une surface plus loin que `thickness` continue (il peut toucher ce qui est derrière un objet fin).
@@ -43,7 +44,9 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <span>
 #include <string>
@@ -78,6 +81,11 @@ struct SsrSettings
     float thickness = 0.5f;          // épaisseur supposée d'une surface vue de face (unités monde) : derrière, le rayon passe
     float edgeFade = 0.1f;           // part de l'écran, depuis chaque bord, où la réflexion s'éteint (0 : aucune atténuation)
     bool preferHiZ = true;           // Hi-Z si le périphérique a le compute ; sinon (ou faux) marche linéaire
+    // Rayons guides (Hi-Z) : un rayon complet tous les `guideSpacing` pixels dans chaque sens (2, 4 ou 8) ; là où les quatre qui
+    // l'entourent touchent au même endroit, le rayon d'un pixel part juste avant, au lieu de refaire tout le chemin. Le point touché
+    // reste celui du rayon du pixel. Seule perte : un objet plus étroit que l'espacement dans le reflet, que les quatre guides
+    // manquent. 0 ou 1 : aucun guide, chaque rayon fait tout son chemin.
+    std::uint32_t guideSpacing = 1;
 };
 
 // ── Références CPU (ssr_common.glsl) ────────────────────────────────────────────────────────────────────────────────
@@ -135,7 +143,8 @@ struct SsrDepthImage
     float at(std::uint32_t x, std::uint32_t y) const noexcept { return depth[std::size_t{y} * width + x]; }
 };
 // Pyramide de la profondeur la plus proche : niveau 0 = l'image (0 remplacé par kSsrFar), niveau i = minimum des cases 2x..2x+1
-// du niveau i - 1, la dernière case d'un bord impair prenant aussi le reste (même règle que shaders/rhi/post/ssr_hiz.comp).
+// du niveau i - 1 ; la case x du niveau i couvre les pixels de x << i à (x + 1) << i, bornés à l'image, et un niveau a la moitié de
+// la taille du précédent, arrondie au-dessus (mêmes valeurs que shaders/rhi/post/ssr_hiz.comp).
 std::vector<SsrDepthImage> ssrBuildPyramid(const SsrDepthImage &linearDepth);
 // Pyramide de la profondeur la plus lointaine (mêmes cases) : niveau 0 = l'image (0, pas de géométrie, reste 0 : rien à toucher),
 // niveau i = maximum. Le Hi-Z saute une case entière quand le rayon est derrière tout ce qu'elle couvre, au-delà de l'épaisseur.
@@ -156,10 +165,26 @@ SsrHit ssrTraceLinear(const SsrRay &ray, const SsrDepthImage &linearDepth, std::
 // le passage le long d'une silhouette (M10 bis : avec une seule, les rayons qui longeaient le bord de la sphère de la scène
 // `lighting` s'arrêtaient avant le mur, en colonnes).
 std::uint32_t ssrHiZIterations(std::uint32_t steps) noexcept;
+// Espacement appliqué des rayons guides : puissance de deux de 1 (aucun) à 8.
+std::uint32_t ssrGuideSpacing(std::uint32_t spacing) noexcept;
 // `nearest` : ssrBuildPyramid ; `farthest` : ssrBuildFarthestPyramid (mêmes niveaux) ; vide : aucune case n'est sautée par
-// derrière (parcours d'avant la correction, gardé pour la comparaison des tests).
+// derrière (parcours d'avant la correction, gardé pour la comparaison des tests). `start` : t de départ donné par ssrGuidedStart (0 :
+// au pixel).
 SsrHit ssrTraceHiZ(const SsrRay &ray, std::span<const SsrDepthImage> nearest, std::span<const SsrDepthImage> farthest, std::uint32_t steps,
-                   float thickness) noexcept;
+                   float thickness, float start = 0.0f) noexcept;
+// Départ d'un rayon d'après les uv touchées par les quatre rayons guides qui entourent son pixel (kSsrGuideMiss : rien touché ;
+// kSsrGuideNone : pixel qui ne reflète pas). Les quatre touchent à moins de kSsrGuideAgreement × `spacing` pixels les uns des autres : un
+// pixel avant le plus proche des quatre points, le long du rayon. `missed` : les quatre n'ont rien touché, le rayon n'est pas suivi.
+inline constexpr float kSsrGuideMiss = -1.0f;
+inline constexpr float kSsrGuideNone = -2.0f;
+inline constexpr float kSsrGuideAgreement = 6.0f;
+struct SsrGuidedStart
+{
+    bool missed = false;
+    float t = 0.0f; // 0 : pas d'accord, départ au pixel
+};
+SsrGuidedStart ssrGuidedStart(const SsrRay &ray, const std::array<glm::vec2, 4> &guides, const glm::vec2 &size,
+                              std::uint32_t spacing) noexcept;
 
 // Marche retenue : Hi-Z si `settings.preferHiZ` et si le périphérique a le compute, linéaire sinon.
 SsrTrace ssrTraceFor(const rhi::Capabilities &capabilities, const SsrSettings &settings) noexcept;
@@ -169,8 +194,9 @@ class SsrFeature final : public PostEffect
 {
   public:
     static constexpr const char *kName = "post.ssr";
-    static constexpr const char *kPyramidTexture = "post.ssr.hiz";             // profondeur la plus proche
-    static constexpr const char *kFarthestPyramidTexture = "post.ssr.hiz.far"; // la plus lointaine
+    static constexpr const char *kPyramidTexture = "post.ssr.hiz";   // RG32F : la plus proche, la plus lointaine (ssr_hiz.comp)
+    static constexpr const char *kTilesTexture = "post.ssr.tiles";   // R32UI : 1 par carré de 16 × 16 pixels où un pixel peut refléter
+    static constexpr const char *kGuidesTexture = "post.ssr.guides"; // RG32F : uv touchée par les rayons guides
     // Les programmes des deux marches (et la pyramide, si le compute existe) sont compilés ici.
     static core::Result<std::unique_ptr<SsrFeature>> create(std::shared_ptr<PostContext> context);
     std::string name() const override { return kName; }
@@ -179,6 +205,7 @@ class SsrFeature final : public PostEffect
     // Normales, matériau, profondeur linéaire, albédo : demandés tant que l'effet est enregistré, même désactivé (les programmes
     // de maillage ne changent pas quand on l'allume ou l'éteint).
     AovSet requiredAovs() const override;
+    core::Result<> prepare(const FrameData &frame) override;
 
     SsrSettings &settings() noexcept { return settings_; }
     const SsrSettings &settings() const noexcept { return settings_; }
@@ -193,15 +220,33 @@ class SsrFeature final : public PostEffect
   private:
     explicit SsrFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
-    core::Result<std::shared_ptr<ShaderProgram>> traceProgram(SsrTrace trace, bool environment, bool probes);
+    struct HiZTextures
+    {
+        RgTexture pyramid;
+        RgTexture tiles; // un texel par carré de 16 × 16 pixels : non nul si un pixel peut y refléter
+    };
+    HiZTextures declareHiZ(RenderGraph &graph, RgTexture depth, RgTexture material, rhi::Extent2D size);
+    // Ce que dessinent la marche et la composition : les carrés réfléchissants en Hi-Z, un triangle plein écran sinon.
+    std::filesystem::path vertexShader(SsrTrace trace) const;
+    enum class March : std::uint8_t // variantes de ssr.frag
+    {
+        kLinear,
+        kHiZ,
+        kGuide,  // Hi-Z, un rayon tous les `guideSpacing` pixels : écrit l'uv touchée
+        kGuided, // Hi-Z, départ donné par les guides
+        kCount,
+    };
+    core::Result<std::shared_ptr<ShaderProgram>> traceProgram(March march, bool environment, bool probes);
 
     SsrSettings settings_;
-    std::shared_ptr<ShaderProgram> programs_[2][2][2]; // [marche][avec IBL][avec les sondes de reflet (M10 L6)]
+    std::shared_ptr<ShaderProgram> programs_[static_cast<std::size_t>(March::kCount)][2][2]; // [marche][IBL][sondes de reflet (M10 L6)]
     std::shared_ptr<ShaderProgram> pyramidFromDepth_;
     std::shared_ptr<ShaderProgram> pyramidReduce_;
+    std::shared_ptr<ShaderProgram> composite_[2]; // [marche] : plein écran, ou les carrés réfléchissants (ssr_tiles.vert)
     SsrTrace lastTrace_ = SsrTrace::kLinear;
     bool usedEnvironment_ = false;
     bool usedProbes_ = false;
+    bool orthographic_ = false; // projection de l'image (la pyramide porte des profondeurs linéaires à l'écran, voir ssr_hiz.comp)
 };
 
 } // namespace orosmo::renderer
