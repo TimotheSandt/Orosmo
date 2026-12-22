@@ -2477,7 +2477,7 @@ class Game
     // the main thread, with `enableGlobalIllumination` or `enableBakedLighting` ; off by default. Needs compute shaders (without
     // them : no effect).
     Game &setGlobalIlluminationHalfResolution(bool on);
-    bool globalIlluminationHalfResolution() const noexcept { return giHalf_; }
+    bool globalIlluminationHalfResolution() const noexcept; // what is really used, once the game is attached
     // M10 L7 : the scenes read their baked lighting (`Scene::bakedLighting`), made beforehand by running the program with
     // `--bake-lighting` (Unity's Baked Global Illumination). Before `run` / `attach`. Without `enableGlobalIllumination` the
     // light bounces only where it was baked ; with it, the scenes without a baked file keep the real-time bounces. Off by default.
@@ -3131,7 +3131,9 @@ class Game
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
     std::string giBakedFile_;                       // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
     bool giOn_ = true;
-    bool giHalf_ = false;  // G1312
+    bool giHalf_ = false;      // G1312
+    bool giHalfAsked_ = false; // `setGlobalIlluminationHalfResolution` called : else the application keeps its own setting
+    void applyGlobalIlluminationHalfResolution();
     bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
     GlobalIlluminationQuality giQuality_ = GlobalIlluminationQuality::Medium;
     const void *giScene_ = nullptr;            // the scene whose volume and probes were given last

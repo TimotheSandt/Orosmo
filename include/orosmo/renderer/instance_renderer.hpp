@@ -46,6 +46,7 @@ struct InstanceDrawStats
     std::uint32_t instances = 0;
     std::uint32_t pipelineChanges = 0;
     std::uint64_t uploadedBytes = 0;
+    std::uint32_t prepassDrawCalls = 0; // les mêmes lots dans la pré-passe de profondeur (0 sans pré-passe, G1312)
 };
 
 // État de pipeline d'un dessin instancié : attributs de `layoutOf` (emplacements 0..7, liaison 0) + GpuInstance (emplacements 8..15,

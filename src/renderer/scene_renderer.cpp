@@ -668,6 +668,14 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     info.colorFormats = aovLayout_.colorFormats(sceneColorFormat_); // sans AOV : la couleur seule, comme avant
     info.depth = true;
     halfTiles_ = halfLightingTiles();
+    halfFeatures_.clear();
+    for (const auto &feature : features_)
+    {
+        if (halfTiles_ != 0 && feature->halfLightingTiles() != 0)
+        {
+            halfFeatures_.push_back(feature.get());
+        }
+    }
     info.depthSampled = depthAsTextureEnabled_ || halfTiles_ != 0;
     info.debugName = "scene";
     if (!sceneTarget_.valid())
@@ -1595,12 +1603,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
                                          .texture = half_.texture(),
                                          .sampler = half_.sampler()});
         RenderGraphBuilder builder(graph_, known, device_.capabilities(), "scene", &featureFrameBindings_);
-        for (const auto &feature : features_)
+        for (RenderFeature *feature : halfFeatures_)
         {
-            if ((feature->halfLightingTiles() & halfTiles_) == 0) // tuiles figées à beginFrame, avec les définitions des programmes
-            {
-                continue;
-            }
             if (auto r = feature->declareHalfLighting(builder, *halfTargets); !r)
             {
                 return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);

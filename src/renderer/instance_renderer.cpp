@@ -470,6 +470,7 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
                     std::memcpy(early.pushConstants.data(), &info->prepassFlag, sizeof(std::int32_t)); // comme SceneRenderer::playDraws
                 }
                 prepassCommands.push_back(std::move(early));
+                ++stats.prepassDrawCalls;
             }
             commands.push_back(std::move(command));
             ++stats.drawCalls;
