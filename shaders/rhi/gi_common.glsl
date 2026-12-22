@@ -45,10 +45,13 @@ vec3 giFaceForward(int f)
 
 vec3 giFaceUp(int f) { return f == 2 ? vec3(0.0, 0.0, -1.0) : f == 3 ? vec3(0.0, 0.0, 1.0) : vec3(0.0, 1.0, 0.0); }
 
-// Direction du texel (x, y) (ligne 0 en haut) d'une face de `size` texels (captureTexelDirection).
+// Position du texel (x, y) (ligne 0 en haut) d'une face de `size` texels, dans [-1, 1]² (y vers le haut).
+vec2 giCaptureNdc(vec2 texel, float size) { return vec2(2.0 * (texel.x + 0.5) / size - 1.0, 1.0 - 2.0 * (texel.y + 0.5) / size); }
+
+// Direction du texel (x, y) d'une face de `size` texels (captureTexelDirection).
 vec3 giCaptureDirection(int face, vec2 texel, float size)
 {
-    vec2 ndc = vec2(2.0 * (texel.x + 0.5) / size - 1.0, 1.0 - 2.0 * (texel.y + 0.5) / size);
+    vec2 ndc = giCaptureNdc(texel, size);
     vec3 forward = giFaceForward(face);
     vec3 up = giFaceUp(face);
     return normalize(forward + cross(forward, up) * ndc.x + up * ndc.y);
@@ -62,27 +65,28 @@ float giTexelSolidAngle(vec2 texel, float size)
     return 4.0 / (size * size) / (r2 * sqrt(r2));
 }
 
-// Face et coordonnées (texels, continues) d'une direction : inverse de giCaptureDirection.
+// Face et coordonnées (texels, continues) d'une direction : inverse de giCaptureDirection. Écrite par axe (droite, haut, avant de chaque
+// face), sans passer par giFaceForward et giFaceUp : appelée pour chaque échantillon du préfiltrage des reflets.
 void giCaptureFaceOf(vec3 d, float size, out int face, out vec2 texel)
 {
-    vec3 a = abs(d);
+    const vec3 a = abs(d);
+    vec3 p; // droite, haut, avant
     if (a.x >= a.y && a.x >= a.z)
     {
         face = d.x > 0.0 ? 0 : 1;
+        p = vec3(d.x > 0.0 ? d.z : -d.z, d.y, a.x);
     }
     else if (a.y >= a.z)
     {
         face = d.y > 0.0 ? 2 : 3;
+        p = vec3(-d.x, d.y > 0.0 ? -d.z : d.z, a.y);
     }
     else
     {
         face = d.z > 0.0 ? 4 : 5;
+        p = vec3(d.z > 0.0 ? -d.x : d.x, d.y, a.z);
     }
-    vec3 forward = giFaceForward(face);
-    vec3 up = giFaceUp(face);
-    vec3 p = d / dot(d, forward);
-    vec2 ndc = vec2(dot(p, cross(forward, up)), dot(p, up));
-    texel = vec2((ndc.x + 1.0) * 0.5 * size, (1.0 - ndc.y) * 0.5 * size);
+    texel = (vec2(p.x, -p.y) / p.z + 1.0) * (0.5 * size);
 }
 
 // Poids de Chebyshev (chebyshevVisibility).
@@ -101,7 +105,8 @@ float giChebyshev(vec2 moments, float distance)
 // Coin (bordure comprise) de la tuile de visibilité de la sonde `index` (visibilityTileOrigin).
 ivec2 giVisibilityTile(int index)
 {
-    return ivec2(index % OROSMO_GI_TILES_PER_ROW, index / OROSMO_GI_TILES_PER_ROW) * OROSMO_GI_VISIBILITY_TILE;
+    const uvec2 tile = uvec2(uint(index) % uint(OROSMO_GI_TILES_PER_ROW), uint(index) / uint(OROSMO_GI_TILES_PER_ROW));
+    return ivec2(tile) * OROSMO_GI_VISIBILITY_TILE;
 }
 
 #endif

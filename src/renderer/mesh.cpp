@@ -200,6 +200,7 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
     }
     mesh.modelGroup_ = *group;
     mesh.indexCount_ = static_cast<std::uint32_t>(data.indices.size());
+    mesh.staticVertices_ = !rhi::hasFlag(data.extraVertexUsage, rhi::BufferUsage::kStorage);
     if (data.attributeSizes.front() >= 3) // position : attribut 0, au début de chaque sommet
     {
         const std::size_t floats = vertexStride / 4;
@@ -426,6 +427,7 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
     {
         return makeError(ErrorCode::kOutOfRange, "Mesh::updateVertices: offset beyond the vertex buffer");
     }
+    staticVertices_ = false;
     auto written = vertexBuffer_.update(offsetFloats * sizeof(float), std::as_bytes(data));
     vertexRevision_ += written ? 1u : 0u;
     return written;
@@ -512,6 +514,7 @@ void Mesh::reset() noexcept
     instancedProgram_.reset();
     lightmapProgram_.reset();
     localBounds_ = Aabb::empty();
+    staticVertices_ = true;
     localArea_ = 0.0f;
     material_.reset();
     pushConstants_.clear();
@@ -551,6 +554,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(instancedProgram_, other.instancedProgram_);
     std::swap(lightmapProgram_, other.lightmapProgram_);
     std::swap(localBounds_, other.localBounds_);
+    std::swap(staticVertices_, other.staticVertices_);
     std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);
     std::swap(pushConstants_, other.pushConstants_);

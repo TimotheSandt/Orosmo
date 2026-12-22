@@ -164,7 +164,7 @@ core::Result<> MotionBlurFeature::declare(RenderGraphBuilder &builder)
     const RgTexture rows = graph.createTexture("post.motion-blur.tiles-x", {.format = kTileFormat, .size = {tileSize.width, size.height}});
     const RgTexture tiles = graph.createTexture("post.motion-blur.tiles", {.format = kTileFormat, .size = tileSize});
     const RgTexture neighbor = graph.createTexture("post.motion-blur.neighbor", {.format = kTileFormat, .size = tileSize});
-    const RgTexture out = graph.createTexture("post.motion-blur.out", {.format = kColorFormat, .size = size});
+    const RgTexture out = sceneOutput(builder, "post.motion-blur.out");
 
     // Passe plein écran : `program`, une cible `format`, entrées (liaison i = texture i, au plus proche).
     auto draw = [this](RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format, std::initializer_list<RgTexture> inputs,

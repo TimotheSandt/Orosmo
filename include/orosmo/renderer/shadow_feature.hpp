@@ -11,6 +11,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/bind_group_cache.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
@@ -320,6 +321,7 @@ class ShadowFeature : public RenderFeature
     ShadowFeature &operator=(const ShadowFeature &) = delete;
 
     std::string name() const override { return "shadows"; }
+    bool leavesSceneColor() const noexcept override { return true; }
     core::Result<> prepare(const FrameData &frame) override;
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     std::uint32_t halfLightingTiles() const noexcept override; // G1312
@@ -600,9 +602,9 @@ class ShadowFeature : public RenderFeature
     // G1315 : plus de quatre lumières ombrées vues depuis le dernier setSettings : les programmes gardent le calcul entier (collant : une
     // recompilation au plus).
     bool halfOverflow_ = false;
-    bool halfChannelsSuffice() const noexcept;     // compté sur les lumières de l'image, avant de choisir les programmes
-    std::shared_ptr<ShaderProgram> halfProgram_;   // shadow_half.comp, chargé à la première image à demi-résolution (G1312)
-    std::vector<rhi::BindGroupHandle> halfGroups_; // ses groupes de l'image
+    bool halfChannelsSuffice() const noexcept;   // compté sur les lumières de l'image, avant de choisir les programmes
+    std::shared_ptr<ShaderProgram> halfProgram_; // shadow_half.comp, chargé à la première image à demi-résolution (G1312)
+    BindGroupCache halfGroups_;                  // ses groupes
     // API-26 : variantes de receiverProgramWith, par (définitions dans l'ordre donné, instancié).
     mutable std::map<std::pair<std::vector<Define>, bool>, std::shared_ptr<ShaderProgram>> receiverVariants_;
 

@@ -166,6 +166,7 @@ floor.setSurface(0.05f, 1.0f);                                  // maillage par 
 | `thickness` | `float` | `0.5` | Épaisseur supposée d'une surface : un point touché s'efface de la moitié de l'épaisseur à l'épaisseur derrière la surface vue (`ssrThicknessFade`) ; au-delà, le rayon passe. |
 | `edgeFade` | `float` | `0.1` | Part de l'image, depuis chaque bord, où la réflexion s'efface. |
 | `preferHiZ` | `bool` | `true` | Marche par pyramides de profondeur la plus proche et la plus lointaine (compute) ; sans compute ou à `false`, marche linéaire. |
+| `guideSpacing` | `uint32_t` | `1` | Rayons guides (Hi-Z) : 2, 4 ou 8, un rayon complet tous les 2, 4 ou 8 pixels, les autres partent près du point que leurs voisins ont touché. Moins cher ; un objet très fin peut manquer dans le reflet. 1 : aucun. |
 
 Un rayon qui sort de l'image, va trop loin ou ne touche rien laisse le pixel tel quel : avec l'IBL, le matériau garde le reflet de
 l'environnement. Désactivé (`setEnabled(false)`), l'effet ne déclare aucune passe et l'image ne change pas ; tant qu'il est
@@ -255,7 +256,8 @@ réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le derni
 - L'agrandissement par défaut est une copie bilinéaire ; FSR1 se choisit à part ([FSR1](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net)).
   Aucun effet ne s'exécute après la mise à l'échelle (grain de film, G1083). Une seule caméra par scène dans l'API simple : la
   profondeur de champ est réglée pour le jeu, pas par caméra. Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
-- Chaque effet qui relit la scène recopie son résultat (une copie plein écran par effet).
+- Sur une scène HDR, un effet remplace la scène sans recopie, et le tonemapping ajoute lui-même le bloom ; sur une scène RGBA8, chaque
+  effet qui relit la scène recopie encore son résultat (une copie plein écran par effet).
 - L'exposition automatique mesure toute l'image, sans pondération au centre.
 - Pas de sortie HDR vers l'écran (PQ, scRGB).
 

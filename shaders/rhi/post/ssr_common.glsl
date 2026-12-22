@@ -86,27 +86,8 @@ struct SsrRay
     bool valid;
 };
 
-vec2 ssrClipToUv(vec4 clip)
-{
-    vec2 ndc = clip.xy / clip.w;
-    return vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-}
-
 SsrRay ssrMakeRay(vec3 viewPosition, vec3 direction, mat4 projection, float maxDistance, float nearZ)
 {
-    SsrRay ray;
-    ray.s0 = vec2(0.0);
-    ray.s1 = vec2(0.0);
-    ray.k0 = 1.0;
-    ray.k1 = 1.0;
-    ray.q0 = 0.0;
-    ray.q1 = 0.0;
-    ray.tMax = 0.0;
-    ray.valid = false;
-    if (!(viewPosition.z < nearZ) || !(maxDistance > 0.0))
-    {
-        return ray;
-    }
     float len = maxDistance;
     if (direction.z > 0.0)
     {
@@ -115,36 +96,31 @@ SsrRay ssrMakeRay(vec3 viewPosition, vec3 direction, mat4 projection, float maxD
     vec3 end = viewPosition + direction * len;
     vec4 h0 = projection * vec4(viewPosition, 1.0);
     vec4 h1 = projection * vec4(end, 1.0);
-    if (!(h0.w > 0.0) || !(h1.w > 0.0))
-    {
-        return ray;
-    }
+    SsrRay ray;
     ray.k0 = 1.0 / h0.w;
     ray.k1 = 1.0 / h1.w;
     ray.q0 = viewPosition.z * ray.k0;
     ray.q1 = end.z * ray.k1;
-    ray.s0 = ssrClipToUv(h0);
-    ray.s1 = ssrClipToUv(h1);
-    if (ray.s0.x < 0.0 || ray.s0.x > 1.0 || ray.s0.y < 0.0 || ray.s0.y > 1.0)
-    {
-        return ray;
-    }
-    float tMax = 1.0;
+    ray.s0 = vec2(0.5) + vec2(0.5, -0.5) * h0.xy * ray.k0; // uv : v = 0 en haut
+    ray.s1 = vec2(0.5) + vec2(0.5, -0.5) * h1.xy * ray.k1;
+    // Fin dans l'écran : premier bord atteint dans le sens du rayon (dalle [0, 1]²).
     vec2 d = ray.s1 - ray.s0;
-    for (int axis = 0; axis < 2; ++axis)
-    {
-        if (ray.s1[axis] > 1.0)
-        {
-            tMax = min(tMax, (1.0 - ray.s0[axis]) / d[axis]);
-        }
-        else if (ray.s1[axis] < 0.0)
-        {
-            tMax = min(tMax, (0.0 - ray.s0[axis]) / d[axis]);
-        }
-    }
-    ray.tMax = max(tMax, 0.0);
-    ray.valid = true;
+    vec2 exits = (vec2(greaterThan(d, vec2(0.0))) - ray.s0) / mix(d, vec2(1e-12), equal(d, vec2(0.0)));
+    ray.tMax = clamp(min(abs(exits.x), abs(exits.y)), 0.0, 1.0);
+    vec2 fromCenter = abs(ray.s0 - 0.5);
+    ray.valid = viewPosition.z < nearZ && maxDistance > 0.0 && min(h0.w, h1.w) > 0.0 && max(fromCenter.x, fromCenter.y) <= 0.5;
     return ray;
+}
+
+// Grandeur linéaire en t le long d'un rayon à l'écran, décroissante avec la profondeur : son inverse en perspective, son opposé en
+// orthographique. La marche Hi-Z compare des valeurs de ssrScreenDepth, sans division. Deux fois : la profondeur.
+vec2 ssrScreenDepth(vec2 depth, bool orthographic) { return orthographic ? -depth : 1.0 / depth; }
+
+// Ce qu'un rayon peut toucher dans un pixel de profondeur `depth` (0 : pas de géométrie, rien) : ssrScreenDepth de la plus proche, et de
+// la plus lointaine à laquelle le rayon ne passe pas derrière.
+vec2 ssrScreenRange(float depth, float thickness, bool orthographic)
+{
+    return ssrScreenDepth(vec2(depth > 0.0 ? depth : kSsrFar, depth + thickness), orthographic);
 }
 
 float ssrRayDepth(SsrRay ray, float t)

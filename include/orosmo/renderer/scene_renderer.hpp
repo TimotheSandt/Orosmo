@@ -125,9 +125,13 @@ class SceneRenderer
     // (`kSampled`). Ces images-là, la couleur de scène vue par les plugins EST la sortie (même ressource du graphe) et
     // la cible de scène (`sceneTarget`, `saveColorPng`) n'est pas écrite. La sortie doit pouvoir servir de cible avec la
     // profondeur de la scène : pas le framebuffer de fenêtre OpenGL (refusé par le backend).
+    // G1344 : avec un post-traitement, la scène garde sa cible, mais le dernier effet, s'il sait le faire
+    // (`RenderFeature::canPresentScene` : tonemapping), écrit la sortie lui-même au lieu de la scène, sans copie « upscale » : mêmes
+    // conditions, tout format de sortie, AOV permis, et aucun plugin enregistré après lui ne touche à la scène
+    // (`leavesSceneColor`). La cible de scène garde alors l'image d'avant cet effet.
     void setRenderIntoOutput(bool enabled) noexcept { renderIntoOutput_ = enabled; }
     bool renderIntoOutput() const noexcept { return renderIntoOutput_; }
-    // Vrai si la dernière image construite par endFrame a dessiné la scène dans la sortie (sans copie).
+    // Vrai si la dernière image construite par endFrame a dessiné la scène, ou son dernier effet, dans la sortie (sans copie).
     bool renderedIntoOutput() const noexcept { return renderedIntoOutput_; }
 
     void registerUpscaleMode(std::unique_ptr<IUpscaleMode> mode); // les modes enregistrés vivent autant que le renderer
@@ -216,6 +220,13 @@ class SceneRenderer
     std::uint32_t transmissionDrawCount() const noexcept { return transmissionDraws_; }
     // Copie de la scène de la dernière image qui en a eu une (nulle avant) : taille de rendu, format de la couleur, mips complets.
     rhi::TextureHandle transmissionColor() const noexcept { return transmissionColor_; }
+    // G1340 : partie de cette copie écrite à la dernière image (texels du niveau 0) : le rectangle d'écran que les dessins
+    // transmissifs peuvent lire, niveaux 0 et 1 seulement, quand leurs matériaux sont lisses (niveau de mip sous 1) et leurs sommets
+    // fixes ; sinon toute l'image et tous ses mips. Hors de ce rectangle, le contenu de la copie est quelconque.
+    rhi::Rect transmissionCopyArea() const noexcept
+    {
+        return transmissionRead_.levels > 0 ? transmissionRead_.area : rhi::Rect{0, 0, transmissionSize_.width, transmissionSize_.height};
+    }
     // M10 bis L9 : programme PBR du matériau avec les définitions de l'image en cours (celles de `drawMesh`) et `extraDefines` en
     // plus (ex. OROSMO_OIT pour l'accumulation de TransparentFeature). Entre beginFrame et endFrame.
     core::Result<std::shared_ptr<ShaderProgram>> pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines);
@@ -371,7 +382,11 @@ class SceneRenderer
         bool debugLines = false;
         bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
         float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
-        SceneDrawCallback custom;  // dessin externe (drawCustom) : tout le reste est ignoré
+        // G1340 : boîte d'un dessin transmissif (repère de la caméra de l'image) et plus grande échelle de sa matrice, pour ne copier
+        // que ce qu'il lit de la scène ; boîte vide : inconnue (sommets animés, instances, programme imposé), copie entière.
+        Aabb transmissionBox = Aabb::empty();
+        float transmissionScale = 1.0f;
+        SceneDrawCallback custom;        // dessin externe (drawCustom) : tout le reste est ignoré
         SceneDrawCallback customPrepass; // le même dans la pré-passe (vide : absent de la pré-passe)
     };
 
@@ -390,6 +405,7 @@ class SceneRenderer
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
+    RenderFeature *scenePresenter(const UpscaleTarget &output) const; // G1344
     // `lightmapped` (M10 L7c-6) : `meshProgram` lit l'UV2 (variante OROSMO_LIGHTMAP) : le second flux de sommets est ajouté.
     core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset, bool lightmapped);
     core::Result<> drawMeshWith(Mesh &mesh, bool wireframe, bool resolve);
@@ -406,6 +422,13 @@ class SceneRenderer
     // M10 bis L9 : copie de la scène (avec mips) à la taille de rendu et au format de la couleur ; recréée si l'un change.
     core::Result<> ensureTransmissionColor(rhi::Extent2D size, rhi::Format format);
     core::Result<> copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor);
+    // G1340 : partie de la copie que lisent les dessins transmissifs de l'image, et niveaux de mip utiles.
+    struct TransmissionRead
+    {
+        rhi::Rect area;           // texels du niveau 0
+        std::uint32_t levels = 0; // 1 ou 2 : ces niveaux seuls, dans `area` ; 0 : toute l'image et toute la chaîne
+    };
+    TransmissionRead transmissionRead() const;
     core::Result<> updateFrameData();
     core::Result<> ensureHistory(RenderTarget &target, bool &fresh);
     core::Result<> buildGraph(const UpscaleTarget &output, bool hadHistory);
@@ -483,6 +506,7 @@ class SceneRenderer
         AovSet aovs;
         bool depth = false;
         bool intoOutput = false;
+        const RenderFeature *presenter = nullptr; // G1344
         bool prepass = false;
         bool clearDepth = true;
         std::array<float, 4> clearColor{};
@@ -502,6 +526,8 @@ class SceneRenderer
     {
         RgTexture output;
         RgTexture sceneColor;
+        RgTexture nextScene; // G1341 : couleur de rechange de la cible de scène (invalide si aucun effet ne l'a demandée)
+        bool sceneReplaced = false;
         RgTexture sceneDepth;
         RgTexture previousHistory;
         RgTexture nextHistory;
@@ -563,8 +589,9 @@ class SceneRenderer
     int outputHeight_ = 0;
     float renderScale_ = 1.0f;
     bool upscalingEnabled_ = false;
-    bool renderIntoOutput_ = false;   // A63
-    bool renderedIntoOutput_ = false; // dernière image : scène dessinée dans la sortie
+    bool renderIntoOutput_ = false;      // A63
+    bool renderedIntoOutput_ = false;    // dernière image : scène dessinée dans la sortie
+    RenderFeature *presenter_ = nullptr; // G1344 : dernier effet de l'image en cours, qui écrit la sortie lui-même (nul : aucun)
     int frameWidth_ = 0;
     int frameHeight_ = 0;
 
@@ -613,6 +640,7 @@ class SceneRenderer
     rhi::SamplerHandle transmissionSampler_;
     std::uint32_t transmissionDraws_ = 0;
     bool transmissionThisFrame_ = false;
+    TransmissionRead transmissionRead_; // G1340 : calculée par la passe « transmission.copy »
     std::uint32_t jitterSequenceLength_ = 16;
     std::uint32_t jitterIndex_ = 0;
     std::uint32_t jitterLengthInUse_ = 16;

@@ -163,7 +163,16 @@ class TextRenderer
         float visibleAscender = 0.0f;
         float visibleDescender = 0.0f;
         float visibleLineHeight = 0.0f;
+        // Mesures déjà faites (largeur de la plus longue ligne à la taille de l'atlas, nombre de lignes) : une interface mesure les
+        // mêmes textes à chaque image. Vidé avec l'atlas, et au-delà de kMaxMeasuredTexts.
+        struct Measured
+        {
+            float width = 0.0f;
+            int lines = 0;
+        };
+        std::unordered_map<std::string, Measured> measured;
     };
+    static constexpr std::size_t kMaxMeasuredTexts = 1024;
 
     struct FontRegistration
     {

@@ -141,7 +141,7 @@ sans horodatages, temps CPU : `source=cpu` et clés `cpuMedianMs`, `cpuLowMs`), 
 tableaux (tout allumé, puis un effet éteint à la fois). En fenêtre, les touches **1 à 7** allument ou éteignent les effets dans
 l'ordre du tableau (sans l'éclairage précalculé), la touche **8** la résolution dynamique (*dynamic resolution* : plus d'images par
 seconde, image un peu plus douce), **Échap** quitte. À `--capture-frames 120`, l'éclairage global est déjà
-visible, mais les sondes sont encore en cours de convergence (huit mises à jour par image : environ 3 900 images pour cette
+visible, mais les sondes sont encore en cours de convergence (huit mises à jour par image : environ 430 images pour cette
 scène ; `Perf: gi updating=0`, avec `--gpu-timings on`, indique qu'elles ont fini).
 
 ## Debug

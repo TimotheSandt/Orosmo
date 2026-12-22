@@ -21,6 +21,7 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -755,7 +756,8 @@ void main()
                 CHECK(near(px[k], static_cast<int>(std::lround(expected[k] * 255.0f))));
             }
 
-            // Chaîne complète : ordre scène -> exposition -> bloom -> tonemapping -> LUT -> vignettage -> mise à l'échelle.
+            // Chaîne complète : ordre scène -> exposition -> bloom -> tonemapping -> LUT -> vignettage -> mise à l'échelle. Le
+            // tonemapping ajoute lui-même le bloom à la scène (G1343) et aucun effet ne recopie la sienne (G1341).
             for (rd::PostEffect *e : std::initializer_list<rd::PostEffect *>{fx.autoExposure, fx.bloom, fx.colorGrading, fx.vignette})
             {
                 if (e != nullptr)
@@ -765,15 +767,8 @@ void main()
             }
             frame();
             const auto order = renderer.renderGraph().executionOrder();
-            std::vector<const char *> chain = {"scene",
-                                               "post.bloom.down0",
-                                               "post.bloom.composite",
-                                               "post.tonemap",
-                                               "post.tonemap.copy",
-                                               "post.color-grading",
-                                               "post.color-grading.copy",
-                                               "post.vignette",
-                                               "upscale"};
+            std::vector<const char *> chain = {"scene",         "post.bloom.down0", "post.bloom.up0", "post.tonemap", "post.color-grading",
+                                               "post.vignette", "upscale"};
             if (hasAutoExposure)
             {
                 chain.insert(chain.begin() + 1, "post.auto-exposure");
@@ -794,6 +789,11 @@ void main()
                 CHECK(position(order, chain[i]) < position(order, chain[i + 1]));
             }
             CHECK(renderer.renderGraph().culledPasses().empty());
+            for (const char *removed : {"post.bloom.composite", "post.tonemap.copy", "post.color-grading.copy"})
+            {
+                INFO(removed);
+                CHECK_FALSE(contains(order, removed));
+            }
 
             // Effets non HDR seuls (LUT, vignettage) : la scène repasse en RGBA8.
             if (fx.autoExposure != nullptr)
@@ -811,6 +811,233 @@ void main()
             CHECK_FALSE(contains(renderer.renderGraph().executionOrder(), "post.vignette"));
             CHECK((tests::errorOf(renderer.setSceneColorFormat(Format::kR32Float)) == ErrorCode::kInvalidArgument));
             g.gpu->destroy(out);
+            g.gpu.expectNoValidationErrors();
+        }
+    }
+
+    // Scène de la suite : un maillage sans éclairage direct (ambiante forte : couleurs au-dessus de 1, le bloom rayonne).
+    struct BrightScene
+    {
+        PostGpu &g;
+        std::unique_ptr<rd::SceneRenderer> renderer;
+        rd::PostEffects fx;
+        std::optional<rd::LightManager> lights;
+        std::optional<rd::Mesh> mesh;
+        rd::Camera camera;
+        static constexpr Extent2D kSize{97, 61}; // tailles impaires : le bloom à demi-résolution n'est pas aligné sur les pixels
+
+        BrightScene(PostGpu &gpu, std::unique_ptr<rd::RenderFeature> first = nullptr) : g(gpu)
+        {
+            renderer = tests::valueOf(rd::SceneRenderer::create(*g.gpu.device, *g.library, *g.pipelines, {.shaderDirectory = shaderDir()}));
+            if (first)
+            {
+                REQUIRE(renderer->addFeature(std::move(first)).has_value());
+            }
+            fx = tests::valueOf(rd::addPostEffects(*renderer, *g.gpu.device, *g.library, *g.pipelines, shaderDir()));
+            rd::MeshData data;
+            data.vertices = {-0.6f, -0.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.55f, 0.2f, // position, normale, couleur
+                             0.7f,  -0.4f, 0.0f, 0.0f, 0.0f, 1.0f, 0.3f, 0.9f,  0.5f, //
+                             0.1f,  0.6f,  0.0f, 0.0f, 0.0f, 1.0f, 0.4f, 0.6f,  1.0f};
+            data.indices = {0, 1, 2};
+            data.attributeSizes = {3, 3, 3};
+            mesh.emplace(tests::valueOf(rd::Mesh::create(*g.gpu.device, data)));
+            mesh->setProgram(tests::valueOf(g.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag")));
+            lights.emplace(tests::valueOf(rd::LightManager::create(*g.gpu.device)));
+            lights->setAmbientLight({1, 1, 1}, 3.0f);
+            REQUIRE(lights->upload().has_value());
+            renderer->setLights(&*lights);
+            renderer->setOutputResolution(static_cast<int>(kSize.width), static_cast<int>(kSize.height));
+            camera.setPosition({0.0f, 0.0f, 1.5f});
+            camera.setForward({0.0f, 0.0f, -1.0f});
+            camera.setAspect(kSize.width, kSize.height);
+            camera.setFarPlane(100.0f);
+            fx.bloom->setEnabled(true);
+            fx.bloom->settings().intensity = 0.4f;
+            fx.tonemap->setEnabled(true);
+        }
+        std::vector<std::uint8_t> render()
+        {
+            REQUIRE(fx.sync(*renderer).has_value());
+            const TextureHandle out = g.gpu.target(Format::kRGBA8Unorm, kSize, "output");
+            g.gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    REQUIRE(renderer->beginFrame(e, {.clearColor = {0.02f, 0.05f, 0.1f, 1.0f}}).has_value());
+                    REQUIRE(renderer->setCamera(camera).has_value());
+                    REQUIRE(renderer->drawMesh(*mesh, camera).has_value());
+                    auto ended = renderer->endFrame({out, Format::kRGBA8Unorm, kSize});
+                    INFO((ended ? std::string() : ended.error().message));
+                    REQUIRE(ended.has_value());
+                });
+            auto raw = tests::valueOf(g.gpu->readTexture(out));
+            g.gpu->destroy(out);
+            std::vector<std::uint8_t> px(raw.size());
+            std::memcpy(px.data(), raw.data(), raw.size());
+            return px;
+        }
+        std::vector<std::string> order() const { return renderer->renderGraph().executionOrder(); }
+    };
+
+    int worstDifference(const std::vector<std::uint8_t> &a, const std::vector<std::uint8_t> &b)
+    {
+        REQUIRE(a.size() == b.size());
+        int worst = 0;
+        for (std::size_t i = 0; i < a.size(); ++i)
+        {
+            worst = std::max(worst, std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
+        }
+        return worst;
+    }
+
+    // Plugin sans effet : entre le bloom et le tonemapping, il empêche leur fusion ; après le tonemapping, `touches` dit s'il touche à
+    // la scène ; `overlay` : il recouvre la première colonne de la sortie (superposition enregistrée avant les effets).
+    struct Neighbour final : rd::RenderFeature
+    {
+        Neighbour(std::string n, bool t) : name_(std::move(n)), touches(t) {}
+        std::string name() const override { return name_; }
+        bool leavesSceneColor() const noexcept override { return !touches; }
+        core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+        {
+            if (overlay)
+            {
+                builder.graph()
+                    .addPass("test.overlay", rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    .writeColor(builder.resources().output, LoadOp::kLoad);
+            }
+            return {};
+        }
+        std::string name_;
+        bool touches;
+        bool overlay = false;
+    };
+
+    TEST_CASE("G1343 bloom added by the tonemapping pass: same picture as the additive pass, one full-screen pass less")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            PostGpu g(backend);
+            REQUIRE(g.gpu.device);
+            for (const float radius : {1.0f, 1.5f}) // quatre lectures (rayon 1), neuf lectures (autre rayon)
+            {
+                CAPTURE(radius);
+                BrightScene merged(g);
+                merged.fx.bloom->settings().radius = radius;
+                const auto mergedPicture = merged.render();
+                CHECK_FALSE(contains(merged.order(), "post.bloom.composite"));
+
+                // Tonemapping remis en fin de chaîne, d'autres plugins le séparent du bloom : passes séparées, comme avant.
+                BrightScene separate(g);
+                separate.fx.bloom->settings().radius = radius;
+                const rd::TonemapSettings kept = separate.fx.tonemap->settings();
+                separate.renderer->removeFeature(rd::TonemapFeature::kName);
+                REQUIRE(separate.renderer->addFeature(std::make_unique<Neighbour>("test.between", false)).has_value());
+                auto again = tests::valueOf(rd::TonemapFeature::create(g.context));
+                again->settings() = kept;
+                separate.fx.tonemap = static_cast<rd::TonemapFeature *>(tests::valueOf(separate.renderer->addFeature(std::move(again))));
+                const auto separatePicture = separate.render();
+                const int worst = worstDifference(mergedPicture, separatePicture);
+                MESSAGE(std::string(tests::backendName(backend)), " radius ", radius, ": worst difference ", worst, "/255");
+                CHECK(contains(separate.order(), "post.bloom.composite"));
+                CHECK(worst <= 1);
+                // Le bloom change bien l'image (le test comparerait sinon deux images sans lui).
+                merged.fx.bloom->setEnabled(false);
+                CHECK(worstDifference(merged.render(), mergedPicture) > 10);
+            }
+            g.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1341 effects that replace the scene swap two scene colors: no copy pass, same handles in turn, second one released")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            PostGpu g(backend);
+            REQUIRE(g.gpu.device);
+            BrightScene s(g);
+            const auto first = s.render();
+            const TextureHandle a = s.renderer->sceneTarget().color(0);
+            CHECK(s.render() == first); // un remplacement par image : les deux textures alternent
+            const TextureHandle b = s.renderer->sceneTarget().color(0);
+            CHECK(a != b);
+            CHECK(s.render() == first);
+            CHECK(s.renderer->sceneTarget().color(0) == a);
+            // La cible de scène porte l'image finie (saveColorPng, readImage).
+            s.fx.colorGrading->setEnabled(true); // LUT identité, second remplacement
+            const auto graded = s.render();
+            CHECK(worstDifference(graded, first) <= 1);
+            CHECK_FALSE(contains(s.order(), "post.color-grading.copy"));
+            const auto scene = readHdr(g.gpu, s.renderer->sceneTarget().color(0));
+            const std::size_t middle = (BrightScene::kSize.height / 2) * BrightScene::kSize.width + BrightScene::kSize.width / 2;
+            for (int k = 0; k < 3; ++k)
+            {
+                CHECK(near(graded[middle * 4 + static_cast<std::size_t>(k)], static_cast<int>(std::lround(scene[middle][k] * 255.0f))));
+            }
+            // Scène RGBA8 (aucun effet HDR) : l'effet écrit en RGBA16F, la recopie reste.
+            s.fx.disableAll();
+            s.fx.colorGrading->setEnabled(true);
+            s.render();
+            CHECK(contains(s.order(), "post.color-grading.copy"));
+            g.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1344 last effect written straight into the output with setRenderIntoOutput: same picture, no upscale pass, overlays after "
+              "it, only when nothing after it touches the scene")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            PostGpu g(backend);
+            REQUIRE(g.gpu.device);
+            auto overlay = std::make_unique<Neighbour>("test.overlay", false); // enregistrée avant les effets
+            overlay->overlay = true;
+            BrightScene s(g, std::move(overlay));
+            const auto copied = s.render();
+            CHECK(contains(s.order(), "upscale"));
+            CHECK_FALSE(s.renderer->renderedIntoOutput());
+
+            s.renderer->setRenderIntoOutput(true);
+            for (int i = 0; i < 2; ++i)
+            {
+                const auto direct = s.render();
+                const auto order = s.order();
+                CHECK(s.renderer->renderedIntoOutput());
+                CHECK_FALSE(contains(order, "upscale"));
+                CHECK(contains(order, "post.tonemap"));
+                CHECK(position(order, "post.bloom.up0") < position(order, "post.tonemap"));
+                CHECK(position(order, "post.tonemap") < position(order, "test.overlay"));
+                CHECK(worstDifference(direct, copied) <= 1);
+                CHECK((tests::errorOf(s.renderer->saveColorPng("unused.png")) == ErrorCode::kUnsupported));
+            }
+            if (s.fx.autoExposure != nullptr) // l'exposition calculée dans l'image est lue par la passe de sortie
+            {
+                s.fx.autoExposure->setEnabled(true);
+                s.fx.autoExposure->settings().adaptationSpeed = 0.0f;
+                const auto direct = s.render();
+                CHECK_FALSE(contains(s.order(), "upscale"));
+                CHECK(position(s.order(), "post.auto-exposure") < position(s.order(), "post.tonemap"));
+                s.renderer->setRenderIntoOutput(false);
+                CHECK(worstDifference(direct, s.render()) <= 1);
+                s.renderer->setRenderIntoOutput(true);
+                s.fx.autoExposure->setEnabled(false);
+            }
+            // Un effet après lui, ou un plugin qui peut toucher à la scène : chemin habituel ; un plugin neutre : droit dans la sortie.
+            s.fx.vignette->setEnabled(true);
+            s.render();
+            CHECK(contains(s.order(), "upscale"));
+            s.fx.vignette->setEnabled(false);
+            REQUIRE(s.renderer->addFeature(std::make_unique<Neighbour>("test.neutral", false)).has_value());
+            s.render();
+            CHECK_FALSE(contains(s.order(), "upscale"));
+            REQUIRE(s.renderer->addFeature(std::make_unique<Neighbour>("test.touches", true)).has_value());
+            CHECK(worstDifference(s.render(), copied) <= 1);
+            CHECK(contains(s.order(), "upscale"));
+            CHECK_FALSE(s.renderer->renderedIntoOutput());
+            s.renderer->removeFeature("test.touches");
+            // Mise à l'échelle : la copie (ou le mode) revient.
+            s.renderer->setUpscalingEnabled(true);
+            s.renderer->setRenderScale(0.5f);
+            s.render();
+            CHECK(contains(s.order(), "upscale"));
             g.gpu.expectNoValidationErrors();
         }
     }

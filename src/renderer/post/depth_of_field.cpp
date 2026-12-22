@@ -138,7 +138,7 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
     const RgTexture dilated = graph.createTexture("post.dof.dilated", {.format = kTileFormat, .size = tileSize});
     const RgTexture nearField = graph.createTexture("post.dof.near", {.format = kColorFormat, .size = halfSize});
     const RgTexture ownField = graph.createTexture("post.dof.own", {.format = kColorFormat, .size = halfSize});
-    const RgTexture out = graph.createTexture("post.dof.out", {.format = kColorFormat, .size = size});
+    const RgTexture out = sceneOutput(builder, "post.dof.out");
 
     // Passe plein écran : `program`, cibles aux formats `targets`, entrées (liaison i = texture i, échantillonneur au choix).
     struct Input

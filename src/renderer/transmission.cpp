@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <utility>
 
 namespace orosmo::renderer
 {
@@ -49,6 +51,60 @@ glm::vec3 transmissionEnvBrdf(const glm::vec3 &f0, float roughness, float nDotV)
     const float a004 = std::min(r.x * r.x, std::exp2(-9.28f * nDotV)) * r.x + r.y;
     const glm::vec2 ab = glm::vec2(-1.04f, 1.04f) * a004 + glm::vec2(r.z, r.w);
     return f0 * ab.x + ab.y;
+}
+
+rhi::Rect transmissionReadRect(const Aabb &box, float reach, const glm::mat4 &viewProjection, rhi::Extent2D size,
+                               std::int32_t margin) noexcept
+{
+    const rhi::Rect whole{0, 0, size.width, size.height};
+    if (!box.valid() || size.width == 0 || size.height == 0)
+    {
+        return whole;
+    }
+    const glm::vec3 low = box.min - glm::vec3(std::max(reach, 0.0f));
+    const glm::vec3 high = box.max + glm::vec3(std::max(reach, 0.0f));
+    glm::vec2 first(std::numeric_limits<float>::max());
+    glm::vec2 last(std::numeric_limits<float>::lowest());
+    for (int corner = 0; corner < 8; ++corner)
+    {
+        const glm::vec3 p((corner & 1) != 0 ? high.x : low.x, (corner & 2) != 0 ? high.y : low.y, (corner & 4) != 0 ? high.z : low.z);
+        const glm::vec4 clip = viewProjection * glm::vec4(p, 1.0f);
+        if (!(clip.w > 1e-3f)) // derrière l'œil ou dessus ; NaN compris
+        {
+            return whole;
+        }
+        const glm::vec2 texel = transmissionUv(clip) * glm::vec2(static_cast<float>(size.width), static_cast<float>(size.height));
+        first = glm::min(first, texel);
+        last = glm::max(last, texel);
+    }
+    // Bornes ramenées dans l'image AVANT la conversion en entier (une projection peut dépasser les entiers).
+    const auto interval = [margin](float from, float to, std::uint32_t extent) -> std::pair<std::int32_t, std::uint32_t>
+    {
+        const float end = static_cast<float>(extent);
+        const auto a = static_cast<std::int32_t>(std::floor(std::clamp(from - static_cast<float>(margin), 0.0f, end - 1.0f)));
+        const auto b = static_cast<std::int32_t>(std::ceil(std::clamp(to + static_cast<float>(margin), static_cast<float>(a) + 1.0f, end)));
+        return {a, static_cast<std::uint32_t>(b - a)};
+    };
+    const auto [x, width] = interval(first.x, last.x, size.width);
+    const auto [y, height] = interval(first.y, last.y, size.height);
+    return {x, y, width, height};
+}
+
+rhi::Rect rectUnion(const rhi::Rect &a, const rhi::Rect &b) noexcept
+{
+    if (a.width == 0 || a.height == 0)
+    {
+        return b;
+    }
+    if (b.width == 0 || b.height == 0)
+    {
+        return a;
+    }
+    const std::int32_t x = std::min(a.x, b.x);
+    const std::int32_t y = std::min(a.y, b.y);
+    const std::int32_t right = std::max(a.x + static_cast<std::int32_t>(a.width), b.x + static_cast<std::int32_t>(b.width));
+    const std::int32_t bottom = std::max(a.y + static_cast<std::int32_t>(a.height), b.y + static_cast<std::int32_t>(b.height));
+    return {x, y, static_cast<std::uint32_t>(right - x), static_cast<std::uint32_t>(bottom - y)};
 }
 
 } // namespace orosmo::renderer

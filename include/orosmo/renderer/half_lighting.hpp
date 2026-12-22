@@ -14,6 +14,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/bind_group_cache.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_graph.hpp"
 #include "orosmo/renderer/shader_library.hpp"
@@ -97,7 +98,7 @@ class HalfLighting
     rhi::Extent2D tileSize_{};
     std::uint32_t tileCount_ = 0;
     std::shared_ptr<ShaderProgram> guide_;
-    std::vector<rhi::BindGroupHandle> groups_;
+    BindGroupCache groups_;
 };
 
 } // namespace orosmo::renderer

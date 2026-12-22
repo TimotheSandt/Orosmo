@@ -1643,6 +1643,10 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     {
         defines.emplace_back("OROSMO_CONTACT_SHADOWS", "1");
     }
+    if (lights_ != nullptr && !lights_->areaLightShadows())
+    {
+        defines.emplace_back("OROSMO_AREA_LIGHTS_UNSHADOWED", "1"); // G1364 : leur boucle est à part, sans ombre (area_lights.glsl)
+    }
     if (halfLightingTiles() != 0)
     {
         defines.emplace_back("OROSMO_SHADOW_HALF", "1");
@@ -1680,14 +1684,7 @@ std::uint32_t ShadowFeature::halfLightingTiles() const noexcept
     return settings_.halfResolution && !atlas_.isNull() && device_.capabilities().compute ? halfTileBit(kHalfShadowTile) : 0;
 }
 
-void ShadowFeature::frameEnded() noexcept
-{
-    for (const rhi::BindGroupHandle group : halfGroups_)
-    {
-        device_.destroy(group);
-    }
-    halfGroups_.clear();
-}
+void ShadowFeature::frameEnded() noexcept { halfGroups_.frameEnded(); }
 
 core::Result<> ShadowFeature::declareHalfLighting(RenderGraphBuilder &builder, const HalfLightingTargets &targets)
 {
@@ -1726,12 +1723,11 @@ core::Result<> ShadowFeature::declareHalfLighting(RenderGraphBuilder &builder, c
                                       .sampler = targets.sampler},
                                      {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = ctx.texture(targets.target)}};
                      appendReceiverBindings(desc);
-                     auto group = device_.createBindGroup(desc);
+                     auto group = halfGroups_.get(device_, desc);
                      if (!group)
                      {
                          return std::unexpected(group.error());
                      }
-                     halfGroups_.push_back(*group);
                      const HalfLightingPush push = halfLightingPush(targets.tileSize, kHalfShadowTile);
                      rhi::CommandEncoder &e = ctx.encoder();
                      e.bindComputePipeline(*pipeline);

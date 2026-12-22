@@ -30,12 +30,16 @@ template <typename T> std::span<const std::byte> asBytes(const T &value) { retur
 
 constexpr rhi::Format kCaptureFormat = rhi::Format::kRGBA16Float;
 constexpr rhi::Format kCaptureDepthFormat = rhi::Format::kD32Float;
-constexpr std::uint32_t kFilterWorkgroup = 8;                                      // local_size de gi_reflection_filter.comp
-constexpr std::uint32_t kProjectTasks = kGiVisibilityTile * kGiVisibilityTile + 1; // gi_project.comp : texels de la tuile, harmoniques
+constexpr std::uint32_t kFilterWorkgroup = 8;                                          // local_size de gi_reflection_filter.comp
+constexpr std::uint32_t kProjectTasks = kGiVisibilityTexels * kGiVisibilityTexels + 5; // gi_project.comp : visibilité, harmoniques
 constexpr std::uint64_t kProbeBytes = 9 * sizeof(glm::vec4);
 // M10 bis L12 : captures demandées (kOnChange) à une sonde de cascade entrée par défilement (ses voisines sont convergées ; la
 // première capture est sans hystérésis, la seconde reprend le rebond des nouvelles voisines).
 constexpr std::uint32_t kScrolledProbePasses = 2;
+constexpr std::uint16_t kNoFade = 0xFFFF; // fades_ : sonde sans valeur d'avant à fondre (G1330)
+// Images entre deux captures de reflet quand seule la grille avance (G1332) : elle change peu à la fois, un changement de la scène
+// n'attend pas.
+constexpr std::uint32_t kReflectionDriftFrames = 8;
 
 // Variantes de capture (bits) : sommets, puis groupe 1 du dessin, puis IBL.
 constexpr std::uint32_t kVariantUv = 1u << 0;
@@ -57,20 +61,62 @@ static_assert(sizeof(CapturePush) == 80);
 // ProjectBlock de gi_project.comp (std140).
 struct ProjectBlock
 {
-    glm::vec4 params; // x : côté d'une face, y : hystérésis, z : netteté, w : 0
-    glm::uvec4 info;  // x : sondes capturées ; y, z : bits « première capture » (rangs 0 à 31, 32 à 63)
+    glm::vec4 params; // x : côté d'une face, y : cosinus sous lequel le lobe des moments est négligé, z : netteté, w : 0
+    glm::uvec4 info;  // x : sondes capturées
     std::array<glm::uvec4, kMaxGiProbesPerFrame / 4> probes{};      // indices de rangement (grilles bout à bout)
     std::array<glm::vec4, kMaxGiProbesPerFrame / 4> maxDistances{}; // M10 bis L12 : distance maximale (celle de la grille)
+    std::array<glm::vec4, kMaxGiProbesPerFrame / 4> hysteresis{};   // part de l'ancienne valeur gardée (G1330 : propre à chaque sonde)
 };
-static_assert(sizeof(ProjectBlock) == 32 + 32 * (kMaxGiProbesPerFrame / 4));
+static_assert(sizeof(ProjectBlock) == 32 + 48 * (kMaxGiProbesPerFrame / 4));
 
 // FilterBlock de gi_reflection_filter.comp (std140).
 struct FilterBlock
 {
-    glm::vec4 params; // x : rugosité, y : côté du niveau, z : échantillons, w : côté d'une face
-    glm::vec4 atlas;  // x : couche, y : 1 / largeur, z : 1 / hauteur, w : angle solide moyen d'un texel capturé
+    glm::vec4 params; // x : premier échantillon du niveau, y : côté du niveau, z : échantillons, w : côté d'une face
+    glm::vec4 atlas;  // x : couche, y : 1 / largeur, z : 1 / hauteur, w : 1 / somme des poids
 };
 static_assert(sizeof(FilterBlock) == 32);
+
+// Cosinus sous lequel un texel de capture ne compte pas dans les moments de distance : poids cos^netteté sous 1e-5 (la part laissée est
+// bien sous la précision des demi-flottants) ; jamais moins de 3 / côté radians autour de l'axe, pour garder les texels les plus proches.
+float momentCosine(const GiSettings &s) noexcept
+{
+    return std::min(std::pow(1e-5f, 1.0f / s.depthSharpness), std::cos(3.0f / static_cast<float>(s.captureResolution)));
+}
+
+// Échantillons GGX du préfiltrage d'un niveau, ajoutés à `out` (v = n = r : la même direction, z du repère) : xyz direction de la
+// lumière (z : son poids n·l), w niveau de la capture dont un texel couvre l'angle solide de l'échantillon. Rend la somme des poids.
+float appendFilterSamples(std::vector<glm::vec4> &out, float roughness, std::uint32_t count, float texelSolidAngle)
+{
+    if (roughness <= 0.0f)
+    {
+        out.emplace_back(0.0f, 0.0f, 1.0f, 0.0f); // miroir : lecture directe
+        return 1.0f;
+    }
+    constexpr float kPi = std::numbers::pi_v<float>;
+    const float alpha = std::max(roughness * roughness, 0.002f);
+    const float a2 = alpha * alpha;
+    float weight = 0.0f;
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const glm::vec2 xi = hammersley(i, count);
+        const float phi = 2.0f * kPi * xi.x;
+        const float nDotH = std::min(std::sqrt((1.0f - xi.y) / (1.0f + (a2 - 1.0f) * xi.y)), 1.0f);
+        const float sinTheta = std::sqrt(std::max(1.0f - nDotH * nDotH, 0.0f));
+        const glm::vec3 h(sinTheta * std::cos(phi), sinTheta * std::sin(phi), nDotH);
+        const glm::vec3 l = 2.0f * nDotH * h - glm::vec3(0.0f, 0.0f, 1.0f);
+        if (l.z <= 0.0f)
+        {
+            continue;
+        }
+        const float d = nDotH * nDotH * (a2 - 1.0f) + 1.0f;
+        const float pdf = a2 / (kPi * d * d) * 0.25f; // D / 4 : v·h = n·h
+        const float solidAngle = 1.0f / (static_cast<float>(count) * pdf + 1e-6f);
+        out.emplace_back(l, std::max(0.5f * std::log2(solidAngle / texelSolidAngle) + 1.0f, 0.0f));
+        weight += l.z;
+    }
+    return weight;
+}
 
 std::uint32_t fullMipChain(std::uint32_t size) noexcept
 {
@@ -170,11 +216,7 @@ GiFeature::GiFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache 
 {
 }
 
-GiFeature::~GiFeature()
-{
-    frameEnded();
-    release();
-}
+GiFeature::~GiFeature() { release(); }
 
 void GiFeature::release() noexcept
 {
@@ -306,8 +348,41 @@ core::Result<> GiFeature::createReflectionTexture()
     for (ReflectionSlot &slot : reflectionSlots_)
     {
         slot.ready = false;
+        slot.changed = true;
     }
     headerDirty_ = true;
+    return {};
+}
+
+// Échantillons du préfiltrage des reflets (les mêmes pour tous les texels d'un niveau, dans le repère du reflet).
+core::Result<> GiFeature::updateFilterSamples()
+{
+    const std::array<std::uint32_t, 3> key{reflectionLevels_, settings_.reflectionSamples, settings_.reflectionCaptureResolution};
+    if (filterSamples_.valid() && key == filterKey_)
+    {
+        return {};
+    }
+    const float faceSize = static_cast<float>(settings_.reflectionCaptureResolution);
+    const float texelSolidAngle = 4.0f * std::numbers::pi_v<float> / (static_cast<float>(kCaptureFaces) * faceSize * faceSize);
+    std::vector<glm::vec4> samples;
+    std::vector<FilterLevel> levels;
+    for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
+    {
+        const float roughness = reflectionLevels_ > 1 ? static_cast<float>(level) / static_cast<float>(reflectionLevels_ - 1) : 0.0f;
+        const auto first = static_cast<std::uint32_t>(samples.size());
+        const float weight = appendFilterSamples(samples, roughness, settings_.reflectionSamples, texelSolidAngle);
+        levels.push_back({first, static_cast<std::uint32_t>(samples.size()) - first, weight > 0.0f ? 1.0f / weight : 0.0f});
+    }
+    const auto bytes = std::as_bytes(std::span(samples));
+    auto buffer =
+        GpuBuffer::create(device_, {.size = bytes.size(), .usage = rhi::BufferUsage::kStorage, .debugName = "gi.filter.samples"}, bytes);
+    if (!buffer)
+    {
+        return std::unexpected(buffer.error());
+    }
+    filterSamples_ = std::move(*buffer);
+    filterLevels_ = std::move(levels);
+    filterKey_ = key;
     return {};
 }
 
@@ -556,6 +631,7 @@ core::Result<> GiFeature::storeGrids(std::vector<Grid> grids, std::vector<std::o
         return std::unexpected(preserved.error());
     }
     std::vector<bool> captured(static_cast<std::size_t>(total), false);
+    std::vector<std::uint16_t> fades(static_cast<std::size_t>(total), 0);
     std::uint32_t first = 0;
     for (Grid &grid : grids)
     {
@@ -571,6 +647,7 @@ core::Result<> GiFeature::storeGrids(std::vector<Grid> grids, std::vector<std::o
             for (std::uint32_t p = 0; p < kept[k].probeCount(); ++p)
             {
                 captured[grids[g].first + p] = kept[k].first + p < captured_.size() && captured_[kept[k].first + p];
+                fades[grids[g].first + p] = kept[k].first + p < fades_.size() ? fades_[kept[k].first + p] : std::uint16_t{0};
             }
         }
     }
@@ -603,6 +680,7 @@ core::Result<> GiFeature::storeGrids(std::vector<Grid> grids, std::vector<std::o
     installVolumeResources(std::move(*resources));
     grids_ = std::move(grids);
     captured_ = std::move(captured);
+    fades_ = std::move(fades);
     rebuildSchedule();
     headerDirty_ = true;
     return writeHeader();
@@ -630,7 +708,8 @@ void GiFeature::rebuildSchedule(std::uint64_t freshUid)
         {
             positions.push_back(glm::vec3(grid.probePosition(p)));
             units.push_back(grid.minCellSize());
-            from.push_back(keep ? std::int64_t{old->start} + p : -1);
+            const bool filled = grid.first + p < captured_.size() && captured_[grid.first + p];
+            from.push_back(keep ? std::int64_t{old->start} + p : filled ? ProbeScheduler::kProbeWithValue : -1);
             probes.push_back(grid.first + p);
         }
     }
@@ -884,6 +963,7 @@ core::Result<> GiFeature::setVolumeData(VolumeId id, const IrradianceVolumeData 
         for (std::uint32_t p = 0; p < data.layout.probeCount(); ++p)
         {
             captured_[found->first + p] = data.state[p] != kProbeEmpty;
+            fades_[found->first + p] = 0;
         }
         if (capturesGrid(*found))
         {
@@ -1204,7 +1284,7 @@ core::Result<GiFeature::ReflectionProbeId> GiFeature::addReflectionProbe(const R
     {
         if (!slot.used)
         {
-            slot = {.id = nextReflectionId_++, .desc = desc, .used = true, .ready = false, .fresh = false};
+            slot = {.id = nextReflectionId_++, .desc = desc, .used = true, .ready = false, .fresh = false, .changed = true};
             headerDirty_ = true;
             return slot.id;
         }
@@ -1258,6 +1338,7 @@ core::Result<> GiFeature::setReflectionProbeData(ReflectionProbeId id, const Ref
     slot->desc = data.desc;
     slot->ready = true;
     slot->fresh = true; // M10 L6b : chargée, rien à refaire tant que rien ne change
+    slot->changed = false;
     headerDirty_ = true;
     return {};
 }
@@ -1375,9 +1456,11 @@ void GiFeature::invalidate() noexcept
 void GiFeature::wake() noexcept
 {
     scheduler_.wake();
+    std::ranges::fill(fades_, std::uint16_t{0}); // un nouveau changement à fondre
     for (ReflectionSlot &slot : reflectionSlots_)
     {
         slot.fresh = false;
+        slot.changed = true;
     }
     ++stats_.wakeups;
 }
@@ -1396,6 +1479,8 @@ ProbeScheduleSettings GiFeature::scheduleSettings() const noexcept
     return {.budget = settings_.probesPerFrame,
             .mode = settings_.updateMode,
             .convergencePasses = ProbeScheduler::convergencePassesFor(settings_.convergencePasses, settings_.hysteresis),
+            // Nombre de captures donné par l'application : il vaut aussi pour une sonde neuve.
+            .fadePasses = settings_.convergencePasses == 0 ? ProbeScheduler::fadePassesFor(settings_.hysteresis) : 0u,
             .prioritizeCamera = settings_.prioritizeCamera,
             .maxProbeAge = settings_.maxProbeAge};
 }
@@ -1494,6 +1579,52 @@ core::Result<> GiFeature::writeHeader()
     return {};
 }
 
+// Part de l'ancienne valeur gardée par la capture de cette image (décidée ici, pas par l'état lu sur le GPU) ; compte la capture.
+float GiFeature::captureHysteresis(std::uint32_t probe, std::uint32_t passes) noexcept
+{
+    if (!captured_[probe]) // jamais capturée : prise telle quelle, et les suivantes aussi (rien à fondre)
+    {
+        captured_[probe] = true;
+        fades_[probe] = kNoFade;
+        return 0.0f;
+    }
+    if (settings_.updateMode == GiUpdateMode::kContinuous)
+    {
+        return settings_.hysteresis; // sans fin : filtre temporel ordinaire
+    }
+    const std::uint16_t done = fades_[probe];
+    fades_[probe] = done == kNoFade ? done : static_cast<std::uint16_t>(done + 1);
+    return done == kNoFade ? 0.0f : ProbeScheduler::fadeHysteresis(done, passes, settings_.hysteresis);
+}
+
+// Sonde de reflet à capturer à cette image, tour à tour. kContinuous : toujours une (L6). kOnChange : d'abord celles que la scène a
+// changées depuis leur capture ; puis, pendant que la grille se met à jour, une toutes les kReflectionDriftFrames images (seuls ses
+// rebonds avancent) ; grille endormie : celles qui n'ont pas été reprises depuis sa dernière capture, une fois chacune, puis plus rien.
+std::optional<std::uint32_t> GiFeature::chooseReflection(bool gridUpdating) noexcept
+{
+    ++reflectionWait_;
+    const bool always = settings_.updateMode == GiUpdateMode::kContinuous || (gridUpdating && reflectionWait_ >= kReflectionDriftFrames);
+    const auto next = [&](auto &&wanted) -> std::optional<std::uint32_t>
+    {
+        for (std::uint32_t k = 0; k < kMaxReflectionProbes; ++k)
+        {
+            const std::uint32_t slot = (reflectionCursor_ + k) % kMaxReflectionProbes;
+            if (reflectionSlots_[slot].used && wanted(reflectionSlots_[slot]))
+            {
+                reflectionCursor_ = (slot + 1) % kMaxReflectionProbes;
+                reflectionWait_ = 0;
+                return slot;
+            }
+        }
+        return std::nullopt;
+    };
+    if (auto changed = next([&](const ReflectionSlot &s) { return always || s.changed; }))
+    {
+        return changed;
+    }
+    return gridUpdating ? std::nullopt : next([](const ReflectionSlot &s) { return !s.fresh; });
+}
+
 // ── Image ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 core::Result<> GiFeature::prepare(const FrameData &frame)
@@ -1511,6 +1642,7 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
     reflectionSlot_.reset();
     stats_.probesCaptured = 0;
     stats_.reflectionsCaptured = 0;
+    stats_.drawsRecorded = 0;
     stats_.framesPerSweep = 0;
     stats_.largestProbeGap = 0;
 
@@ -1553,7 +1685,8 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
         if (n > 0)
         {
             ProjectBlock block{};
-            block.params = glm::vec4(static_cast<float>(settings_.captureResolution), settings_.hysteresis, settings_.depthSharpness, 0.0f);
+            block.params =
+                glm::vec4(static_cast<float>(settings_.captureResolution), momentCosine(settings_), settings_.depthSharpness, 0.0f);
             block.info = glm::uvec4(n, 0, 0, 0);
             for (std::uint32_t k = 0; k < n; ++k)
             {
@@ -1563,11 +1696,7 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
                 batchPositions_.push_back(relative(grid->probePosition(index - grid->first)));
                 block.probes[k / 4][k % 4] = index;
                 block.maxDistances[k / 4][k % 4] = grid->maxVisibilityDistance();
-                if (!captured_[index]) // jamais capturée : sans hystérésis (décidé ici, pas par l'état lu sur le GPU)
-                {
-                    block.info[k < 32 ? 1 : 2] |= 1u << (k % 32);
-                    captured_[index] = true;
-                }
+                block.hysteresis[k / 4][k % 4] = captureHysteresis(index, schedule.convergencePasses);
             }
             if (auto r = projectParams_.update(0, asBytes(block)); !r)
             {
@@ -1591,20 +1720,8 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
     bool reflectionsPending = false;
     if (capturesReflection())
     {
-        // kContinuous, ou grille en cours de mise à jour : tour à tour comme en L6. kOnChange, grille endormie : seulement les sondes
-        // pas encore capturées depuis la dernière capture de la grille (une fois chacune), puis plus rien.
         const bool gridUpdating = !batch_.empty();
-        const bool every = settings_.updateMode == GiUpdateMode::kContinuous || gridUpdating;
-        for (std::uint32_t k = 0; k < kMaxReflectionProbes; ++k)
-        {
-            const std::uint32_t slot = (reflectionCursor_ + k) % kMaxReflectionProbes;
-            if (reflectionSlots_[slot].used && (every || !reflectionSlots_[slot].fresh))
-            {
-                reflectionSlot_ = slot;
-                reflectionCursor_ = (slot + 1) % kMaxReflectionProbes;
-                break;
-            }
-        }
+        reflectionSlot_ = chooseReflection(gridUpdating);
         if (gridUpdating)
         {
             for (ReflectionSlot &slot : reflectionSlots_)
@@ -1614,16 +1731,19 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
         }
         if (reflectionSlot_)
         {
+            if (auto r = updateFilterSamples(); !r)
+            {
+                return r;
+            }
             const float faceSize = static_cast<float>(settings_.reflectionCaptureResolution);
             const float atlasWidth = faceSize * static_cast<float>(kCaptureFaces);
-            const float texelSolidAngle = 4.0f * std::numbers::pi_v<float> / (static_cast<float>(kCaptureFaces) * faceSize * faceSize);
             for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
             {
-                const float roughness =
-                    reflectionLevels_ > 1 ? static_cast<float>(level) / static_cast<float>(reflectionLevels_ - 1) : 0.0f;
-                const FilterBlock block{{roughness, static_cast<float>(std::max(settings_.reflectionSize >> level, 1u)),
-                                         static_cast<float>(settings_.reflectionSamples), faceSize},
-                                        {static_cast<float>(*reflectionSlot_), 1.0f / atlasWidth, 1.0f / faceSize, texelSolidAngle}};
+                const FilterLevel &samples = filterLevels_[level];
+                const FilterBlock block{{static_cast<float>(samples.first),
+                                         static_cast<float>(std::max(settings_.reflectionSize >> level, 1u)),
+                                         static_cast<float>(samples.count), faceSize},
+                                        {static_cast<float>(*reflectionSlot_), 1.0f / atlasWidth, 1.0f / faceSize, samples.inverseWeight}};
                 if (auto r = filterParams_[level].update(0, asBytes(block)); !r)
                 {
                     return r;
@@ -1636,6 +1756,7 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
                 headerDirty_ = true;
             }
             reflectionSlots_[*reflectionSlot_].fresh = !gridUpdating;
+            reflectionSlots_[*reflectionSlot_].changed = false;
             stats_.reflectionsCaptured = 1;
             ++stats_.reflectionUpdates;
         }
@@ -1665,25 +1786,9 @@ std::optional<std::uint64_t> GiFeature::passSignature() const
     return mixPassSignature(signature, std::uint64_t{reflectionLevels_});
 }
 
-void GiFeature::frameEnded() noexcept
-{
-    for (const rhi::BindGroupHandle group : frameGroups_)
-    {
-        device_.destroy(group);
-    }
-    frameGroups_.clear();
-}
+void GiFeature::frameEnded() noexcept { frameGroups_.frameEnded(); }
 
-core::Result<rhi::BindGroupHandle> GiFeature::frameGroup(const rhi::BindGroupDesc &desc)
-{
-    auto group = device_.createBindGroup(desc);
-    if (!group)
-    {
-        return std::unexpected(group.error());
-    }
-    frameGroups_.push_back(*group);
-    return *group;
-}
+core::Result<rhi::BindGroupHandle> GiFeature::frameGroup(const rhi::BindGroupDesc &desc) { return frameGroups_.get(device_, desc); }
 
 core::Result<std::shared_ptr<ShaderProgram>> GiFeature::captureProgram(std::uint32_t variant)
 {
@@ -1778,6 +1883,7 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
     }
     GraphicsState skyState;
     skyState.raster.cull = rhi::CullMode::kNone;
+    skyState.depth = {true, false, rhi::CompareOp::kGreaterEqual}; // au plan lointain (0) : seulement là où rien n'a été dessiné
     skyState.colorTargets.assign(1, rhi::ColorTargetState{.format = kCaptureFormat});
     skyState.depthFormat = kCaptureDepthFormat;
     skyState.debugName = "gi.sky";
@@ -1807,36 +1913,43 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
 
     rhi::CommandEncoder &e = ctx.encoder();
     const glm::mat4 projection = captureProjection(settings_.nearPlane);
+    e.setBindGroup(0, frame->group); // gardé d'un pipeline à l'autre
+    rhi::BindGroupHandle material;
     for (std::size_t row = 0; row < probes.size(); ++row)
     {
         for (std::uint32_t face = 0; face < kCaptureFaces; ++face)
         {
-            const std::uint32_t x = face * size;
-            const std::uint32_t y = static_cast<std::uint32_t>(row) * size;
-            e.setViewport({.x = static_cast<float>(x),
-                           .y = static_cast<float>(y),
-                           .width = static_cast<float>(size),
-                           .height = static_cast<float>(size)});
-            e.setScissor({.x = static_cast<std::int32_t>(x), .y = static_cast<std::int32_t>(y), .width = size, .height = size});
             // Une seule mise à jour des push constants par face : elles restent d'un pipeline à l'autre (RHI), et OpenGL les envoie
             // par un tampon dont chaque mise à jour coûte.
             const CapturePush push{projection * captureFaceView(face, probes[row]), glm::vec4(probes[row], static_cast<float>(face))};
-            e.setPushConstants(asBytes(push));
-            e.setPipeline(*sky);
-            e.setBindGroup(0, frame->group);
-            e.draw(3);
+            // Chaque face voit un sixième des directions : un dessin hors de sa pyramide n'y écrirait aucun pixel.
+            const Frustum frustum = Frustum::fromMatrix(push.viewProj);
+            bool open = false; // vue de la face posée au premier dessin qu'elle voit
             for (std::size_t i = 0; i < geometry.size(); ++i)
             {
-                if (drawPipelines[i].isNull())
+                const SceneGeometryDraw &draw = geometry[i];
+                if (drawPipelines[i].isNull() || (draw.bounds.valid() && frustum.test(draw.bounds) == CullResult::kOutside))
                 {
                     continue;
                 }
-                const SceneGeometryDraw &draw = geometry[i];
+                if (!open)
+                {
+                    const std::uint32_t x = face * size;
+                    const std::uint32_t y = static_cast<std::uint32_t>(row) * size;
+                    e.setViewport({.x = static_cast<float>(x),
+                                   .y = static_cast<float>(y),
+                                   .width = static_cast<float>(size),
+                                   .height = static_cast<float>(size)});
+                    e.setScissor({.x = static_cast<std::int32_t>(x), .y = static_cast<std::int32_t>(y), .width = size, .height = size});
+                    e.setPushConstants(asBytes(push));
+                    open = true;
+                }
+                ++stats_.drawsRecorded;
                 e.setPipeline(drawPipelines[i]);
-                e.setBindGroup(0, frame->group);
-                if (!draw.materialGroup.isNull())
+                if (!draw.materialGroup.isNull() && draw.materialGroup != material)
                 {
                     e.setBindGroup(1, draw.materialGroup);
+                    material = draw.materialGroup;
                 }
                 const std::uint32_t offset = draw.modelOffset;
                 e.setBindGroup(2, frame->modelGroup, std::span(&offset, 1));
@@ -1846,6 +1959,13 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
             }
         }
     }
+    // Le ciel, en un seul dessin pour tout l'atlas (gi_sky.frag retrouve la face de chaque texel), derrière la géométrie.
+    const auto rows = static_cast<std::uint32_t>(probes.size());
+    e.setViewport({.width = static_cast<float>(kCaptureFaces * size), .height = static_cast<float>(rows * size)});
+    e.setScissor({.width = kCaptureFaces * size, .height = rows * size});
+    e.setPushConstants(asBytes(CapturePush{glm::mat4(1.0f), glm::vec4(0.0f, 0.0f, 0.0f, static_cast<float>(rows))}));
+    e.setPipeline(*sky);
+    e.draw(3);
     return {};
 }
 
@@ -1900,7 +2020,8 @@ core::Result<> GiFeature::recordReflectionFilter(RenderPassContext &ctx, RgTextu
         desc.entries = {
             {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = source, .sampler = mipSampler_},
             {.binding = 1, .type = rhi::BindingType::kStorageImage, .texture = reflections_, .mipLevel = level},
-            {.binding = 2, .type = rhi::BindingType::kUniformBuffer, .buffer = filterParams_[level].handle(), .size = sizeof(FilterBlock)}};
+            {.binding = 2, .type = rhi::BindingType::kUniformBuffer, .buffer = filterParams_[level].handle(), .size = sizeof(FilterBlock)},
+            {.binding = 3, .type = rhi::BindingType::kStorageBuffer, .buffer = filterSamples_.handle()}};
         auto group = frameGroup(desc);
         if (!group)
         {

@@ -21,7 +21,7 @@ layout(location = 4) in vec4 aColor4;
 layout(push_constant) uniform Push
 {
     mat4 viewProj; // repère des shaders -> clip de la face
-    vec4 probe;    // xyz : position de la sonde (repère des shaders) ; w : face (gi_sky.frag)
+    vec4 probe;    // xyz : position de la sonde (repère des shaders) ; w : face
 } pc;
 
 layout(set = 2, binding = 0, std140) uniform ModelBlock
