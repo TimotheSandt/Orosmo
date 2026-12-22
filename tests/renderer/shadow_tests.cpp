@@ -1,5 +1,7 @@
 // REN-06, REN-07, REN-08 : ombres. Partie CPU (comportement de chaque combinaison mobilité × mode, cascades stables, atlas, matrices)
 // sans GPU ; partie GPU (plugin ShadowFeature dans le graphe de SceneRenderer) sur chaque backend, couches de validation à 0.
+#include <iterator>
+#include <map>
 #include <doctest/doctest.h>
 
 #include "renderer/repo_paths.hpp"
@@ -394,6 +396,30 @@ TEST_SUITE("shadows")
         h3.value(2.0f);
         CHECK(h1.digest() == h2.digest());
         CHECK(h1.digest() != h3.digest());
+    }
+
+    TEST_CASE("G1316 the array sizes of the receiver block are the same in shadow_receiver.glsl and in ShadowReceiverData")
+    {
+        std::ifstream file(shaderDir() / "shadow_receiver.glsl");
+        REQUIRE(file.good());
+        std::map<std::string, std::uint32_t> sizes;
+        for (std::string line; std::getline(file, line);)
+        {
+            std::istringstream words(line);
+            std::string directive;
+            std::string name;
+            std::uint32_t value = 0;
+            if (words >> directive >> name >> value && directive == "#define")
+            {
+                sizes[name] = value;
+            }
+        }
+        const rd::ShadowReceiverData data;
+        CHECK(sizes["OROSMO_SHADOW_LIGHTS"] == std::size(data.lights));
+        CHECK(sizes["OROSMO_SHADOW_FACES"] == std::size(data.faces));
+        CHECK(sizes["OROSMO_SHADOW_VIEWS"] == std::size(data.views));
+        CHECK(sizes["OROSMO_SHADOW_DISK"] == std::size(data.disk));
+        CHECK(sizes["OROSMO_SHADOW_DISK_SEARCH"] == rd::kShadowDiskSearch);
     }
 
     TEST_CASE(
