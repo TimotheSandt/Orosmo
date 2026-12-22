@@ -241,6 +241,30 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Réflexions écran (2026-12-22, G1350 à G1354)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, Vulkan, sans fenêtre : 10e centile de 300 images, médiane de trois tours entrelacés.
+Le GPU était bridé en puissance (650 à 900 MHz environ) : la part de la passe `scene` du même lancement se compare d'une série à l'autre, les
+millisecondes non. « Après » comprend `dev` du même jour.
+
+| Passe | Avant | Après | Avec les rayons guides (4 pixels, option) |
+| --- | ---: | ---: | ---: |
+| `post.ssr.hiz`, part de `scene` | 0,047 | 0,028 | 0,028 |
+| `post.ssr.guide` | — | — | 0,029 |
+| `post.ssr.trace` | 0,342 | 0,191 | 0,136 |
+| `post.ssr.copy`, puis `post.ssr.composite` | 0,034 | 0,012 | 0,013 |
+| Réflexions, part de `scene` | **0,422** | **0,230** (0,230 à 0,246) | 0,206 |
+| Réflexions | 3,69 ms | 1,91 ms | 1,71 ms |
+| Somme des passes | 21,3 ms | 18,7 ms | 18,5 ms |
+
+Cinq autres séries, GPU plus bridé encore, donnent 0,41 à 0,44 avant et 0,22 à 0,25 après. En fenêtre (gamescope, `--vsync off`, quatre paires
+de lancements, machine chargée) : 23,0 à 27,2 ms par image avant, 20,9 à 24,3 après, soit 37 à 44 puis 41 à 48 images par seconde.
+OpenGL (médianes de 300 images, deux tours) : 0,35 à 0,38 de la passe `scene` avant, 0,24 à 0,25 après ; tout le gain vient de la marche et
+du report, la pyramide y coûte autant qu'avant (0,06).
+
+Image par défaut : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus. Avec les guides : 13 pixels de plus
+d'un niveau d'écart avec elle, 18/255 au plus.
+
 ### Travail du processeur (2026-12-22, G1370 à G1374)
 
 Scène `lighting`, tous les effets. Le temps du processeur dépend de la charge et du cœur où tombe le fil ; les comptes ci-dessous n'en
