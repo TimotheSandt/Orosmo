@@ -1685,3 +1685,19 @@ Limites : le pixel parfait est sans effet avec une matrice 3D ; la copie de la s
   (pas de files asynchrones). `FrameData` : la position de la caméra est un `float` côté `Camera` (la scission en double ne gagne rien
   tant que la caméra ne porte pas de `double`) .
 - Pas d'optimisation des shaders (SPIR-V stable) ni de cache de pipelines natifs.
+## Éclairage à demi-résolution (G1312, `half_lighting.hpp`)
+
+Un plugin calcule une part de l'éclairage pour un pixel sur quatre, avant la passe de scène. Éteint tant qu'aucun plugin ne rend un
+masque non nul dans `halfLightingTiles()` : ni passe, ni texture, ni définition de shader.
+
+1. `beginFrame` lit les masques : la pré-passe de profondeur tourne alors toujours, écrit aussi l'AOV des normales (drapeau 3 des
+   programmes de maillage) et la profondeur est échantillonnable.
+2. « half.guide » (compute, `half_guide.comp`) écrit la tuile du repère : normale, profondeur linéaire, présence d'une surface.
+3. `declareHalfLighting` de chaque plugin déclare sa passe : « gi.half » (`GiSettings::halfResolution`). Elle suit la pré-passe et précède
+   la scène ; ses autres entrées (données des sondes) sont ajoutées dans `declarePasses` par `graph().pass(nom)->readFinal(…)`.
+4. Les matériaux appellent `orosmoHalfPrepare` puis `orosmoHalfRead` (`half_lighting.glsl`) : filtre bilinéaire des quatre voisins, gardés
+   s'ils ont la même orientation et la profondeur que le plan du pixel aurait à leur place. Sous trois quarts du filtre (bord d'objet, angle entre
+   deux murs, transparent, dessin hors de la pré-passe) : calcul entier.
+
+Une texture RGBA16F à la liaison 13 du groupe 0 (`kHalfLightingBinding`), en tuiles côte à côte (repère, éclairage global, ombres).
+Tests : `half_lighting_tests.cpp`, cas « G1312 » de `gi_tests.cpp`. Limite : G1313.

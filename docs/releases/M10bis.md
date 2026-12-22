@@ -77,6 +77,7 @@ corrections de validation (2026-12-13 et 2026-12-14) » ; journal : `/journal/m1
 | #185 | Formatage (G1260, A164 point 3) | arbre reformaté par clang-format 19.1.1 (un commit, 427 fichiers) ; job « Format » bloquant sur tous les fichiers |
 | #186 | Performances de `--scene lighting` (G1306, G1307) | passe de scène trois fois moins chère, validation de synchronisation coupée en fenêtre, touche 8 : résolution dynamique |
 | #189 | Coût par effet de `--scene lighting` (G1308 à G1311) | lampes éloignées en sept points, `lighting_costs.py --isolated`, `--glass on` ou `off`, résolution dynamique allumée d'office en fenêtre |
+| #191 | Éclairage global à demi-résolution (G1312) | un pixel sur quatre avant la scène, agrandi en suivant les surfaces ; lots d'instances dans la pré-passe de profondeur |
 
 ## Captures
 
