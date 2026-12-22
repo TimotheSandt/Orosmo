@@ -727,12 +727,13 @@ Serial VulkanDevice::completedSerial() const
     std::uint64_t value = 0;
     if (timeline_ != VK_NULL_HANDLE)
         vkGetSemaphoreCounterValue(device_, timeline_, &value);
+    completedSeen_ = std::max(completedSeen_, value);
     return value;
 }
 
 Result<> VulkanDevice::waitSerial(Serial serial)
 {
-    if (serial == 0 || completedSerial() >= serial)
+    if (serialDone(serial))
         return {};
     auto info = makeStruct<VkSemaphoreWaitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO);
     info.semaphoreCount = 1;
@@ -1420,6 +1421,9 @@ MemoryStats VulkanDevice::memoryStats() const
         const VkPhysicalDeviceMemoryProperties *properties = nullptr;
         vmaGetMemoryProperties(allocator_, &properties);
         std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+        // Revue de la PR #153 : VMA ne relit le budget du pilote qu'au changement d'image ou après 30 allocations ; annoncé ici, et non à
+        // chaque image, pour n'interroger le pilote que quand un relevé est demandé.
+        vmaSetCurrentFrameIndex(allocator_, static_cast<std::uint32_t>(frame_));
         vmaGetHeapBudgets(allocator_, budgets.data());
         for (std::uint32_t heap = 0; heap < properties->memoryHeapCount; ++heap)
         {

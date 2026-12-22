@@ -352,6 +352,8 @@ class VulkanDevice final : public Device
     // Série de la dernière soumission faite ; série terminée par le GPU (lecture du sémaphore à chronologie).
     Serial lastSubmitted() const noexcept { return lastSubmitted_; }
     Serial completedSerial() const;
+    // Vrai si le GPU a fini `serial` : le pilote n'est interrogé que si la dernière valeur lue ne suffit pas.
+    bool serialDone(Serial serial) const { return serial <= completedSeen_ || serial <= completedSerial(); }
     Result<> waitSerial(Serial serial);
     // Exécute `release` quand le GPU a fini tout ce qui a été soumis jusqu'ici (série `lastSubmitted()` à cet instant).
     // Comme le backend OpenGL, la libération attend aussi framesInFlight() images présentées (`present`) après la destruction ;
@@ -525,6 +527,7 @@ class VulkanDevice final : public Device
 
     VkSemaphore timeline_ = VK_NULL_HANDLE;
     Serial lastSubmitted_ = 0;
+    mutable Serial completedSeen_ = 0; // plus grande série finie déjà lue (elle ne fait que croître)
     // Réserves de tampons de commandes (README.md, « Tampons de commandes ») : une réserve courante donne ses tampons dans
     // l'ordre ; elle est remise à zéro EN BLOC (vkResetCommandPool) quand elle n'est plus courante, que tous ses tampons sont
     // rendus (`outstanding` nul) et que le GPU a fini la plus grande série de ses soumissions (`lastSerial`).
