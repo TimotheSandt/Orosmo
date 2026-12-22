@@ -117,6 +117,10 @@ ifneq ($(_DEPS_OLD_GLM)$(if $(wildcard vcpkg_installed/$(_DEPS_TRIPLET)/.apt-lin
 $(info [deps] apt packages not linked yet (or include/glm still links to apt): running tools/setup-linux-deps.sh)
 _DEPS_RC := $(shell TRIPLET=$(_DEPS_TRIPLET) sh tools/setup-linux-deps.sh 1>&2; echo $$?)
 ifneq ($(_DEPS_RC),0)
+# Without vcpkg's glm the compiler would silently take /usr/include/glm (libglm-dev), if it is still installed.
+ifeq ($(wildcard vcpkg_installed/$(_DEPS_TRIPLET)/include/glm/glm.hpp),)
+$(error glm now comes from vcpkg: run '~/vcpkg/vcpkg install' at the repository root, then 'make fclean demo-fclean', then make again)
+endif
 $(warning tools/setup-linux-deps.sh failed (see above): install the apt packages and run 'vcpkg install' as described in README.md)
 endif
 endif
