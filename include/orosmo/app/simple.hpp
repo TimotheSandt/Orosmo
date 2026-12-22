@@ -2450,6 +2450,11 @@ class Game
     // quality. Dearer for the GPU (see the guide of the shadows). Any time, from the main thread.
     Game &setSoftShadows(bool on = true);
     bool softShadows() const noexcept { return softShadows_; }
+    // G1312 : the shadows computed for one pixel out of four, then enlarged along the surfaces (Unity HDRP's half resolution) : much
+    // cheaper with soft shadows ; the soft edges are a little grainier (the edges of the objects are computed whole). Any time, from
+    // the main thread, with `enableShadows` ; off by default. Needs compute shaders (without them : no effect).
+    Game &setShadowHalfResolution(bool on);
+    bool shadowHalfResolution() const noexcept { return shadowHalf_; }
     // M10 L3 : reflections on what shines (`Shape::roughness`, `Entity::setRoughness`), found in the picture itself (screen-space
     // reflections) : what is not on the screen (behind the camera, hidden, out of the frame) is not reflected, and fades out
     // near the borders. Before `run` / `attach` (each shape is then drawn alone : one draw call per shape). Off by default.
@@ -3006,6 +3011,8 @@ class Game
     ShadowQuality shadowQuality_ = ShadowQuality::High;
     bool shadowQualityAsked_ = false; // `enableShadows` was called
     bool softShadows_ = false;        // M10 L4 : `setSoftShadows`
+    bool shadowHalf_ = false;         // G1312 : `setShadowHalfResolution`
+    void applyShadowHalfResolution();
     void applySoftShadows();
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);

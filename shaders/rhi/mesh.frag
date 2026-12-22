@@ -97,6 +97,7 @@ camera;
 #else
 float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye) { return 1.0; }
 #endif
+#include "shadow_upsample.glsl" // G1312
 
 vec4 directLight(vec3 lightDirection, vec3 lightColor, float lightIntensity)
 {
@@ -172,7 +173,7 @@ vec4 lightContribution(int i)
         return vec4(0.0f); // rien à ombrer : ni recherche ni filtre (G1306)
     }
 #endif
-    return radiance * orosmoLightShadow(i, crntPos, n, toLight, camera.position);
+    return radiance * orosmoLightShadowUpsampled(i, crntPos, n, toLight, camera.position);
 }
 
 #ifdef OROSMO_GI
@@ -197,6 +198,7 @@ vec4 fillRender()
 {
 #ifdef OROSMO_HALF_LIGHTING
     orosmoHalfPrepare(crntPos, normalize(normal));
+    orosmoHalfShadowPrepare();
 #endif
 #ifdef OROSMO_GI
     // Dans la grille, l'ambiante est remplacée par la lumière indirecte captée par les sondes (fondu vers l'ambiante au bord).

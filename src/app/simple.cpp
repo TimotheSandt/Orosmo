@@ -786,6 +786,25 @@ void Game::applySoftShadows()
         LOG_WARNING("setSoftShadows: ", set.error().message);
 }
 
+Game &Game::setShadowHalfResolution(bool on)
+{
+    shadowHalf_ = on;
+    applyShadowHalfResolution();
+    return *this;
+}
+
+// As `applySoftShadows` : the shadows of the application, when this game asked for them ; before `attach`, kept for it.
+void Game::applyShadowHalfResolution()
+{
+    rd::ShadowFeature *shadows = app_ != nullptr && shadowQualityAsked_ ? app_->shadows() : nullptr;
+    if (shadows == nullptr || shadows->settings().halfResolution == shadowHalf_)
+        return;
+    rd::ShadowSettings settings = shadows->settings();
+    settings.halfResolution = shadowHalf_;
+    if (auto set = shadows->setSettings(settings); !set)
+        LOG_WARNING("setShadowHalfResolution: ", set.error().message);
+}
+
 Game &Game::enableReflections(ReflectionQuality quality)
 {
     reflectionsAsked_ = true;
@@ -1497,6 +1516,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (auto set = shadows->setSettings(shadowSettings(shadowQuality_, softShadows_));
             !set) // before any shape reads the receiver group
             fail("shadows: " + set.error().message);
+        applyShadowHalfResolution();
     }
     startServices();
     startCompute(); // API-42 : the commands of the compute programs, the height planes (`Application::onRender`)

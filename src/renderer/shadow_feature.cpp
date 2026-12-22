@@ -2,6 +2,7 @@
 
 #include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/frame_data.hpp"
+#include "orosmo/renderer/half_lighting.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
 #include "orosmo/renderer/mesh.hpp"
 #include "orosmo/renderer/object_set.hpp"
@@ -189,6 +190,14 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
         {
             return r;
         }
+    }
+    // G1312 : la résolution de la lecture ne change ni les images d'ombre ni ce que voient les captures.
+    ShadowSettings reading = s;
+    reading.halfResolution = settings_.halfResolution;
+    if (!recreate && reading == settings_)
+    {
+        settings_ = s;
+        return {};
     }
     // M10 L6b : révision avancée seulement si les réglages retenus (bornés) changent ; un échec plus haut n'a rien changé.
     if (recreate || s != settings_)
@@ -1614,10 +1623,88 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
 
 std::vector<Define> ShadowFeature::shaderDefines() const
 {
+    std::vector<Define> defines;
     if (settings_.contactShadows)
     {
-        return {{"OROSMO_CONTACT_SHADOWS", "1"}};
+        defines.emplace_back("OROSMO_CONTACT_SHADOWS", "1");
     }
+    if (halfLightingTiles() != 0)
+    {
+        defines.emplace_back("OROSMO_SHADOW_HALF", "1");
+    }
+    return defines;
+}
+
+std::uint32_t ShadowFeature::halfLightingTiles() const noexcept
+{
+    return settings_.halfResolution && !atlas_.isNull() && device_.capabilities().compute ? halfTileBit(kHalfShadowTile) : 0;
+}
+
+void ShadowFeature::frameEnded() noexcept
+{
+    for (const rhi::BindGroupHandle group : halfGroups_)
+    {
+        device_.destroy(group);
+    }
+    halfGroups_.clear();
+}
+
+core::Result<> ShadowFeature::declareHalfLighting(RenderGraphBuilder &builder, const HalfLightingTargets &targets)
+{
+    if (halfProgram_ == nullptr)
+    {
+        auto program = library_.loadCompute(shaderDirectory_ / "shadow_half.comp");
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        halfProgram_ = *program;
+    }
+    // L'atlas (écrit par « shadow.atlas ») est déclaré lu dans declarePasses, qui l'importe.
+    builder.graph()
+        .addPass(kHalfPass, PassType::kGeneric,
+                 [this, targets](RenderPassContext &ctx) -> core::Result<>
+                 {
+                     if (ctx.frame() == nullptr || ctx.frame()->group.isNull())
+                     {
+                         return makeError(ErrorCode::kInvalidArgument, "shadow.half: the frame has no group 0 (FrameData)");
+                     }
+                     auto pipeline = pipelines_.compute(*halfProgram_);
+                     if (!pipeline)
+                     {
+                         return std::unexpected(pipeline.error());
+                     }
+                     rhi::BindGroupDesc desc;
+                     desc.debugName = "shadow.half";
+                     desc.entries = {{.binding = 0,
+                                      .type = rhi::BindingType::kSampledTexture,
+                                      .texture = ctx.texture(targets.depth),
+                                      .sampler = targets.sampler},
+                                     {.binding = 1,
+                                      .type = rhi::BindingType::kSampledTexture,
+                                      .texture = ctx.texture(targets.normals),
+                                      .sampler = targets.sampler},
+                                     {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = ctx.texture(targets.target)}};
+                     appendReceiverBindings(desc);
+                     auto group = device_.createBindGroup(desc);
+                     if (!group)
+                     {
+                         return std::unexpected(group.error());
+                     }
+                     halfGroups_.push_back(*group);
+                     const HalfLightingPush push = halfLightingPush(targets.tileSize, kHalfShadowTile);
+                     rhi::CommandEncoder &e = ctx.encoder();
+                     e.bindComputePipeline(*pipeline);
+                     e.setBindGroup(0, ctx.frame()->group);
+                     e.setBindGroup(1, *group);
+                     e.setPushConstants(std::as_bytes(std::span(&push, 1)));
+                     e.dispatch((targets.tileSize.width + kHalfWorkgroup - 1) / kHalfWorkgroup,
+                                (targets.tileSize.height + kHalfWorkgroup - 1) / kHalfWorkgroup, 1);
+                     return {};
+                 })
+        .read(targets.depth)
+        .read(targets.normals)
+        .write(targets.target);
     return {};
 }
 
@@ -1884,6 +1971,7 @@ std::optional<std::uint64_t> ShadowFeature::passSignature() const
     signature =
         mixPassSignature(signature, std::uint64_t{settings_.contactShadows}); // M10 bis L11 : passe et liaison des ombres de contact
     signature = mixPassSignature(signature, contactHistory_);
+    signature = mixPassSignature(signature, std::uint64_t{halfLightingTiles()});
     return mixPassSignature(signature, std::uint64_t{atlasFresh_ || !planned_.empty()});
 }
 
@@ -1949,6 +2037,10 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
             pass.read(cache);
         }
         pass.write(atlas);
+    }
+    if (auto half = graph.pass(kHalfPass)) // G1312 : après les images d'ombre de cette image, comme la scène
+    {
+        half->readFinal(atlas);
     }
     builder.addSceneInput(atlas);
     return {};
