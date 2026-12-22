@@ -750,6 +750,9 @@ n'est rendu** (M10 bis L8 et L9).
 
 ## CI : vitesse (`chore/ci-vitesse`, 2026-12-11, décisions de l'auteur du même jour)
 
+**2026-12-22** : la partie « simple API 1 » atteignait 33 à 45 min sous ASan (limite : 45, dépassée par la PR #194). Ses cas « M10* » (18 min)
+ont leur propre partie, « simple API 3 » (`.github/test-parts.json`) ; `tools/check_test_parts.py` vérifie que chaque cas est dans une seule partie.
+
 Point de départ (run 48701842544, PR #114) : 52 min ; Linux x64 51 min (étape Tests 35,4 min), Linux arm64 49,5, ASan
 `renderer` 49,4 (dont 22 min de compilation, refaite par chacune des quatre parties), Windows 47,2 (vcpkg 18,4), macOS x64 52
 (vcpkg 22,6) ; aucun cache vcpkg ni ccache trouvé (PR vers un jalon) ; cache Actions à 11,0 Go pour 10 permis (69 entrées,
