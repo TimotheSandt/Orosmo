@@ -856,13 +856,14 @@ void Game::applyTransparencyMode()
 Game &Game::setHalfResolutionEdges(HalfResolutionEdges edges)
 {
     halfEdges_ = edges;
+    halfEdgesAsked_ = true;
     applyHalfResolutionEdges();
     return *this;
 }
 
 void Game::applyHalfResolutionEdges()
 {
-    if (app_ != nullptr)
+    if (app_ != nullptr && halfEdgesAsked_)
         app_->scene().setHalfLightingEdges(halfEdges_ == HalfResolutionEdges::Fast ? rd::HalfLightingEdges::kFast
                                                                                    : rd::HalfLightingEdges::kExact);
 }
@@ -1647,7 +1648,8 @@ void Game::detach()
         giReflections_.clear();
         if (transparencyMode_ != TransparencyMode::Sorted) // M10 bis L5 : the renderer's default again
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
-        app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
+        if (halfEdgesAsked_)
+            app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;
