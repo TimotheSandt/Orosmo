@@ -218,6 +218,31 @@ pour comparer).
 En option, les **bords rapides** (`game.setHalfResolutionEdges(HalfResolutionEdges::Fast)`, `--half-exact-edges off`) retirent tout calcul
 entier du shader : environ 52 images par seconde, avec de petites marches sur les ombres fines. Les contours propres restent le défaut.
 
+## La lumière rebondie se stabilise cinq à neuf fois plus vite
+
+Au lancement ou après un changement de lumière, les sondes (*light probes*) se recapturent petit à petit, puis s'endorment. Chaque
+capture gardait 85 % de l'ancienne valeur, pour étaler le changement ; ce mélange freinait aussi les rebonds, et il fallait 72 captures par
+sonde. Maintenant le changement se fond en sept captures, du même pas au départ, puis les captures suivantes sont prises telles quelles :
+14 captures après un changement, 8 pour une grille neuve.
+
+Essai : la lampe et le néon de la scène `lighting` éteints d'un coup. Leur lumière directe disparaît aussitôt ; ce tableau suit la lumière
+rebondie, en écart moyen à l'image finale, sur 255.
+
+| Images après l'extinction | Avant | Maintenant |
+| ---: | ---: | ---: |
+| 30 | 2,49 | 2,44 |
+| 60 | 2,35 | 2,27 |
+| 120 | 2,06 | 1,90 |
+| 378 | 1,34 | 0,78 |
+| 756 | 0,76 | **0** |
+| 3 890 | 0 | 0 |
+
+Le début se ressemble, sans saut nouveau ; c'est la traîne qui disparaît. L'image finale est la même (1/255 au plus). Au lancement, la scène
+est stable après 432 images au lieu de 3 890.
+
+Lire les sondes coûte aussi moins cher à chaque image : 0,37 ms au lieu de 0,62. Une division entière, refaite pour chacune des huit sondes
+autour d'un point, prenait un tiers de cette passe.
+
 ## Réflexions écran deux fois moins chères
 
 Les réflexions écran (*screen-space reflections*) relisaient et réécrivaient toute l'image, alors que seuls le sol, la boule bleue et la

@@ -241,6 +241,24 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Sondes de l'éclairage global (2026-12-22, G1330 à G1332)
+
+Même scène et même taille, Vulkan, trois tours entrelacés, médianes ; chaque passe est rapportée à `post.bloom.composite` du même lancement
+(0,35 ms au repos), parce que la fréquence du GPU changeait d'un lancement à l'autre (autres travaux sur la machine).
+
+| Passe | Avant | Après | |
+| --- | ---: | ---: | --- |
+| `gi.half` (toujours) | 0,62 ms | **0,37 ms** | plus de reste de division entière par sonde, boucle déroulée |
+| `scene` (toujours) | 6,80 ms | 6,62 ms | même lecture dans les matériaux ; à la limite du bruit (6,55 à 6,82) |
+| `gi.project` (convergence) | 0,43 ms | **0,10 ms** | texels hors du lobe écartés avant la lecture, 69 tâches au lieu de 101 |
+| `gi.reflection.filter` (convergence) | 0,48 ms | 0,35 ms | une image sur huit au lieu de chacune |
+| `gi.reflection.capture` (convergence) | 0,40 ms | 0,38 ms | une image sur huit au lieu de chacune |
+| Images avant le repos des sondes, au lancement | 3 890 | **432** | image à 1/255 de l'ancienne |
+| Images avant le repos, après un changement | 3 890 | **756** | même pas au départ, plus de traîne |
+
+Fondu d'un changement (lampe et néon éteints d'un coup, 640 × 400), écart moyen à l'image finale sur 255, avant → après : 2,49 → 2,44 après 30 images,
+2,35 → 2,27 après 60, 2,06 → 1,90 après 120, 1,34 → 0,78 après 378, 0,76 → 0 après 756.
+
 ### Post-traitements, copies et transmission (2026-12-22, G1340 à G1346)
 
 Scène `lighting`, tous les effets, release, 1430 × 1683, sans fenêtre, 10e centile GPU de 300 images, tours entrelacés, machine partagée :

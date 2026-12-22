@@ -345,7 +345,8 @@ mode qui garde son historique, `UpscaleInput::resetHistory` réduit à la demand
 dans ses propres vues : `gi.capture` (six faces basse résolution par sonde du budget, ciel puis géométrie avec
 `gi_capture.vert/frag`, éclairage direct, ombres, grille précédente, émission), `gi.project` (compute : un groupe de travail par
 sonde et par tâche, harmoniques sphériques d'ordre 2 et moments de distance octaédriques mélangés avec l'hystérésis),
-`gi.reflection.capture` et `gi.reflection.filter` (carte octaédrique par sonde de reflet, un niveau par rugosité). Les données
+`gi.reflection.capture` et `gi.reflection.filter` (carte octaédrique par sonde de reflet, un niveau par rugosité ; les échantillons
+d'un niveau, les mêmes pour tous ses texels, sont calculés une fois par le processeur). Les données
 sont des entrées de scène (`addSceneInput`) liées au groupe 0 (liaisons 8 à 10, d'où les 16 liaisons par groupe du RHI depuis
 L6) ; les programmes de maillage les lisent avec `giDefines()` (`shaders/rhi/gi.glsl`). Les captures ne lisent pas la grille
 qu'elles écrivent dans le graphe (lecture sans écrivain = contenu final, ce qui ferait un cycle) : la grille de l'image d'avant
@@ -361,7 +362,11 @@ mot `info` du bloc du modèle avec la lueur, pas les push constants du dessin ; 
 à `RenderFeature::observeScene` avant `prepare`. Un appelant qui réapplique les mêmes réglages à chaque image laisse donc les sondes endormies, et la caméra qui bouge aussi (testé).
 En `kOnChange`, un résumé différent ouvre une phase ; elle se
 ferme quand chaque sonde a eu ses `convergencePasses` captures, et les passes `gi.*` disparaissent du graphe (la signature de passes
-compte la taille du lot, toujours pleine pendant une phase pour ne pas reconstruire le graphe). Choix du lot : d'abord les échéances
+compte la taille du lot, toujours pleine pendant une phase pour ne pas reconstruire le graphe ; seules les passes de reflet y
+apparaissent et en disparaissent : une image sur huit tant que seule la grille avance, G1332). Une capture ne dépend que de la scène et
+de la grille, sans bruit à moyenner : l'hystérésis n'est donc que le pas d'un fondu linéaire (`ProbeScheduler::fadeHysteresis`, G1330),
+décidé sonde par sonde sur le processeur ; après lui, les captures sont prises telles quelles et chacune ajoute un rebond. Une sonde
+jamais capturée saute le fondu. Choix du lot : d'abord les échéances
 (EDF : le nombre minimal de sondes qui garde tenables toutes les échéances de `maxProbeAge`), puis le score (âge + 1) / (1 +
 distance en cellules)², distance doublée derrière la caméra ; égalités départagées par l'indice. `GiBake` impose `kContinuous` et
 l'ordre tour à tour.

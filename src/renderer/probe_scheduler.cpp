@@ -19,6 +19,7 @@ void ProbeScheduler::reset(std::span<const glm::vec3> positions, std::span<const
     const std::size_t n = positions_.size();
     ages_.assign(n, 0);
     passes_.assign(n, 0);
+    blank_.assign(n, 1);
     chosen_.assign(n, 0);
     scores_.assign(n, 0.0f);
     cursor_ = 0;
@@ -33,6 +34,7 @@ void ProbeScheduler::rebuild(std::span<const glm::vec3> positions, std::span<con
 {
     const std::vector<std::uint32_t> oldAges = std::move(ages_);
     const std::vector<std::uint32_t> oldPasses = std::move(passes_);
+    const std::vector<std::uint8_t> oldBlank = std::move(blank_);
     const bool wasActive = active_;
     const bool wasFresh = fresh_;
     const bool wasRestarting = restartPasses_;
@@ -46,10 +48,12 @@ void ProbeScheduler::rebuild(std::span<const glm::vec3> positions, std::span<con
         {
             ages_[i] = oldAges[static_cast<std::size_t>(old)];
             passes_[i] = oldPasses[static_cast<std::size_t>(old)];
+            blank_[i] = oldBlank[static_cast<std::size_t>(old)];
         }
         else
         {
             anyNew = true; // passes_ à 0 : attend ses captures
+            blank_[i] = old == kProbeWithValue ? 0 : 1;
         }
     }
     // Les sondes gardées convergées le restent (kOnChange) ; une phase s'ouvre s'il y a des sondes nouvelles ou si elle l'était.
@@ -74,6 +78,7 @@ void ProbeScheduler::relocate(std::span<const std::uint32_t> probes, std::span<c
         positions_[i] = positions[k];
         ages_[i] = 0;
         passes_[i] = passesDone;
+        blank_[i] = 1;
         any = true;
     }
     if (any && !active_)
@@ -89,6 +94,7 @@ void ProbeScheduler::clear() noexcept
     units_.clear();
     ages_.clear();
     passes_.clear();
+    blank_.clear();
     chosen_.clear();
     scores_.clear();
     cursor_ = 0;
@@ -138,13 +144,30 @@ std::uint32_t ProbeScheduler::convergencePassesFor(std::uint32_t convergencePass
     {
         return convergencePasses;
     }
-    // Chaque capture garde `hysteresis` de l'ancienne valeur et ajoute un rebond pris dans la grille : l'écart au point fixe se
-    // réduit d'environ c = h + (1 - h) × albédo moyen par passage. Albédo moyen supposé 0,5 : c = (1 + h) / 2 ; passages pour que
-    // l'écart tombe sous 1/256 du changement (un niveau d'une image 8 bits). h = 0,85 : 72 ; h = 0,5 : 20 ; h = 0 : 8.
-    const double h = std::clamp(static_cast<double>(hysteresis), 0.0, 0.99);
-    const double c = 0.5 * (1.0 + h);
-    const double passes = std::ceil(std::log(1.0 / 256.0) / std::log(c));
-    return static_cast<std::uint32_t>(std::clamp(passes, 1.0, 1000.0));
+    // Le fondu, puis des captures prises telles quelles : chacune ajoute un rebond pris dans la grille, l'écart au point fixe se réduit
+    // de l'albédo moyen. Supposé 0,5 : 8 captures pour tomber sous 1/256 du changement (un niveau d'une image 8 bits), sans compter ce
+    // que le fondu a déjà fait. h = 0,85 : 14 ; h = 0,5 : 9 ; h = 0 : 8.
+    constexpr std::uint32_t kBouncePasses = 8;
+    return std::min(fadePassesFor(hysteresis) + kBouncePasses, 1000u);
+}
+
+namespace
+{
+// Pas du fondu : part du changement prise par chaque capture.
+double fadeStep(float hysteresis) noexcept { return 1.0 - std::clamp(static_cast<double>(hysteresis), 0.0, 0.999); }
+constexpr double kFadeRounding = 1e-4; // 1 / (1 - 0,8f) vaut 5,0000003 : cinq captures, pas six
+} // namespace
+
+std::uint32_t ProbeScheduler::fadePassesFor(float hysteresis) noexcept
+{
+    return static_cast<std::uint32_t>(std::max(std::ceil(1.0 / fadeStep(hysteresis) - kFadeRounding), 1.0)) - 1u;
+}
+
+float ProbeScheduler::fadeHysteresis(std::uint32_t pass, std::uint32_t passes, float hysteresis) noexcept
+{
+    const double step = std::max(fadeStep(hysteresis), 1.0 / static_cast<double>(std::max(passes, 1u)));
+    const double left = 1.0 - static_cast<double>(pass) * step; // part de la valeur d'avant encore là
+    return left <= step * (1.0 + kFadeRounding) ? 0.0f : static_cast<float>(1.0 - step / left);
 }
 
 void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeScheduleView &view, std::vector<std::uint32_t> &out)
@@ -179,6 +202,14 @@ void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeSc
         }
         restartPasses_ = false;
     }
+    if (converging && settings.fadePasses > 0)
+    {
+        const std::uint32_t skipped = std::min(settings.fadePasses, target - 1);
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            passes_[i] = blank_[i] != 0 ? std::max(passes_[i], skipped) : passes_[i];
+        }
+    }
     const std::uint32_t n = std::max(1u, std::min(settings.budget, count));
     if (settings.prioritizeCamera)
     {
@@ -193,6 +224,7 @@ void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeSc
     for (const std::uint32_t i : out)
     {
         chosen_[i] = 1;
+        blank_[i] = 0;
         lastLargestGap_ = std::max(lastLargestGap_, ages_[i] + 1);
         passes_[i] = passes_[i] < target ? passes_[i] + 1 : passes_[i];
     }

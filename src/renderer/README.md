@@ -376,9 +376,9 @@ reflet l'image ne change pas.
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
 | `gi.capture` (raster) | `probesPerFrame` sondes (`ProbeScheduler` : près de la caméra d'abord, ou tour à tour ; absente quand rien n'est à capturer), six faces de `captureResolution`² chacune : les dessins de l'image éclairés en diffus (lumières directes avec leurs ombres, grille précédente : rebonds multiples, émission), chaque face n'enregistrant que ceux de sa pyramide (`SceneGeometryDraw::bounds`, G1371 ; boîte inconnue : jamais écarté), puis le ciel (ambiante, environnement de l'IBL) en un dessin pour tout l'atlas, là où rien n'est touché ; `a` = distance (négative sur une face arrière) | atlas d'ombres, grille → transitoires `gi.capture.atlas` (RGBA16F) et profondeur |
-| `gi.project` (compute) | un groupe de travail par (sonde, tâche) : 100 texels de la tuile de visibilité (moments, bordure comprise) et une tâche SH + état ; mélange avec l'hystérésis (première capture sans hystérésis) | atlas de capture → `gi.data` (SSBO) et `gi.visibility` (RGBA16F) |
-| `gi.reflection.capture` (raster) | une sonde de reflet par image au plus, six faces de `reflectionCaptureResolution`² (spéculaire non capté) | → transitoire |
-| `gi.reflection.filter` (compute) | carte octaédrique de la couche, niveau 0 puis un niveau par rugosité (GGX, échantillonnage d'importance sur les mips de la capture) | capture → `gi.reflections` (tableau 2D RGBA16F, une couche par sonde) |
+| `gi.project` (compute) | un groupe de travail par (sonde, tâche) : 64 texels de la carte de visibilité (moments ; ceux du bord écrivent aussi leurs copies dans la bordure) et 5 tâches pour l'état et les harmoniques (deux coefficients chacune) ; mélange avec l'hystérésis de la sonde (première capture : aucune ; fondu d'un changement : `ProbeScheduler::fadeHysteresis`, G1330) | atlas de capture → `gi.data` (SSBO) et `gi.visibility` (RGBA16F) |
+| `gi.reflection.capture` (raster) | une sonde de reflet par image au plus, six faces de `reflectionCaptureResolution`² (spéculaire non capté) ; en `kOnChange` (G1332) : dès l'image d'un changement de la scène, puis une image sur huit pendant que la grille converge, et une dernière fois quand elle est au repos | → transitoire |
+| `gi.reflection.filter` (compute) | carte octaédrique de la couche, niveau 0 puis un niveau par rugosité (GGX, échantillonnage d'importance sur les mips de la capture ; échantillons calculés une fois par le CPU, les mêmes pour tous les texels d'un niveau) | capture → `gi.reflections` (tableau 2D RGBA16F, une couche par sonde) |
 
 Choix (A136) : irradiance en **harmoniques sphériques d'ordre 2** (même base que l'IBL, `shBasis` : 9 coefficients, lecture lisse
 et sans couture, coût fixe) plutôt qu'en carte octaédrique ; la **visibilité** (moments de distance, Chebyshev, comme DDGI) en
@@ -414,11 +414,14 @@ phase de mise à jour ; scène immobile : aucune passe `gi.*` (0 ms, cas « GI M
 un hachage par dessin capté en repère monde, un par lumière, les compteurs `lightingRevision` de l'IBL et des ombres ; la caméra
 principale n'y entre pas, G996) ; un résumé
 différent, `setVolume`, `setSettings`, `setEnabled(true)` ou `invalidate()` ouvre une phase : `probesPerFrame` sondes par image jusqu'à
-ce que chacune ait été capturée `convergencePasses` fois depuis le dernier changement (0 : déduit de l'hystérésis, 72 à 0,85), puis
+ce que chacune ait été capturée `convergencePasses` fois depuis le dernier changement (0 : déduit de l'hystérésis, 14 à 0,85), puis
 chaque sonde de reflet une fois, et le plugin se rendort : aucune passe `gi.*` dans le graphe. `kContinuous` garde l'ancien
 comportement. Dans une phase, `ProbeScheduler` prend d'abord les sondes dont l'échéance l'exige (EDF : aucune sonde en attente ne
 reste plus de `maxProbeAge` images, 120 par défaut, 65 535 au plus, sans capture), puis le reste du budget près de la caméra et devant elle ; sans
-horloge ni hasard (même trajet de caméra, mêmes sondes) ; `prioritizeCamera = false` : tour à tour (la cuisson l'impose). Même image
+horloge ni hasard (même trajet de caméra, mêmes sondes). Fondu d'un changement (G1330) : une capture ne dépend que de la scène et de la
+grille, sans bruit à moyenner ; l'hystérésis n'y sert qu'à étaler le changement. Le fondu est linéaire : chaque capture avance d'au plus
+`1 − hysteresis` du changement (le pas de la première), la valeur d'avant a disparu après 7 captures à 0,85, et 7 autres prises telles
+quelles finissent les rebonds ; une sonde neuve n'a rien à fondre (8 captures). `prioritizeCamera = false` : tour à tour (la cuisson l'impose). Même image
 convergée dans les deux modes (même point fixe). Contrat des setters (revue de la PR #94) : `IblFeature::setIntensity`,
 `IblFeature::setProbes`, `ShadowFeature::setSettings` (réglages comparés après leurs bornes) et `ShadowFeature::setLightParams`
 n'avancent `lightingRevision` que si une valeur change vraiment (comparaison exacte, flottants compris : `operator==` de
