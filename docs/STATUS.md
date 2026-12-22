@@ -37,11 +37,12 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 
 Branche `fix/M10bis-perf-gi` (2026-12-22).
 - **Convergence** (G1330) : 14 captures par sonde après un changement au lieu de 72, 8 pour une grille neuve ; `--scene lighting` au repos
-  après 432 images au lieu de 3 890, image à 1/255 près sous Vulkan et OpenGL.
+  après 432 images au lieu de 3 890, image à 1/255 près sous Vulkan et OpenGL. Lampe et néon éteints d'un coup : écart moyen à l'image finale
+  2,35 → 2,27 après 60 images, 0,76 → 0 après 756.
 - **Mesuré** (`docs/PERF_BUDGETS.md`) : `gi.half` 0,62 → 0,37 ms, `gi.project` 0,43 → 0,10 ms, `gi.reflection.filter` 0,48 → 0,35 ms et une
   image sur huit seulement.
 - **Tests** : cas « G1330 » (fondu, sondes neuves) et « GI G1330 convergence » (nombre de captures, écart à 40 captures sans mémoire,
-  cadence des reflets, bordures de l'atlas).
+  cadence des reflets, bordures de l'atlas) ; cas GI verts sur Intel Arc et sur Mesa 25.2.8 (llvmpipe, lavapipe), Vulkan et OpenGL.
 
 ## M10 bis, performances : ombres à demi-résolution (`feat/M10bis-ombres-demi`, G1314)
 

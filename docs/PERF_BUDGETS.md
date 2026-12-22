@@ -253,7 +253,11 @@ Même scène et même taille, Vulkan, trois tours entrelacés, médianes ; chaqu
 | `gi.project` (convergence) | 0,43 ms | **0,10 ms** | texels hors du lobe écartés avant la lecture, 69 tâches au lieu de 101 |
 | `gi.reflection.filter` (convergence) | 0,48 ms | 0,35 ms | une image sur huit au lieu de chacune |
 | `gi.reflection.capture` (convergence) | 0,40 ms | 0,38 ms | une image sur huit au lieu de chacune |
-| Images avant le repos des sondes | 3 890 | **432** | image à 1/255 de l'ancienne |
+| Images avant le repos des sondes, au lancement | 3 890 | **432** | image à 1/255 de l'ancienne |
+| Images avant le repos, après un changement | 3 890 | **756** | même pas au départ, plus de traîne |
+
+Fondu d'un changement (lampe et néon éteints d'un coup, 640 × 400), écart moyen à l'image finale sur 255, avant → après : 2,49 → 2,44 après 30 images,
+2,35 → 2,27 après 60, 2,06 → 1,90 après 120, 1,34 → 0,78 après 378, 0,76 → 0 après 756.
 
 ## Gains du lot
 
