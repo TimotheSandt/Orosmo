@@ -640,7 +640,10 @@ endif
 
 .PHONY: install install-deps search
 
+# An install made before 2026-12-11 has include/glm as a link to apt's glm: vcpkg would write through it (a folder of root), fail,
+# and still record glm as installed. The link goes first (G892).
 install install-deps:
+	@if [ -L "$(VCPKG_INSTALLED_ROOT)/$(VCPKG_TRIPLET)/include/glm" ]; then rm -f "$(VCPKG_INSTALLED_ROOT)/$(VCPKG_TRIPLET)/include/glm"; fi
 	@if [ -z "$(_INSTALL_ARGS)" ]; then \
 	    $(VCPKG) install \
 	        --triplet=$(VCPKG_TRIPLET) \
