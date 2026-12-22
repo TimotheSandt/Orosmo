@@ -195,6 +195,16 @@ Le reste ne vient plus d'un calcul de trop : le pilote ne compile ce gros shader
 la **résolution dynamique** quand on la joue en fenêtre : 36 images par seconde avant, 71 à 74 après, à la taille de fenêtre de
 l'auteur. La touche **8** l'éteint pour juger l'image en pleine résolution.
 
+## Éclairage global à demi-résolution
+
+L'éclairage global varie lentement d'un pixel à l'autre. Une passe le calcule maintenant pour **un pixel sur quatre**, avant la scène, puis
+chaque pixel l'agrandit en suivant sa surface (*half resolution*). Au bord d'un objet ou dans un angle, les voisins ne sont pas sur la
+même surface : là, environ 3 % des pixels, le calcul reste entier.
+
+Dans la scène `lighting`, neuf pixels sur 2,4 millions changent de plus d'un niveau sur 255. Le GPU passe de 20,6 à 18,6 ms par image.
+L'effet est éteint par défaut (`game.setGlobalIlluminationHalfResolution(true)`), et allumé dans cette scène (`--half-gi off` pour
+comparer).
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603

@@ -33,6 +33,17 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, performances : éclairage global à demi-résolution (`feat/M10bis-gi-demi`, G1312, G1313)
+
+Branche `feat/M10bis-gi-demi` (2026-12-21), PR #191 vers `dev`. Accord de l'auteur après l'essai de G1311.
+- **Moteur** : `HalfLighting`, passe « half.guide », `RenderFeature::halfLightingTiles` et `declareHalfLighting` ; lots d'instances dans la
+  pré-passe de profondeur (`drawCustom` avec un second rappel, `SceneDrawInfo::prepassFlag`).
+- **Éclairage global** : `GiSettings::halfResolution` (faux par défaut), `Game::setGlobalIlluminationHalfResolution`, `--half-gi on|off` dans la
+  démo (allumé).
+- **Image** : 9 pixels sur 2,4 millions au-delà d'un niveau dans la scène `lighting` (2/255 au plus), OpenGL et Vulkan.
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : 20,6 → 18,6 ms de GPU sous Vulkan, 25,0 → 24,2 sous OpenGL ; en fenêtre, 39 → 42 images par seconde.
+- **Tests** : cas « G1312 » (tuiles, boîte de Cornell, API simple). Limite : G1313.
+
 ## M10 bis, correction : coût par effet de `--scene lighting` (`fix/M10bis-perf-analyse`, G1308 à G1311)
 
 Branche `fix/M10bis-perf-analyse` (2026-12-21), PR #189 vers `dev`. Demande de l'auteur : un tableau effet par effet, puis le plus de gains
