@@ -13,7 +13,9 @@ layout(set = 0, binding = 13) uniform sampler2D orosmoHalfLighting; // kHalfLigh
 #define OROSMO_HALF_GI_TILE 1     // kHalfGiTile
 #define OROSMO_HALF_SHADOW_TILE 2 // kHalfShadowTile
 const float kHalfPlaneTolerance = 0.005; // écart de profondeur accepté, en part de la distance
-const float kHalfNormalCosine = 0.9;     // cos de l'angle accepté entre les normales
+// Écart accepté entre les normales encodées (carré octaédrique [0, 1]²) : 0,1, soit 10 à 25 degrés selon la direction. Comparées
+// encodées : pas de décodage par voisin ; sur la couture du carré, deux normales proches paraissent loin (calcul entier).
+const float kHalfNormalDistance2 = 0.01;
 // Part du filtre à garder au moins. Le long d'un angle entre deux surfaces, il ne reste que les voisins du côté opposé à l'angle : leur
 // valeur, prise plus loin, serait décalée (l'angle paraîtrait trop clair). Sous trois quarts, calcul entier.
 const float kHalfMinWeight = 0.75;
@@ -27,7 +29,10 @@ vec4 orosmoHalfWeights;
 // shaders, normale unitaire).
 void orosmoHalfPrepare(vec3 position, vec3 n)
 {
-    const float inverseDepth = 1.0 / -(frame.view * vec4(position, 1.0)).z; // affine à l'écran sur un plan
+    // Inverse de la profondeur linéaire (troisième ligne de la vue) : affine à l'écran sur un plan.
+    const vec4 forward = vec4(frame.view[0][2], frame.view[1][2], frame.view[2][2], frame.view[3][2]);
+    const float inverseDepth = -1.0 / dot(forward, vec4(position, 1.0));
+    const vec2 encoded = octEncode(n);
     const vec2 slope = vec2(dFdx(inverseDepth), dFdy(inverseDepth));
     const ivec2 size = textureSize(orosmoHalfLighting, 0);
     orosmoHalfTile = ivec2(size.x / OROSMO_HALF_LIGHTING, size.y);
@@ -44,7 +49,9 @@ void orosmoHalfPrepare(vec3 position, vec3 n)
         const vec2 offset = vec2(texel) * 2.0 + 0.5 - gl_FragCoord.xy;
         const float expected = 1.0 / (inverseDepth + dot(slope, offset));
         const vec2 w = mix(vec2(1.0) - f, f, corner);
-        const bool same = guide.w > 0.0 && abs(guide.z - expected) < kHalfPlaneTolerance * guide.z && dot(n, octDecode(guide.xy)) > kHalfNormalCosine;
+        const vec2 turned = guide.xy - encoded;
+        // guide.z vaut 0 sans surface : l'écart n'est alors jamais sous la tolérance.
+        const bool same = abs(guide.z - expected) < kHalfPlaneTolerance * guide.z && dot(turned, turned) < kHalfNormalDistance2;
         weights[k] = same ? w.x * w.y : 0.0;
     }
     const float total = weights.x + weights.y + weights.z + weights.w;
