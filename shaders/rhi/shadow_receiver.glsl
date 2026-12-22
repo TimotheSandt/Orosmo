@@ -169,7 +169,7 @@ float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
 int orosmoDebugCascade = -1;
 
 // Couleur fixe de la cascade `c` (0 = la plus fine), comme le mode « Shadow Cascades » d'Unity : rouge, vert, bleu, jaune ;
-// au-delà de quatre cascades (OROSMO_SHADOW_CASCADES : quatre au plus), cycle.
+// au-delà de quatre cascades (kMaxShadowCascades), cycle.
 vec3 orosmoCascadeDebugColor(int c)
 {
     const vec3 colors[4] = vec3[4](vec3(1.0, 0.1, 0.1), vec3(0.1, 1.0, 0.1), vec3(0.15, 0.3, 1.0), vec3(1.0, 1.0, 0.1));

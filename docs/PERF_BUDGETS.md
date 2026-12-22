@@ -241,6 +241,27 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Lecture des ombres (2026-12-22, G1316, G1317)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, Vulkan, sans fenêtre : 10e centile de 300 images, médiane de trois tours entrelacés.
+La machine était partagée et la fréquence du GPU changeait d'un tour à l'autre : chaque passe est divisée par une passe témoin du même
+lancement (`post.bloom.composite`), ramenée à 0,37 ms. À comparer entre colonnes, pas avec les tableaux précédents.
+
+| | Avant | Après |
+| --- | ---: | ---: |
+| `shadow.half` | 1,33 ms | 0,60 ms |
+| `shadow.atlas` (rien ne bouge) | 0,33 ms | 0 |
+| `scene` | 7,52 ms | 6,96 ms |
+| Total | 18,4 ms | **16,6 ms** (−9 %) |
+| Ombres par pixel (`--half-shadows off`, deux tours) : `scene` | 10,9 ms | 9,0 ms |
+| PCF par pixel (`--half-shadows off --soft-shadows off`, deux tours) : `scene` | 9,4 ms | 8,7 ms |
+
+Compilateur Intel (Mesa 26.1.6) : `shadow_half.comp` 3 868 instructions et 62 boucles en SIMD8 → 790 et 6 en SIMD16 ; `mesh.frag` 6 194 et 69
+→ 3 108 et 14, toujours en SIMD8 (G1311).
+
+Essais non gardés : lire le repère à demi-résolution au lieu de la profondeur pleine (−0,03 ms) ; ne plus lire le tampon des lumières
+dans « shadow.half » (dans le bruit) ; moyenne des bloqueurs en distance, comme avant (image à 1/255 près, mais « shadow.half » +0,3 ms).
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

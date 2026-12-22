@@ -99,8 +99,8 @@ valent `"1"`. Colonne « Fixée par » : ce qui les passe ; sinon c'est à l'app
 | `OROSMO_HIZ` | `gpu_cull.comp` | Occlusion contre la Hi-Z. | `GpuDrivenFeature` |
 | `OROSMO_HIZ_FROM_DEPTH` | `hiz_build.comp` | Niveau 0 de la Hi-Z lu depuis la profondeur de la scène. | `GpuDrivenFeature` |
 
-Constantes définies dans les fichiers, pas par le C++ : `OROSMO_MAX_LIGHT_PROBES` (16, `ibl.glsl`), `OROSMO_SHADOW_CASCADES` (4) et
-`OROSMO_SHADOW_SPOTS` (8) (`shadow_receiver.glsl`). `OROSMO_CLUSTER_ACCESS` vaut `readonly` par défaut et est vide dans le compute
+Constantes définies dans les fichiers, pas par le C++ : `OROSMO_MAX_LIGHT_PROBES` (16, `ibl.glsl`), `OROSMO_SHADOW_LIGHTS` (13),
+`OROSMO_SHADOW_FACES` (24) et `OROSMO_SHADOW_VIEWS` (152) (`shadow_receiver.glsl`). `OROSMO_CLUSTER_ACCESS` vaut `readonly` par défaut et est vide dans le compute
 qui remplit les clusters.
 
 Chaque combinaison de définitions donne un programme différent. Configurez le renderer (plugins, AOV, vue de debug) avant de

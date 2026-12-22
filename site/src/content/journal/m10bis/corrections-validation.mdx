@@ -218,6 +218,17 @@ pour comparer).
 En option, les **bords rapides** (`game.setHalfResolutionEdges(HalfResolutionEdges::Fast)`, `--half-exact-edges off`) retirent tout calcul
 entier du shader : environ 52 images par seconde, avec de petites marches sur les ombres fines. Les contours propres restent le défaut.
 
+## Lire les ombres deux fois plus vite
+
+Une ombre douce se calcule en deux temps : chercher ce qui cache la lumière, puis flouter le bord. Le shader écrivait ce calcul une fois, mais
+le compilateur de la carte graphique le **recopiait à chaque endroit qui l'appelait** (*inlining*) : cascade, fondu, ombre dédiée,
+projecteur, face de cube… soit 62 boucles au lieu de six. Le moteur prépare maintenant toutes les images d'ombre d'une lumière sous
+la même forme, et le shader les parcourt dans une seule boucle avec un seul filtre. Le programme, cinq fois plus court, traite 16 pixels à
+la fois au lieu de 8 : la passe des ombres à demi-résolution passe de 1,3 à 0,6 ms.
+
+Autre gain : dans l'API simple, une lumière dont l'ombre n'a pas changé garde son image au lieu de la redessiner. Au total, le GPU travaille environ 9 %
+de moins par image dans la scène `lighting`. Quatre-vingt-un pixels sur 2,4 millions changent de plus d'un niveau sur 255, dans les pénombres.
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603
