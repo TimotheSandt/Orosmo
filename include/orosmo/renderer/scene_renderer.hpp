@@ -417,6 +417,7 @@ class SceneRenderer
     // Format de la couleur de la cible de l'image en cours (celui de beginFrame, même si setSceneColorFormat a changé depuis).
     rhi::Format frameColorFormat() const noexcept { return sceneTarget_.valid() ? sceneTarget_.info().colorFormats[0] : sceneColorFormat_; }
     core::Result<> playDraws(rhi::CommandEncoder &encoder, bool prepass = false, bool transmission = false);
+    AovSet requestedAovs() const;              // sans les normales que l'éclairage à demi-résolution ajoute (activeAovs)
     std::int32_t prepassFlag() const noexcept; // SceneDrawInfo::prepassFlag de l'image ouverte
     // M10 bis L9 : copie de la scène (avec mips) à la taille de rendu et au format de la couleur ; recréée si l'un change.
     core::Result<> ensureTransmissionColor(rhi::Extent2D size, rhi::Format format);

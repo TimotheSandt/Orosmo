@@ -555,6 +555,9 @@ static Result<> buildSwapchain(VulkanDevice &device, Swapchain &sc, bool vsync, 
 
 Result<> VulkanDevice::present()
 {
+    // Déjà fait par `beginFrame` ; une boucle qui n'appelle que `present` attend ici, comme sous OpenGL (N images d'avance au plus).
+    if (auto r = waitSerial(frameSerials_[frame_ % framesInFlight_]); !r)
+        return r;
     collectReleases();
     if (windowed_ && acquiredImage_)
         return presentDirect();
@@ -587,7 +590,7 @@ Result<> VulkanDevice::present()
                 if (auto r = rebuildSwapchain(); !r)
                 {
                     giveBack();
-                    ++frame_;
+                    finishFrame(lastSubmitted_);
                     return r.error().code == ErrorCode::kBusy ? Result<>{} : r; // fenêtre réduite : image perdue, sans erreur
                 }
             }
@@ -642,8 +645,7 @@ Result<> VulkanDevice::present()
                 return abandonChain(std::unexpected(serial.error())); // non soumis : le tampon retourne à la réserve
             cb = VK_NULL_HANDLE;                                      // soumis : `submitRaw` l'a mis en retrait avec sa série
             ++counters_.copiedPresents;
-            frameSerials_[frame_ % framesInFlight_] = *serial;
-            ++frame_;
+            finishFrame(*serial);
             rotateCommandPool(); // une réserve de tampons de commandes par image en vol
 
             auto present = makeStruct<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
@@ -667,8 +669,7 @@ Result<> VulkanDevice::present()
     }
     if (auto r = flushPending(); !r)
         return r;
-    frameSerials_[frame_ % framesInFlight_] = lastSubmitted_;
-    ++frame_;
+    finishFrame(lastSubmitted_);
     rotateCommandPool(); // une réserve de tampons de commandes par image en vol
     return {};
 }
@@ -711,8 +712,7 @@ Result<> VulkanDevice::presentDirect()
     }
     restoreOffscreenBackbuffer();
     ++counters_.directPresents;
-    frameSerials_[frame_ % framesInFlight_] = *serial;
-    ++frame_;
+    finishFrame(*serial);
     rotateCommandPool(); // une réserve de tampons de commandes par image en vol
 
     auto present = makeStruct<VkPresentInfoKHR>(VK_STRUCTURE_TYPE_PRESENT_INFO_KHR);
