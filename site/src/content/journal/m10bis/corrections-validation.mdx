@@ -218,6 +218,21 @@ pour comparer).
 En option, les **bords rapides** (`game.setHalfResolutionEdges(HalfResolutionEdges::Fast)`, `--half-exact-edges off`) retirent tout calcul
 entier du shader : environ 52 images par seconde, avec de petites marches sur les ombres fines. Les contours propres restent le défaut.
 
+## Moins de travail pour le processeur
+
+En debug, le processeur limitait la scène `lighting`, pas le GPU. Un profil a montré une cause inattendue : pour chaque commande,
+le moteur préparait le texte d'un message d'erreur, même quand tout allait bien. Environ 65 000 petites allocations par image. Le texte
+n'est maintenant écrit que si la vérification échoue.
+
+Trois autres changements vont dans le même sens :
+
+- une liaison (*binding*) déjà faite n'est plus envoyée au pilote une seconde fois ;
+- une sonde d'éclairage regarde dans six directions : chaque vue ne dessine plus que les objets qu'elle peut voir ;
+- les groupes de ressources et le graphe de passes sont gardés d'une image à l'autre, post-traitements compris.
+
+Par image, les appels Vulkan passent de 6 600 à 1 820. En debug, le processeur exécute 4,5 fois moins d'instructions. En release, le GPU
+fixe toujours la cadence : le nombre d'images par seconde change peu. L'image est la même, à l'octet près.
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603
