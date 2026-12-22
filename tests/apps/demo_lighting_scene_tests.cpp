@@ -249,6 +249,30 @@ TEST_SUITE("apps/demo-lighting")
         CHECK(demo::frameLimitText(0.0, 3.0, false) == "Limit: n/d (no GPU timers)"); // pas encore d'intervalle
     }
 
+    TEST_CASE("G1306 lighting scene: dynamic resolution on at start only when played in a window ; an explicit budget wins")
+    {
+        const demo::LightingRun window;
+        CHECK(demo::startingDynamicResolutionMs(window) == demo::kDefaultDynamicResolutionMs);
+        demo::LightingRun run = window;
+        run.headless = true;
+        CHECK_FALSE(demo::startingDynamicResolutionMs(run).has_value());
+        run = window;
+        run.captureDirectory = "out";
+        CHECK_FALSE(demo::startingDynamicResolutionMs(run).has_value());
+        run = window;
+        run.setup.bake = true;
+        CHECK_FALSE(demo::startingDynamicResolutionMs(run).has_value());
+        run = window;
+        run.perfReport = "report.json";
+        CHECK_FALSE(demo::startingDynamicResolutionMs(run).has_value());
+        run = window;
+        run.gpuTimings = true;
+        CHECK_FALSE(demo::startingDynamicResolutionMs(run).has_value());
+        run.headless = true;
+        run.dynamicResolutionMs = 8.0f; // demandé : gardé partout
+        CHECK(demo::startingDynamicResolutionMs(run) == 8.0f);
+    }
+
     TEST_CASE("M10bis lighting HUD: the scene's own lines replace the demo's (frame, GPU, limit, draws, lights and GI, effects)")
     {
         demo::LightingHudSample sample;

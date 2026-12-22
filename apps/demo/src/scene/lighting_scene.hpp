@@ -49,7 +49,10 @@ struct LightingSetup
     HudLevel hudLevel = HudLevel::kFull;
     GpuTimingsMode gpuTimings = GpuTimingsMode::kAuto;
     bool vsync = false; // affiché par le panneau (cadence)
-    std::optional<float> dynamicResolutionMs; // --dynamic-resolution : allumée au départ, avec ce budget ; vide : touche 8 seulement
+    std::optional<float> dynamicResolutionMs; // allumée au départ, avec ce budget GPU (startingDynamicResolutionMs) ; vide : touche 8 seulement
+    // Allumée d'office (pas demandée par --dynamic-resolution) : seulement si le GPU sait se mesurer. Sans horodatages, l'intervalle
+    // entre deux images compte aussi l'attente de la vsync, et l'échelle descendrait pour rien.
+    bool dynamicResolutionNeedsGpuTimer = false;
     oro::Game *game = nullptr; // posé par `prepareLightingGame`
 };
 
@@ -104,6 +107,10 @@ struct LightingRun
     std::optional<float> dynamicResolutionMs; // --dynamic-resolution
     LightingSetup setup{};
 };
+
+// Budget de la résolution dynamique au départ : celui de --dynamic-resolution, sinon kDefaultDynamicResolutionMs quand la scène se
+// joue en fenêtre, sinon rien (captures, cuisson, sans fenêtre, --perf-report, --gpu-timings on : pleine résolution).
+std::optional<float> startingDynamicResolutionMs(const LightingRun &run);
 
 // Temps d'une passe du graphe de l'image (ms, GPU ou CPU : `TimerSource`), sur les images mesurées : médiane et 10e centile.
 // Sur un GPU partagé, les autres travaux ne font qu'allonger une image : le 10e centile approche le coût au repos.

@@ -106,6 +106,7 @@ constexpr LightingEffectFlag kLightingEffectFlags[] = {
     {"--dedicated-shadows", &LightingEffects::dedicatedShadows},
     {"--gi-volumes", &LightingEffects::giVolumes},
     {"--gi-cascades", &LightingEffects::giCascades},
+    {"--glass", &LightingEffects::glass},
 };
 
 // L'option de `argument` (« --gi », « --gi=off »), sinon un membre nul.
@@ -1078,6 +1079,7 @@ std::string describeLightingEffects(const LightingEffects &effects)
         {"soft-shadows", effects.softShadows},           {"emissive-lighting", effects.emissiveLighting},
         {"gi", effects.globalIllumination},              {"baked-lighting", effects.bakedLighting},
         {"dedicated-shadows", effects.dedicatedShadows}, {"gi-volumes", effects.giVolumes}, {"gi-cascades", effects.giCascades},
+        {"glass", effects.glass},
     };
     std::string text;
     for (const auto &[name, on] : states)
@@ -1098,7 +1100,7 @@ void printUsage(std::ostream &out)
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S] [--dynamic-resolution MS]\n"
         << "              [--dof D,N[,F]] [--motion-blur S]\n"
-        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
+        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades|--glass on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--perf-report <file> [--perf-frames N]]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
@@ -1172,7 +1174,7 @@ void printUsage(std::ostream &out)
     out << "          sun (soft shadows), a glowing cube that lights, light probes and a reflection probe, screen-space reflections, a\n";
     out << "          stool with dedicated shadows, a glass ball that refracts what is behind it. Each effect is on; --point-shadows,\n";
     out << "          --area-lights (point lights instead), --ssr, --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off\n";
-    out << "          turn one off (same camera: compare captures).\n";
+    out << "          turn one off (same camera: compare captures); --glass off removes the glass ball and its stand.\n";
     out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
     out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
     out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";
@@ -1181,7 +1183,7 @@ void printUsage(std::ostream &out)
     out << "          shader, close to the CPU result but not the same bytes (same bytes again on the same machine), and falls back\n";
     out << "          to the CPU without compute; auto takes the GPU when it can. --gpu-timings on prints the GPU time of each pass,\n";
     out << "          median and 10th percentile (Perf: pass ...).\n";
-    out << "          In a window, keys 1 to 7 toggle the effects, 8 the dynamic resolution; Escape quits. At --capture-frames 120 the light probes are still\n";
+    out << "          In a window, keys 1 to 7 toggle the effects, 8 the dynamic resolution (on at start, except with --perf-report or --gpu-timings on); Escape quits. At --capture-frames 120 the light probes are still\n";
     out << "          converging (about 3900 frames here; with --gpu-timings on, Perf: gi updating=0 when done). --fps-limit N\n";
     out << "          (N > 0) is refused (vsync on|off only); --fps-limit 0 is accepted.\n";
     out << "Lighting: --lighting forwardplus uses clustered forward+ lighting (depth pre-pass, clusters filled by a compute pass;\n";

@@ -43,6 +43,18 @@ class LightingCosts(unittest.TestCase):
         self.assertEqual(passes, {"scene": 2.0, "a": 3.0})
         self.assertEqual(total, 4.0)
 
+    def test_isolated_turns_on_one_effect_at_a_time(self):
+        configs = dict(lc.isolated_configs())
+        self.assertEqual(list(configs)[0], "none")
+        self.assertEqual(list(configs)[-1], "all")
+        self.assertNotIn("on", configs["none"])
+        self.assertNotIn("off", configs["all"])
+        for effect in lc.EFFECTS:
+            self.assertEqual(configs[effect].count("on"), 1)
+            self.assertEqual(configs[effect][configs[effect].index("--" + effect) + 1], "on")
+        text = lc.isolated_markdown("vulkan", {"none": ({"scene": 3.0}, 4.0), "ssr": ({"scene": 3.0, "post.ssr.trace": 2.0}, 6.0)}, "x")
+        self.assertIn("| ssr | 6.00 | +2.00 | `post.ssr.trace` +2.00 |", text)
+
     def test_effect_cost_is_the_total_with_it_minus_without_it(self):
         results = {
             "all": ({"scene": 2.0, "post.ssr.trace": 0.75}, 2.75),
