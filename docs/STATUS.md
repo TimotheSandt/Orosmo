@@ -33,6 +33,17 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, performances : post-traitements, copies et transmission (`fix/M10bis-perf-post`, G1340 à G1346)
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Post-traitements sans recopie (G1341, G1343, G1344) | Fait | `RenderGraphBuilder::nextSceneColor` / `replaceSceneColor`, `RenderFeature::acceptsSceneAddition`, `canPresentScene`, `presentScene` ; `TonemapFeature` ; cas « G1341 », « G1343 », « G1344 » de `tests/renderer/post_effects_tests.cpp` (OpenGL et Vulkan, 1/255 d'écart au plus) |
+| Copie de la scène limitée au verre (G1340) | Fait | `transmissionReadRect`, `SceneRenderer::transmissionCopyArea` ; cas « G1340 » de `tests/renderer/transmission_tests.cpp` |
+| Barrières Vulkan par nature de ressource (G1342) | Fait | `imageBarrier`, `accessesOf` (`src/rhi/vulkan/vk_sync.hpp`) ; suites `rhi*` avec la validation de synchronisation, 0 message |
+| Image droit dans la fenêtre (G1346) | Fait ; pas de test automatique (il faut une fenêtre) | `ApplicationSettings::readableOutput` ; `apps/demo/bin/release/Orosmo --scene lighting --vsync off` |
+
+Mesures : `docs/PERF_BUDGETS.md`, « Post-traitements, copies et transmission ».
+
 ## M10 bis, performances : ombres à demi-résolution (`feat/M10bis-ombres-demi`, G1314)
 
 Branche `feat/M10bis-ombres-demi` (2026-12-21), PR #192 vers `dev`, construite sur la PR #191 (à fusionner avant).

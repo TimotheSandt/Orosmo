@@ -241,6 +241,30 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Post-traitements, copies et transmission (2026-12-22, G1340 à G1346)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, sans fenêtre, 10e centile GPU de 300 images, tours entrelacés, machine partagée :
+la fréquence du GPU change d'un lancement à l'autre. Les totaux sont donc rapportés à la passe `scene`, que le lot ne touche pas, puis
+ramenés à une passe `scene` de 6,3 ms.
+
+| | Avant | Après |
+| --- | ---: | ---: |
+| Vulkan, total / `scene` (médiane de quatre tours) | 2,52 | **2,20** |
+| Vulkan, total pour `scene` = 6,3 ms | 15,9 ms | **13,9 ms** |
+| OpenGL, total / `scene` (deux tours) | 2,49 | **2,35** |
+| `transmission.copy` | 0,50 ms | 0,14 ms |
+| `post.ssr.copy`, `post.tonemap.copy` | 0,24 ms chacune | absentes |
+| `post.bloom.composite` | 0,30 ms | dans `post.tonemap` (0,24 ms, inchangée) |
+| `upscale` à l'échelle 1 | 0,18 ms | absente (le tonemapping écrit la sortie) |
+
+Les barrières Vulkan limitées aux images (G1342) comptent pour 0,4 ms de ce gain (19,46 → 19,05 ms à `scene` égale, 7,88 ms). Image :
+1/255 d'écart au plus.
+
+**Essayé sans le garder** : niveaux du bloom en R11G11B10F (dans le bruit) ; couleur de scène en R11G11B10F (−1,3 %, mais 20 % des pixels
+changent de plus d'un niveau, 13/255 au plus) ; pré-passe sans effacement des couleurs (−0,015 ms).
+
+**Budget proposé** : tout ce qui suit la scène, réflexions exceptées, ≤ 1 ms à cette taille (2,2 ms avant).
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des
