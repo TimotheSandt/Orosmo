@@ -241,6 +241,30 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Réflexions écran (2026-12-22, G1350 à G1354)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, sans fenêtre : 10e centile de 300 images, médiane de trois tours entrelacés, Vulkan.
+Le GPU était bridé (limite de puissance, autres programmes en cours) et sa fréquence changeait d'un lancement à l'autre : les temps sont
+donnés en part de la passe `scene` du même lancement, puis en millisecondes pour un tour où elle a duré 12,1 ms dans les deux versions.
+
+| Passe | Avant (part de `scene`) | Après | Avec les rayons guides (4 pixels, option) |
+| --- | ---: | ---: | ---: |
+| `post.ssr.hiz` | 0,042 | 0,025 | 0,025 |
+| `post.ssr.guide` | — | — | 0,029 |
+| `post.ssr.trace` | 0,339 | 0,189 | 0,130 |
+| `post.ssr.copy`, puis `post.ssr.composite` | 0,034 | 0,011 | 0,013 |
+| Réflexions, total (étendue des tours) | **0,413** (0,385 à 0,416) | **0,225** (0,224 à 0,234) | 0,197 (0,192 à 0,205) |
+| Image entière | 2,405 | 2,228 | 2,210 |
+| Réflexions, à fréquence égale | 4,99 ms | 2,72 ms | — |
+| Image entière, à fréquence égale | 29,1 ms | 26,9 ms | — |
+
+À la fréquence habituelle (`scene` vers 6 ms), les réflexions passent de 2,5 à 2,8 ms à environ 1,5 ms (un tour).
+OpenGL (médianes de 300 images, deux tours) : 0,35 à 0,38 de la passe `scene` avant, 0,24 à 0,25 après ; tout le gain vient de la marche et
+du report, la pyramide y coûte autant qu'avant (0,06).
+
+Image par défaut : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus. Avec les guides : 13 pixels de plus
+d'un niveau d'écart avec elle, 18/255 au plus.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

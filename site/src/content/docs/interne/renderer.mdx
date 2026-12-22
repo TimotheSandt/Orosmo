@@ -202,14 +202,17 @@ historique par emplacement (`gpu_cull.comp`, liaison 7). En 2D : `Renderer2D` (l
 
 `SsrFeature` (`post.ssr`, M10 L3) est un effet de post-traitement comme le bloom : il demande les AOV normales, matériau,
 profondeur linéaire et albédo (`requiredAovs`, tant qu'il est enregistré), lie le groupe 0 de l'image (FrameData, et l'IBL si un
-plugin déclaré avant lui l'y a mis : `RenderGraphBuilder::hasFrameBinding`) et déclare ces passes : `post.ssr.hiz` (pyramide de
-la profondeur la plus proche et la plus lointaine, et liste des carrés de 16 × 16 pixels où quelque chose peut refléter, en compute,
-seulement en Hi-Z), `post.ssr.guide` (rayons guides : un pixel sur deux dans chaque sens fait tout le chemin ; les autres partent juste
-avant le point que leurs voisins ont touché, `SsrSettings::guideSpacing`), `post.ssr.trace` (ces carrés seulement, ou plein écran en marche linéaire : rayon réfléchi, marche, composition
-dans `post.ssr.out` là où un reflet est trouvé) et `post.ssr.composite` (report de ces pixels dans la scène). Le reste de l'image
-n'est ni lu ni écrit : une scène sans surface lisse ne paie presque que la pyramide. Les marches ont une référence CPU
-(`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
-`Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
+plugin déclaré avant lui l'y a mis : `RenderGraphBuilder::hasFrameBinding`) et déclare ces passes :
+
+- `post.ssr.hiz` (compute, seulement en Hi-Z) : pyramide de la profondeur la plus proche et la plus lointaine, et carrés de
+  16 × 16 pixels où quelque chose peut refléter ;
+- `post.ssr.guide` (seulement si `SsrSettings::guideSpacing` dépasse 1) : rayons guides, un pixel sur `guideSpacing` dans chaque sens ;
+- `post.ssr.trace` : rayon réfléchi, marche Hi-Z ou linéaire, scène et reflet écrits dans `post.ssr.out` là où un reflet est trouvé ;
+- `post.ssr.composite` : report de ces pixels dans la scène.
+
+Les trois dernières ne dessinent que les carrés marqués (plein écran en marche linéaire) : une scène sans surface lisse ne paie presque
+que la pyramide. Les marches ont une référence CPU (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR
+donnent leur rugosité et leur métal par `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
 
 ## Transparence indépendante de l'ordre
 
