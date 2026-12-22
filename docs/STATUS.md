@@ -41,6 +41,7 @@ Branche `feat/M10bis-ombres-demi` (2026-12-21), PR #192 vers `dev`, construite s
 - **Mesuré** (`docs/PERF_BUDGETS.md`) : 18,6 → 16,2 ms de GPU sous Vulkan (20,6 sans aucune demi-résolution) ; en fenêtre, 42 → 48 images par
   seconde en pleine résolution.
 - **Image** : 0,04 % des pixels au-delà de 8 niveaux, 30/255 au plus, dans les pénombres.
+- **Bords au choix** (G1315, demande de l'auteur) : `setHalfResolutionEdges`, `--half-exact-edges on|off` ; rapides : 17,9 → 16,9 ms.
 - **Tests** : cas « G1312 setShadowHalfResolution » (cinq lumières ombrées, forme qui ne reçoit pas d'ombre, ombres de contact, éteint :
   image d'avant à l'octet).
 

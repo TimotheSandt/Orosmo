@@ -1358,9 +1358,9 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     applyUpscaler();
     applyDynamicResolution();
     applyReflections();
-    applyTransparencyMode(); // M10 bis L5
+    applyTransparencyMode();    // M10 bis L5
     applyHalfResolutionEdges(); // G1315
-    readDesyncOptions();     // API-32 : the debug delay of `desyncStart`, launch options only
+    readDesyncOptions();        // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
     learnAttach(firstScene); // API-33 : the learned file, the setting, the automatic test
@@ -1647,7 +1647,7 @@ void Game::detach()
         giReflections_.clear();
         if (transparencyMode_ != TransparencyMode::Sorted) // M10 bis L5 : the renderer's default again
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
-            app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
+        app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;

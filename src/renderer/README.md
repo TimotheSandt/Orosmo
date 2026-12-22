@@ -1700,6 +1700,8 @@ masque non nul dans `halfLightingTiles()` : ni passe, ni texture, ni définition
    s'ils ont la même orientation et la profondeur que le plan du pixel aurait à leur place. Sous trois quarts du filtre (bord d'objet, angle entre
    deux murs, transparent, dessin hors de la pré-passe) : calcul entier. Les ombres le refont aussi quand les voisins diffèrent de plus
    de moitié (bord net). Les ombres de contact restent calculées par pixel.
+5. `SceneRenderer::setHalfLightingEdges(HalfLightingEdges::kFast)` (G1315) retire ce calcul entier des programmes : plus court, donc plus
+   rapide ; un pixel sans voisin valable prend le plus ressemblant. Les objets hors de la pré-passe le gardent (`OROSMO_OUTSIDE_PREPASS`).
 
 Une texture RGBA16F à la liaison 13 du groupe 0 (`kHalfLightingBinding`), en tuiles côte à côte (repère, éclairage global, ombres).
 Tests : `half_lighting_tests.cpp`, cas « G1312 » de `gi_tests.cpp`. Limite : G1313.

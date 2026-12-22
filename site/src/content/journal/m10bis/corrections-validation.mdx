@@ -215,6 +215,9 @@ Avec l'éclairage global, le GPU passe de 20,6 à **16,2 ms** par image, et la s
 taille de fenêtre de l'auteur. Éteint par défaut (`game.setShadowHalfResolution(true)`), allumé dans cette scène (`--half-shadows off`
 pour comparer).
 
+En option, les **bords rapides** (`game.setHalfResolutionEdges(HalfResolutionEdges::Fast)`, `--half-exact-edges off`) retirent tout calcul
+entier du shader : environ 52 images par seconde, avec de petites marches sur les ombres fines. Les contours propres restent le défaut.
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603

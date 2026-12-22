@@ -233,6 +233,9 @@ tours entrelacés (un seul sous OpenGL). En fenêtre : gamescope sans affichage,
 | OpenGL, total | 25,0 ms | 24,2 ms | 21,4 ms |
 | Vulkan, en fenêtre | 38 à 39 images/s | 41 à 42 images/s | **47 à 48 images/s** |
 
+Bords rapides (`--half-exact-edges off`, G1315 ; autre série, quatre tours, médianes) : passe `scene` 7,3 → 6,3 ms, total 17,9 → 16,9 ms, en
+fenêtre 48 à 54 → 51 à 52 images/s ; 0,08 % des pixels au-delà de 8 niveaux au lieu de 0,04 %, 39/255 au plus.
+
 Passes ajoutées (Vulkan) : `half.guide` 0,15 ms, `gi.half` 0,57 ms, `shadow.half` 1,1 ms. L'essai de G1311 annonçait plus : il ne comptait ni les bords refaits en
 entier (environ 3 % des pixels), ni la recherche des voisins de la même surface. Image : éclairage global,
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
