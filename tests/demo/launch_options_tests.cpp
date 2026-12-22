@@ -364,13 +364,13 @@ TEST_SUITE("Demo launch options")
                "--scene lighting alone");
         const demo::LightingEffects all = demo::lightingEffectsFor(*lighting);
         Assert(all.pointShadows && all.areaLights && all.reflections && all.softShadows && all.emissiveLighting && all.globalIllumination &&
-                   all.dedicatedShadows,
+                   all.dedicatedShadows && all.glass,
                "Every effect on by default");
         Assert(!all.bakedLighting, "Baked lighting off by default (it needs a bake)");
         AssertEqual(
             demo::describeLightingEffects(all),
             std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
-                        "dedicated-shadows on, gi-volumes off, gi-cascades off"),
+                        "dedicated-shadows on, gi-volumes off, gi-cascades off, glass on"),
             "describeLightingEffects");
 
         // Chaque option éteint son effet seul ; la forme « = » et la casse sont acceptées.
@@ -382,6 +382,7 @@ TEST_SUITE("Demo launch options")
             {"--emissive-lighting", &demo::LightingEffects::emissiveLighting},
             {"--gi", &demo::LightingEffects::globalIllumination},
             {"--dedicated-shadows", &demo::LightingEffects::dedicatedShadows},
+            {"--glass", &demo::LightingEffects::glass},
         };
         for (const auto &[flag, member] : flags)
         {

@@ -83,8 +83,11 @@ class LightingScene final : public oro::Scene
         // elle ne montrerait que le sol. Passes `transmission.copy` et `transmission` du renderer. Décrite par un fichier
         // d'objet (assets/verre.object.json, lu tel quel en debug, compilé en `.asset` par `make release`). Socle et verre
         // hors de `statics` : ils ne cuisent pas de lightmap (la cuisson et ses tests restent ceux de L7c).
-        cube({.position = {0.3f, 0.3f, 1.75f}, .size = {0.36f, 0.6f, 0.36f}, .color = kWall});
-        object("verre", {.position = {0.3f, 0.95f, 1.75f}});
+        if (effects_.glass)
+        {
+            cube({.position = {0.3f, 0.3f, 1.75f}, .size = {0.36f, 0.6f, 0.36f}, .color = kWall});
+            object("verre", {.position = {0.3f, 0.95f, 1.75f}});
+        }
         // L8 : un tabouret (assise, trois pieds fins) dont chaque pièce a son image d'ombre, cadrée sur elle.
         stool_ = {
             cube({.position = {0.95f, 0.75f, -0.85f}, .size = {0.7f, 0.06f, 0.7f}, .color = kWood}),
@@ -148,6 +151,8 @@ class LightingScene final : public oro::Scene
         if (setup.dynamicResolutionMs)
         {
             setDynamicResolutionOn(true);
+            LOG_INFO("Lighting scene: dynamic resolution ", dynamicResolutionOn() ? "on" : "off", " at start, GPU budget ",
+                     *setup.dynamicResolutionMs, " ms (key 8 turns it off)");
         }
         if (setup.hud)
         {
@@ -550,6 +555,10 @@ int runLightingDemo(const LightingRun &run)
     setup.gpuTimings = run.gpuTimings ? GpuTimingsMode::kOn : run.gpuTimingsMode;
     setup.vsync = settings.vsync;
     setup.dynamicResolutionMs = run.dynamicResolutionMs;
+    // Jouée en fenêtre : résolution dynamique allumée d'office (touche 8 : éteinte), sans elle un GPU intégré reste loin de 60 images
+    // par seconde (G1306). Captures, cuisson et mesures (--perf-report, --gpu-timings on) : pleine résolution.
+    if (!setup.dynamicResolutionMs && liveToggles && run.perfReport.empty() && !run.gpuTimings)
+        setup.dynamicResolutionMs = kDefaultDynamicResolutionMs;
     prepareLightingGame(game, setup);
 
     auto created = app::Application::create(game.settings());
