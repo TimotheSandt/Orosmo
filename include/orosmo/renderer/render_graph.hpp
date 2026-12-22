@@ -20,6 +20,7 @@
 
 #include "orosmo/core/error.hpp"
 #include "orosmo/core/profiler.hpp"
+#include "orosmo/renderer/culling.hpp"
 #include "orosmo/rhi/device.hpp"
 
 #include <array>
@@ -51,6 +52,7 @@ struct SceneGeometryDraw
     bool pbrMaterial = false;           // le groupe 1 a le bloc du matériau PBR en 5 (mesh_pbr.frag)
     bool shadows = false;               // le groupe 1 a l'atlas et le bloc des ombres en 6 à 8 (récepteur, shadow_receiver.glsl)
     rhi::FrontFace frontFace = rhi::FrontFace::kCounterClockwise;
+    Aabb bounds = Aabb::empty(); // boîte du dessin dans le repère des shaders de l'image ; non valide : inconnue, à ne jamais écarter
 };
 
 // Handles locaux au graphe (valables jusqu'au prochain `reset`).

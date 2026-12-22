@@ -210,6 +210,7 @@ void VulkanDevice::destroy(AccelerationStructureHandle handle)
     auto as = accelerationStructures_.remove(handle);
     if (!as)
         return;
+    ++resourceEpoch_;
     queueRelease([this, a = std::move(*as)]() mutable { destroyAccelerationStructureNow(a); });
 }
 
@@ -228,6 +229,7 @@ Result<> VulkanDevice::setTopLevelInstances(AccelerationStructureHandle handle, 
         return makeError(ErrorCode::kOutOfRange, "setTopLevelInstances: " + std::to_string(instances.size()) +
                                                      " instances, maxInstances is " + std::to_string(tlas->desc.maxInstances) + " (" +
                                                      tlas->desc.debugName + ")");
+    ++resourceEpoch_; // un groupe qui lit cette TLAS vérifie de nouveau ses BLAS
     std::vector<VkAccelerationStructureInstanceKHR> out(instances.size());
     std::vector<AccelerationStructureHandle> blasList;
     for (std::size_t i = 0; i < instances.size(); ++i)

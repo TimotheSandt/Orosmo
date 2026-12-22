@@ -727,12 +727,13 @@ Serial VulkanDevice::completedSerial() const
     std::uint64_t value = 0;
     if (timeline_ != VK_NULL_HANDLE)
         vkGetSemaphoreCounterValue(device_, timeline_, &value);
+    completedSeen_ = std::max(completedSeen_, value);
     return value;
 }
 
 Result<> VulkanDevice::waitSerial(Serial serial)
 {
-    if (serial == 0 || completedSerial() >= serial)
+    if (serialDone(serial))
         return {};
     auto info = makeStruct<VkSemaphoreWaitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO);
     info.semaphoreCount = 1;
@@ -1296,6 +1297,7 @@ void VulkanDevice::destroy(BufferHandle handle)
     auto buffer = buffers_.remove(handle);
     if (!buffer)
         return;
+    ++resourceEpoch_;
     queueRelease(
         [this, b = *buffer]()
         {
@@ -1323,6 +1325,7 @@ void VulkanDevice::destroy(TextureHandle handle)
     auto texture = textures_.remove(handle);
     if (!texture)
         return;
+    ++resourceEpoch_;
     queueRelease([this, t = std::move(*texture)]() mutable { destroyTextureNow(t); });
 }
 
@@ -1331,6 +1334,7 @@ void VulkanDevice::destroy(SamplerHandle handle)
     auto sampler = samplers_.remove(handle);
     if (!sampler)
         return;
+    ++resourceEpoch_;
     queueRelease([this, s = *sampler]() { vkDestroySampler(device_, s.sampler, nullptr); });
 }
 
@@ -1355,6 +1359,7 @@ void VulkanDevice::destroy(BindGroupHandle handle)
     auto group = bindGroups_.remove(handle);
     if (!group)
         return;
+    ++resourceEpoch_;
     queueRelease(
         [this, g = std::move(*group)]()
         {
@@ -1430,6 +1435,9 @@ MemoryStats VulkanDevice::memoryStats() const
         const VkPhysicalDeviceMemoryProperties *properties = nullptr;
         vmaGetMemoryProperties(allocator_, &properties);
         std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+        // Revue de la PR #153 : VMA ne relit le budget du pilote qu'au changement d'image ou après 30 allocations ; annoncé ici, et non à
+        // chaque image, pour n'interroger le pilote que quand un relevé est demandé.
+        vmaSetCurrentFrameIndex(allocator_, static_cast<std::uint32_t>(frame_));
         vmaGetHeapBudgets(allocator_, budgets.data());
         for (std::uint32_t heap = 0; heap < properties->memoryHeapCount; ++heap)
         {

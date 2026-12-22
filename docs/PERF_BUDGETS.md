@@ -241,6 +241,28 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Travail du processeur (2026-12-22, G1370 à G1374)
+
+Scène `lighting`, tous les effets. Le temps du processeur dépend de la charge et du cœur où tombe le fil ; les comptes ci-dessous n'en
+dépendent pas : fil principal, sans fenêtre, 640 × 400, pilote logiciel lavapipe (Mesa), 35 images après les 20 premières (18 en debug),
+instructions du mode utilisateur (compteur du processeur, pilote compris). Image identique à l'octet.
+
+| Par image | Release avant | Release après | Debug avant | Debug après |
+| --- | ---: | ---: | ---: | ---: |
+| Instructions | 25,1 millions | **1,7 million** | 74,4 millions | **16,4 millions** |
+| Allocations | 67 370 | **751** | 97 330 | **12 530** (couche de validation comprise) |
+| Appels Vulkan | 6 598 | **1 820** | 6 599 | **1 811** |
+
+En OpenGL (llvmpipe, 40 images moins 20) : 61,7 → 31,1 millions d'instructions, 47 500 → 1 710 allocations par image.
+
+En fenêtre (gamescope sans affichage, 1430 × 1683, Vulkan, `--vsync off`, `--perf-report`), deux tours entrelacés, machine chargée par
+d'autres compilations : debug 27 et 42 → **49 et 52 images/s** (travail du processeur 29,0 et 20,7 → 12,8 et 11,2 ms) ; release 55 et 53 →
+56 et 54 images/s (12,6 et 10,3 → **2,4 et 2,8 ms**) : le GPU y fixe la cadence. À titre indicatif : la mesure sur une machine au repos
+manque encore.
+
+En debug, le moteur seul coûte 2,0 millions d'instructions par image ; le reste est la validation Vulkan, qui se paie à l'appel. Les
+options de compilation du debug (`-O1 -g`) n'y changent donc presque rien.
+
 ### Lumières de surface et objets lumineux (2026-12-22, G1361 à G1364)
 
 Scène `lighting`, tous les effets, release, 1430 × 1683, pleine résolution, 10e centile de 300 images, médiane de trois tours entrelacés.

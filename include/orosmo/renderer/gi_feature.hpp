@@ -44,6 +44,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/bind_group_cache.hpp"
 #include "orosmo/renderer/gi_cascade.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
@@ -147,7 +148,8 @@ struct GiStats
 {
     std::uint32_t probesCaptured = 0;      // sondes de la grille capturées à la dernière image
     std::uint32_t reflectionsCaptured = 0; // sondes de reflet capturées à la dernière image
-    std::uint32_t drawsReplayed = 0;       // dessins rejoués par face à la dernière image
+    std::uint32_t drawsReplayed = 0;       // dessins que les captures savent rejouer, à la dernière capture
+    std::uint32_t drawsRecorded = 0;       // dessins enregistrés par toutes les faces de l'image : seulement ceux que la face voit
     std::uint64_t probeUpdates = 0;        // depuis la création
     std::uint64_t reflectionUpdates = 0;   // M10 L7 : sondes de reflet capturées depuis la création
     std::uint32_t framesPerSweep = 0;      // images pour capturer toute la grille une fois
@@ -422,7 +424,7 @@ class GiFeature final : public RenderFeature
     std::vector<glm::vec3> batchPositions_;   // leurs positions (repère des shaders)
     std::uint32_t reflectionCursor_ = 0;
     std::optional<std::uint32_t> reflectionSlot_; // couche capturée à cette image
-    std::vector<rhi::BindGroupHandle> frameGroups_;
+    BindGroupCache frameGroups_;
     GiStats stats_;
 };
 

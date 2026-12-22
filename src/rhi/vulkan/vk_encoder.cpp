@@ -98,15 +98,11 @@ void VkEncoder::noteBuffer(BufferHandle handle, const BufferRes *buffer)
         uploadBuffers_.push_back(handle);
 }
 
-bool VkEncoder::check(bool condition, ErrorCode code, const std::string &message)
+void VkEncoder::fail(ErrorCode code, const std::string &message)
 {
-    if (!condition)
-    {
-        if (!error_)
-            error_ = makeError(code, message).error();
-        LOG_ERROR(1, "RHI encoder: ", message);
-    }
-    return condition;
+    if (!error_)
+        error_ = makeError(code, message).error();
+    LOG_ERROR(1, "RHI encoder: ", message);
 }
 
 Result<std::vector<VkCommandBuffer>> VkEncoder::finish()
@@ -203,17 +199,20 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
         !check(!desc.colors.empty() || desc.depth.has_value(), ErrorCode::kInvalidArgument, "beginRenderPass: no attachment"))
         return;
 
-    std::vector<PassAttachment> attachments;
-    std::vector<Format> formats;
+    // Tableaux de l'encodeur, réutilisés d'une passe à l'autre (lus seulement quand une passe est ouverte).
+    std::vector<PassAttachment> &attachments = passAttachments_;
+    std::vector<Format> &formats = passColorFormats_;
+    attachments.clear();
+    formats.clear();
     Extent2D extent{};
     auto resolve = [&](TextureHandle handle, std::uint32_t mip, std::uint32_t layer, bool depth) -> bool
     {
         const TextureRes *t = device_.get(handle);
         if (!check(t != nullptr, ErrorCode::kNotFound, "beginRenderPass: stale or null attachment texture") ||
             !check(hasFlag(t->desc.usage, TextureUsage::kRenderTarget), ErrorCode::kInvalidArgument,
-                   "beginRenderPass: attachment lacks the RenderTarget usage (" + t->desc.debugName + ")") ||
+                   [&] { return "beginRenderPass: attachment lacks the RenderTarget usage (" + t->desc.debugName + ")"; }) ||
             !check(formatInfo(t->desc.format).isDepth() == depth, ErrorCode::kInvalidArgument,
-                   "beginRenderPass: wrong attachment kind for format " + std::string(toString(t->desc.format))) ||
+                   [&] { return "beginRenderPass: wrong attachment kind for format " + std::string(toString(t->desc.format)); }) ||
             !check(mip < t->levels, ErrorCode::kOutOfRange, "beginRenderPass: mip level out of range") ||
             // Texture 3D : la « couche » est une tranche du niveau choisi ; tableau et cube : une couche.
             !check(layer < (t->desc.dimension == TextureDimension::k3D ? mipDim(t->desc.size.depth, mip) : t->layers),
@@ -262,7 +261,8 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
     }
 
     // Vues (créées au besoin) : une couche et un niveau ; une tranche d'une 3D est une couche d'une vue 2D (image 2D_ARRAY_COMPATIBLE).
-    std::vector<VkImageView> views;
+    std::array<VkImageView, kMaxColorTargets + 1> views{};
+    std::size_t viewCount = 0;
     for (const PassAttachment &a : attachments)
     {
         ImageViewKey key;
@@ -275,7 +275,7 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
         if (!check(view.has_value(), view ? ErrorCode::kUnknown : view.error().code,
                    view ? "" : "beginRenderPass: " + view.error().message))
             return;
-        views.push_back(*view);
+        views[viewCount++] = *view;
     }
 
     // Tout ce qui précède est fini et visible ; chaque attachement quitte sa disposition de repos.
@@ -297,7 +297,7 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
         passLabel_ = true;
     }
 
-    std::vector<VkRenderingAttachmentInfo> colors;
+    std::array<VkRenderingAttachmentInfo, kMaxColorTargets> colors{};
     for (std::size_t i = 0; i < desc.colors.size(); ++i)
     {
         const ColorAttachment &c = desc.colors[i];
@@ -308,18 +308,18 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
         info.storeOp = toVk(c.store);
         if (c.load == LoadOp::kClear) // la valeur n'est validée (entier) que pour un effacement
             info.clearValue = clearColor(c, formats[i]);
-        colors.push_back(info);
+        colors[i] = info;
     }
     auto depthInfo = makeStruct<VkRenderingAttachmentInfo>(VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO);
     auto rendering = makeStruct<VkRenderingInfo>(VK_STRUCTURE_TYPE_RENDERING_INFO);
     rendering.renderArea = {{0, 0}, {extent.width, extent.height}};
     rendering.layerCount = 1;
-    rendering.colorAttachmentCount = static_cast<std::uint32_t>(colors.size());
+    rendering.colorAttachmentCount = static_cast<std::uint32_t>(desc.colors.size());
     rendering.pColorAttachments = colors.data();
     if (desc.depth)
     {
         const DepthAttachment &d = *desc.depth;
-        depthInfo.imageView = views.back();
+        depthInfo.imageView = views[viewCount - 1];
         depthInfo.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depthInfo.loadOp = toVk(d.load);
         depthInfo.storeOp = toVk(d.store);
@@ -331,15 +331,11 @@ void VkEncoder::beginRenderPass(const RenderPassDesc &desc)
     vkCmdBeginRendering(commandBuffer_, &rendering);
 
     inPass_ = true;
-    passAttachments_ = std::move(attachments);
-    passColorFormats_ = std::move(formats);
     passDepthFormat_ = depthFormat;
     passExtent_ = extent;
     pipeline_ = {};
     viewport_ = {0.0f, 0.0f, static_cast<float>(extent.width), static_cast<float>(extent.height), 0.0f, 1.0f};
-    applyViewport();
-    const VkRect2D scissor{{0, 0}, {extent.width, extent.height}};
-    vkCmdSetScissor(commandBuffer_, 0, 1, &scissor);
+    scissor_ = {{0, 0}, {extent.width, extent.height}};
 }
 
 void VkEncoder::endRenderPass()
@@ -378,12 +374,24 @@ void VkEncoder::setPipeline(PipelineHandle handle)
     const bool compatible = p->colorFormats == passColorFormats_ && p->depthFormat == passDepthFormat_;
     if (!check(compatible, ErrorCode::kInvalidArgument, "setPipeline: pipeline attachment formats differ from the render pass"))
         return;
-    vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipeline);
+    if (recordedPipeline_ != p->pipeline)
+    {
+        vkCmdBindPipeline(commandBuffer_, VK_PIPELINE_BIND_POINT_GRAPHICS, p->pipeline);
+        recordedPipeline_ = p->pipeline;
+    }
     pipeline_ = handle;
 }
 
 void VkEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::span<const std::uint32_t> dynamicOffsets)
 {
+    if (slot < kGroupCount)
+    {
+        // Même groupe, mêmes décalages, rien de détruit depuis : déjà vérifié, et ses tampons déjà notés par cet encodeur.
+        const BoundGroup &current = groups_[slot];
+        if (current.epoch == device_.resourceEpoch() && current.group == handle &&
+            std::ranges::equal(dynamicOffsets, std::span(current.given).first(current.givenCount)))
+            return;
+    }
     const BindGroupRes *group = device_.get(handle);
     if (!check(slot < kGroupCount, ErrorCode::kOutOfRange, "setBindGroup: slot >= kGroupCount") ||
         !check(group != nullptr, ErrorCode::kNotFound, "setBindGroup: stale or null bind group"))
@@ -417,13 +425,21 @@ void VkEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                 // README.
                 if (!check(
                         !(e.dynamicOffset && e.size == 0 && extra != 0), ErrorCode::kUnsupported,
-                        "setBindGroup: a non-zero dynamic offset needs an explicit entry size (size 0 means 'to the end of the buffer') (" +
-                            b->desc.debugName + ")") ||
+                        [&]
+                        {
+                            return "setBindGroup: a non-zero dynamic offset needs an explicit entry size (size 0 means 'to the end of the "
+                                   "buffer') (" +
+                                   b->desc.debugName + ")";
+                        }) ||
                     !check(offset % align == 0, ErrorCode::kInvalidArgument, "setBindGroup: dynamic offset is not aligned") ||
                     !check(offset <= b->desc.size && size <= b->desc.size - offset && size > 0, ErrorCode::kOutOfRange,
-                           "setBindGroup: range exceeds the buffer (" + b->desc.debugName + ")") ||
+                           [&] { return "setBindGroup: range exceeds the buffer (" + b->desc.debugName + ")"; }) ||
                     !check(e.type != BindingType::kUniformBuffer || size <= caps.maxUniformBufferSize, ErrorCode::kOutOfRange,
-                           "setBindGroup: uniform range larger than Capabilities::maxUniformBufferSize (" + b->desc.debugName + ")"))
+                           [&]
+                           {
+                               return "setBindGroup: uniform range larger than Capabilities::maxUniformBufferSize (" + b->desc.debugName +
+                                      ")";
+                           }))
                     return;
                 bound.dynamicOffset[e.binding] = extra;
                 break;
@@ -460,6 +476,19 @@ void VkEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
             }
         }
     }
+    if (dynamicOffsets.size() <= bound.given.size()) // toujours vrai : une entrée par liaison
+    {
+        std::ranges::copy(dynamicOffsets, bound.given.begin());
+        bound.givenCount = static_cast<std::uint32_t>(dynamicOffsets.size());
+        bound.epoch = device_.resourceEpoch();
+    }
+    // Autres décalages du même groupe (tranche d'un anneau) : son jeu de descripteurs reste le bon.
+    if (const BoundGroup &previous = groups_[slot]; previous.group == handle && previous.epoch == bound.epoch)
+    {
+        bound.layoutId = previous.layoutId;
+        bound.set = previous.set;
+    }
+    bound.stamp = ++groupStamp_;
     groups_[slot] = bound;
 }
 
@@ -500,7 +529,8 @@ void VkEncoder::setPushConstants(std::span<const std::byte> data)
 }
 
 // Repère du RHI (A26) : y = +1 en haut. Viewport à hauteur négative (noyau 1.1) : la ligne 0 de la cible reçoit NDC y = +1.
-void VkEncoder::applyViewport()
+// Enregistrés au dessin, comme les autres liaisons : seulement s'ils ont changé.
+void VkEncoder::applyViewportAndScissor()
 {
     const VkViewport v{viewport_.x,
                        viewport_.y + viewport_.height,
@@ -508,17 +538,27 @@ void VkEncoder::applyViewport()
                        -viewport_.height,
                        std::clamp(viewport_.minDepth, 0.0f, 1.0f),
                        std::clamp(viewport_.maxDepth, 0.0f, 1.0f)};
-    vkCmdSetViewport(commandBuffer_, 0, 1, &v);
+    const VkViewport &r = recordedViewport_;
+    if (v.x != r.x || v.y != r.y || v.width != r.width || v.height != r.height || v.minDepth != r.minDepth || v.maxDepth != r.maxDepth)
+    {
+        vkCmdSetViewport(commandBuffer_, 0, 1, &v);
+        recordedViewport_ = v;
+    }
+    const VkRect2D &s = recordedScissor_;
+    if (!scissorRecorded_ || scissor_.offset.x != s.offset.x || scissor_.offset.y != s.offset.y ||
+        scissor_.extent.width != s.extent.width || scissor_.extent.height != s.extent.height)
+    {
+        vkCmdSetScissor(commandBuffer_, 0, 1, &scissor_);
+        recordedScissor_ = scissor_;
+        scissorRecorded_ = true;
+    }
 }
 
 void VkEncoder::setViewport(const Viewport &v)
 {
     if (check(inPass_, ErrorCode::kInvalidArgument, "setViewport: outside a render pass") &&
         check(v.width > 0.0f && v.height > 0.0f, ErrorCode::kInvalidArgument, "setViewport: width and height must be positive"))
-    {
         viewport_ = v;
-        applyViewport();
-    }
 }
 
 void VkEncoder::setScissor(const Rect &r)
@@ -531,48 +571,81 @@ void VkEncoder::setScissor(const Rect &r)
     const std::int64_t x1 = clampTo(static_cast<std::int64_t>(r.x) + static_cast<std::int64_t>(r.width), passExtent_.width);
     const std::int64_t y0 = clampTo(r.y, passExtent_.height); // depuis le haut (A26), comme l'origine native de Vulkan
     const std::int64_t y1 = clampTo(static_cast<std::int64_t>(r.y) + static_cast<std::int64_t>(r.height), passExtent_.height);
-    const VkRect2D scissor{
+    scissor_ = {
         {static_cast<std::int32_t>(x0), static_cast<std::int32_t>(y0)},
         {static_cast<std::uint32_t>(std::max<std::int64_t>(0, x1 - x0)), static_cast<std::uint32_t>(std::max<std::int64_t>(0, y1 - y0))}};
-    vkCmdSetScissor(commandBuffer_, 0, 1, &scissor);
 }
 
 // ── Liaisons au dessin ───────────────────────────────────────────────────────
 
 bool VkEncoder::bindResources(const PipelineRes &p, VkPipelineBindPoint bindPoint, const char *what)
 {
+    RecordedBindings &recorded = recordedBindings_[bindPoint == VK_PIPELINE_BIND_POINT_COMPUTE ? 1 : 0];
+    if (recorded.layout != p.layout)
+    {
+        // Compatibilité des dispositions de pipeline : un jeu N reste lié si les plages de push constants et les dispositions des
+        // groupes 0 à N sont les mêmes (dédupliquées par le périphérique : mêmes adresses). Les autres sont à lier de nouveau.
+        const bool samePush = recorded.pushSize == p.pushConstantSize && recorded.pushStages == p.pushStages;
+        std::uint32_t kept = 0;
+        while (samePush && kept < kGroupCount && recorded.layouts[kept] == p.sets[kept])
+            ++kept;
+        for (std::uint32_t g = kept; g < kGroupCount; ++g)
+            recorded.sets[g] = {};
+        recorded.layout = p.layout;
+        recorded.layouts = p.sets;
+        recorded.pushSize = p.pushConstantSize;
+        recorded.pushStages = p.pushStages;
+    }
     for (std::uint32_t g = 0; g < kGroupCount; ++g)
     {
         const SetLayout *layout = p.sets[g];
         if (layout == nullptr)
             continue;
-        const BoundGroup &bound = groups_[g];
-        if (!check(static_cast<bool>(bound.group), ErrorCode::kInvalidArgument,
-                   std::string(what) + ": the pipeline uses group " + std::to_string(g) + " but no bind group is set there"))
+        BoundGroup &bound = groups_[g];
+        if (!check(static_cast<bool>(bound.group), ErrorCode::kInvalidArgument, [&]
+                   { return std::string(what) + ": the pipeline uses group " + std::to_string(g) + " but no bind group is set there"; }))
             return false;
-        auto set = device_.descriptorSetFor(bound.group, *layout);
-        if (!check(set.has_value(), set ? ErrorCode::kUnknown : set.error().code,
-                   set ? "" : std::string(what) + ": " + set.error().message))
-            return false;
+        if (bound.layoutId != layout->id || bound.epoch != device_.resourceEpoch())
+        {
+            auto set = device_.descriptorSetFor(bound.group, *layout);
+            if (!check(set.has_value(), set ? ErrorCode::kUnknown : set.error().code,
+                       [&] { return std::string(what) + ": " + set.error().message; }))
+                return false;
+            bound.layoutId = layout->id;
+            bound.set = *set;
+        }
+        // Rien n'a changé à cette place depuis la dernière liaison enregistrée.
+        RecordedSet &now = recorded.sets[g];
+        if (now.set == bound.set && now.stamp == bound.stamp)
+            continue;
         // Un décalage par tampon de la disposition, dans l'ordre croissant des liaisons (élément par élément pour un tableau).
-        std::vector<std::uint32_t> offsets;
-        offsets.reserve(layout->dynamicCount);
+        RecordedSet wanted{.set = bound.set, .stamp = bound.stamp};
         for (const DescriptorBinding &b : layout->bindings)
         {
             if (!isBufferDescriptor(b.type))
                 continue;
             for (std::uint32_t i = 0; i < b.count; ++i)
-                offsets.push_back(bound.dynamicOffset[b.binding + i]);
+                wanted.offsets[wanted.offsetCount++] = bound.dynamicOffset[b.binding + i];
         }
-        vkCmdBindDescriptorSets(commandBuffer_, bindPoint, p.layout, g, 1, &*set, static_cast<std::uint32_t>(offsets.size()),
-                                offsets.data());
+        if (now.set == wanted.set && now.offsetCount == wanted.offsetCount && now.offsets == wanted.offsets)
+        {
+            now.stamp = bound.stamp;
+            continue;
+        }
+        vkCmdBindDescriptorSets(commandBuffer_, bindPoint, p.layout, g, 1, &wanted.set, wanted.offsetCount, wanted.offsets.data());
+        now = wanted;
     }
     if (p.pushConstantSize > 0)
     {
         // Toute la plage du pipeline est poussée (zéros au-delà des valeurs reçues) : Vulkan exige des valeurs définies.
-        std::vector<std::byte> data(p.pushConstantSize, std::byte{0});
-        std::copy_n(pushConstants_.begin(), std::min<std::size_t>(pushConstants_.size(), data.size()), data.begin());
-        vkCmdPushConstants(commandBuffer_, p.layout, p.pushStages, 0, p.pushConstantSize, data.data());
+        pushScratch_.assign(p.pushConstantSize, std::byte{0});
+        std::copy_n(pushConstants_.begin(), std::min<std::size_t>(pushConstants_.size(), pushScratch_.size()), pushScratch_.begin());
+        if (recordedPushStages_ != p.pushStages || recordedPush_ != pushScratch_)
+        {
+            vkCmdPushConstants(commandBuffer_, p.layout, p.pushStages, 0, p.pushConstantSize, pushScratch_.data());
+            recordedPushStages_ = p.pushStages;
+            recordedPush_.swap(pushScratch_);
+        }
     }
     return true;
 }
@@ -580,8 +653,8 @@ bool VkEncoder::bindResources(const PipelineRes &p, VkPipelineBindPoint bindPoin
 bool VkEncoder::beforeDraw(bool indexed, const char *what)
 {
     const PipelineRes *p = device_.get(pipeline_);
-    if (!check(inPass_, ErrorCode::kInvalidArgument, std::string(what) + ": outside a render pass") ||
-        !check(p != nullptr, ErrorCode::kInvalidArgument, std::string(what) + ": no pipeline set (or it was destroyed)"))
+    if (!check(inPass_, ErrorCode::kInvalidArgument, [&] { return std::string(what) + ": outside a render pass"; }) ||
+        !check(p != nullptr, ErrorCode::kInvalidArgument, [&] { return std::string(what) + ": no pipeline set (or it was destroyed)"; }))
         return false;
     for (std::uint32_t binding = 0; binding < kMaxVertexBindings; ++binding)
     {
@@ -589,18 +662,30 @@ bool VkEncoder::beforeDraw(bool indexed, const char *what)
             continue;
         const BufferRes *b = device_.get(vertexBuffers_[binding].buffer);
         if (!check(b != nullptr, ErrorCode::kInvalidArgument,
-                   std::string(what) + ": vertex buffer binding " + std::to_string(binding) + " is not set"))
+                   [&] { return std::string(what) + ": vertex buffer binding " + std::to_string(binding) + " is not set"; }))
             return false;
-        const VkDeviceSize offset = vertexBuffers_[binding].offset;
-        vkCmdBindVertexBuffers(commandBuffer_, binding, 1, &b->buffer, &offset);
+        const RecordedBuffer wanted{b->buffer, vertexBuffers_[binding].offset};
+        if (recordedVertex_[binding] != wanted)
+        {
+            vkCmdBindVertexBuffers(commandBuffer_, binding, 1, &wanted.buffer, &wanted.offset);
+            recordedVertex_[binding] = wanted;
+        }
     }
     if (indexed)
     {
         const BufferRes *ib = device_.get(indexBuffer_);
-        if (!check(ib != nullptr, ErrorCode::kInvalidArgument, std::string(what) + ": no index buffer set (or it was destroyed)"))
+        if (!check(ib != nullptr, ErrorCode::kInvalidArgument,
+                   [&] { return std::string(what) + ": no index buffer set (or it was destroyed)"; }))
             return false;
-        vkCmdBindIndexBuffer(commandBuffer_, ib->buffer, indexOffset_, toVk(indexType_));
+        const RecordedBuffer wanted{ib->buffer, indexOffset_};
+        if (recordedIndex_ != wanted || recordedIndexType_ != indexType_)
+        {
+            vkCmdBindIndexBuffer(commandBuffer_, wanted.buffer, wanted.offset, toVk(indexType_));
+            recordedIndex_ = wanted;
+            recordedIndexType_ = indexType_;
+        }
     }
+    applyViewportAndScissor();
     return bindResources(*p, VK_PIPELINE_BIND_POINT_GRAPHICS, what);
 }
 
@@ -894,8 +979,9 @@ void VkEncoder::generateMips(TextureHandle handle)
     vkGetPhysicalDeviceFormatProperties(device_.physicalDevice(), t->format, &props);
     const VkFormatFeatureFlags need =
         VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
-    if (!check((props.optimalTilingFeatures & need) == need, ErrorCode::kUnsupported,
-               std::string("generateMips: format ") + toString(t->desc.format) + " cannot be filtered by a blit on this device"))
+    if (!check(
+            (props.optimalTilingFeatures & need) == need, ErrorCode::kUnsupported, [&]
+            { return std::string("generateMips: format ") + toString(t->desc.format) + " cannot be filtered by a blit on this device"; }))
         return;
     if (t->levels < 2)
         return;

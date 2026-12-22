@@ -26,7 +26,7 @@ class GpuTimer
     void begin(rhi::CommandEncoder &encoder);
     void end(rhi::CommandEncoder &encoder);
     // Oublie la mesure précédente (minuterie réutilisée) : plus prête tant que begin puis end n'ont pas été refaits.
-    void reset() noexcept { begun_ = ended_ = false; }
+    void reset() noexcept { begun_ = ended_ = ready_ = false; }
     // Vrai quand begin puis end ont été soumis et terminés par le GPU.
     bool isReady() const;
     // Durée de la dernière mesure terminée ; std::nullopt tant qu'elle ne l'est pas.
@@ -37,6 +37,7 @@ class GpuTimer
     rhi::QueryPoolHandle pool_;
     bool begun_ = false;
     bool ended_ = false;
+    mutable bool ready_ = false; // mesure vue terminée : elle le reste jusqu'au prochain `begin` (pas de nouvel appel au pilote)
 };
 
 // Fournisseur de minuteries GPU du `Profiler` (A25) : chaque minuteur écrit deux horodatages dans l'encodeur COURANT, que l'application

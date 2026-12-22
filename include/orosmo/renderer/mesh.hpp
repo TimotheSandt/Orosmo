@@ -215,6 +215,9 @@ class Mesh
     // API-26 : boîte des positions des sommets (attribut 0, dans le repère du maillage), calculée par `create` ; vide (non `valid`)
     // quand l'attribut 0 a moins de trois composantes. Sert au rejet des casters instanciés par vue d'ombre.
     const Aabb &localBounds() const noexcept { return localBounds_; }
+    // G1340 : faux si les sommets du GPU ont pu quitter ceux de `create` (`updateVertices`, tampon écrit par un compute : usage
+    // kStorage, skinning) : `localBounds` ne les borne alors plus.
+    bool staticVertices() const noexcept { return staticVertices_; }
     // M10 L5 (REN-43) : aire des triangles (attribut 0, repère du maillage), calculée par `create` (liste de triangles, indexée ou
     // non) ; 0 quand l'attribut 0 a moins de trois composantes. Donne l'intensité de la lumière d'un objet lumineux (glow_light.hpp).
     float localArea() const noexcept { return localArea_; }
@@ -270,7 +273,8 @@ class Mesh
     std::shared_ptr<ShaderProgram> instancedProgram_;
     std::shared_ptr<ShaderProgram> lightmapProgram_; // M10 L7c-6
     Aabb localBounds_ = Aabb::empty();
-    float localArea_ = 0.0f; // M10 L5
+    bool staticVertices_ = true; // G1340
+    float localArea_ = 0.0f;     // M10 L5
     std::shared_ptr<PbrMaterial> material_;
     std::vector<std::byte> pushConstants_;
     glm::vec3 position_{0.0f};

@@ -2,6 +2,7 @@
 // vérifie seulement qu'aucune erreur d'usage n'a été relevée. Chaque commande valide ses arguments avant d'appeler GL.
 #include "gl_device.hpp"
 #include "gl_translate.hpp"
+#include "../lazy_message.hpp"
 
 #include <orosmo/core/log.hpp>
 
@@ -70,17 +71,22 @@ class GlEncoder final : public CommandEncoder
     void writeTimestamp(QueryPoolHandle pool, std::uint32_t index) override;
 
   private:
-    bool check(bool condition, ErrorCode code, const std::string &message)
+    // Message fabriqué seulement en cas d'échec (lazy_message.hpp).
+    template <typename Message> bool check(bool condition, ErrorCode code, Message &&message)
     {
         if (!condition)
         {
-            if (!error_)
-            {
-                error_ = makeError(code, message).error();
-            }
-            LOG_ERROR(1, "RHI encoder: ", message);
+            fail(code, detail::makeMessage(std::forward<Message>(message)));
         }
         return condition;
+    }
+    void fail(ErrorCode code, const std::string &message)
+    {
+        if (!error_)
+        {
+            error_ = makeError(code, message).error();
+        }
+        LOG_ERROR(1, "RHI encoder: ", message);
     }
 
     bool beforeDraw(bool indexed);
@@ -195,9 +201,9 @@ void GlEncoder::beginRenderPass(const RenderPassDesc &desc)
         const TextureRes *t = device_.get(handle);
         if (!check(t != nullptr, ErrorCode::kNotFound, "beginRenderPass: stale or null attachment texture") ||
             !check(hasFlag(t->desc.usage, TextureUsage::kRenderTarget), ErrorCode::kInvalidArgument,
-                   "beginRenderPass: attachment lacks the RenderTarget usage (" + t->desc.debugName + ")") ||
+                   [&] { return "beginRenderPass: attachment lacks the RenderTarget usage (" + t->desc.debugName + ")"; }) ||
             !check(formatInfo(t->desc.format).isDepth() == depth, ErrorCode::kInvalidArgument,
-                   "beginRenderPass: wrong attachment kind for format " + std::string(toString(t->desc.format))) ||
+                   [&] { return "beginRenderPass: wrong attachment kind for format " + std::string(toString(t->desc.format)); }) ||
             !check(mip < t->levels, ErrorCode::kOutOfRange, "beginRenderPass: mip level out of range") ||
             // Texture 3D : la « couche » est une tranche du niveau choisi ; tableau et cube : une couche.
             !check(layer < (t->desc.dimension == TextureDimension::k3D ? mipDim(t->desc.size.depth, mip) : t->layers),
@@ -300,7 +306,7 @@ void GlEncoder::beginRenderPass(const RenderPassDesc &desc)
         glReadBuffer(toWindow ? GL_BACK : GL_COLOR_ATTACHMENT0);
     }
     if (!check(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE, ErrorCode::kUnsupported,
-               "beginRenderPass: framebuffer incomplete (" + desc.debugName + ")"))
+               [&] { return "beginRenderPass: framebuffer incomplete (" + desc.debugName + ")"; }))
     {
         return;
     }
@@ -497,6 +503,14 @@ void GlEncoder::setPipeline(PipelineHandle handle)
     {
         return;
     }
+    if (pipeline_ == handle)
+    {
+        // Même pipeline que le dessin précédent : son état fixe est en place. Seuls le programme et le VAO sont repris, une création de
+        // ressource entre deux dessins a pu les changer.
+        glUseProgram(p->program);
+        glBindVertexArray(p->vao);
+        return;
+    }
     detachVertexBuffers();
     applyState(*p);
     pipeline_ = handle;
@@ -557,7 +571,7 @@ void GlEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                 const std::uint64_t size = e.size != 0 ? e.size : b->desc.size - std::min(offset, b->desc.size);
                 if (!check(offset % align == 0, ErrorCode::kInvalidArgument, "setBindGroup: dynamic offset is not aligned") ||
                     !check(offset <= b->desc.size && size <= b->desc.size - offset && size > 0, ErrorCode::kOutOfRange,
-                           "setBindGroup: range exceeds the buffer (" + b->desc.debugName + ")"))
+                           [&] { return "setBindGroup: range exceeds the buffer (" + b->desc.debugName + ")"; }))
                 {
                     return;
                 }
@@ -739,7 +753,8 @@ bool GlEncoder::beforeDraw(bool indexed)
             continue;
         }
         const BufferRes *b = device_.get(vertexBuffers_[binding].buffer);
-        if (!check(b != nullptr, ErrorCode::kInvalidArgument, "draw: vertex buffer binding " + std::to_string(binding) + " is not set"))
+        if (!check(b != nullptr, ErrorCode::kInvalidArgument,
+                   [&] { return "draw: vertex buffer binding " + std::to_string(binding) + " is not set"; }))
         {
             return false;
         }
