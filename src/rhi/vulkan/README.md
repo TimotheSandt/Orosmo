@@ -58,10 +58,21 @@ précise), puis la **ramène au repos avant de finir**. Conséquences : un encod
 autre (pas d'état partagé entre encodeurs, un encodeur jamais soumis ne casse rien) ; l'échantillonnage dans une passe ne
 demande aucune barrière ; une texture neuve (UNDEFINED) est mise au repos par le lot de transferts, en tête de la prochaine soumission.
 
-Les barrières mémoire sont **conservatrices** : une dépendance « tout contre tout » (`memoryBarrierAll`) avant et après chaque
-commande hors passe (copie, dispatch, mips) et autour de chaque passe. C'est correct (la validation de synchronisation ne dit
-rien) mais pas optimal ; l'affinement par ressource est suivi dans `docs/GAPS.md`. Pas de barrière DANS une passe : une
-écriture de stockage lue par un dessin suivant de la même passe n'est pas prise en charge (le RHI l'interdit hors compute).
+Les barrières mémoire suivent chaque commande, jamais avant, selon ce qu'elle a pu écrire (G1342, `vk_sync.hpp`) :
+
+- **images seules** (passe de rendu, copie vers une texture, `generateMips`, dispatch dont le shader ne déclare aucun tampon de
+  stockage inscriptible) : `imageBarrier`, visible des seuls accès possibles à une image (cible, échantillonnage, stockage, copie) ;
+- **tampon** (dispatch ou passe dont un shader déclare un tampon sans `readonly`, copie vers un tampon, lots de transferts, structures
+  d'accélération) : `memoryBarrierAll`, tout contre tout.
+
+Les deux attendent toutes les commandes d'avant : une commande peut écrire ce que la précédente lisait sans autre barrière. Les transitions
+ne portent que les accès des deux dispositions (`accessesOf`). La différence se mesure sur un GPU Intel intégré (Mesa) : rendre chaque
+passe visible aussi aux lectures de sommets, d'indices, de commandes indirectes ou du processeur coûtait environ 2 % de l'image (cause
+probable : le cache de niveau 3 vidé vers la mémoire), alors qu'une image n'est jamais lue ainsi. Un tampon de stockage seulement lu se
+déclare donc `readonly` dans le shader.
+
+Pas de barrière DANS une passe : une écriture de stockage lue par un dessin suivant de la même passe n'est pas prise en charge (le RHI
+l'interdit hors compute).
 
 ## Transferts
 
@@ -110,6 +121,23 @@ Trois groupes (`kGroupCount`), liaisons < `kBindingsPerGroup` (docs/03 §4) ; gr
 - Le pipeline exige un groupe à chaque emplacement que ses shaders utilisent : dessiner sans groupe lié à cet emplacement est
   `kInvalidArgument` (OpenGL lirait la liaison laissée par un dessin précédent ; Vulkan n'a pas de liaison par défaut).
 - Réserves de descripteurs (`FREE_DESCRIPTOR_SET_BIT`, 256 jeux) créées à la demande quand la dernière est pleine.
+
+## Liaisons déjà enregistrées
+
+L'état d'un `VkCommandBuffer` dure d'un dessin à l'autre et d'une passe à l'autre : l'encodeur garde ce qu'il a déjà enregistré
+(`recordedBindings_`, `recordedPipeline_`, `recordedVertex_`, `recordedIndex_`, `recordedPush_`, `recordedViewport_`,
+`recordedScissor_`) et n'enregistre une liaison que si elle change. Chaque appel compte double en debug, où les couches de validation le vérifient.
+
+- **Jeux de descripteurs** : un jeu N reste lié d'un pipeline à l'autre si les dispositions des groupes 0 à N et la plage de push
+  constants sont les mêmes (« pipeline layout compatibility ») ; sinon les jeux à partir du premier groupe différent sont liés de
+  nouveau. Les dispositions sont dédupliquées, la comparaison se fait donc par adresse. État séparé pour le graphique et le calcul.
+- **Push constants** : poussées si les valeurs, la taille ou les étages changent. **Viewport et ciseau** : enregistrés au dessin.
+- **Vérification d'un groupe** (`setBindGroup`, `descriptorSetFor`) : faite une fois par `resourceEpoch()`, un compteur du périphérique
+  qui avance à chaque destruction (tampon, texture, échantillonneur, groupe, structure d'accélération), à `setTopLevelInstances` et
+  quand l'image de fond change d'image. Une ressource détruite entre deux liaisons identiques est donc toujours relevée. **Toute
+  nouvelle façon de rendre un groupe périmé doit avancer `resourceEpoch_`.**
+- **Messages d'erreur** : `check(condition, code, message)` reçoit un texte littéral ou une fonction, appelée seulement en cas d'échec
+  (`../lazy_message.hpp`, aussi pour OpenGL). Une commande correcte n'alloue rien.
 
 ## Shaders, pipelines et groupes de liaison (vk_pipelines.cpp)
 
@@ -196,7 +224,8 @@ on revient à la copie.
 
 ## Limites connues (voir `docs/GAPS.md`)
 
-Barrières conservatrices ; une seule file ; états de dispositions par texture entière (pas par niveau) ; couleurs de bord des
+Barrières par nature de ressource (images ou tampons), pas par ressource ; une seule file ; états de dispositions par texture
+entière (pas par niveau) ; couleurs de bord des
 échantillonneurs : noir transparent, noir opaque ou blanc opaque ; D24S8 remplacé par D32S8 quand le pilote n'a pas D24S8 ;
 écritures de stockage dans une passe de rendu non prises en charge ; une ressource détruite entre l'enregistrement et le `submit`
 d'un encodeur qui l'utilise n'est pas protégée ; pas de cache mémoire « même description -> même pipeline » ; `drawIndexedIndirect`

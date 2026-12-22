@@ -13,6 +13,9 @@
 //               la base étant multipliée par (1 − transmission).
 #pragma once
 
+#include "orosmo/renderer/culling.hpp"
+#include "orosmo/rhi/types.hpp"
+
 #include <glm/glm.hpp>
 
 #include <cstdint>
@@ -37,5 +40,14 @@ glm::vec3 volumeAttenuation(const glm::vec3 &radiance, float distance, const glm
                             float attenuationDistance) noexcept;
 // Réflectance moyenne de l'environnement (approximation de Karis) : part non transmise.
 glm::vec3 transmissionEnvBrdf(const glm::vec3 &f0, float roughness, float nDotV) noexcept;
+
+// G1340 : texels du niveau 0 de la copie (taille `size`, ligne 0 en haut) que peut lire un objet transmissif contenu dans `box`
+// (repère de `viewProjection`) : son point de sortie est à `reach` au plus de sa surface (épaisseur × plus grande échelle du
+// modèle). Rectangle agrandi de `margin` texels, ramené dans l'image et jamais vide ; toute l'image si l'objet touche le plan de
+// l'œil (sa projection n'est pas bornée).
+rhi::Rect transmissionReadRect(const Aabb &box, float reach, const glm::mat4 &viewProjection, rhi::Extent2D size,
+                               std::int32_t margin) noexcept;
+// Plus petit rectangle qui contient les deux (un rectangle vide ne compte pas).
+rhi::Rect rectUnion(const rhi::Rect &a, const rhi::Rect &b) noexcept;
 
 } // namespace orosmo::renderer

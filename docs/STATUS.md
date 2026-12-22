@@ -44,6 +44,59 @@ Branche `fix/M10bis-perf-gi` (2026-12-22).
 - **Tests** : cas « G1330 » (fondu, sondes neuves) et « GI G1330 convergence » (nombre de captures, écart à 40 captures sans mémoire,
   cadence des reflets, bordures de l'atlas) ; cas GI verts sur Intel Arc et sur Mesa 25.2.8 (llvmpipe, lavapipe), Vulkan et OpenGL.
 
+## M10 bis, performances : post-traitements, copies et transmission (`fix/M10bis-perf-post`, G1340 à G1346)
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Post-traitements sans recopie (G1341, G1343, G1344) | Fait | `RenderGraphBuilder::nextSceneColor` / `replaceSceneColor`, `RenderFeature::acceptsSceneAddition`, `canPresentScene`, `presentScene` ; `TonemapFeature` ; cas « G1341 », « G1343 », « G1344 » de `tests/renderer/post_effects_tests.cpp` (OpenGL et Vulkan, 1/255 d'écart au plus) |
+| Copie de la scène limitée au verre (G1340) | Fait | `transmissionReadRect`, `SceneRenderer::transmissionCopyArea` ; cas « G1340 » de `tests/renderer/transmission_tests.cpp` |
+| Barrières Vulkan par nature de ressource (G1342) | Fait | `imageBarrier`, `accessesOf` (`src/rhi/vulkan/vk_sync.hpp`) ; suites `rhi*` avec la validation de synchronisation, 0 message |
+| Image droit dans la fenêtre (G1346) | Fait ; pas de test automatique (il faut une fenêtre) | `ApplicationSettings::readableOutput` ; `apps/demo/bin/release/Orosmo --scene lighting --vsync off` |
+
+Mesures : `docs/PERF_BUDGETS.md`, « Post-traitements, copies et transmission ».
+
+## M10 bis, performances : réflexions écran (`fix/M10bis-perf-ssr`, G1350 à G1354)
+
+Branche `fix/M10bis-perf-ssr` (2026-12-22), vers `dev`. L'état des identifiants de `docs/02` ne change pas (REN-15 attend toujours l'essai de
+l'auteur).
+- **Changé** : seuls les carrés de l'image où quelque chose reflète sont parcourus, pyramide en deux dispatchs, boucle de marche sans
+  division (`src/renderer/post/ssr.cpp`, `shaders/rhi/post/ssr*.{comp,frag,vert,glsl}`).
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : réflexions 3,69 → 1,91 ms sous Vulkan (−45 % rapporté à la passe `scene`), somme des passes −7 % ;
+  OpenGL, environ un tiers de moins sur les réflexions.
+- **Image** : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus, isolés au bord des reflets (arrondi de rayons rasants).
+- **Option éteinte** : `SsrSettings::guideSpacing` (G1353), à décider par l'auteur.
+- **Tests** : suites `renderer/ssr` et `renderer/ssr/gpu` (14 cas, OpenGL et Vulkan) ; nouveaux : « SSR Hi-Z skips nothing it should hit »,
+  « SSR guide rays » (deux cas), « SSR Hi-Z and linear give the same picture on an odd-sized target ».
+  Commande : `cd apps/demo && ./bin/tests/tests -ts="renderer/ssr*"`. Démo : `make run ARGS="--scene lighting"` (touche 3).
+
+## M10 bis, performances : travail du processeur (`fix/M10bis-perf-cpu`, G1370 à G1374)
+
+Branche `fix/M10bis-perf-cpu` (2026-12-22). Demande de l'auteur : chercher tous les gains possibles, partie par partie.
+- **Encodeurs** (`src/rhi/lazy_message.hpp`, `vk_encoder.cpp`, `gl_encoder.cpp`) : texte d'erreur composé seulement en cas d'échec, liaisons
+  déjà enregistrées non répétées (`src/rhi/vulkan/README.md`, « Liaisons déjà enregistrées »).
+- **Captures de sondes** (`GiFeature::recordCapture`, `gi_sky.*`) : chaque face n'enregistre que les dessins qu'elle voit, un ciel par atlas.
+- **Renderer** : `BindGroupCache`, `PostEffect::declareSignature` (graphe gardé avec les post-traitements, G340 en partie),
+  `PipelineCache` et AOV sans allocation ; pilote moins interrogé ; texte mesuré une fois dans l'interface.
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : 25,1 → 1,7 million d'instructions et 6 598 → 1 820 appels Vulkan par image en release, 74,4 → 16,4
+  millions en debug avec la validation. Image identique à l'octet.
+- **Tests** : « bindings follow each draw… », « GI captures: each face records only the draws it can see… », « post effects keep the
+  graph… », « BindGroupCache… », sur OpenGL et Vulkan. Proposé, non fait : G1374.
+
+## M10 bis, performances : lumières de surface et objets lumineux (`fix/M10bis-perf-lampes`, G1361 à G1365)
+
+Branche `fix/M10bis-perf-lampes` (2026-12-22), depuis `dev`.
+- **Pavé en une lumière** (G1361) : les six rectangles d'un cube qui luit sont réunis à l'envoi (`packLights`, `boxLightFromFaces`,
+  `light.cpp`) ; portée calculée sur le processeur, lumières vides sautées (`GpuLight::next`).
+- **Calcul de loin** (G1363) : développement au second ordre (`areaLightFar`, `area_lights.glsl`), polygone exact de près ; matrice du lobe
+  de `mesh.frag` en polynôme (G1362).
+- **Boucle à part** (G1364) : `OROSMO_AREA_LIGHTS_APART`, si aucune lumière de surface n'a d'ombre (`LightManager::areaLightShadows`).
+- **Mesuré** (`docs/PERF_BUDGETS.md`), scène `lighting`, 1430 × 1683, pleine résolution : temps GPU de l'image −21 %
+  sous Vulkan, −18 % sous OpenGL ; passe de scène 5,9 → 3,2 ms, total 15,3 → 12,4 ms (Vulkan, machine calme).
+- **Image** : 12 pixels sur 2,4 millions changent de plus de 1/255, dont 4 de plus de 8 (34 au plus), au bord de la boule de verre, où
+  Vulkan et OpenGL différaient déjà autant avant ce changement.
+- **Tests** : cas « G1361 », « G1363 » (`tests/renderer/area_light_tests.cpp`), « G1364 » (`tests/app/simple_light_tests.cpp`), Vulkan et
+  OpenGL. Démo : `apps/demo/bin/release/Orosmo --scene lighting`.
+
 ## M10 bis, performances : ombres à demi-résolution (`feat/M10bis-ombres-demi`, G1314)
 
 Branche `feat/M10bis-ombres-demi` (2026-12-21), PR #192 vers `dev`, construite sur la PR #191 (à fusionner avant).
@@ -745,6 +798,9 @@ n'est rendu** (M10 bis L8 et L9).
 | Documentation | Fait | `docs/FORMATS.md` (glTF, META 2), `src/assets/README.md`, `docs/GAPS.md` G1020 à G1024 (G932 mis à jour), `docs/02` REN-12 et REN-43 ; site : `guides/contenus/objets-et-groupes.md`, `guides/contenus/gltf.md`, `reference/formats.md` |
 
 ## CI : vitesse (`chore/ci-vitesse`, 2026-12-11, décisions de l'auteur du même jour)
+
+**2026-12-22** : la partie « simple API 1 » atteignait 33 à 45 min sous ASan (limite : 45, dépassée par la PR #194). Ses cas « M10* » (18 min)
+ont leur propre partie, « simple API 3 » (`.github/test-parts.json`) ; `tools/check_test_parts.py` vérifie que chaque cas est dans une seule partie.
 
 Point de départ (run 48701842544, PR #114) : 52 min ; Linux x64 51 min (étape Tests 35,4 min), Linux arm64 49,5, ASan
 `renderer` 49,4 (dont 22 min de compilation, refaite par chacune des quatre parties), Windows 47,2 (vcpkg 18,4), macOS x64 52

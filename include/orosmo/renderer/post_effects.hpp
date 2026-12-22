@@ -12,6 +12,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/bind_group_cache.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/fullscreen_blit.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
@@ -24,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,7 +59,8 @@ class PostContext
     // Dossier des shaders (`blit.vert`, `post/`) : pour un effet qui compile ses propres variantes (ex. `SsrFeature`).
     const std::filesystem::path &shaderDirectory() const noexcept { return shaderDirectory_; }
     // Programme plein écran : `blit.vert` + `<shaderDirectory>/post/<fragment>`.
-    core::Result<std::shared_ptr<ShaderProgram>> fullscreenProgram(const std::string &fragment) const;
+    core::Result<std::shared_ptr<ShaderProgram>> fullscreenProgram(const std::string &fragment,
+                                                                   const std::vector<Define> &defines = {}) const;
     core::Result<std::shared_ptr<ShaderProgram>> computeProgram(const std::string &file) const;
 
   private:
@@ -74,7 +77,7 @@ class PostContext
     rhi::SamplerHandle nearest_;
 };
 
-// Base des effets : activation, groupes de liaison de l'image (détruits à l'image suivante, destruction différée par le RHI).
+// Base des effets : activation, groupes de liaison gardés d'une image à l'autre (BindGroupCache).
 class PostEffect : public RenderFeature
 {
   public:
@@ -84,14 +87,25 @@ class PostEffect : public RenderFeature
     // Vrai : l'effet a besoin d'une scène en virgule flottante (voir PostEffects::sync).
     virtual bool needsHdr() const noexcept { return true; }
     bool postProcessesScene() const noexcept override { return enabled_; }
+    bool leavesSceneColor() const noexcept override { return !enabled_; }
     core::Result<> declarePasses(RenderGraphBuilder &builder) final;
+    std::optional<std::uint64_t> passSignature() const final;
+    void frameEnded() noexcept final { groups_.frameEnded(); }
 
   protected:
     explicit PostEffect(std::shared_ptr<PostContext> context) : context_(std::move(context)) {}
     virtual core::Result<> declare(RenderGraphBuilder &builder) = 0;
+    // Tout ce que `declare` lit de l'effet et copie dans ses passes (réglages, ressources, valeurs de `prepare`) : tant que la valeur
+    // ne change pas, le graphe est gardé et `declare` n'est pas rappelée (RenderFeature::passSignature). `std::nullopt` (défaut) :
+    // graphe refait à chaque image tant que l'effet est actif.
+    virtual std::optional<std::uint64_t> declareSignature() const { return std::nullopt; }
     // Groupe de liaison valable pour l'image en cours.
     core::Result<rhi::BindGroupHandle> frameGroup(const rhi::BindGroupDesc &desc);
-    // Passe raster `name` qui copie `source` (transitoire) dans la couleur de la scène.
+    // G1341 : cible RGBA16F de la taille de rendu où un effet écrit la scène remplacée : la texture de rechange du renderer quand
+    // la scène est en RGBA16F (`RenderGraphBuilder::nextSceneColor`), sinon une texture transitoire `name`.
+    static RgTexture sceneOutput(RenderGraphBuilder &builder, const std::string &name);
+    // `source` devient la couleur de la scène : simple échange si elle vient de `sceneOutput` et que le renderer en a une de
+    // rechange (aucune passe), sinon passe raster `name` qui la recopie.
     void declareCopyToScene(RenderGraphBuilder &builder, const std::string &name, RgTexture source);
     // Pipeline plein écran d'une cible au format `format` (mélange et masque au choix).
     core::Result<rhi::PipelineHandle> fullscreenPipeline(const ShaderProgram &program, rhi::Format format,
@@ -102,7 +116,7 @@ class PostEffect : public RenderFeature
 
   private:
     bool enabled_ = true;
-    std::vector<rhi::BindGroupHandle> groups_;
+    BindGroupCache groups_;
 };
 
 // ── REN-18 : exposition automatique par histogramme (compute) ─────────────────────────────────────────────────────────
@@ -181,6 +195,7 @@ class BloomFeature final : public PostEffect
   private:
     explicit BloomFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
 
     BloomSettings settings_;
     std::shared_ptr<ShaderProgram> down_;
@@ -206,14 +221,34 @@ class TonemapFeature final : public PostEffect
     std::string name() const override { return kName; }
     core::Result<> prepare(const FrameData &frame) override;
     TonemapSettings &settings() noexcept { return settings_; }
+    bool acceptsSceneAddition() const noexcept override { return enabled(); } // G1343 : le bloom, ajouté dans sa passe
+    bool canPresentScene() const noexcept override { return enabled(); }      // G1344
+    core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override { return draw(ctx, format); }
 
   private:
     explicit TonemapFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    core::Result<> draw(RenderPassContext &ctx, rhi::Format format);
+    std::optional<std::uint64_t> declareSignature() const override;
 
+    struct Push
+    {
+        glm::vec4 params;
+        glm::vec4 bloom; // seulement avec le bloom (`Inputs::bloom`)
+    };
+    // Ce que lit la passe déclarée pour l'image en cours.
+    struct Inputs
+    {
+        RgTexture scene;
+        RgBuffer exposure;
+        RgTexture bloom; // G1343 : invalide sans bloom à ajouter
+        Push push;
+    };
     TonemapSettings settings_;
+    Inputs inputs_;
     std::shared_ptr<ShaderProgram> program_;
-    rhi::BufferHandle unitExposure_; // vec4(1) : lu quand l'exposition automatique est absente
+    std::shared_ptr<ShaderProgram> bloomProgram_; // variante OROSMO_TONEMAP_BLOOM, compilée au premier bloom
+    rhi::BufferHandle unitExposure_;              // vec4(1) : lu quand l'exposition automatique est absente
     float frameExposure_ = 1.0f;
 };
 
@@ -239,6 +274,7 @@ class ColorGradingFeature final : public PostEffect
   private:
     explicit ColorGradingFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
 
     std::shared_ptr<ShaderProgram> program_;
     rhi::TextureHandle lut_;          // LUT utilisée par les passes déclarées
@@ -261,6 +297,7 @@ class VignetteFeature final : public PostEffect
   private:
     explicit VignetteFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
 
     VignetteSettings settings_;
     std::shared_ptr<ShaderProgram> program_;

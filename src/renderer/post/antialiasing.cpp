@@ -90,7 +90,7 @@ core::Result<> FxaaFeature::declare(RenderGraphBuilder &builder)
     RenderGraph &graph = builder.graph();
     const RgTexture scene = builder.resources().sceneColor;
     const rhi::Extent2D size = builder.resources().renderSize;
-    const RgTexture out = graph.createTexture("aa.fxaa.out", {.format = kOutFormat, .size = size});
+    const RgTexture out = sceneOutput(builder, "aa.fxaa.out");
     struct Push
     {
         glm::vec4 params;
@@ -173,7 +173,7 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
     const rhi::Extent2D size = builder.resources().renderSize;
     const RgTexture edges = graph.createTexture(kEdgesTexture, {.format = rhi::Format::kRG8Unorm, .size = size});
     const RgTexture weights = graph.createTexture(kWeightsTexture, {.format = rhi::Format::kRGBA8Unorm, .size = size});
-    const RgTexture out = graph.createTexture("aa.smaa.out", {.format = kOutFormat, .size = size});
+    const RgTexture out = sceneOutput(builder, "aa.smaa.out");
     struct EdgePush
     {
         glm::vec4 params;

@@ -15,15 +15,20 @@
 #include "orosmo/rhi/types.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
+#include <functional>
+#include <initializer_list>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace orosmo::renderer
 {
 
 class Mesh;
+class RenderFeature;
 class SceneRenderer;
 struct HalfLightingTargets; // half_lighting.hpp
 
@@ -120,6 +125,65 @@ class RenderGraphBuilder
         return false;
     }
 
+    // G1341 : un effet qui remplace toute la scène la lit dans `resources().sceneColor`, écrit son résultat dans `nextSceneColor`,
+    // puis appelle `replaceSceneColor` : les plugins suivants et le renderer lisent cette texture, sans recopie. Invalide si le
+    // renderer n'en a pas de ce format (la scène n'est pas en `format`, elle est dessinée droit dans la sortie, graphe sans
+    // SceneRenderer) : l'effet écrit alors dans une texture à lui et la recopie dans la scène.
+    using NextSceneColor = std::function<RgTexture(rhi::Format format)>;
+    void provideNextSceneColor(NextSceneColor provider) { nextSceneProvider_ = std::move(provider); }
+    RgTexture nextSceneColor(rhi::Format format)
+    {
+        if (!nextScene_.valid() && nextSceneProvider_)
+        {
+            nextScene_ = nextSceneProvider_(format);
+        }
+        return nextScene_;
+    }
+    bool isNextSceneColor(RgTexture texture) const noexcept { return nextScene_.valid() && texture == nextScene_; }
+    void replaceSceneColor() noexcept
+    {
+        if (nextScene_.valid())
+        {
+            std::swap(resources_.sceneColor, nextScene_);
+            sceneReplaced_ = !sceneReplaced_;
+        }
+    }
+    // Vrai : la scène finie est dans la texture de rechange du renderer (nombre impair de remplacements).
+    bool sceneReplaced() const noexcept { return sceneReplaced_; }
+
+    // G1343 : image floue qu'un effet (bloom) laisse à ajouter à la scène par l'effet suivant (tonemapping), qui la lit de toute façon :
+    // une passe plein écran de moins. Le renderer dit avant chaque plugin si celui qui le suit l'accepte
+    // (`RenderFeature::acceptsSceneAddition`).
+    struct SceneAddition
+    {
+        RgTexture texture;                       // couleur à ajouter, agrandie par le filtre tente 3×3 (post/bloom_tent.glsl)
+        std::array<float, 4> params{0, 0, 1, 0}; // taille d'un texel de `texture` (x, y), rayon du filtre (texels), intensité
+    };
+    void setAdditionAccepted(bool accepted) noexcept { additionAccepted_ = accepted; }
+    // Faux : l'effet suivant ne l'ajoutera pas, l'appelant le fait lui-même.
+    bool deferSceneAddition(const SceneAddition &addition) noexcept
+    {
+        if (additionAccepted_)
+        {
+            addition_ = addition;
+        }
+        return additionAccepted_;
+    }
+    std::optional<SceneAddition> takeSceneAddition() noexcept { return std::exchange(addition_, std::nullopt); }
+
+    // G1344 : passe qui écrit la scène finie dans la sortie, si le renderer l'a confiée à ce plugin
+    // (`RenderFeature::canPresentScene`) : il y ajoute ses lectures (`readFinal` : elle est déclarée avant les effets) et ne déclare
+    // pas la sienne ; `presentScene` y dessinera. nullopt : l'effet remplace la scène comme d'habitude.
+    void setPresentPass(const RenderFeature *presenter, RenderGraph::PassBuilder pass)
+    {
+        presenter_ = presenter;
+        presentPass_ = pass;
+    }
+    std::optional<RenderGraph::PassBuilder> presentPass(const RenderFeature &feature) const
+    {
+        return presenter_ == &feature ? presentPass_ : std::nullopt;
+    }
+
     // Écrire APRÈS la mise à l'échelle (interface, superpositions) : une passe déclarée ici qui écrit `resources().output` suit
     // l'écriture de la mise à l'échelle (écrivains dans l'ordre de déclaration). Écrire AVANT (post-traitement de la scène) :
     // une passe qui écrit `resources().sceneColor` ; la mise à l'échelle la lit avec `readFinal`, donc après elle.
@@ -130,6 +194,13 @@ class RenderGraphBuilder
     const rhi::Capabilities &capabilities_;
     std::string scenePass_;
     std::vector<rhi::BindGroupEntry> *frameBindings_ = nullptr;
+    NextSceneColor nextSceneProvider_; // G1341
+    RgTexture nextScene_;
+    bool sceneReplaced_ = false;
+    bool additionAccepted_ = false; // G1343
+    std::optional<SceneAddition> addition_;
+    const RenderFeature *presenter_ = nullptr; // G1344
+    std::optional<RenderGraph::PassBuilder> presentPass_;
 };
 
 // A61 C : mélange une valeur dans une signature de passes (`RenderFeature::passSignature`) ; même suite, même résultat.
@@ -139,6 +210,15 @@ constexpr std::uint64_t mixPassSignature(std::uint64_t seed, std::uint64_t value
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; // finaliseur de splitmix64
     z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
     return z ^ (z >> 31);
+}
+// Réglages en virgule flottante, par leurs bits.
+constexpr std::uint64_t mixPassSignature(std::uint64_t seed, std::initializer_list<float> values) noexcept
+{
+    for (const float v : values)
+    {
+        seed = mixPassSignature(seed, std::uint64_t{std::bit_cast<std::uint32_t>(v)});
+    }
+    return seed;
 }
 template <typename Handle>
 constexpr std::uint64_t mixPassSignature(std::uint64_t seed, Handle handle) noexcept
@@ -199,6 +279,23 @@ class RenderFeature
     // post-traitement). La scène n'est alors pas dessinée droit dans la sortie : l'effet garde sa place avant la superposition
     // (interface) et la couleur qu'il lit reste échantillonnable. Faux par défaut.
     virtual bool postProcessesScene() const noexcept { return false; }
+    // G1343 : vrai si cet effet, à cette image, ajoute à la scène ce que l'effet enregistré juste avant lui laisse
+    // (`RenderGraphBuilder::takeSceneAddition`). Faux par défaut.
+    virtual bool acceptsSceneAddition() const noexcept { return false; }
+    // G1344 : vrai si les passes de ce plugin, à cette image, n'écrivent ni ne lisent `resources().sceneColor`. Un plugin enregistré
+    // après le dernier effet qui répond faux (défaut, prudent) garde l'effet et la copie « upscale » séparés.
+    virtual bool leavesSceneColor() const noexcept { return false; }
+    // G1344 : vrai si cet effet sait écrire son résultat droit dans la sortie. Avec `SceneRenderer::setRenderIntoOutput`, quand il
+    // est le dernier effet et que seule la copie 1:1 le sépare de la sortie, le renderer déclare pour lui une passe raster à son nom, à
+    // la place de « upscale » (les superpositions passent après) ; `declarePasses` la complète (`RenderGraphBuilder::presentPass`) et
+    // `presentScene` y dessine, au format de la sortie, dans la passe déjà ouverte.
+    virtual bool canPresentScene() const noexcept { return false; }
+    virtual core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format)
+    {
+        (void)ctx;
+        (void)format;
+        return core::makeError(core::ErrorCode::kUnsupported, "RenderFeature::presentScene: " + name() + " does not present the scene");
+    }
     // Données de l'image (caméra, temps, lumière principale), avant `declarePasses`. Un plugin peut y lire ce qu'il prépare
     // côté CPU (culling, mises à jour de tampons).
     virtual core::Result<> prepare(const FrameData &frame)
@@ -224,9 +321,9 @@ class RenderFeature
     // rend la même valeur qu'à l'image précédente (et que plugins, cibles et tailles du renderer ne changent pas), le renderer
     // garde le graphe : `declarePasses` n'est PAS rappelé, les passes déjà déclarées s'exécutent de nouveau. Leurs fonctions lisent
     // donc l'état de l'image au moment de l'exécution (membres du plugin, `ctx.texture`, `ctx.frame()`), jamais une valeur de
-    // l'image de déclaration copiée dans la capture, et `declarePasses` ne fait aucun travail par image (envoi, création d'un
-    // groupe : dans `prepare` ou dans la passe). `std::nullopt` (défaut, plugins d'avant M8) : pas de cache, le graphe entier est
-    // reconstruit à chaque image. Voir `mixPassSignature`.
+    // l'image de déclaration copiée dans la capture (sauf si elle entre dans la signature : réglages d'un effet), et `declarePasses` ne
+    // fait aucun travail par image (envoi, création d'un groupe : dans `prepare` ou dans la passe). `std::nullopt` (défaut, plugins d'avant
+    // M8) : pas de cache, le graphe entier est reconstruit à chaque image. Voir `mixPassSignature`.
     virtual std::optional<std::uint64_t> passSignature() const { return std::nullopt; }
     // M10 bis L20 (A153 point 4) : « receveur de transparents » (transparent receiver ; la file « Transparent » d'Unity, la passe
     // « Translucency » d'Unreal). Vrai : le renderer peut confier à ce plugin, par `receiveTransparent`, un maillage mélangé qu'il ne

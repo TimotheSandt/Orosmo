@@ -63,13 +63,13 @@ float spotCone(vec3 beam, vec3 toLight, float outerCone, float innerCone)
     return abs(width) > kEpsilon ? saturate((angle - outerCone) / width) : step(outerCone, angle);
 }
 
-// Diffus + spéculaire (Phong, 0,5 × cos^specularPower) d'une lumière ponctuelle ; `cone` vaut 1 pour une ponctuelle.
-vec3 localLightRadiance(vec3 lightPosition, vec3 color, float strength, float a, float b, vec3 position, vec3 normal, vec3 eye,
-                        float specularPower, vec3 beam, float outerCone, float innerCone, bool spot)
+// Diffus + spéculaire (Phong, 0,5 × cos^specularPower) d'une lumière ponctuelle ou d'un projecteur (`spot`) de portée `range` (lightRange).
+vec3 localLightRadianceInRange(vec3 lightPosition, vec3 color, float strength, float a, float b, float range, vec3 position, vec3 normal,
+                               vec3 eye, float specularPower, vec3 beam, float outerCone, float innerCone, bool spot)
 {
     vec3 toLight = lightPosition - position;
     float d = length(toLight);
-    float attenuation = lightAttenuation(d, a, b, lightRange(color, strength, a, b));
+    float attenuation = lightAttenuation(d, a, b, range);
     if (attenuation <= 0.0)
     {
         return vec3(0.0);
@@ -84,6 +84,14 @@ vec3 localLightRadiance(vec3 lightPosition, vec3 color, float strength, float a,
     vec3 v = normalize(eye - position);
     float specular = pow(saturate(dot(v, reflect(-l, n))), specularPower) * 0.5;
     return color * strength * (diffuse + specular) * attenuation;
+}
+
+// La même, portée calculée ici.
+vec3 localLightRadiance(vec3 lightPosition, vec3 color, float strength, float a, float b, vec3 position, vec3 normal, vec3 eye,
+                        float specularPower, vec3 beam, float outerCone, float innerCone, bool spot)
+{
+    return localLightRadianceInRange(lightPosition, color, strength, a, b, lightRange(color, strength, a, b), position, normal, eye,
+                                     specularPower, beam, outerCone, innerCone, spot);
 }
 
 #endif

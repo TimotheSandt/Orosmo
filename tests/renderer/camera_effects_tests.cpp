@@ -499,12 +499,10 @@ TEST_SUITE("renderer/camera-effects/gpu")
                                    "post.dof.dilate",
                                    "post.dof.gather",
                                    "post.dof.composite",
-                                   "post.dof.copy",
                                    "post.motion-blur.tiles-x",
                                    "post.motion-blur.tiles",
                                    "post.motion-blur.neighbor",
                                    "post.motion-blur.reconstruct",
-                                   "post.motion-blur.copy",
                                    "post.bloom.down0",
                                    "post.tonemap",
                                    "upscale"};

@@ -485,9 +485,9 @@ TEST_SUITE("renderer/aa")
             s.frame({});
             CHECK(s.renderer->cameraJitter() != glm::vec2(0.0f)); // TAA actif : jitter de Halton
             const auto order = s.renderer->renderGraph().executionOrder();
-            const char *chain[] = {"scene",           "aa.taa.resolve",    "aa.taa.copy",  "post.bloom.down0", "post.bloom.composite",
-                                   "post.tonemap",    "post.tonemap.copy", "aa.fxaa",      "aa.fxaa.copy",     "aa.smaa.edges",
-                                   "aa.smaa.weights", "aa.smaa.blend",     "aa.smaa.copy", "upscale"};
+            // Le TAA garde son historique : il le recopie dans la scène. Les autres effets la remplacent sans recopie (G1341).
+            const char *chain[] = {"scene",   "aa.taa.resolve", "aa.taa.copy",     "post.bloom.down0", "post.tonemap",
+                                   "aa.fxaa", "aa.smaa.edges",  "aa.smaa.weights", "aa.smaa.blend",    "upscale"};
             for (const char *name : chain)
             {
                 INFO(name);

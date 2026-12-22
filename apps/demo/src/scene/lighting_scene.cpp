@@ -559,6 +559,7 @@ int runLightingDemo(const LightingRun &run)
         settings.perfGpuTimings = run.gpuTimings; // --gpu-timings off explicite respecté (on par défaut avec --perf-report)
     }
 
+    settings.readableOutput = !run.captureDirectory.empty(); // G1346 : l'image n'est relue que pour --capture
     oro::Game game(settings);
     LightingSetup setup = run.setup;
     setup.liveToggles = liveToggles;

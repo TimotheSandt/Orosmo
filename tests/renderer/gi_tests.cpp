@@ -390,6 +390,62 @@ int maxImageDifference(const std::vector<std::uint8_t> &a, const std::vector<std
 
 TEST_SUITE("renderer/gi/gpu")
 {
+    TEST_CASE("GI captures: each face records only the draws it can see, and the volume is the same to the byte")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            // `unbounded` : des sommets réécrits (les mêmes) rendent la boîte du maillage inconnue, aucun dessin n'est écarté.
+            const auto capture = [&](bool unbounded) -> std::pair<std::vector<std::byte>, rd::GiStats>
+            {
+                GiScene scene(backend);
+                REQUIRE(scene.gpu.device);
+                buildCornell(scene);
+                const rd::MeshData block = box({0, 0, 0}, {0.15f, 0.2f, 0.1f}, {0.2f, 0.4f, 0.9f}, "cornell.block");
+                for (const glm::vec3 &at : {glm::vec3(-1.2f, 0.3f, -1.1f), glm::vec3(1.3f, 0.4f, 0.9f), glm::vec3(0.1f, 2.2f, -1.4f)})
+                {
+                    rd::Mesh &mesh = scene.add(block);
+                    mesh.setPosition(at);
+                    CHECK(mesh.staticVertices());
+                    if (unbounded)
+                    {
+                        REQUIRE(mesh.updateVertices(block.vertices).has_value());
+                        CHECK_FALSE(mesh.staticVertices());
+                    }
+                }
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+                scene.render(3);
+                auto data = gi.readVolumeData();
+                INFO((data ? std::string() : data.error().message));
+                REQUIRE(data.has_value());
+                scene.gpu.expectNoValidationErrors();
+                return {rd::encodeIrradianceVolume(*data), gi.stats()};
+            };
+            const auto [culled, few] = capture(false);
+            const auto [whole, more] = capture(true);
+            CHECK(few.drawsReplayed == 9);
+            CHECK(more.drawsReplayed == 9);
+            CHECK(few.probesCaptured == more.probesCaptured);
+            REQUIRE(few.probesCaptured > 0);
+            const std::uint32_t faces = 6 * few.probesCaptured;
+            INFO("draws recorded: ", few.drawsRecorded, " culled, ", more.drawsRecorded, " with unknown bounds, ", 9 * faces, " in all");
+            CHECK(few.drawsRecorded > 0);
+            CHECK(few.drawsRecorded < more.drawsRecorded); // les trois blocs, écartés seulement quand leur boîte est connue
+            CHECK(more.drawsRecorded >= 3 * faces);
+            CHECK(more.drawsRecorded < 9 * faces); // les murs derrière la face
+            CHECK((culled == whole));
+
+            // Sommets écrits par un compute (skinning) : la boîte de `create` ne les borne pas.
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            rd::MeshData skinned = box({0, 0, 0}, glm::vec3(0.1f), glm::vec3(1.0f), "skinned");
+            skinned.extraVertexUsage = BufferUsage::kStorage;
+            auto mesh = rd::Mesh::create(*gpu.device, skinned);
+            REQUIRE(mesh.has_value());
+            CHECK_FALSE(mesh->staticVertices());
+        }
+    }
+
     TEST_CASE("GI Cornell box: with the irradiance volume the floor near the red wall turns red and near the green wall green; "
               "disabled or without a volume the image is unchanged; read back, encoded and reloaded the volume gives the same image")
     {

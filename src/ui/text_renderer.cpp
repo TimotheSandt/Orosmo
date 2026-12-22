@@ -493,6 +493,7 @@ bool TextRenderer::ensureFontLoaded(const std::string &fontName, unsigned int fo
 
 void TextRenderer::buildAtlas(FontData &fontData, bool extended)
 {
+    fontData.measured.clear(); // des glyphes absents peuvent apparaître
     // Diagnostic : la génération MSDF bloque l'image qui la demande (0,3 à plusieurs secondes) ; le journal le dit.
     const auto started = std::chrono::steady_clock::now();
     struct AtlasTimer
@@ -920,24 +921,31 @@ glm::vec2 TextRenderer::measureText(const std::string &text, float scale)
     auto &fontData = *resolvedFont.data;
     ensureGlyphs(fontData, text);
     const float renderScale = resolvedFont.scale;
-    float maxWidth = 0.0f;
-    int lineCount = 0;
-
-    for (std::size_t lineStart = 0; lineStart <= text.size();)
+    auto measured = fontData.measured.find(text);
+    if (measured == fontData.measured.end())
     {
-        const std::size_t lineEnd = FindLineEnd(text, lineStart);
-        const TextLineMetrics lineMetrics = MeasureLineMetrics(fontData.face, fontData.characters, text, lineStart, lineEnd);
-        const float lineWidth = lineMetrics.width * renderScale;
-        maxWidth = std::max(maxWidth, lineWidth);
-        ++lineCount;
-
-        if (lineEnd == text.size())
+        FontData::Measured size;
+        for (std::size_t lineStart = 0; lineStart <= text.size();)
         {
-            break;
-        }
+            const std::size_t lineEnd = FindLineEnd(text, lineStart);
+            size.width = std::max(size.width, MeasureLineMetrics(fontData.face, fontData.characters, text, lineStart, lineEnd).width);
+            ++size.lines;
 
-        lineStart = lineEnd + 1U;
+            if (lineEnd == text.size())
+            {
+                break;
+            }
+
+            lineStart = lineEnd + 1U;
+        }
+        if (fontData.measured.size() >= kMaxMeasuredTexts)
+        {
+            fontData.measured.clear(); // textes qui changent sans cesse (compteurs) : on repart de zéro
+        }
+        measured = fontData.measured.emplace(text, size).first;
     }
+    const float maxWidth = measured->second.width * renderScale;
+    const int lineCount = measured->second.lines;
 
     const float lineHeight = fontData.visibleLineHeight * renderScale;
     const float totalHeight = lineCount > 0 ? lineHeight + static_cast<float>(lineCount - 1) * lineHeight * DefaultLineSpacingFactor : 0.0f;

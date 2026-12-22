@@ -8,6 +8,55 @@ namespace orosmo::renderer
 using core::ErrorCode;
 using core::makeError;
 
+core::Result<rhi::TextureHandle> RenderTarget::allocateTexture(rhi::Format format, bool sampled, const std::string &suffix)
+{
+    rhi::TextureDesc d;
+    d.format = format;
+    d.size = {info_.size.width, info_.size.height, 1};
+    d.usage = rhi::TextureUsage::kRenderTarget | rhi::TextureUsage::kCopySrc;
+    if (sampled)
+    {
+        d.usage = d.usage | rhi::TextureUsage::kSampled;
+    }
+    d.debugName = info_.debugName + suffix;
+    return device_->createTexture(d);
+}
+
+core::Result<rhi::TextureHandle> RenderTarget::alternateColor()
+{
+    if (!valid())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "RenderTarget::alternateColor: empty target");
+    }
+    if (alternate_.isNull())
+    {
+        auto texture = allocateTexture(info_.colorFormats.front(), true, ".color0b");
+        if (!texture)
+        {
+            return std::unexpected(texture.error());
+        }
+        alternate_ = *texture;
+    }
+    return alternate_;
+}
+
+void RenderTarget::swapAlternateColor() noexcept
+{
+    if (valid() && !alternate_.isNull())
+    {
+        std::swap(colors_.front(), alternate_);
+    }
+}
+
+void RenderTarget::releaseAlternateColor() noexcept
+{
+    if (device_ != nullptr)
+    {
+        device_->destroy(alternate_); // destruction différée par le RHI
+    }
+    alternate_ = {};
+}
+
 core::Result<> RenderTarget::allocate()
 {
     if (info_.colorFormats.empty() || info_.size.width == 0 || info_.size.height == 0)
@@ -36,22 +85,9 @@ core::Result<> RenderTarget::allocate()
     }
     sampler_ = *sampler;
 
-    auto make = [&](rhi::Format format, bool sampled, const std::string &suffix) -> core::Result<rhi::TextureHandle>
-    {
-        rhi::TextureDesc d;
-        d.format = format;
-        d.size = {info_.size.width, info_.size.height, 1};
-        d.usage = rhi::TextureUsage::kRenderTarget | rhi::TextureUsage::kCopySrc;
-        if (sampled)
-        {
-            d.usage = d.usage | rhi::TextureUsage::kSampled;
-        }
-        d.debugName = info_.debugName + suffix;
-        return device_->createTexture(d);
-    };
     for (std::size_t i = 0; i < info_.colorFormats.size(); ++i)
     {
-        auto color = make(info_.colorFormats[i], true, ".color" + std::to_string(i));
+        auto color = allocateTexture(info_.colorFormats[i], true, ".color" + std::to_string(i));
         if (!color)
         {
             release();
@@ -61,7 +97,7 @@ core::Result<> RenderTarget::allocate()
     }
     if (info_.depth)
     {
-        auto depth = make(rhi::Format::kD32Float, info_.depthSampled, ".depth");
+        auto depth = allocateTexture(rhi::Format::kD32Float, info_.depthSampled, ".depth");
         if (!depth)
         {
             release();
@@ -80,10 +116,12 @@ void RenderTarget::release() noexcept
         {
             device_->destroy(t);
         }
+        device_->destroy(alternate_);
         device_->destroy(depth_);
         device_->destroy(sampler_);
     }
     colors_.clear();
+    alternate_ = {};
     depth_ = {};
     sampler_ = {};
 }

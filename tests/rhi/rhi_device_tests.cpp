@@ -804,6 +804,131 @@ void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
         }
     }
 
+    TEST_CASE("bindings follow each draw when pipelines share, drop or change their groups and push constants in one pass")
+    {
+        // L'encodeur Vulkan n'enregistre pas de nouveau une liaison déjà faite : le résultat de chaque dessin doit rester celui de
+        // l'état courant, y compris après un pipeline à la disposition incompatible.
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const std::uint64_t align = gpu->capabilities().minUniformAlignment;
+            const std::uint64_t stride = (16 + align - 1) / align * align;
+            std::vector<std::byte> ubo(stride * 2, std::byte{0});
+            const float red[4] = {1, 0, 0, 1};
+            const float green[4] = {0, 1, 0, 1};
+            const float blue[4] = {0, 0, 1, 1};
+            std::memcpy(ubo.data(), red, 16);
+            std::memcpy(ubo.data() + stride, green, 16);
+            const BufferHandle first = gpu.buffer(BufferUsage::kUniform, ubo, 0, "first");
+            const BufferHandle second = gpu.buffer(BufferUsage::kUniform, bytesOf(blue), 0, "second");
+            const auto group = [&](BufferHandle buffer, bool dynamic, const char *name)
+            {
+                auto g = gpu->createBindGroup(
+                    {.entries =
+                         {{.binding = 0, .type = BindingType::kUniformBuffer, .buffer = buffer, .size = 16, .dynamicOffset = dynamic}},
+                     .debugName = name});
+                REQUIRE(g.has_value());
+                return *g;
+            };
+            const BindGroupHandle g0 = group(first, true, "g0");
+            const BindGroupHandle g1 = group(second, false, "g1");
+            const BindGroupHandle g1Red = group(first, false, "g1.red");
+            const ShaderHandle vs = gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450);
+            const auto pipe = [&](const char *fs, const char *name)
+            {
+                return gpu.pipeline(vs, gpu.shader(ShaderStage::kFragment, fs, name), {ColorTargetState{}}, Format::kUndefined, false,
+                                    name);
+            };
+            const PipelineHandle onlyFirst = pipe(R"(#version 450
+layout(std140, set = 0, binding = 0) uniform A { vec4 color; } a;
+layout(location = 0) out vec4 o;
+void main() { o = a.color; })",
+                                                  "onlyFirst");
+            const PipelineHandle bothAndPush = pipe(R"(#version 450
+layout(std140, set = 0, binding = 0) uniform A { vec4 color; } a;
+layout(std140, set = 1, binding = 0) uniform B { vec4 color; } b;
+layout(push_constant) uniform P { vec4 add; } p;
+layout(location = 0) out vec4 o;
+void main() { o = a.color + b.color + p.add; })",
+                                                    "bothAndPush");
+            const PipelineHandle onlyPush = pipe(R"(#version 450
+layout(push_constant) uniform P { vec4 color; vec4 scale; } p;
+layout(location = 0) out vec4 o;
+void main() { o = p.color + p.scale; })",
+                                                 "onlyPush");
+            const PipelineHandle onlySecond = pipe(R"(#version 450
+layout(std140, set = 1, binding = 0) uniform B { vec4 color; } b;
+layout(location = 0) out vec4 o;
+void main() { o = b.color; })",
+                                                   "onlySecond");
+            constexpr std::uint32_t kDraws = 13;
+            const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {kDraws, 1});
+            const std::uint32_t zero = 0;
+            const auto next = static_cast<std::uint32_t>(stride);
+            const std::array<float, 4> yellow{1, 1, 0, 1};
+            const std::array<float, 4> none{0, 0, 0, 0};
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    std::int32_t x = 0;
+                    const auto draw = [&](PipelineHandle p)
+                    {
+                        e.setScissor({.x = x++, .y = 0, .width = 1, .height = 1});
+                        e.setPipeline(p);
+                        e.draw(3);
+                    };
+                    e.beginRenderPass(passOn(color));
+                    e.setBindGroup(0, g0, std::span(&zero, 1));
+                    draw(onlyFirst);                            // 0 : rouge
+                    e.setBindGroup(0, g0, std::span(&zero, 1)); // même liaison
+                    draw(onlyFirst);                            // 1 : rouge
+                    e.setBindGroup(0, g0, std::span(&next, 1)); // même groupe, autre décalage
+                    draw(onlyFirst);                            // 2 : vert
+                    e.setBindGroup(1, g1);
+                    e.setPushConstants(bytesOf(none));
+                    draw(bothAndPush); // 3 : vert + bleu
+                    draw(onlyFirst);   // 4 : vert, sans rien relier
+                    e.setPushConstants(bytesOf(yellow));
+                    draw(onlyPush);           // 5 : jaune (seconde moitié de la plage : zéros)
+                    draw(bothAndPush);        // 6 : blanc (push constants gardées)
+                    draw(onlySecond);         // 7 : bleu
+                    draw(onlyFirst);          // 8 : vert
+                    e.setBindGroup(1, g1Red); // autre groupe à la même place
+                    draw(onlySecond);         // 9 : rouge
+                    e.endRenderPass();
+                    // Les liaisons de l'encodeur durent d'une passe à l'autre.
+                    RenderPassDesc again = passOn(color);
+                    again.colors[0].load = LoadOp::kLoad;
+                    e.beginRenderPass(again);
+                    draw(onlySecond); // 10 : rouge
+                    e.setPushConstants(bytesOf(none));
+                    draw(bothAndPush); // 11 : vert + rouge
+                    e.setBindGroup(0, g0, std::span(&zero, 1));
+                    draw(onlyFirst); // 12 : rouge
+                    e.endRenderPass();
+                });
+            using Pixel = std::array<std::uint8_t, 4>;
+            const std::array<Pixel, kDraws> expected{
+                Pixel{255, 0, 0, 255},   Pixel{255, 0, 0, 255},     Pixel{0, 255, 0, 255}, Pixel{0, 255, 255, 255}, Pixel{0, 255, 0, 255},
+                Pixel{255, 255, 0, 255}, Pixel{255, 255, 255, 255}, Pixel{0, 0, 255, 255}, Pixel{0, 255, 0, 255},   Pixel{255, 0, 0, 255},
+                Pixel{255, 0, 0, 255},   Pixel{255, 255, 0, 255},   Pixel{255, 0, 0, 255}};
+            for (std::uint32_t i = 0; i < kDraws; ++i)
+            {
+                INFO("draw ", i);
+                CHECK(rgba(gpu.pixel(color, static_cast<std::int32_t>(i), 0)) == expected[i]);
+            }
+
+            // Une ressource détruite entre deux liaisons identiques est toujours relevée.
+            auto stale = gpu->createCommandEncoder();
+            stale->setBindGroup(1, g1);
+            gpu->destroy(second);
+            stale->setBindGroup(1, g1);
+            CHECK((tests::errorOf(gpu->submit(std::move(stale))) == ErrorCode::kNotFound));
+            gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("a depth texture with kSampled only is uploaded, read back and sampled at rest (G1294)")
     {
         FOR_EACH_BACKEND(backend)

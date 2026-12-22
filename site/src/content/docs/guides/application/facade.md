@@ -58,6 +58,7 @@ l'application, appelle la fonction de préparation, puis tourne jusqu'à la ferm
 | `logFile` | vide | journal de `main` ; vide : fichier horodaté du dossier de données de l'application |
 | `maxFrameDelta`, `clock` | 250 ms, horloge système | borne du delta d'image ; horloge (`ManualClock` dans un test) |
 | `frames`, `captureDirectory`, `captureFrames` | 0, vide, 3 | arrêt après N images ; capture de `scene.png` et `ui.png` puis arrêt |
+| `readableOutput` | oui | `readOutput()` peut être appelé : l'image passe par une texture à part, recopiée dans la fenêtre. À faux, en fenêtre sous Vulkan et sans capture, la scène et l'interface sont dessinées droit dans la fenêtre : une copie plein écran de moins |
 | `gpuTimings` | non | temps GPU de chaque passe du graphe dans le profileur, sous `RenderGraph/<passe>` ([Mesurer](/guides/noyau/profilage/#minuteries-gpu)) ; `gpuTimingsActive()` dit s'il est installé |
 | `depthOfField`, `motionBlur`, `dynamicResolution`, `upscaler`, `renderScale` | vides | effets de caméra et mise à l'échelle donnés par la ligne de commande (REN-20) : appliqués par `create`, ils l'emportent sur les réglages du programme (voir plus bas) |
 
@@ -129,7 +130,8 @@ Les ressources sont tenues par la façade et désignées par des poignées `core
 - `setView(cui::MaVue{...})` installe la vue racine (rechargée en développement : [Vues rechargées à chaud](/guides/interface/rechargement-vues/)) ;
   `game()` rend le module de jeu ([Logique de jeu rechargeable](/guides/scene/logique-rechargeable/)).
 - Accès bas niveau : `device()`, `backend()`, `fellBack()`, `scene()` (`SceneRenderer`), `lights()`, `shadows()`, `ui()`,
-  `window()` (nul sans fenêtre), `simulation()`, `modelLoader()`, `readOutput()` (image rendue), `resourcePath(chemin)`.
+  `window()` (nul sans fenêtre), `simulation()`, `modelLoader()`, `readOutput()` (image rendue ; refusé en
+  fenêtre avec `readableOutput` à faux), `resourcePath(chemin)`.
 
 La démo `apps/demo` n'utilise pas la façade : elle garde l'API bas niveau, décrite dans
 [Lire la boucle d'une application](/demarrer/premiere-application/#ce-que-la-façade-crée-dans-lordre).

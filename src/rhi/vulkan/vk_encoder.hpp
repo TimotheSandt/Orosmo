@@ -3,6 +3,7 @@
 #pragma once
 
 #include "vk_device.hpp"
+#include "../lazy_message.hpp"
 
 #include <string>
 
@@ -60,13 +61,21 @@ class VkEncoder final : public CommandEncoder
     const std::vector<QueryPoolHandle> &queryPools() const noexcept { return queryPools_; }
 
   private:
-    bool check(bool condition, core::ErrorCode code, const std::string &message);
+    // Relève l'erreur d'usage si `condition` est fausse. Message : texte, ou fonction appelée seulement en cas d'échec
+    // (lazy_message.hpp) : une commande correcte ne fabrique aucune chaîne.
+    template <typename Message> bool check(bool condition, core::ErrorCode code, Message &&message)
+    {
+        if (!condition)
+            fail(code, detail::makeMessage(std::forward<Message>(message)));
+        return condition;
+    }
+    void fail(core::ErrorCode code, const std::string &message);
     void noteBuffer(BufferHandle handle, const BufferRes *buffer);
     bool recording() const noexcept { return commandBuffer_ != VK_NULL_HANDLE; }
     // Liaisons au moment du dessin ou du dispatch : jeux de descripteurs (décalages dynamiques), push constants.
     bool bindResources(const PipelineRes &pipeline, VkPipelineBindPoint bindPoint, const char *what);
     bool beforeDraw(bool indexed, const char *what);
-    void applyViewport();
+    void applyViewportAndScissor();
     void releaseCommandBuffers() noexcept;
     // Transition d'une sous-ressource (niveau, couche ou tranche) d'une texture vivante.
     void transition(const TextureRes &texture, VkImageLayout from, VkImageLayout to, std::uint32_t mip, std::uint32_t mipCount,
@@ -88,6 +97,7 @@ class VkEncoder final : public CommandEncoder
         VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
     bool inPass_ = false;
+    bool passWritesBuffers_ = false; // un pipeline de la passe ouverte peut écrire un tampon (G1342)
     std::vector<PassAttachment> passAttachments_;
     std::vector<Format> passColorFormats_;
     Format passDepthFormat_ = Format::kUndefined;
@@ -95,6 +105,7 @@ class VkEncoder final : public CommandEncoder
     bool passLabel_ = false;
     std::uint32_t debugDepth_ = 0;
     Viewport viewport_{};
+    VkRect2D scissor_{};
 
     // État courant
     PipelineHandle pipeline_;
@@ -103,8 +114,18 @@ class VkEncoder final : public CommandEncoder
     {
         BindGroupHandle group;
         std::array<std::uint32_t, kBindingsPerGroup> dynamicOffset{}; // par liaison (0 : entrée non dynamique)
+        // Décalages reçus, dans l'ordre : le même groupe lié de nouveau avec les mêmes décalages n'est pas vérifié deux fois tant
+        // qu'aucune ressource n'a été détruite (VulkanDevice::resourceEpoch).
+        std::array<std::uint32_t, kBindingsPerGroup> given{};
+        std::uint32_t givenCount = 0;
+        std::uint64_t epoch = 0;
+        // Jeu de descripteurs trouvé pour la disposition `layoutId` (0 : aucun), à la même révision.
+        std::uint64_t layoutId = 0;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        std::uint64_t stamp = 0; // numéro du `setBindGroup` qui a rempli cette place
     };
     std::array<BoundGroup, kGroupCount> groups_{};
+    std::uint64_t groupStamp_ = 0;
     struct VertexSlot
     {
         BufferHandle buffer;
@@ -115,6 +136,41 @@ class VkEncoder final : public CommandEncoder
     IndexType indexType_ = IndexType::kUint32;
     std::uint64_t indexOffset_ = 0;
     std::vector<std::byte> pushConstants_;
+
+    // Ce que le tampon de commandes a déjà reçu : une liaison identique n'est pas enregistrée de nouveau (README.md, « Liaisons
+    // déjà enregistrées »). L'état d'un VkCommandBuffer dure d'une passe à l'autre.
+    struct RecordedSet
+    {
+        VkDescriptorSet set = VK_NULL_HANDLE; // nul : rien, ou dérangé par une disposition incompatible
+        std::uint64_t stamp = 0;              // `BoundGroup::stamp` enregistré
+        std::uint32_t offsetCount = 0;
+        std::array<std::uint32_t, kBindingsPerGroup> offsets{};
+    };
+    struct RecordedBindings
+    {
+        VkPipelineLayout layout = VK_NULL_HANDLE; // disposition des derniers jeux liés, et ce qui décide de la compatibilité
+        std::array<const SetLayout *, kGroupCount> layouts{};
+        std::uint32_t pushSize = 0;
+        VkShaderStageFlags pushStages = 0;
+        std::array<RecordedSet, kGroupCount> sets{};
+    };
+    std::array<RecordedBindings, 2> recordedBindings_{}; // graphique, calcul
+    VkPipeline recordedPipeline_ = VK_NULL_HANDLE;       // graphique
+    struct RecordedBuffer
+    {
+        VkBuffer buffer = VK_NULL_HANDLE;
+        VkDeviceSize offset = 0;
+        friend bool operator==(const RecordedBuffer &, const RecordedBuffer &) = default;
+    };
+    std::array<RecordedBuffer, kMaxVertexBindings> recordedVertex_{};
+    RecordedBuffer recordedIndex_;
+    IndexType recordedIndexType_ = IndexType::kUint32;
+    std::vector<std::byte> recordedPush_; // valeurs poussées, complétées par des zéros jusqu'à la plage du pipeline
+    VkShaderStageFlags recordedPushStages_ = 0;
+    VkViewport recordedViewport_{}; // hauteur nulle : aucun
+    VkRect2D recordedScissor_{};    // un ciseau vide est valable : `scissorRecorded_` dit s'il y en a un
+    bool scissorRecorded_ = false;
+    std::vector<std::byte> pushScratch_;
     // Requêtes écrites par cet encodeur (une requête ne peut être réécrite qu'après une remise à zéro).
     std::vector<std::pair<VkQueryPool, std::uint32_t>> writtenQueries_;
 };

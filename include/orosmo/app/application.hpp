@@ -237,6 +237,10 @@ struct ApplicationSettings
 
     bool shadows = false; // plugin d'ombres (ShadowFeature) : `castShadows` des composants
     bool hdr = false;     // couleur de scène RGBA16F + tonemapping (TonemapFeature)
+    // G1346 : `readOutput` peut être appelé : l'image est composée dans une texture à part, recopiée dans la fenêtre. Faux : en fenêtre
+    // (Vulkan, sans capture), la scène et l'interface sont dessinées droit dans l'image de la fenêtre, une copie plein écran de
+    // moins, et `readOutput` est refusé. Sans effet ailleurs.
+    bool readableOutput = true;
 
     // Interface : police (relative à `resourceDirectory`) et thème ; `ui = false` : ni police ni `Ui` (`ui()` interdit).
     bool ui = true;
@@ -628,7 +632,8 @@ class Application
 
     // Taille de l'image de la dernière image rendue (fenêtre : tampon d'image ; sans fenêtre ou en capture : width × height).
     rhi::Extent2D outputSize() const noexcept;
-    // Image composée (scène + interface) de la dernière image rendue, lue sur le GPU. kNotFound avant la première image.
+    // Image composée (scène + interface) de la dernière image rendue, lue sur le GPU. kNotFound avant la première image ; kUnsupported
+    // si elle a été dessinée droit dans la fenêtre (`ApplicationSettings::readableOutput` faux).
     core::Result<renderer::Image> readOutput();
     std::uint64_t frameIndex() const noexcept;
 

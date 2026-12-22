@@ -261,6 +261,9 @@ du plus loin au plus proche (passe `transmission`). Pour chaque pixel du verre, 
 le verre est rugueux, plus le mip lu est flou. La couleur du volume suit la loi de Beer-Lambert : `couleur^(distance /
 attenuationDistance)`. La réflexion de la surface reste celle d'un diélectrique (F0 = 0,04).
 
+Un verre lisse (rugosité sous 0,1 environ) dont les sommets ne sont pas animés ne fait copier que le rectangle d'écran qu'il
+peut lire : son coût suit sa taille à l'écran. Un verre dépoli ou animé fait copier toute l'image et tous ses mips.
+
 Sans matériau transmissif dans l'image, ni la copie ni la passe n'existent : l'image et son coût sont ceux d'avant.
 Une transmission de 0 donne exactement l'image d'un matériau ordinaire.
 
