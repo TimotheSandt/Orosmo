@@ -796,21 +796,26 @@ TEST_SUITE("app/simple/gpu")
             renderer.setHalfLightingEdges(orosmo::renderer::HalfLightingEdges::kFast); // the application's own
             REQUIRE(d.game.attach(*d.application, "probe").has_value());
             CHECK((renderer.halfLightingEdges() == orosmo::renderer::HalfLightingEdges::kFast));
-            const auto all = [&]
-            {
-                return std::ranges::any_of(renderer.shaderDefines(),
-                                           [](const auto &define) { return define.first == "OROSMO_SHADOW_HALF_ALL"; });
-            };
+            // The definitions the programs of the picture are made with (frozen at `beginFrame`), read while it is drawn.
+            bool all = false;
+            d.application->onRender(
+                [&all](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+                {
+                    const auto info = frame.scene.sceneDrawInfo();
+                    REQUIRE(info.has_value());
+                    all = std::ranges::any_of(info->defines, [](const auto &define) { return define.first == "OROSMO_SHADOW_HALF_ALL"; });
+                    return {};
+                });
             d.picture();
-            CHECK(all()); // the sun and three spot lights : a channel each
+            CHECK(all); // the sun and three spot lights : a channel each
 
             const Entity fifth = d.scene().spotLight({-0.7f, 3.0f, 2.0f}, {0.2f, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f);
             fifth.setShadow(Shadow::Cast);
             d.frames(1);
-            CHECK_FALSE(all()); // counted before the programs of that picture were chosen
+            CHECK_FALSE(all); // counted before the programs of that picture were chosen
             fifth.setActive(false);
             d.frames(2);
-            CHECK_FALSE(all()); // sticky : no recompilation each time a light comes and goes
+            CHECK_FALSE(all); // sticky : no recompilation each time a light comes and goes
 
             d.game.setHalfResolutionEdges(HalfResolutionEdges::Exact);
             CHECK((renderer.halfLightingEdges() == orosmo::renderer::HalfLightingEdges::kExact));

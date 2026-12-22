@@ -1920,7 +1920,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.contact = gpu_.contact;
     g.contactDepth = gpu_.contactDepth;
     g.points.x = static_cast<float>(pointOfLight.size());
-    halfOverflow_ = halfOverflow_ || !halfChannelsSuffice();
+    halfOverflow_ = halfOverflow_ || (lights_ != nullptr && !halfChannelsSuffice()); // sans lumières encore : rien à retenir
     g.points.y = static_cast<float>(local);
     gpu_ = g;
 }
