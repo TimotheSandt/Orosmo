@@ -25,8 +25,8 @@ libxrandr-dev
 libxinerama-dev
 libxcursor-dev
 libxi-dev
-# Dépendances du moteur fournies par apt sous Linux (vcpkg.json : "platform": "!linux")
-libglm-dev
+# Dépendances du moteur fournies par apt sous Linux (vcpkg.json : "platform": "!linux") ; glm vient de vcpkg partout
+# (depuis le 2026-12-11, G892)
 libstb-dev
 libshaderc-dev
 glslc
