@@ -1632,12 +1632,28 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     if (halfLightingTiles() != 0)
     {
         defines.emplace_back("OROSMO_SHADOW_HALF", "1");
-        if (!halfOverflow_)
+        if (!halfOverflow_ && halfChannelsSuffice())
         {
             defines.emplace_back("OROSMO_SHADOW_HALF_ALL", "1");
         }
     }
     return defines;
+}
+
+bool ShadowFeature::halfChannelsSuffice() const noexcept
+{
+    if (lights_ == nullptr)
+    {
+        return false;
+    }
+    // La directionnelle a toujours sa voie ; une locale qui demande une ombre en prend une, même si le budget ne la sert pas.
+    std::uint32_t channels = 1;
+    for (const Light &light : lights_->lights())
+    {
+        const bool local = light.type != LightType::kNone && light.type != LightType::kAmbient && light.type != LightType::kDirectional;
+        channels += local && light.shadowMode != ShadowMode::kNone ? 1u : 0u;
+    }
+    return channels <= kHalfShadowLights;
 }
 
 std::uint32_t ShadowFeature::halfLightingTiles() const noexcept
@@ -1904,7 +1920,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.contact = gpu_.contact;
     g.contactDepth = gpu_.contactDepth;
     g.points.x = static_cast<float>(pointOfLight.size());
-    halfOverflow_ = halfOverflow_ || 1 + spots + pointOfLight.size() > kHalfShadowLights;
+    halfOverflow_ = halfOverflow_ || !halfChannelsSuffice();
     g.points.y = static_cast<float>(local);
     gpu_ = g;
 }

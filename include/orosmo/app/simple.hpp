@@ -3110,6 +3110,7 @@ class Game
     TransparencyMode transparencyMode_ = TransparencyMode::Sorted; // M10 bis L5 : `setTransparencyMode`
     void applyTransparencyMode();
     HalfResolutionEdges halfEdges_ = HalfResolutionEdges::Exact; // G1315 : `setHalfResolutionEdges`
+    bool halfEdgesAsked_ = false;                                // called : else the application keeps its own
     void applyHalfResolutionEdges();
     // REN-20 : camera effects and render scale ; `...Asked_` : set by the game (the application is left alone otherwise).
     bool dofAsked_ = false;
