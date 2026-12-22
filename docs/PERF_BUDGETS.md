@@ -241,6 +241,20 @@ entier (environ 3 % des pixels), ni la recherche des voisins de la même surface
 9 pixels sur 2,4 millions au-delà d'un niveau, 2/255 au plus ; avec les ombres, 0,04 % au-delà de 8 niveaux, 30/255 au plus, dans les
 pénombres.
 
+### Sondes de l'éclairage global (2026-12-22, G1330 à G1332)
+
+Même scène et même taille, Vulkan, trois tours entrelacés, médianes ; chaque passe est rapportée à `post.bloom.composite` du même lancement
+(0,35 ms au repos), parce que la fréquence du GPU changeait d'un lancement à l'autre (autres travaux sur la machine).
+
+| Passe | Avant | Après | |
+| --- | ---: | ---: | --- |
+| `gi.half` (toujours) | 0,62 ms | **0,37 ms** | plus de reste de division entière par sonde, boucle déroulée |
+| `scene` (toujours) | 6,80 ms | 6,62 ms | même lecture dans les matériaux ; à la limite du bruit (6,55 à 6,82) |
+| `gi.project` (convergence) | 0,43 ms | **0,10 ms** | texels hors du lobe écartés avant la lecture, 69 tâches au lieu de 101 |
+| `gi.reflection.filter` (convergence) | 0,48 ms | 0,35 ms | une image sur huit au lieu de chacune |
+| `gi.reflection.capture` (convergence) | 0,40 ms | 0,38 ms | une image sur huit au lieu de chacune |
+| Images avant le repos des sondes | 3 890 | **432** | image à 1/255 de l'ancienne |
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des
