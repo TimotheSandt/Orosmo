@@ -203,6 +203,10 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     }
     const std::vector<Define> aov = aovShaderDefines();
     defines.insert(defines.end(), aov.begin(), aov.end());
+    if (const std::uint32_t tiles = halfLightingTiles(); tiles != 0) // G1312 : nombre de tuiles de la texture
+    {
+        defines.emplace_back("OROSMO_HALF_LIGHTING", std::to_string(halfTileCount(tiles)));
+    }
     // REN-35 (M10 bis, G1043) : vues « cascades » et « clusters » : elles passent par des macros des programmes de maillage
     // ordinaires (mesh.frag), pas par un programme de remplacement. Inertes sans ombres (OROSMO_SHADOWS) ni forward+
     // (OROSMO_FORWARD_PLUS) : le shader garde ses gardes `#ifdef`, l'image est inchangée.
@@ -215,6 +219,16 @@ std::vector<Define> SceneRenderer::shaderDefines() const
         defines.emplace_back("OROSMO_CLUSTER_DEBUG", "1");
     }
     return defines;
+}
+
+std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
+{
+    std::uint32_t tiles = 0;
+    for (const std::unique_ptr<RenderFeature> &feature : features_)
+    {
+        tiles |= feature->halfLightingTiles();
+    }
+    return device_.capabilities().compute ? tiles : 0;
 }
 
 std::vector<Define> SceneRenderer::lightmapShaderDefines() const
@@ -653,7 +667,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     aovLayout_ = AovLayout(aovActive_);
     info.colorFormats = aovLayout_.colorFormats(sceneColorFormat_); // sans AOV : la couleur seule, comme avant
     info.depth = true;
-    info.depthSampled = depthAsTextureEnabled_;
+    halfTiles_ = halfLightingTiles();
+    info.depthSampled = depthAsTextureEnabled_ || halfTiles_ != 0;
     info.debugName = "scene";
     if (!sceneTarget_.valid())
     {
@@ -687,7 +702,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         return r;
     }
     frameOptions_ = options;
-    prepassThisFrame_ = depthPrepass_;
+    prepassThisFrame_ = depthPrepass_ || halfTiles_ != 0;
     draws_.clear();
     geometry_.clear();
     geometrySignature_ = 0;
@@ -850,9 +865,13 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     {
         GraphicsState depthOnly = state;
         depthOnly.depth = {true, true, rhi::CompareOp::kGreater};
-        for (rhi::ColorTargetState &t : depthOnly.colorTargets)
+        for (std::size_t i = 0; i < depthOnly.colorTargets.size(); ++i)
         {
-            t.writeMask = rhi::ColorWriteMask::kNone; // mêmes attachements que la scène, aucune écriture de couleur
+            // Mêmes attachements que la scène, aucune écriture de couleur ; les normales pour l'éclairage à demi-résolution (G1312).
+            if (halfTiles_ == 0 || i != aovLayout_.index(Aov::kNormals))
+            {
+                depthOnly.colorTargets[i].writeMask = rhi::ColorWriteMask::kNone;
+            }
         }
         depthOnly.debugName += ".prepass";
         auto prepassPipeline = pipelines_.graphics(drawProgram, depthOnly);
@@ -1206,9 +1225,10 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
         e.setBindGroup(2, modelSliceGroup_, std::span(&modelOffset, 1)); // la tranche de CE dessin
         if (prepass && draw.pushConstants.size() >= sizeof(std::int32_t))
         {
-            // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage).
+            // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage), 3 si elle
+            // écrit aussi les normales (G1312).
             std::vector<std::byte> constants = draw.pushConstants;
-            const std::int32_t flag = 2;
+            const std::int32_t flag = halfTiles_ != 0 ? 3 : 2;
             std::memcpy(constants.data(), &flag, sizeof flag);
             e.setPushConstants(constants);
         }
@@ -1413,6 +1433,15 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     transmissionDraws_ = static_cast<std::uint32_t>(std::ranges::count_if(draws_, [](const SceneDraw &d) { return d.transmission; }));
     transmissionThisFrame_ = transmissionDraws_ > 0;
     key.transmission = transmissionThisFrame_;
+    if (halfTiles_ != 0)
+    {
+        if (auto r = half_.ensure(device_, library_, shaderDirectory_, renderSize, halfTiles_); !r)
+        {
+            return r;
+        }
+    }
+    key.halfTiles = halfTiles_;
+    key.halfTexture = halfTiles_ != 0 ? half_.texture() : rhi::TextureHandle{};
     key.signatures.clear();
     bool cacheable = graphCaching_;
     for (const auto &feature : features_)
@@ -1537,6 +1566,34 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
         depth.writeDepth(known.sceneDepth, frameOptions_.clearDepth ? rhi::LoadOp::kClear : rhi::LoadOp::kLoad, 0.0f);
     }
 
+    // ── Éclairage à demi-résolution (G1312) : après la pré-passe, avant la scène qui le lit ───────────────────────────
+    std::optional<HalfLightingTargets> halfTargets;
+    if (halfTiles_ != 0 && prepass)
+    {
+        auto targets = half_.declareGuide(graph_, pipelines_, known.sceneDepth, known.aovs[static_cast<std::size_t>(Aov::kNormals)]);
+        if (!targets)
+        {
+            return std::unexpected(targets.error());
+        }
+        halfTargets = *targets;
+        featureFrameBindings_.push_back({.binding = kHalfLightingBinding,
+                                         .type = rhi::BindingType::kSampledTexture,
+                                         .texture = half_.texture(),
+                                         .sampler = half_.sampler()});
+        RenderGraphBuilder builder(graph_, known, device_.capabilities(), "scene", &featureFrameBindings_);
+        for (const auto &feature : features_)
+        {
+            if (feature->halfLightingTiles() == 0)
+            {
+                continue;
+            }
+            if (auto r = feature->declareHalfLighting(builder, *halfTargets); !r)
+            {
+                return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            }
+        }
+    }
+
     // ── Passe de scène : joue les dessins enregistrés ────────────────────────────────────────────────────────────────
     {
         auto scene = graph_.addPass("scene", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder()); });
@@ -1551,6 +1608,10 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
         {
             const bool clear = frameOptions_.clearDepth && !prepass; // après la pré-passe : sa profondeur est gardée
             scene.writeDepth(known.sceneDepth, clear ? rhi::LoadOp::kClear : rhi::LoadOp::kLoad, 0.0f); // reverse-Z : 0 au loin
+        }
+        if (halfTargets)
+        {
+            scene.read(halfTargets->target);
         }
     }
 
@@ -1832,6 +1893,7 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
             self.geometry_.clear();
             self.debugVertices_.clear();
             self.ringBytes_.clear();
+            self.half_.frameEnded();
             for (const auto &feature : self.features_)
             {
                 feature->frameEnded();

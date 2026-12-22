@@ -106,6 +106,10 @@ AovSet SceneRenderer::activeAovs() const
     {
         set = set | feature->requiredAovs();
     }
+    if (halfLightingTiles() != 0) // G1312 : normales de la pré-passe
+    {
+        set.add(Aov::kNormals);
+    }
     return set;
 }
 

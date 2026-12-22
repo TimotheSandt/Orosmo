@@ -14,6 +14,7 @@
 #include "orosmo/renderer/frame_ring.hpp"
 #include "orosmo/renderer/fullscreen_blit.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
+#include "orosmo/renderer/half_lighting.hpp"
 #include "orosmo/renderer/light.hpp"
 #include "orosmo/renderer/material.hpp"
 #include "orosmo/renderer/mesh.hpp"
@@ -176,6 +177,10 @@ class SceneRenderer
     // en compte au `beginFrame` suivant. Désactivée par défaut (image et coût inchangés).
     void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
     bool depthPrepass() const noexcept { return depthPrepass_; }
+    // G1312 : tuiles de l'éclairage à demi-résolution demandées par les plugins (`RenderFeature::halfLightingTiles`) ; 0 : aucune, ou
+    // périphérique sans compute. Non nul : pré-passe, normales et profondeur échantillonnable, même sans `setDepthPrepass`.
+    std::uint32_t halfLightingTiles() const noexcept;
+    const HalfLighting &halfLighting() const noexcept { return half_; }
 
     // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
     // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
@@ -466,6 +471,8 @@ class SceneRenderer
         bool history = false;
         bool previousHistory = false;
         bool transmission = false;                            // M10 bis L9 : passes « transmission.copy » et « transmission »
+        std::uint32_t halfTiles = 0;                          // G1312
+        rhi::TextureHandle halfTexture{};                     // refaite quand sa taille change
         std::vector<std::optional<std::uint64_t>> signatures; // une par plugin, dans l'ordre d'enregistrement
         bool operator==(const GraphKey &) const = default;
     };
@@ -562,7 +569,9 @@ class SceneRenderer
 
     bool motionVectorsEnabled_ = false;
     bool depthPrepass_ = false;
-    bool prepassThisFrame_ = false; // depthPrepass_ lu au beginFrame
+    bool prepassThisFrame_ = false; // depthPrepass_ lu au beginFrame (ou éclairage à demi-résolution)
+    std::uint32_t halfTiles_ = 0;   // G1312 : tuiles de l'image ouverte
+    HalfLighting half_;
     bool cameraRelative_ = false;
     glm::vec3 cameraOrigin_{0.0f};
     bool depthAsTextureEnabled_ = false;

@@ -25,6 +25,7 @@ namespace orosmo::renderer
 
 class Mesh;
 class SceneRenderer;
+struct HalfLightingTargets; // half_lighting.hpp
 
 // Vue du graphe de l'image donnée aux plugins : le graphe lui-même et les ressources connues du renderer.
 class RenderGraphBuilder
@@ -207,6 +208,17 @@ class RenderFeature
     }
     // Ajoute ses passes et ses ressources au graphe de l'image.
     virtual core::Result<> declarePasses(RenderGraphBuilder &builder) = 0;
+    // G1312 : tuiles de l'éclairage à demi-résolution que ce plugin remplit à cette image (masque de halfTileBit, half_lighting.hpp).
+    // Lu à `beginFrame` et pour les définitions de shader ; 0 par défaut : rien de plus n'existe.
+    virtual std::uint32_t halfLightingTiles() const noexcept { return 0; }
+    // Passes qui remplissent ces tuiles : appelée après la déclaration de la pré-passe et du repère, avant celle de la scène, donc
+    // avant `declarePasses` (les ressources du plugin n'y sont pas encore importées : `graph().pass(nom)->readFinal(…)` ensuite).
+    virtual core::Result<> declareHalfLighting(RenderGraphBuilder &builder, const HalfLightingTargets &targets)
+    {
+        (void)builder;
+        (void)targets;
+        return {};
+    }
     // A61 C : graphe de passes gardé d'une image à l'autre. Résumé de ce que `declarePasses` déclarerait à cette image (passes et
     // accès, ressources importées ET leurs ressources GPU, liaisons `addFrameBinding`), lu après `prepare`. Tant que chaque plugin
     // rend la même valeur qu'à l'image précédente (et que plugins, cibles et tailles du renderer ne changent pas), le renderer
