@@ -208,6 +208,8 @@ class Mesh
 
     // Écrit `data` à partir du flottant `offsetFloats` ; ne change ni la taille ni les index.
     core::Result<> updateVertices(std::span<const float> data, std::size_t offsetFloats = 0);
+    // Nombre d'écritures réussies par `updateVertices` : change quand la forme change (vues d'ombre gardées, G1317).
+    std::uint64_t vertexRevision() const noexcept { return vertexRevision_; }
     core::Result<> updateInstances(std::span<const float> data, std::size_t offsetFloats = 0);
 
     void reset() noexcept;
@@ -265,6 +267,7 @@ class Mesh
     std::vector<rhi::VertexAttribute> attributes_;
     std::vector<std::uint32_t> instanceSizes_;
     std::uint32_t indexCount_ = 0;
+    std::uint64_t vertexRevision_ = 0;
     std::uint32_t instanceCount_ = 1;
     std::shared_ptr<ShaderProgram> program_;
     std::shared_ptr<ShaderProgram> instancedProgram_;

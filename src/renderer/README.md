@@ -1259,6 +1259,11 @@ G623) ; une ombre dédiée n'est jamais réduite (sans place : `dedicatedDropped
 gardés (`maxResolution`) et mobiles (`movingResolution`) ; les tailles sont réduites jusqu'à tenir dans l'atlas. Le récepteur
 prend le minimum des visibilités ; données : `ShadowTileData` à la suite de `ShadowGpuData` (même atlas, mêmes liaisons).
 
+**Vues inchangées (G1317).** `ShadowSettings::keepUnchangedViews` (faux par défaut, vrai dans l'API simple) : une vue d'une lumière en mode
+`Dynamic` n'est pas redessinée si ni sa matrice, ni ses casters, ni leurs sommets (`Mesh::vertexRevision`, `setCasterRevision`, révision des
+sources) n'ont changé ; mêmes empreintes que le mode `Cached`, même image. À laisser faux si un caster change sans que le renderer le sache
+(tampon de sommets écrit par un shader sans `setCasterRevision`).
+
 **Sources de casters (M10 L8c, G199, G940).** Un caster peut être dessiné par son propriétaire avec ses propres données sur le GPU
 (`ShadowCasterSource`, `shadow_caster_source.hpp`) : le plugin ne connaît que des éléments (`ShadowSourceItem` : numéro, boîte monde,
 révision, groupe et sphère d'ombre dédiée), donnés à chaque image par `setSourceItems`. Pour chaque vue, il garde les éléments

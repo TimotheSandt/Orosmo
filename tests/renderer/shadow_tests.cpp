@@ -850,6 +850,40 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("G1317 keepUnchangedViews: a still Dynamic light is not redrawn, same picture; a caster moved or reshaped, it is")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.keepUnchangedViews = true;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kMovable).has_value());
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            CHECK(scene.frame().fullRedraws == 2);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            rd::ShadowStats s = scene.frame();
+            CHECK(s.viewsUpdated == 0);
+            CHECK(s.renderPasses == 0);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            CHECK(scene.red(4.0f, 0.0f) > kLit);
+            scene.caster.setPosition({0.0f, 0.0f, 6.0f});
+            CHECK(scene.frame().fullRedraws == 2);
+            CHECK(scene.red(-4.0f, 0.0f) > kLit);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 6.0f)), 26, 2));
+            CHECK(scene.frame().viewsUpdated == 0);
+            // Sommets réécrits, même place : l'empreinte suit `Mesh::vertexRevision`.
+            REQUIRE(scene.caster.updateVertices(quadData(2, -2, 6, 2, 2.0f, 1.0f, "caster").vertices).has_value());
+            CHECK(scene.frame().fullRedraws == 2);
+            CHECK(scene.red(-4.0f, 6.0f) > kLit);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, 6.0f)), 26, 2));
+            // Le soleil tourne : la vue change.
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic, glm::normalize(glm::vec3(0.0f, 1.0f, 0.5f)));
+            CHECK(scene.frame().fullRedraws == 2);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("ShadowFeature: every (mobility, mode) combination on a static scene; mobility violations (REN-06)")
     {
         FOR_EACH_BACKEND(backend)

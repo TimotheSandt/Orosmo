@@ -450,6 +450,7 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality, bool soft)
 {
     rd::ShadowSettings settings{};
     softShadowSettings(settings, quality, soft);
+    settings.keepUnchangedViews = true; // G1317 : les casters d'une scène annoncent leurs changements (place, pose, sommets)
     if (quality == ShadowQuality::High)
         return settings;
     const bool low = quality == ShadowQuality::Low;

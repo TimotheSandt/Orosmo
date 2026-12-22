@@ -36,6 +36,13 @@ bool sameShape(const Light &a, const Light &b) noexcept
 }
 bool sameColor(const Light &a, const Light &b) noexcept { return a.color == b.color && a.strength == b.strength; }
 
+// G1317 : forme d'un caster : son tampon de sommets (un autre maillage au même endroit) et ses écritures.
+void hashShape(ShadowHash &hash, const Mesh &mesh) noexcept
+{
+    hash.value(mesh.vertexBuffer());
+    hash.value(mesh.vertexRevision());
+}
+
 glm::vec4 tileRect(const AtlasTile &tile, std::uint32_t atlasSize) noexcept
 {
     const float s = static_cast<float>(atlasSize);
@@ -1165,6 +1172,7 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
             hash.value(caster.id);
             hash.value(model);
             hash.value(caster.mesh.revision); // G622 : sommets déformés sans changement de matrice
+            hashShape(hash, *caster.mesh.mesh);
             if (transparency.mode == TransparentShadowMode::kMasked || transparency.mode == TransparentShadowMode::kDithered)
             {
                 // REN-39 : l'opacité animée d'un caster fait changer l'empreinte, donc invalide le cache (fixe) ou la recopie (mobile).
@@ -1200,6 +1208,7 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
                 hash.value(d.object.index);
                 hash.value(d.object.generation);  // un autre objet dans le même emplacement : autre empreinte
                 hash.value(object->lodMeshes[0]); // maillage dessiné (niveau 0) : changé, l'image est refaite
+                hashShape(hash, *mesh);
                 hash.value(object->transform);
             }
             continue;
@@ -1232,6 +1241,7 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
             const auto first = static_cast<std::uint32_t>(frameInstances_.size());
             hash.value(caster.id);
             hash.value(batch.key.mesh);
+            hashShape(hash, *mesh);
             for (std::uint32_t k = 0; k < batch.instanceCount; ++k)
             {
                 const GpuInstance &instance = instances[batch.firstInstance + k];
@@ -1442,9 +1452,11 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         }
         else if (!r.behavior.cacheStatic)
         {
-            // Dynamic : redessinée à chaque mise à jour ; l'image des casters mobiles restée vide n'a rien à refaire.
+            // Dynamic : redessinée à chaque mise à jour, sauf si rien n'a changé et que le réglage le permet (G1317) ; l'image des casters
+            // mobiles restée vide n'a rien à refaire.
+            const bool same = !matrixChanged && c.staticHash == state.staticHash && c.movableHash == state.movableHash;
             const bool stillEmpty = movingOnly && c.movableDraws.empty() && !matrixChanged && c.movableHash == state.movableHash;
-            c.action = stillEmpty ? Action::kNone : Action::kFull;
+            c.action = stillEmpty || (same && settings_.keepUnchangedViews) ? Action::kNone : Action::kFull;
         }
         else if (c.cascadeCache)
         {

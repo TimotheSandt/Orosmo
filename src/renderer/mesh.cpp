@@ -426,7 +426,9 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
     {
         return makeError(ErrorCode::kOutOfRange, "Mesh::updateVertices: offset beyond the vertex buffer");
     }
-    return vertexBuffer_.update(offsetFloats * sizeof(float), std::as_bytes(data));
+    auto written = vertexBuffer_.update(offsetFloats * sizeof(float), std::as_bytes(data));
+    vertexRevision_ += written ? 1u : 0u;
+    return written;
 }
 
 core::Result<> Mesh::updateInstances(std::span<const float> data, std::size_t offsetFloats)
@@ -532,6 +534,7 @@ void Mesh::swap(Mesh &other) noexcept
 {
     std::swap(device_, other.device_);
     std::swap(vertexBuffer_, other.vertexBuffer_);
+    std::swap(vertexRevision_, other.vertexRevision_);
     std::swap(indexBuffer_, other.indexBuffer_);
     std::swap(instanceBuffer_, other.instanceBuffer_);
     std::swap(lightmapUvBuffer_, other.lightmapUvBuffer_);

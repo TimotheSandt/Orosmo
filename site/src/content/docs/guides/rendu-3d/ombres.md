@@ -353,6 +353,7 @@ identiques, le mode `kInstanced` les réunit en un appel instancié par vue
 | `cascadeBlend` | `float` | `0` | Fondu entre cascades : fraction du demi-côté de la tuile (0 à 0,5). |
 | `cascadeCacheTexels` | `uint32_t` | `32` | Cellule du cache des cascades (texels) ; `0` : redessiné à chaque texel. |
 | `contactShadows` | `bool` | `false` | Ombres de contact du soleil (demande la profondeur en texture). |
+| `keepUnchangedViews` | `bool` | `false` | Une lumière `Dynamic` dont rien n'a changé (place, casters, sommets) garde son image d'ombre au lieu de la redessiner. `true` dans l'API simple. À laisser à `false` si un shader écrit les sommets d'un caster sans `setCasterRevision`. |
 | `contactLength`, `contactSteps`, `contactThickness` | `float`, `uint32_t`, `float` | `0.25`, `12`, `0.15` | Longueur (m), pas et épaisseur (m) de la marche. |
 
 Les réglages se passent à `ShadowFeature::create(..., settings)` ou à `setSettings`. Un changement de `atlasSize` recrée

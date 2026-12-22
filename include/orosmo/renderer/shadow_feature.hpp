@@ -194,6 +194,11 @@ struct ShadowSettings
     // compute ; la pré-passe de profondeur tourne alors toujours (half_lighting.hpp).
     bool halfResolution = false;
 
+    // G1317 : une vue d'une lumière en mode Dynamic n'est pas redessinée quand rien n'y a changé (sa matrice, ses casters, leurs sommets :
+    // mêmes empreintes que le mode Cached). Même image. Faux : le mode Dynamic redessine à chaque mise à jour, pour des casters dont le
+    // contenu change sans que le renderer le sache (tampon écrit par un shader, sans `setCasterRevision`).
+    bool keepUnchangedViews = false;
+
     // M10 L6b : comparaison exacte (flottants compris), pour ne compter que les vrais changements (`lightingRevision`).
     friend bool operator==(const ShadowSettings &, const ShadowSettings &) noexcept = default;
 };
