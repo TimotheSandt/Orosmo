@@ -14,7 +14,9 @@ layout(set = 0, binding = 13) uniform sampler2D orosmoHalfLighting; // kHalfLigh
 #define OROSMO_HALF_SHADOW_TILE 2 // kHalfShadowTile
 const float kHalfPlaneTolerance = 0.005; // écart de profondeur accepté, en part de la distance
 const float kHalfNormalCosine = 0.9;     // cos de l'angle accepté entre les normales
-const float kHalfMinWeight = 0.4;        // part du filtre à garder au moins
+// Part du filtre à garder au moins. Le long d'un angle entre deux surfaces, il ne reste que les voisins du côté opposé à l'angle : leur
+// valeur, prise plus loin, serait décalée (l'angle paraîtrait trop clair). Sous trois quarts, calcul entier.
+const float kHalfMinWeight = 0.75;
 
 bool orosmoHalfUsable = false;
 ivec2 orosmoHalfTile;

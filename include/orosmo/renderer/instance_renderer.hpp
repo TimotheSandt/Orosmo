@@ -119,6 +119,8 @@ class InstanceRenderer
         : device_(device), library_(library), pipelines_(pipelines), shaderDirectory_(std::move(shaderDirectory))
     {
     }
+    // Pipeline de la pré-passe de profondeur pour un lot dont l'état de la passe de scène est `scene`.
+    core::Result<rhi::PipelineHandle> prepassPipeline(const ShaderProgram &program, const GraphicsState &scene, const SceneDrawInfo &info);
     core::Result<> upload(const InstanceBatchBuilder &batches, const SceneDrawInfo &info, bool history, InstanceDrawStats &stats);
 
     rhi::Device &device_;

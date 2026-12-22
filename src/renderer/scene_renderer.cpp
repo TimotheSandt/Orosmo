@@ -826,7 +826,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     const bool prepass = prepassThisFrame_ && !lines && blendModeState(mesh.aovMaterial().blend).depthWrite;
     if (prepass)
     {
-        state.depth = {true, false, rhi::CompareOp::kGreaterEqual};
+        state.depth = kAfterPrepassDepth;
     }
     state.depthFormat = rhi::Format::kD32Float;
     // Mode de debug (REN-35) : un maillage texturé (uv à l'emplacement 2, groupe 1 de textures) prend la variante texturée.
@@ -863,16 +863,8 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     draw.pipeline = *pipeline;
     if (prepass)
     {
-        GraphicsState depthOnly = state;
-        depthOnly.depth = {true, true, rhi::CompareOp::kGreater};
-        for (std::size_t i = 0; i < depthOnly.colorTargets.size(); ++i)
-        {
-            // Mêmes attachements que la scène, aucune écriture de couleur ; les normales pour l'éclairage à demi-résolution (G1312).
-            if (halfTiles_ == 0 || i != aovLayout_.index(Aov::kNormals))
-            {
-                depthOnly.colorTargets[i].writeMask = rhi::ColorWriteMask::kNone;
-            }
-        }
+        // Les normales pour l'éclairage à demi-résolution (G1312).
+        GraphicsState depthOnly = depthPrepassState(state, prepassFlag(), aovLayout_.index(Aov::kNormals));
         depthOnly.debugName += ".prepass";
         auto prepassPipeline = pipelines_.graphics(drawProgram, depthOnly);
         if (!prepassPipeline)
@@ -1081,8 +1073,14 @@ core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo() const
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::sceneDrawInfo: no frame is open");
     }
-    return SceneDrawInfo{
-        sceneTarget_.info().colorFormats, rhi::Format::kD32Float, cameraOrigin_, aovActive_, resolvedDefines_, motionHistory(), debugView_};
+    return SceneDrawInfo{sceneTarget_.info().colorFormats,
+                         rhi::Format::kD32Float,
+                         cameraOrigin_,
+                         aovActive_,
+                         resolvedDefines_,
+                         motionHistory(),
+                         debugView_,
+                         prepassFlag()};
 }
 
 TransformHistory SceneRenderer::motionHistory() const noexcept
@@ -1092,7 +1090,22 @@ TransformHistory SceneRenderer::motionHistory() const noexcept
                                         : TransformHistory{};
 }
 
-core::Result<> SceneRenderer::drawCustom(SceneDrawCallback draw)
+std::int32_t SceneRenderer::prepassFlag() const noexcept { return !prepassThisFrame_ ? 0 : halfTiles_ != 0 ? 3 : 2; }
+
+GraphicsState depthPrepassState(GraphicsState state, std::int32_t prepassFlag, std::optional<std::uint32_t> normals)
+{
+    state.depth = {true, true, rhi::CompareOp::kGreater};
+    for (std::size_t i = 0; i < state.colorTargets.size(); ++i)
+    {
+        if (prepassFlag != 3 || i != normals)
+        {
+            state.colorTargets[i].writeMask = rhi::ColorWriteMask::kNone;
+        }
+    }
+    return state;
+}
+
+core::Result<> SceneRenderer::drawCustom(SceneDrawCallback draw, SceneDrawCallback prepass)
 {
     if (!frameOpen_)
     {
@@ -1105,6 +1118,7 @@ core::Result<> SceneRenderer::drawCustom(SceneDrawCallback draw)
     SceneDraw recorded;
     recorded.lights = &activeLights();
     recorded.custom = std::move(draw);
+    recorded.customPrepass = std::move(prepass);
     draws_.push_back(std::move(recorded));
     return {};
 }
@@ -1188,7 +1202,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
     for (std::size_t k = 0; k < count; ++k)
     {
         const SceneDraw &draw = draws_[transmission ? order[k] : k];
-        if (prepass && draw.prepassPipeline.isNull())
+        if (prepass && draw.prepassPipeline.isNull() && !draw.customPrepass)
         {
             continue; // dessin externe, lignes, fil de fer : seulement dans la passe de scène
         }
@@ -1203,7 +1217,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
         }
         if (draw.custom)
         {
-            if (auto r = draw.custom(e, frameGroup_); !r)
+            if (auto r = (prepass ? draw.customPrepass : draw.custom)(e, frameGroup_); !r)
             {
                 return r;
             }
@@ -1228,7 +1242,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
             // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage), 3 si elle
             // écrit aussi les normales (G1312).
             std::vector<std::byte> constants = draw.pushConstants;
-            const std::int32_t flag = halfTiles_ != 0 ? 3 : 2;
+            const std::int32_t flag = prepassFlag();
             std::memcpy(constants.data(), &flag, sizeof flag);
             e.setPushConstants(constants);
         }
@@ -1583,7 +1597,7 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
         RenderGraphBuilder builder(graph_, known, device_.capabilities(), "scene", &featureFrameBindings_);
         for (const auto &feature : features_)
         {
-            if (feature->halfLightingTiles() == 0)
+            if ((feature->halfLightingTiles() & halfTiles_) == 0) // tuiles figées à beginFrame, avec les définitions des programmes
             {
                 continue;
             }
