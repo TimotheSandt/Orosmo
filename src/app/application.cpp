@@ -548,6 +548,7 @@ struct Application::Impl
     std::unique_ptr<ui::debug::DebugTools> debugTools; // API-25 : outils de debug (F12), avant l'interface et le monde
 
     renderer::RenderTarget composed;
+    bool outputInWindow = false;    // G1346 : dernière image dessinée droit dans la fenêtre, `composed` pas écrite
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
     renderer::Camera camera;
     core::SteadyClock steadyClock;
@@ -1394,7 +1395,7 @@ struct Application::Impl
 
     void publishComposed(const renderer::RenderTarget *target)
     {
-        if (target != &resized)
+        if (target != &resized) // nul compris
             return;
         composed = std::move(resized);
         resized.reset();
@@ -1717,10 +1718,23 @@ core::Result<bool> Application::frame()
         return true;
     }
     const rhi::Extent2D size{static_cast<std::uint32_t>(pixelW), static_cast<std::uint32_t>(pixelH)};
-    auto target = s.ensureComposed(size);
-    if (!target)
-        return makeError(target.error().code, "output target: " + target.error().message);
-    renderer::RenderTarget &composed = **target;
+    // G1346 : droit dans l'image de la fenêtre, si personne ne relira l'image composée. Sous OpenGL, le framebuffer de la fenêtre ne
+    // prend pas la profondeur de la scène (setRenderIntoOutput).
+    bool toWindow = false;
+    if (s.window && !cfg.readableOutput && !capturing && s.backend == rhi::Backend::kVulkan)
+    {
+        const auto desc = s.device->textureDesc(*backbuffer);
+        toWindow = desc && desc->format == rhi::Format::kRGBA8Unorm && desc->size.width == size.width && desc->size.height == size.height;
+    }
+    renderer::RenderTarget *target = nullptr;
+    if (!toWindow)
+    {
+        auto composed = s.ensureComposed(size);
+        if (!composed)
+            return makeError(composed.error().code, "output target: " + composed.error().message);
+        target = *composed;
+    }
+    const rhi::TextureHandle image = toWindow ? *backbuffer : target->color(0);
 
     s.camera.setAspect(size.width, size.height);
     s.scene->setOutputResolution(pixelW, pixelH);
@@ -1761,7 +1775,7 @@ core::Result<bool> Application::frame()
         RenderFrame render{*s.scene, s.camera, *encoder, size};
         ok = s.onRender(*this, render);
     }
-    const renderer::UpscaleTarget output{composed.color(0), rhi::Format::kRGBA8Unorm, size};
+    const renderer::UpscaleTarget output{image, rhi::Format::kRGBA8Unorm, size};
     // G1344 : pas de copie « upscale » entre la scène (ou son dernier effet) et `composed`, sauf pour l'image de la capture :
     // scene.png lit la cible de scène.
     s.scene->setRenderIntoOutput(!capturing || s.frame + 1 < cfg.captureFrames);
@@ -1779,11 +1793,10 @@ core::Result<bool> Application::frame()
             overlay->ui->draw(list);
         if (s.debugTools && s.debugTools->isOpen())
             s.debugTools->draw(list); // au-dessus de tout ; fermés : rien
-        ok = s.canvas->render(*encoder, list, {composed.color(0), rhi::Format::kRGBA8Unorm, size}, true);
+        ok = s.canvas->render(*encoder, list, {image, rhi::Format::kRGBA8Unorm, size}, true);
     }
-    if (ok)
-        ok = s.scene->blit().copy(*encoder, composed.color(0), s.scene->blit().linearSampler(), *backbuffer, rhi::Format::kRGBA8Unorm,
-                                  "app.present");
+    if (ok && !toWindow)
+        ok = s.scene->blit().copy(*encoder, image, s.scene->blit().linearSampler(), *backbuffer, rhi::Format::kRGBA8Unorm, "app.present");
     if (s.gpuTimers)
         s.gpuTimers->setEncoder(nullptr);
     auto submitted = s.device->submit(std::move(encoder));
@@ -1795,7 +1808,8 @@ core::Result<bool> Application::frame()
             LOG_WARNING("present after a failed frame: ", presented.error().message);
         return std::unexpected(!ok ? ok.error() : submitted.error());
     }
-    s.publishComposed(&composed);
+    s.publishComposed(target);
+    s.outputInWindow = toWindow;
     s.outputSize = size;
     ++s.frame;
 
@@ -2601,6 +2615,10 @@ std::uint64_t Application::frameIndex() const noexcept { return impl_->frame; }
 
 core::Result<renderer::Image> Application::readOutput()
 {
+    if (impl_->outputInWindow)
+        return makeError(
+            ErrorCode::kUnsupported,
+            "Application::readOutput: the last frame was drawn straight into the window (ApplicationSettings::readableOutput)");
     if (!impl_->composed.valid() || impl_->frame == 0)
         return makeError(ErrorCode::kNotFound, "Application::readOutput: no frame rendered yet");
     return renderer::readImage(*impl_->device, impl_->composed.color(0));
