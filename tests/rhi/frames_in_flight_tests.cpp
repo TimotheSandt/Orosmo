@@ -107,6 +107,66 @@ TEST_SUITE("rhi/backend/frames-in-flight")
         }
     }
 
+    TEST_CASE("G1390 a bind group destroyed while its encoder is recorded : kept until that frame is finished, even without beginFrame")
+    {
+        // Détruit avant la soumission de son encodeur, le groupe ne portait que la série de la soumission d'avant : une ressource
+        // créée entre deux images (avant l'attente de `beginFrame`) le libérait pendant que le GPU le lisait. Le calcul est long
+        // pour être encore en cours à ce moment, ce que l'horodatage écrit après lui confirme ; s'il est déjà fini, rien à vérifier.
+        FOR_EACH_BACKEND(backend)
+        {
+            for (std::uint32_t n = 1; n <= kMaxFramesInFlight; ++n)
+            {
+                CAPTURE(n);
+                Gpu gpu = makeGpu(backend, n);
+                const char *cs = R"(#version 450
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) buffer Data { uint words[]; };
+void main()
+{
+    uint x = gl_GlobalInvocationID.x;
+    for (int i = 0; i < 20000; ++i) { x = x * 1664525u + 1013904223u; x ^= x >> 13; }
+    words[gl_LocalInvocationID.x] = x;
+})";
+                auto pipe = gpu->createComputePipeline({.compute = gpu.shader(ShaderStage::kCompute, cs, "long")});
+                REQUIRE(pipe.has_value());
+                const BufferHandle words = gpu.buffer(BufferUsage::kStorage, {}, 64 * 4);
+                BindGroupDesc desc;
+                desc.entries = {{.binding = 0, .type = BindingType::kStorageBuffer, .buffer = words}};
+                REQUIRE(gpu->beginFrame().has_value());
+                auto group = gpu->createBindGroup(desc);
+                REQUIRE(group.has_value());
+                auto encoder = gpu->createCommandEncoder();
+                encoder->bindComputePipeline(*pipe);
+                encoder->setBindGroup(0, *group);
+                encoder->dispatch(256, 1, 1);
+                QueryPoolHandle end;
+                if (gpu->capabilities().timestampQueries)
+                {
+                    auto pool = gpu->createQueryPool(1, "end of the long dispatch");
+                    REQUIRE(pool.has_value());
+                    end = *pool;
+                    encoder->writeTimestamp(end, 0);
+                }
+                gpu->destroy(*group); // l'encodeur n'est pas encore soumis
+                REQUIRE(gpu->submit(std::move(encoder)).has_value());
+                for (std::uint32_t presents = 0; presents < n; ++presents)
+                    REQUIRE(gpu->present().has_value());
+                (void)gpu.buffer(BufferUsage::kVertex, {}, 16); // libère ce qui est prêt, sans attendre le GPU
+                const std::size_t pending = gpu->stats().pendingDestruction;
+                if (!end.isNull())
+                {
+                    auto finished = gpu->timestampsReady(end, 0, 1); // lu APRÈS le compte : pas fini ici, donc pas fini à la création
+                    REQUIRE(finished.has_value());
+                    if (!*finished)
+                        CHECK(pending == 1);
+                }
+                gpu->waitIdle();
+                CHECK(gpu->stats().pendingDestruction == 0);
+                gpu.expectNoValidationErrors();
+            }
+        }
+    }
+
     TEST_CASE("when beginFrame of frame k + framesInFlight returns, frame k is finished (upper bound of the CPU advance)")
     {
         FOR_EACH_BACKEND(backend)

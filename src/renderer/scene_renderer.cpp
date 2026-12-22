@@ -232,7 +232,14 @@ std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
     {
         tiles |= feature->halfLightingTiles();
     }
-    return device_.capabilities().compute ? tiles : 0;
+    if (tiles == 0 || !device_.capabilities().compute)
+    {
+        return 0;
+    }
+    // Les normales de la pré-passe prennent un attachement : s'il en manque, pas de demi-résolution (calcul entier, même image).
+    AovSet aovs = requestedAovs();
+    aovs.add(Aov::kNormals);
+    return aovs.count() + 1 <= device_.capabilities().maxColorAttachments ? tiles : 0;
 }
 
 std::vector<Define> SceneRenderer::lightmapShaderDefines() const
