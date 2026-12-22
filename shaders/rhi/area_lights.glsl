@@ -64,8 +64,8 @@ float ltcEdge(vec3 v1, vec3 v2)
 }
 
 // Surface au-dessus de l'horizon et assez loin (|centre|² > kLtcFarRatio × (|T|² + |B|²)) : sept points d'une règle de degré 5 au
-// lieu des arêtes du polygone, sans racine ni branche (G1308). Écart avec l'intégrale exacte : 1e-5 pour un facteur de forme de 0
-// à 1, 0,1 % au plus.
+// lieu des arêtes du polygone, sans racine ni branche (G1308). Écart avec l'intégrale exacte : 2e-5 au plus pour un facteur de
+// forme de 0 à 1 ; en relatif, 0,4 % au plus, pour une lampe rasante qui n'apporte presque rien.
 const float kLtcFarRatio = 8.0;
 
 float ltcFarPoint(vec3 q)
@@ -113,9 +113,9 @@ float ltcIntegrate(AreaLightFrame f, bool rectangle, bool twoSided)
         return 0.0;
     }
     // Un bord qui dépasse à peine sous l'horizon (lampe posée sur la surface éclairée) compte pour le carré de ce qui dépasse :
-    // négligé jusqu'à un vingtième de l'étendue.
+    // négligé jusqu'à un centième de l'étendue.
     float reach = dot(f.t, f.t) + dot(f.b, f.b);
-    if (f.center.z >= 0.95 * extent && dot(f.center, f.center) > kLtcFarRatio * reach)
+    if (f.center.z >= 0.99 * extent && dot(f.center, f.center) > kLtcFarRatio * reach)
     {
         float far = ltcFar(f, rectangle);
         return twoSided ? abs(far) : max(far, 0.0);

@@ -24,7 +24,9 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace rd = orosmo::renderer;
@@ -514,6 +516,104 @@ void main()
             CHECK(v[37] == rd::kLtcTable[(5 * 32 + 7) * 8 + 1]);
             CHECK(v[38] == rd::kLtcTable[(20 * 32 + 31) * 8 + 4]);
             CHECK(v[39] == 2.0f);
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1308 ltcIntegrate on the GPU: the seven-point rule of a distant light and the clipped polygon stay within 3e-5 of the "
+              "CPU integral, above the horizon, on it and across it")
+    {
+        const char *cs = R"(#version 450
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "light_block.glsl"
+#include "area_lights.glsl"
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { float o[]; };
+layout(set = 0, binding = 2, std430) readonly buffer In { vec4 f[]; };
+void main()
+{
+    for (int k = 0; k < 8; ++k)
+    {
+        AreaLightFrame frame = AreaLightFrame(f[3 * k].xyz, f[3 * k + 1].xyz, f[3 * k + 2].xyz);
+        o[k] = ltcIntegrate(frame, f[3 * k].w > 0.5, f[3 * k + 1].w > 0.5);
+    }
+}
+)";
+        // Centre (w : 1 rectangle, 0 disque), T (w : deux faces), B, dans le repère où l'horizon est z = 0.
+        const glm::vec4 frames[8 * 3] = {
+            {3.07f, 0.0f, 0.7601f, 1.0f}, {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // traverse l'horizon : découpé (revue de #189)
+            {3.07f, 0.0f, 0.7995f, 1.0f}, {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // dépasse à peine : sept points
+            {3.10f, 0.0f, 0.8f, 1.0f},    {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // posé sur l'horizon : sept points
+            {1.0f, 2.0f, 3.0f, 1.0f},     {0.5f, 0.0f, 0.1f, 0.0f},
+            {0.0f, 0.4f, 0.2f, 0.0f}, // au-dessus : sept points
+            {0.3f, 0.2f, 1.2f, 1.0f},     {0.5f, 0.0f, 0.1f, 0.0f},
+            {0.0f, 0.4f, 0.2f, 0.0f}, // proche : polygone
+            {4.1f, 0.0f, 0.7995f, 0.0f},  {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -1.0f, 0.0f, 0.0f}, // disque qui dépasse à peine
+            {1.0f, 1.0f, 3.0f, 0.0f},     {0.5f, 0.0f, 0.0f, 1.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // disque vu de dos, deux faces
+            {1.0f, 1.0f, 3.0f, 0.0f},     {0.5f, 0.0f, 0.0f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // le même, une seule face : 0
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            CompileOptions options;
+            options.name = "area-lights-far";
+            options.includeResolver = fileIncludeResolver({shaderDir()});
+            auto shader = createShaderFromGlsl(*gpu.device, ShaderStage::kCompute, cs, options);
+            INFO((shader ? std::string() : shader.error().message));
+            REQUIRE(shader.has_value());
+            auto pipe = gpu->createComputePipeline({.compute = *shader});
+            REQUIRE(pipe.has_value());
+            const BufferHandle in = gpu.buffer(BufferUsage::kStorage, std::as_bytes(std::span(frames)), sizeof frames);
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 8 * 4);
+            BindGroupDesc g;
+            auto lights = rd::LightManager::create(*gpu.device, 1); // le bloc des lumières reste déclaré par area_lights.glsl
+            REQUIRE(lights.has_value());
+            REQUIRE(lights->upload().has_value());
+            g.entries = {{.binding = 0, .type = BindingType::kStorageBuffer, .buffer = out},
+                         {.binding = 1, .type = BindingType::kStorageBuffer, .buffer = lights->buffer().handle()},
+                         {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = in}};
+            auto group = gpu->createBindGroup(g);
+            REQUIRE(group.has_value());
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, *group);
+                    e.dispatch(1, 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, 8 * 4);
+            REQUIRE(data.has_value());
+            float v[8];
+            std::memcpy(v, data->data(), sizeof v);
+            for (int k = 0; k < 8; ++k)
+            {
+                INFO("frame ", k);
+                const glm::vec3 c(frames[3 * k]);
+                const glm::vec3 t(frames[3 * k + 1]);
+                const glm::vec3 b(frames[3 * k + 2]);
+                std::vector<glm::vec3> polygon;
+                if (frames[3 * k].w > 0.5f)
+                    polygon = {c - t - b, c + t - b, c + t + b, c - t + b};
+                else
+                    for (int i = 0; i < 16; ++i)
+                    {
+                        const float angle = 6.28318531f * static_cast<float>(i) / 16.0f;
+                        polygon.push_back(c + std::cos(angle) * t + std::sin(angle) * b);
+                    }
+                const float reference = rd::ltcIntegrate(polygon, frames[3 * k + 1].w > 0.5f);
+                CHECK(std::abs(v[k] - reference) < 3e-5f);
+                if (k != 7)
+                    CHECK(reference > 1e-3f);
+            }
+            CHECK(v[7] == 0.0f);
             gpu.expectNoValidationErrors();
         }
     }

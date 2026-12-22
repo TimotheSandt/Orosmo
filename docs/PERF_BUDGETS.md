@@ -180,9 +180,10 @@ nouvelle (simple précision comparée à la double, deux millions de paires).
 
 ### Coût de chaque effet seul (2026-12-21, G1308 à G1311)
 
-`python3 tools/lighting_costs.py --isolated --api vulkan --size 1430x1683` donne ce tableau : chaque effet seul, tout le reste
-éteint. Ici : release, Vulkan, sans fenêtre, 300 images, 10e centile, meilleur de deux tours entrelacés avant / après, un
-navigateur ouvert à côté. Les postes que le lot ne touche pas varient jusqu'à 0,9 ms d'une série à l'autre : c'est le bruit.
+Chaque effet seul, tout le reste éteint. Release, Vulkan, 1430 × 1683, sans fenêtre, 300 images, 10e centile, meilleur de deux tours
+entrelacés avant / après (script d'essai, hors du dépôt), un navigateur ouvert à côté. Pour refaire la mesure sur une version :
+`python3 tools/lighting_costs.py --isolated --api vulkan --size 1430x1683 --frames 300 --runs 3` ; l'outil garde la médiane des tours,
+pas le meilleur, donc des valeurs un peu plus hautes. Les postes que le lot ne touche pas varient jusqu'à 0,9 ms d'une série à l'autre : c'est le bruit.
 
 | Effet seul | Ajouté avant (ms) | Ajouté après (ms) | Où |
 | --- | ---: | ---: | --- |
