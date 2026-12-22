@@ -107,6 +107,8 @@ constexpr LightingEffectFlag kLightingEffectFlags[] = {
     {"--gi-volumes", &LightingEffects::giVolumes},
     {"--gi-cascades", &LightingEffects::giCascades},
     {"--half-gi", &LightingEffects::halfGi},
+    {"--half-shadows", &LightingEffects::halfShadows},
+    {"--half-exact-edges", &LightingEffects::halfExactEdges},
     {"--glass", &LightingEffects::glass},
 };
 
@@ -1080,7 +1082,8 @@ std::string describeLightingEffects(const LightingEffects &effects)
         {"soft-shadows", effects.softShadows},           {"emissive-lighting", effects.emissiveLighting},
         {"gi", effects.globalIllumination},              {"baked-lighting", effects.bakedLighting},
         {"dedicated-shadows", effects.dedicatedShadows}, {"gi-volumes", effects.giVolumes}, {"gi-cascades", effects.giCascades},
-        {"half-gi", effects.halfGi},                     {"glass", effects.glass},
+        {"half-gi", effects.halfGi},                     {"half-shadows", effects.halfShadows},
+        {"half-exact-edges", effects.halfExactEdges},    {"glass", effects.glass},
     };
     std::string text;
     for (const auto &[name, on] : states)
@@ -1101,7 +1104,7 @@ void printUsage(std::ostream &out)
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S] [--dynamic-resolution MS]\n"
         << "              [--dof D,N[,F]] [--motion-blur S]\n"
-        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades|--half-gi|--glass on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
+        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades|--half-gi|--half-shadows|--half-exact-edges|--glass on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--perf-report <file> [--perf-frames N]]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
@@ -1176,7 +1179,8 @@ void printUsage(std::ostream &out)
     out << "          stool with dedicated shadows, a glass ball that refracts what is behind it. Each effect is on; --point-shadows,\n";
     out << "          --area-lights (point lights instead), --ssr, --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off\n";
     out << "          turn one off (same camera: compare captures); --glass off removes the glass ball and its stand.\n";
-    out << "          --half-gi off computes the global illumination for every pixel instead of one out of four (enlarged).\n";
+    out << "          --half-gi off computes the global illumination for every pixel instead of one out of four (enlarged);\n";
+    out << "          --half-shadows off does the same for the shadows; --half-exact-edges off is faster (small steps on thin shadows).\n";
     out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
     out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
     out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";

@@ -188,6 +188,12 @@ struct ShadowSettings
     std::uint32_t contactSteps = 12; // 2 à 64
     float contactThickness = 0.15f;  // m, 0,001 à 10
 
+    // G1312 : ombres calculées pour un pixel sur quatre avant la scène, puis agrandies en suivant les surfaces (calcul entier aux bords
+    // des objets, pour les transparents, et au-delà de quatre lumières ombrées). Trois à quatre fois moins cher ; les pénombres ont
+    // un grain un peu plus gros, les détails d'ombre d'un pixel s'adoucissent. Les ombres de contact restent par pixel. Demande le
+    // compute ; la pré-passe de profondeur tourne alors toujours (half_lighting.hpp).
+    bool halfResolution = false;
+
     // M10 L6b : comparaison exacte (flottants compris), pour ne compter que les vrais changements (`lightingRevision`).
     friend bool operator==(const ShadowSettings &, const ShadowSettings &) noexcept = default;
 };
@@ -257,6 +263,7 @@ struct ShadowStats
 class ShadowFeature : public RenderFeature
 {
   public:
+    static constexpr const char *kHalfPass = "shadow.half"; // G1312
     using CasterId = std::uint32_t;
 
     // `shaderDirectory` : shaders/rhi (shadow_*.vert/frag, mesh.vert/frag pour les variantes réceptrices).
@@ -275,6 +282,9 @@ class ShadowFeature : public RenderFeature
     std::string name() const override { return "shadows"; }
     core::Result<> prepare(const FrameData &frame) override;
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
+    std::uint32_t halfLightingTiles() const noexcept override; // G1312
+    core::Result<> declareHalfLighting(RenderGraphBuilder &builder, const HalfLightingTargets &targets) override;
+    void frameEnded() noexcept override;
     // A61 C : atlas, cache et passes que le plan de l'image demande (cache statique, copies, atlas) ; un cache d'ombres stable
     // garde le graphe, une vue à redessiner ou à recopier le reconstruit.
     std::optional<std::uint64_t> passSignature() const override;
@@ -547,6 +557,11 @@ class ShadowFeature : public RenderFeature
     std::shared_ptr<ShaderProgram> copyProgram_;
     std::shared_ptr<ShaderProgram> receiverProgram_;
     std::shared_ptr<ShaderProgram> instancedReceiverProgram_;
+    // G1315 : plus de quatre lumières ombrées vues depuis le dernier setSettings : les programmes gardent le calcul entier (collant : une
+    // recompilation au plus).
+    bool halfOverflow_ = false;
+    std::shared_ptr<ShaderProgram> halfProgram_;   // shadow_half.comp, chargé à la première image à demi-résolution (G1312)
+    std::vector<rhi::BindGroupHandle> halfGroups_; // ses groupes de l'image
     // API-26 : variantes de receiverProgramWith, par (définitions dans l'ordre donné, instancié).
     mutable std::map<std::pair<std::vector<Define>, bool>, std::shared_ptr<ShaderProgram>> receiverVariants_;
 

@@ -59,6 +59,10 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
 // API-24 : réglages d'ombre de l'objet (shadow_flags.glsl) ; bit 0 : l'objet ne reçoit pas d'ombre. Un bit par dessin, pas de
 // variante de pipeline.
 #include "shadow_flags.glsl"
+// Pixel qui choisit la rotation du disque de la pénombre : celui du fragment, ou celui que donne un shader de calcul (shadow_half.comp).
+#ifndef OROSMO_SHADOW_PIXEL
+#define OROSMO_SHADOW_PIXEL gl_FragCoord.xy
+#endif
 
 // M10 bis L11 : profondeur (reverse-Z) de la scène de l'image précédente, recopiée par ShadowFeature (kContactDepthBinding du groupe 0,
 // seulement avec OROSMO_CONTACT_SHADOWS, que ShadowFeature::shaderDefines donne quand les ombres de contact sont allumées).
@@ -247,7 +251,7 @@ float orosmoPcss(OrosmoPcssView v, vec3 p, vec3 n, float depth, float minRadius,
     {
         gradient *= maxSlope / slope;
     }
-    const float angle = orosmoShadows.soft.w > 0.0 ? 6.28318531 * orosmoPcssNoise(gl_FragCoord.xy) : 0.0;
+    const float angle = orosmoShadows.soft.w > 0.0 ? 6.28318531 * orosmoPcssNoise(OROSMO_SHADOW_PIXEL) : 0.0;
     const vec2 firstSpoke = vec2(cos(angle), sin(angle));
     const int searchCount = int(orosmoShadows.soft.y);
     // Bloqueurs (M10 L4b) : échantillons de la zone (rayon wMax) dont la profondeur lue est plus proche de la lumière que le plan du
@@ -462,7 +466,7 @@ float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
     }
     const int steps = int(c.y);
     const float stepLength = c.x / c.y;
-    const float start = orosmoPcssNoise(gl_FragCoord.xy);
+    const float start = orosmoPcssNoise(OROSMO_SHADOW_PIXEL);
     // Taille d'un pixel à la distance du point (contactDepth.w : 2 / (P[1][1] × hauteur) ; × distance en perspective) : le rayon part
     // à deux pixels de la surface le long de la normale et ne compte un objet que s'il passe derrière de plus de deux pixels (pas
     // d'ombre de la surface sur elle-même, ni de marches sur une face rasante).

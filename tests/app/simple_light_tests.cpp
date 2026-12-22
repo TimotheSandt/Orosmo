@@ -685,6 +685,91 @@ TEST_SUITE("app/simple/gpu")
             (void)on;
         }
     }
+    TEST_CASE("G1312 setShadowHalfResolution : off by default ; on, almost the same picture (soft edges a little different), its pass "
+              "before the scene ; five shadowed lights, a shape that receives none, contact shadows ; off, the picture of before")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows().setSoftShadows();
+            CHECK_FALSE(d.game.shadowHalfResolution());
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+                p.cube({.position = {0.0f, 0.5f, 0.0f}, .size = {0.8f, 1.0f, 0.8f}, .color = Color::grey});
+                p.sphere({.position = {1.3f, 0.5f, 0.6f}, .size = {1.0f, 1.0f, 1.0f}, .color = Color::red});
+                // Receives no shadow : the half resolution must not give it one.
+                p.cube({.position = {-1.5f, 0.05f, 0.8f}, .size = {1.2f, 0.1f, 1.2f}, .color = Color::green}).setShadow(Shadow::NoReceive);
+                p.sunLight({0.6f, -1.0f, -0.4f}, Color::white, 0.5f);
+                // Four more shadowed lights : the fifth of all has no channel and is computed whole.
+                for (const float x : {-2.0f, -0.7f, 0.7f, 2.0f})
+                    p.spotLight({x, 3.0f, 2.0f}, {-0.3f * x, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f).setShadow(Shadow::Cast);
+                p.ambientLight(0.1f);
+                p.placeCamera({0.0f, 2.6f, 4.2f}, {0.0f, 0.2f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::SceneRenderer &renderer = d.application->scene();
+            const auto passes = [&] { return renderer.renderGraph().executionOrder(); };
+            const auto whole = d.picture();
+            CHECK(d.shadowViews() >= 5);
+            CHECK(std::ranges::count(passes(), "shadow.half") == 0);
+
+            d.game.setShadowHalfResolution(true);
+            CHECK(d.game.shadowHalfResolution());
+            const auto half = d.picture();
+            dump(whole, std::string("g1312-whole-") + std::string(rhi::toString(backend)));
+            dump(half, std::string("g1312-half-") + std::string(rhi::toString(backend)));
+            const std::vector<std::string> order = passes();
+            const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+            CHECK(rank("shadow.half") < rank("scene"));
+            CHECK(rank("half.guide") < rank("scene"));
+            CHECK(rank("shadow.atlas") < static_cast<std::ptrdiff_t>(order.size()));
+            std::size_t apart = 0;
+            for (std::size_t i = 0; i < whole.rgba.size(); i += 4)
+                apart += std::abs(int{whole.rgba[i + 1]} - int{half.rgba[i + 1]}) > 24 ? 1u : 0u;
+            INFO("largest difference ", largestDifference(whole, half), ", pixels more than 24/255 apart: ", apart);
+            CHECK(apart < whole.rgba.size() / 4 / 100); // under 1 %, in the soft edges
+            CHECK(largestDifference(whole, half) > 0);  // the shadows do come from the half-resolution pass
+
+            // Fast edges : no whole computation in the programs. Five shadowed lights : the shadows keep it (one has no channel).
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Fast);
+            CHECK((d.game.halfResolutionEdges() == HalfResolutionEdges::Fast));
+            const auto defined = [&](const char *name)
+            { return std::ranges::any_of(renderer.shaderDefines(), [name](const auto &define) { return define.first == name; }); };
+            const auto fast = d.picture();
+            CHECK(defined("OROSMO_HALF_FAST_EDGES"));
+            CHECK_FALSE(defined("OROSMO_SHADOW_HALF_ALL"));
+            std::size_t fastApart = 0;
+            for (std::size_t i = 0; i < whole.rgba.size(); i += 4)
+                fastApart += std::abs(int{whole.rgba[i + 1]} - int{fast.rgba[i + 1]}) > 24 ? 1u : 0u;
+            INFO("fast edges: pixels more than 24/255 apart: ", fastApart);
+            CHECK(fastApart < whole.rgba.size() / 4 / 50); // under 2 %
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Exact);
+            CHECK(largestDifference(d.picture(), half) == 0);
+
+            d.game.setShadowHalfResolution(false);
+            CHECK(largestDifference(d.picture(), whole) == 0);
+            CHECK(std::ranges::count(passes(), "shadow.half") == 0);
+
+            // Contact shadows stay computed for each pixel, on top of the half-resolution shadows.
+            orosmo::renderer::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            renderer.setDepthAsTextureEnabled(true);
+            orosmo::renderer::ShadowSettings settings = shadows->settings();
+            settings.contactShadows = true;
+            REQUIRE(shadows->setSettings(settings).has_value());
+            d.game.setShadowHalfResolution(true);
+            d.picture();
+            CHECK(shadows->settings().halfResolution);
+            CHECK(shadows->stats().contactShadows);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
     TEST_CASE("G1304 bloom and tonemapping redone after the reflections added later : same picture, still last in the graph")
     {
         REQUIRE_GPU_ALLOWED();

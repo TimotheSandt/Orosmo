@@ -20,6 +20,14 @@ const float kHalfNormalDistance2 = 0.01;
 // valeur, prise plus loin, serait décalée (l'angle paraîtrait trop clair). Sous trois quarts, calcul entier.
 const float kHalfMinWeight = 0.75;
 
+// Bords rapides (HalfLightingEdges::kFast, définition OROSMO_HALF_FAST_EDGES) : aucun calcul entier dans le programme, un pixel sans voisin
+// sur sa surface prend le plus ressemblant. Seulement pour ce qui est dans la pré-passe : un objet transparent, ou dessiné hors d'elle
+// (OROSMO_OUTSIDE_PREPASS : foules, objets pilotés par le GPU), lirait la lumière de ce qui est derrière lui.
+#if defined(OROSMO_HALF_FAST_EDGES) && !defined(OROSMO_TRANSPARENT) && !defined(OROSMO_PBR_ALPHA_BLEND) && !defined(OROSMO_PBR_TRANSMISSION) &&     \
+    !defined(OROSMO_OUTSIDE_PREPASS)
+#define OROSMO_HALF_ONLY 1
+#endif
+
 bool orosmoHalfUsable = false;
 ivec2 orosmoHalfTile;
 ivec2 orosmoHalfTexels[4];
@@ -40,6 +48,10 @@ void orosmoHalfPrepare(vec3 position, vec3 n)
     const vec2 base = floor(at);
     const vec2 f = at - base;
     vec4 weights = vec4(0.0);
+#ifdef OROSMO_HALF_ONLY
+    float closest = 1.0e30;
+    int nearest = 0;
+#endif
     for (int k = 0; k < 4; ++k)
     {
         const vec2 corner = vec2(float(k & 1), float(k >> 1));
@@ -53,10 +65,20 @@ void orosmoHalfPrepare(vec3 position, vec3 n)
         // guide.z vaut 0 sans surface : l'écart n'est alors jamais sous la tolérance.
         const bool same = abs(guide.z - expected) < kHalfPlaneTolerance * guide.z && dot(turned, turned) < kHalfNormalDistance2;
         weights[k] = same ? w.x * w.y : 0.0;
+#ifdef OROSMO_HALF_ONLY
+        const float gap = abs(guide.z - expected) / max(guide.z, 1.0e-3) + dot(turned, turned);
+        nearest = gap < closest ? k : nearest;
+        closest = min(gap, closest);
+#endif
     }
     const float total = weights.x + weights.y + weights.z + weights.w;
+#ifdef OROSMO_HALF_ONLY
+    orosmoHalfUsable = true;
+    orosmoHalfWeights = total > 0.0 ? weights / total : vec4(equal(ivec4(nearest), ivec4(0, 1, 2, 3)));
+#else
     orosmoHalfUsable = total >= kHalfMinWeight;
     orosmoHalfWeights = orosmoHalfUsable ? weights / total : vec4(0.0);
+#endif
 }
 
 // Valeur agrandie de la tuile `tile` (seulement si orosmoHalfUsable).

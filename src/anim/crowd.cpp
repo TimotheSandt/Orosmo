@@ -139,6 +139,7 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
             fit.features & ~(renderer::kPbrTransmission | renderer::kPbrTransmissionMap | renderer::kPbrThicknessMap);
         std::vector<renderer::Define> defines = renderer::pbrDefines(features);
         defines.insert(defines.end(), options.extraDefines.begin(), options.extraDefines.end());
+        defines.emplace_back("OROSMO_OUTSIDE_PREPASS", "1"); // G1315 : jamais d'éclairage lu à demi-résolution sans son calcul entier
         auto program = library.loadGraphics(shaderDirectory / "mesh_pbr_crowd.vert", shaderDirectory / "mesh_pbr.frag", defines);
         if (!program)
         {

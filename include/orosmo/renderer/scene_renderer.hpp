@@ -191,6 +191,11 @@ class SceneRenderer
     // périphérique sans compute. Non nul : pré-passe, normales et profondeur échantillonnable, même sans `setDepthPrepass`.
     std::uint32_t halfLightingTiles() const noexcept;
     const HalfLighting &halfLighting() const noexcept { return half_; }
+    // G1315 : bords de l'éclairage à demi-résolution ; `kExact` par défaut. Pris en compte au `beginFrame` suivant (programmes
+    // recompilés). En `kFast`, un dessin externe absent de la pré-passe compile ses programmes de maillage avec
+    // OROSMO_OUTSIDE_PREPASS (calcul entier), comme les foules et `GpuScene`.
+    void setHalfLightingEdges(HalfLightingEdges edges) noexcept { halfEdges_ = edges; }
+    HalfLightingEdges halfLightingEdges() const noexcept { return halfEdges_; }
 
     // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
     // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
@@ -590,6 +595,7 @@ class SceneRenderer
     // la suivante.
     std::vector<RenderFeature *> halfFeatures_;
     HalfLighting half_;
+    HalfLightingEdges halfEdges_ = HalfLightingEdges::kExact;
     bool cameraRelative_ = false;
     glm::vec3 cameraOrigin_{0.0f};
     bool depthAsTextureEnabled_ = false;

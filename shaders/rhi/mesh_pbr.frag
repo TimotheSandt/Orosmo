@@ -147,6 +147,7 @@ vec2 surfaceUv;                                            // UV vues à travers
 #else
 float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye) { return 1.0; }
 #endif
+#include "shadow_upsample.glsl" // G1312
 
 struct Surface
 {
@@ -293,7 +294,7 @@ vec3 lightContribution(int i, Surface s)
         return vec3(0.0); // rien à ombrer : ni recherche ni filtre (G1306)
     }
 #endif
-    const float shadow = orosmoLightShadow(i, crntPos, s.n, toLight, camera.position);
+    const float shadow = orosmoLightShadowUpsampled(i, crntPos, s.n, toLight, camera.position);
 #ifdef OROSMO_PBR_LAYERS
     sheenLight += sheenHere * shadow;
     coatLight += coatHere * shadow;
@@ -592,6 +593,7 @@ void main()
 #endif
 #ifdef OROSMO_HALF_LIGHTING
     orosmoHalfPrepare(crntPos, s.n);
+    orosmoHalfShadowPrepare();
 #endif
 #ifdef OROSMO_GI
     float giWeight;

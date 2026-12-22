@@ -786,6 +786,25 @@ void Game::applySoftShadows()
         LOG_WARNING("setSoftShadows: ", set.error().message);
 }
 
+Game &Game::setShadowHalfResolution(bool on)
+{
+    shadowHalf_ = on;
+    applyShadowHalfResolution();
+    return *this;
+}
+
+// As `applySoftShadows` : the shadows of the application, when this game asked for them ; before `attach`, kept for it.
+void Game::applyShadowHalfResolution()
+{
+    rd::ShadowFeature *shadows = app_ != nullptr && shadowQualityAsked_ ? app_->shadows() : nullptr;
+    if (shadows == nullptr || shadows->settings().halfResolution == shadowHalf_)
+        return;
+    rd::ShadowSettings settings = shadows->settings();
+    settings.halfResolution = shadowHalf_;
+    if (auto set = shadows->setSettings(settings); !set)
+        LOG_WARNING("setShadowHalfResolution: ", set.error().message);
+}
+
 Game &Game::enableReflections(ReflectionQuality quality)
 {
     reflectionsAsked_ = true;
@@ -832,6 +851,20 @@ void Game::applyTransparencyMode()
         return;
     app_->scene().setTransparencyMode(transparencyMode_ == TransparencyMode::WeightedBlended ? rd::TransparencyMode::kWeightedBlended
                                                                                              : rd::TransparencyMode::kSorted);
+}
+
+Game &Game::setHalfResolutionEdges(HalfResolutionEdges edges)
+{
+    halfEdges_ = edges;
+    applyHalfResolutionEdges();
+    return *this;
+}
+
+void Game::applyHalfResolutionEdges()
+{
+    if (app_ != nullptr)
+        app_->scene().setHalfLightingEdges(halfEdges_ == HalfResolutionEdges::Fast ? rd::HalfLightingEdges::kFast
+                                                                                   : rd::HalfLightingEdges::kExact);
 }
 
 Game &Game::enableGlobalIllumination(GlobalIlluminationQuality quality)
@@ -1325,8 +1358,9 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     applyUpscaler();
     applyDynamicResolution();
     applyReflections();
-    applyTransparencyMode(); // M10 bis L5
-    readDesyncOptions();     // API-32 : the debug delay of `desyncStart`, launch options only
+    applyTransparencyMode();    // M10 bis L5
+    applyHalfResolutionEdges(); // G1315
+    readDesyncOptions();        // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
     learnAttach(firstScene); // API-33 : the learned file, the setting, the automatic test
@@ -1510,6 +1544,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (auto set = shadows->setSettings(shadowSettings(shadowQuality_, softShadows_));
             !set) // before any shape reads the receiver group
             fail("shadows: " + set.error().message);
+        applyShadowHalfResolution();
     }
     startServices();
     startCompute(); // API-42 : the commands of the compute programs, the height planes (`Application::onRender`)
@@ -1612,6 +1647,7 @@ void Game::detach()
         giReflections_.clear();
         if (transparencyMode_ != TransparencyMode::Sorted) // M10 bis L5 : the renderer's default again
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
+        app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;
