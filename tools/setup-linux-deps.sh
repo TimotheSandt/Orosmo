@@ -56,9 +56,9 @@ fi
     # installé ; le relancer ne fait rien.
     if ls "$(dirname "$DEST")"/vcpkg/info/glm_*_"$TRIPLET".list >/dev/null 2>&1; then
         echo "glm (vcpkg) introuvable, mais noté comme installé : supprimer $(dirname "$DEST") (dossier généré)," \
-             "relancer '~/vcpkg/vcpkg install' à la racine du dépôt ($ROOT), puis make" >&2
+             "relancer '$VCPKG_ROOT/vcpkg install' à la racine du dépôt ($ROOT), puis make" >&2
     else
-        echo "glm (vcpkg) introuvable : lancer '~/vcpkg/vcpkg install' à la racine du dépôt ($ROOT), puis make" >&2
+        echo "glm (vcpkg) introuvable : lancer '$VCPKG_ROOT/vcpkg install' à la racine du dépôt ($ROOT), puis make" >&2
     fi
     exit 1; }
 for f in /usr/include/stb/stb_image.h /usr/include/shaderc/shaderc.hpp /usr/include/freetype2/ft2build.h \

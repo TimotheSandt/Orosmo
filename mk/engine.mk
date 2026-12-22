@@ -649,7 +649,11 @@ install install-deps:
 	        --triplet=$(VCPKG_TRIPLET) \
 	        --x-manifest-root=. \
 	        --x-install-root=$(VCPKG_INSTALLED_ROOT) \
-	        --no-print-usage; \
+	        --no-print-usage || exit 1; \
+	    if [ ! -f "$(VCPKG_INSTALLED_ROOT)/$(VCPKG_TRIPLET)/include/glm/glm.hpp" ]; then \
+	        echo "glm is recorded as installed but its files are missing: remove $(VCPKG_INSTALLED_ROOT) (generated) and run this again" >&2; \
+	        exit 1; \
+	    fi; \
 	else \
 	    [ -f vcpkg.json ] || printf '{\n  "name": "engine",\n  "version": "0.1.0",\n  "dependencies": []\n}\n' > vcpkg.json; \
 	    LIBDIR="$(VCPKG_INSTALLED_DIR)/lib"; \
