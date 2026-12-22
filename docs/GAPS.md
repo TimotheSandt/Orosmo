@@ -417,7 +417,7 @@ code). Chemins de M2 ; depuis M3, `src/UI/` est `src/ui/legacy/`. À traiter sur
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
-| G129 | Vulkan : barrières conservatrices | `memoryBarrierAll` avant et après les passes qui lient du stockage (`src/rhi/vulkan/README.md`) : correct, pas optimal (comme G70 côté OpenGL) | M5 |
+| G129 | Vulkan : barrières conservatrices | **En partie fait (G1342, 2026-12-22)** : une seule barrière par commande, après elle ; les commandes qui n'écrivent que des images ne rendent plus leurs écritures visibles aux lectures de tampons (`imageBarrier`, `src/rhi/vulkan/README.md`). Restent tout contre tout : les commandes qui écrivent un tampon ; pas de suivi par ressource (comme G70 côté OpenGL) | M5 |
 | G130 | Vulkan : une seule file | Graphique, calcul et transfert sur la même file ; pas de file de calcul asynchrone | M5 |
 | G131 | Vulkan : ressource détruite avant `submit` | Une ressource détruite entre l'enregistrement d'un encodeur et son `submit` n'est pas protégée | M5 |
 | G132 | Vulkan : limites d'API | Requête de temps écrite deux fois dans une passe : `kUnsupported` ; `drawIndexedIndirect` refuse un décalage d'indices non nul (comme OpenGL) ; limites de descripteurs dynamiques non vérifiées au-delà de celles du pilote | M5 |

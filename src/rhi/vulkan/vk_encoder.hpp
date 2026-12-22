@@ -88,6 +88,7 @@ class VkEncoder final : public CommandEncoder
         VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     };
     bool inPass_ = false;
+    bool passWritesBuffers_ = false; // un pipeline de la passe ouverte peut écrire un tampon (G1342)
     std::vector<PassAttachment> passAttachments_;
     std::vector<Format> passColorFormats_;
     Format passDepthFormat_ = Format::kUndefined;
