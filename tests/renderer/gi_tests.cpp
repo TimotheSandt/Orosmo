@@ -16,6 +16,7 @@
 
 #include <orosmo/assets/render_model.hpp>
 #include <orosmo/core/profiler.hpp>
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
@@ -226,8 +227,8 @@ struct GiScene
     }
 };
 
-// Boîte de Cornell : intérieur [-2, 2] × [0, 3] × [-2, 2], murs de 0,2 m, lumière ponctuelle sous le plafond.
-void buildCornell(GiScene &scene)
+// La pièce et la caméra de la boîte de Cornell, sans lumière : intérieur [-2, 2] × [0, 3] × [-2, 2], murs de 0,2 m.
+void buildCornellRoom(GiScene &scene)
 {
     const glm::vec3 white(0.75f);
     scene.add(box({0, -0.1f, 0}, {2.2f, 0.1f, 2.2f}, white, "cornell.floor"));
@@ -236,12 +237,18 @@ void buildCornell(GiScene &scene)
     scene.add(box({2.1f, 1.5f, 0}, {0.1f, 1.6f, 2.2f}, {0.05f, 0.85f, 0.05f}, "cornell.green"));
     scene.add(box({0, 1.5f, -2.1f}, {2.2f, 1.6f, 0.1f}, white, "cornell.back"));
     scene.add(box({0, 1.5f, 2.1f}, {2.2f, 1.6f, 0.1f}, white, "cornell.front"));
+    scene.camera.setPosition({0.0f, 2.2f, 1.8f});
+    scene.camera.lookAt({0.0f, 0.0f, -0.2f});
+}
+
+// Boîte de Cornell : la pièce, et une lumière ponctuelle sous le plafond.
+void buildCornell(GiScene &scene)
+{
+    buildCornellRoom(scene);
     // Portée infinie : sans atténuation (la portée finie ramène l'intensité au seuil 1/256 à cette distance).
     scene.lights->addLight(
         rd::pointLight({.position = {0.0f, 2.6f, 0.0f}, .color = glm::vec3(1.0f), .intensity = 1.0f, .range = INFINITY}));
     REQUIRE(scene.lights->upload().has_value());
-    scene.camera.setPosition({0.0f, 2.2f, 1.8f});
-    scene.camera.lookAt({0.0f, 0.0f, -0.2f});
 }
 
 constexpr rd::IrradianceVolumeDesc kCornellVolume{.boxMin = {-1.85f, 0.1f, -1.85f}, .boxMax = {1.85f, 2.9f, 1.85f}, .spacing = 0.925f};
@@ -595,6 +602,163 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(scene.renderer->halfLightingTiles() == 0);
             scene.render(1, kLarge);
             CHECK(std::ranges::count(passes(), "half.guide") == 0);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1380 half-resolution area lights: off by default; on, a fourth tile and the pass 'area.half' between the guide and the "
+              "scene, almost the same picture as every pixel computed; off again, the picture of before; also without a plugin that asks "
+              "for the half resolution; nothing without an area light that has no shadow")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            // Pas de lumière ponctuelle : seules les lampes de surface, et leur rebond, éclairent la pièce.
+            buildCornellRoom(scene);
+            scene.add(box({0.4f, 0.4f, 0.1f}, {0.35f, 0.4f, 0.35f}, glm::vec3(0.7f), "half.box"));
+            // Un panneau sous le plafond, tourné vers le sol, et un disque devant le mur du fond, tourné vers la caméra : le sol au
+            // pied du disque est l'endroit où leur lumière tourne le plus vite.
+            scene.lights->addLight(rd::rectLight({.position = {-0.6f, 2.9f, 0.0f},
+                                                  .direction = {0, -1, 0},
+                                                  .width = 1.6f,
+                                                  .height = 1.0f,
+                                                  .color = {1.0f, 0.8f, 0.5f},
+                                                  .intensity = 6.0f,
+                                                  .range = 8.0f}));
+            scene.lights->addLight(rd::diskLight(
+                {.position = {0.9f, 0.6f, -1.9f}, .direction = {0, 0, 1}, .radius = 0.3f, .color = {0.4f, 0.6f, 1.0f}, .intensity = 3.0f}));
+            REQUIRE(scene.lights->upload().has_value());
+            rd::GiSettings settings = fastSettings();
+            settings.halfResolution = true;
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            constexpr Extent2D kLarge{256, 256};
+            scene.renderer->setOutputResolution(kLarge.width, kLarge.height);
+            const auto picture = [&](int frames)
+            {
+                const TextureHandle image = scene.render(frames, kLarge);
+                TextureCopy c;
+                c.size = {kLarge.width, kLarge.height, 1};
+                auto raw = scene.gpu.device->readTexture(image, c);
+                REQUIRE(raw.has_value());
+                std::vector<std::uint8_t> bytes(raw->size());
+                std::memcpy(bytes.data(), raw->data(), bytes.size());
+                return bytes;
+            };
+            for (int frame = 0; frame < 400 && (frame == 0 || gi.stats().updating); ++frame)
+            {
+                scene.render(1, kLarge);
+            }
+            REQUIRE_FALSE(gi.stats().updating);
+            const auto passes = [&] { return scene.renderer->renderGraph().executionOrder(); };
+
+            // Éteint par défaut : la tuile de l'éclairage global seulement, les lampes de surface calculées à chaque pixel.
+            CHECK_FALSE(scene.renderer->halfAreaLights());
+            const std::vector<std::uint8_t> whole = picture(2);
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfGiTile));
+            CHECK(scene.renderer->halfLighting().tileCount() == 2);
+            CHECK(std::ranges::count(passes(), "area.half") == 0);
+
+            scene.renderer->setHalfAreaLights(true);
+            CHECK(scene.renderer->halfLightingTiles() == (rd::halfTileBit(rd::kHalfGiTile) | rd::halfTileBit(rd::kHalfAreaTile)));
+            const std::vector<std::uint8_t> half = picture(2);
+            CHECK(scene.renderer->halfLighting().tileCount() == 4);
+            const std::vector<std::string> order = passes();
+            const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+            REQUIRE(rank("scene") < static_cast<std::ptrdiff_t>(order.size()));
+            CHECK(rank("half.guide") < rank("area.half"));
+            CHECK(rank("area.half") < rank("scene"));
+            // L'agrandissement change à peine l'image.
+            std::size_t visible = 0;
+            for (std::size_t p = 0; p < whole.size(); p += 4)
+            {
+                visible += std::abs(int{whole[p]} - int{half[p]}) > 2 || std::abs(int{whole[p + 1]} - int{half[p + 1]}) > 2 ||
+                                   std::abs(int{whole[p + 2]} - int{half[p + 2]}) > 2
+                               ? 1u
+                               : 0u;
+            }
+            // Le sol sous le panneau est éclairé dans les deux images : la tuile porte bien la lumière.
+            const auto under = scene.pixelOf({-0.6f, 0.0f, 0.3f}); // sur la grille de 64 pixels
+            const std::size_t lit =
+                (static_cast<std::size_t>(under.second) * 4 * kLarge.width + static_cast<std::size_t>(under.first) * 4) * 4;
+            REQUIRE(lit + 4 <= whole.size());
+            CHECK(int{whole[lit]} > 40);
+            CHECK(int{half[lit]} > 40);
+            const int largest = maxImageDifference(whole, half);
+            INFO("largest difference: ", largest, ", pixels more than 2/255 apart: ", visible, " of ", whole.size() / 4);
+            CHECK(largest <= 8);
+            CHECK(visible < whole.size() / 4 / 200); // moins de 0,5 %
+            // Et la tuile est bien lue : un agrandissement ne redonne pas, à l'octet, l'image calculée pixel par pixel.
+            CHECK(half != whole);
+
+            // Éteint de nouveau : l'image d'avant, à l'octet.
+            scene.renderer->setHalfAreaLights(false);
+            CHECK(picture(2) == whole);
+            CHECK(std::ranges::count(passes(), "area.half") == 0);
+
+            // Sans plugin qui demande la demi-résolution : la tuile seule, avec la pré-passe et son repère. Éclairage global éteint : les
+            // changements de lumière qui suivent ne réveillent pas les sondes.
+            gi.setEnabled(false);
+            const std::vector<std::uint8_t> plain = picture(2);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            scene.renderer->setHalfAreaLights(true);
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
+            const std::vector<std::uint8_t> alone = picture(2);
+            CHECK(maxImageDifference(plain, alone) <= 8);
+            CHECK(alone != plain);
+            CHECK(std::ranges::count(passes(), "area.half") == 1);
+
+            // Toutes ombrées, ou aucune : rien à y mettre. Sans ombres dessinées, une lumière qui en demande une y va quand même.
+            for (std::size_t i = 0; i < scene.lights->lights().size(); ++i)
+            {
+                rd::Light light = *scene.lights->light(i);
+                light.shadowMode = rd::ShadowMode::kDynamic;
+                REQUIRE(scene.lights->setLight(i, light).has_value());
+            }
+            REQUIRE(scene.lights->upload().has_value());
+            scene.render(1, kLarge);
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile)); // gardée un moment : une lampe peut clignoter
+            scene.render(static_cast<int>(rd::SceneRenderer::kHalfAreaKeptFrames), kLarge);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            CHECK(picture(2) == plain); // pas de plugin d'ombres ici : même lumière, calculée à chaque pixel
+            CHECK(std::ranges::count(passes(), "area.half") == 0);
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
+            scene.lights->setRealtimeShadows(false);
+            REQUIRE(scene.lights->upload().has_value());
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
+            CHECK(picture(2) == alone);
+
+            // Image où la tuile expire : les normales de la pré-passe partent, et l'albédo, qui les suit, est écrit à sa nouvelle place
+            // (revue de #200).
+            REQUIRE(scene.renderer->declareAov(rd::Aov::kAlbedo).has_value());
+            scene.render(2, kLarge);
+            scene.lights->setRealtimeShadows(true);
+            REQUIRE(scene.lights->upload().has_value());
+            for (std::uint32_t frame = 0; frame <= rd::SceneRenderer::kHalfAreaKeptFrames && scene.renderer->halfLightingTiles() != 0;
+                 ++frame)
+            {
+                scene.render(1, kLarge);
+            }
+            REQUIRE(scene.renderer->halfLightingTiles() == 0);
+            TextureCopy c;
+            c.size = {kLarge.width, kLarge.height, 1};
+            auto albedo =
+                scene.gpu.device->readTexture(scene.renderer->sceneTarget().color(*scene.renderer->aovLayout().index(rd::Aov::kAlbedo)), c);
+            REQUIRE(albedo.has_value());
+            CHECK(std::to_integer<int>((*albedo)[lit]) > 40);
+            scene.renderer->releaseAov(rd::Aov::kAlbedo);
+
+            while (!scene.lights->lights().empty())
+            {
+                scene.lights->removeLight(std::size_t{0});
+            }
+            REQUIRE(scene.lights->upload().has_value());
+            scene.render(static_cast<int>(rd::SceneRenderer::kHalfAreaKeptFrames), kLarge);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            scene.lights->addLight(rd::diskLight({.position = {0, 1, 0}, .radius = 0.3f, .intensity = 0.0f})); // éteinte : rien à y mettre
+            REQUIRE(scene.lights->upload().has_value());
+            CHECK(scene.renderer->halfLightingTiles() == 0);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }

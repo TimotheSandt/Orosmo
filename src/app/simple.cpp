@@ -806,6 +806,20 @@ void Game::applyShadowHalfResolution()
         LOG_WARNING("setShadowHalfResolution: ", set.error().message);
 }
 
+Game &Game::setAreaLightHalfResolution(bool on)
+{
+    areaHalf_ = on;
+    areaHalfAsked_ = true;
+    applyAreaLightHalfResolution();
+    return *this;
+}
+
+void Game::applyAreaLightHalfResolution()
+{
+    if (app_ != nullptr && areaHalfAsked_)
+        app_->scene().setHalfAreaLights(areaHalf_);
+}
+
 Game &Game::enableReflections(ReflectionQuality quality)
 {
     reflectionsAsked_ = true;
@@ -1362,7 +1376,9 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     applyReflections();
     applyTransparencyMode();    // M10 bis L5
     applyHalfResolutionEdges(); // G1315
-    readDesyncOptions();        // API-32 : the debug delay of `desyncStart`, launch options only
+    areaHalfBefore_ = app_->scene().halfAreaLights();
+    applyAreaLightHalfResolution(); // G1380
+    readDesyncOptions();            // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
     learnAttach(firstScene); // API-33 : the learned file, the setting, the automatic test
@@ -1424,7 +1440,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (std::exchange(giAdded_, false)) // M10 L6 : as it was
             app_->removeGlobalIllumination();
         restoreCameraEffects(); // REN-20 : as it was
-        app_ = nullptr;         // nothing was attached
+        app_->scene().setHalfAreaLights(areaHalfBefore_);
+        app_ = nullptr; // nothing was attached
         link->game = nullptr;
         return std::unexpected(added.error());
     }
@@ -1651,6 +1668,8 @@ void Game::detach()
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
         if (halfEdgesAsked_)
             app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
+        if (areaHalfAsked_)
+            app_->scene().setHalfAreaLights(areaHalfBefore_);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;

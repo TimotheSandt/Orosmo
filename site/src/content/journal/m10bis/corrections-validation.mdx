@@ -303,7 +303,32 @@ suffit, sans racine ni boucle. De près, le calcul exact reste.
 
 L'image ne change pas à l'œil : 12 pixels sur 2,4 millions bougent de plus d'un niveau sur 255, au bord de la boule de verre.
 
-Les lampes qui ont une ombre gagnent un peu moins : leur calcul reste mêlé à celui des ombres.
+## Les lampes à demi-résolution
+
+La lumière d'un néon ou d'un disque change lentement d'un pixel à l'autre, comme la lumière rebondie. Elle peut donc, elle aussi, se calculer
+pour **un pixel sur quatre** avant la scène, puis s'agrandir en suivant les surfaces (*half resolution*). Le calcul reste entier aux bords des
+objets et au pied d'une lampe posée sur un meuble, où la lumière tourne trop vite.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, pleine résolution ; passes sans fenêtre : 10e centile de 300 images, médiane de trois tours ; en fenêtre : image médiane, trois lancements entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-22">
+
+| Scène `lighting` | Lampes par pixel | Lampes à demi-résolution |
+| --- | ---: | ---: |
+| Passe de scène (ms) | 3,5 | 1,8 |
+| Passe des lampes (ms) | | 0,5 |
+| Total des passes (ms) | 8,6 | 7,0 |
+| Images par seconde en fenêtre | 128 | 163 |
+
+</Mesures>
+
+Les passes et les images par seconde viennent de deux séries prises à deux moments : le portable ne laissait pas la même fréquence au GPU,
+chaque ligne se compare de gauche à droite seulement.
+
+Dix pixels sur 2,4 millions changent de plus d'un niveau sur 255, deux au plus. C'est éteint par défaut dans le
+moteur (`game.setAreaLightHalfResolution(true)` pour l'allumer), et allumé dans cette scène, comme les deux autres demi-résolutions
+(`--half-area-lights off` pour comparer).
+
+Une lampe qui projette une ombre reste calculée pour chaque pixel, mais elle ne ralentit plus les autres : avant, une seule lampe ombrée
+ramenait toutes les lampes dans la boucle la plus lente du shader.
 
 ## Tout le code formaté d'un coup
 

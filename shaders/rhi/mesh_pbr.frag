@@ -258,9 +258,19 @@ vec3 areaLights(Surface s)
     vec3 sum = vec3(0.0);
     vec3 sheen = vec3(0.0);
     vec3 coat = vec3(0.0);
-    for (int i = lights.firstArea; i < lights.size; i = lights.lights[i].next)
+    for (int i = OROSMO_LIGHTS_END; i < lights.size; i = lights.lights[i].next)
     {
+#ifdef OROSMO_AREA_SHADOWS_READY
+        vec3 sheenHere = vec3(0.0);
+        vec3 coatHere = vec3(0.0);
+        const vec3 radiance = areaLightRadiance(lights.lights[i], offset, s, a, sheenHere, coatHere);
+        const float shadow = orosmoLightShadowUpsampled(i, crntPos, s.n, vec3(0.0), camera.position); // déjà calculée : une voie à lire
+        sum += radiance * shadow;
+        sheen += sheenHere * shadow;
+        coat += coatHere * shadow;
+#else
         sum += areaLightRadiance(lights.lights[i], offset, s, a, sheen, coat);
+#endif
     }
 #ifdef OROSMO_PBR_LAYERS
     sheenLight += sheen;
@@ -319,7 +329,7 @@ vec3 lightContribution(int i, Surface s)
 #endif
         radiance = lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
     }
-#ifndef OROSMO_AREA_LIGHTS_APART
+#ifdef OROSMO_AREA_LIGHTS_COMMON
     else if (isAreaLight(lght.type))
     {
         // Ombre : projecteur au centre (ShadowFeature).
@@ -643,16 +653,17 @@ void main()
     s.coatN = clearcoatNormal();
     s.coat = coatFactor * clearcoatFresnel(max(dot(s.coatN, s.v), 1e-4));
 #endif
-#ifdef OROSMO_AREA_LIGHTS_APART
-    const vec3 area = areaLights(s);
-    const int lightsEnd = lights.firstArea;
-#else
+#if !defined(OROSMO_AREA_LIGHTS_APART)
     const vec3 area = vec3(0.0);
-    const int lightsEnd = lights.size;
+#elif !defined(OROSMO_AREA_SHADOWS_READY)
+    const vec3 area = areaLights(s);
 #endif
 #ifdef OROSMO_HALF_LIGHTING
     orosmoHalfPrepare(crntPos, s.n);
     orosmoHalfShadowPrepare(crntPos, s.n, camera.position);
+#endif
+#ifdef OROSMO_AREA_SHADOWS_READY
+    const vec3 area = areaLights(s);
 #endif
 #ifdef OROSMO_GI
     float giWeight;
@@ -726,7 +737,7 @@ void main()
         color += lightContribution(int(clusterLight(cluster, k)), s);
     }
 #else
-    for (int i = lights.first; i != lightsEnd; i = lights.lights[i].next)
+    for (int i = lights.first; i != OROSMO_LIGHTS_END; i = lights.lights[i].next)
     {
         color += lightContribution(i, s);
     }

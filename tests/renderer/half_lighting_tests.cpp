@@ -26,5 +26,8 @@ TEST_SUITE("renderer/half-lighting")
         CHECK(push.tileHeight == 842);
         CHECK(push.offsetX == 716);
         CHECK(rd::halfLightingPush({716, 842}, rd::kHalfGuideTile).offsetX == 0);
+        // G1380 : la tuile des lumières de surface suit celle des ombres ; demandée seule, les places des trois autres existent aussi.
+        CHECK(rd::halfTileCount(rd::halfTileBit(rd::kHalfAreaTile)) == 4);
+        CHECK(rd::halfLightingPush({716, 842}, rd::kHalfAreaTile).offsetX == 3 * 716);
     }
 }

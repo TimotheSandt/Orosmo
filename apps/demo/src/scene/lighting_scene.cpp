@@ -115,7 +115,7 @@ class LightingScene final : public oro::Scene
         // Ombres approchées des lumières de surface coupées : les quatre pièces du tabouret auraient une image dédiée de plus
         // sous chacune, et l'atlas n'aurait plus la place de toutes (le soleil et la lampe montrent déjà les ombres).
         rect_.setShadow(Shadow::NoCast);
-        disk_.setShadow(Shadow::NoCast);
+        disk_.setShadow(effects_.areaShadows ? Shadow::Cast : Shadow::NoCast); // --area-shadows on (G1400)
         rectStandIn_ = pointLight({0.0f, 2.55f, -1.9f}, kNeon, 0.9f, 12.0f);
         diskStandIn_ = pointLight({0.95f, 2.9f, -0.6f}, kSky, 0.7f, 10.0f);
         ambientLight(0.05f);
@@ -412,6 +412,7 @@ void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
     game.enableShadows(setup.shadowQuality);
     game.setSoftShadows(setup.effects.softShadows);
     game.setShadowHalfResolution(setup.effects.halfShadows);
+    game.setAreaLightHalfResolution(setup.effects.halfAreaLights);
     game.setHalfResolutionEdges(setup.effects.halfExactEdges ? oro::HalfResolutionEdges::Exact : oro::HalfResolutionEdges::Fast);
     // Pour mesurer le coût d'un effet, il n'est pas créé du tout quand il est éteint ; avec les touches, il l'est toujours.
     if (setup.effects.reflections || setup.liveToggles)

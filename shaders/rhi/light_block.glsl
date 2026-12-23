@@ -40,9 +40,11 @@ layout(set = 0, binding = 1, std430) readonly buffer LightBlock
 {
     int size;
     // G1361 : parcours des lumières qui éclairent, chaînées par `next` : for (int i = lights.first; i < lights.size; i = lights.lights[i].next).
-    // Les lumières de surface sont à la fin de la chaîne, à partir de `firstArea` (lights.size : aucune).
+    // Les lumières de surface sont à la fin de la chaîne, à partir de `firstArea` (lights.size : aucune) ; celles qui n'ont pas d'ombre la
+    // ferment, à partir de `firstUnshadowedArea` (G1400).
     int first;
     int firstArea;
+    int firstUnshadowedArea;
 
     vec4 AmbientLightColor;
     float AmbientLightStrength;

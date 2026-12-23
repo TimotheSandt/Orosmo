@@ -12,6 +12,7 @@ layout(set = 0, binding = 13) uniform sampler2D orosmoHalfLighting; // kHalfLigh
 
 #define OROSMO_HALF_GI_TILE 1     // kHalfGiTile
 #define OROSMO_HALF_SHADOW_TILE 2 // kHalfShadowTile
+#define OROSMO_HALF_AREA_TILE 3   // kHalfAreaTile (définition OROSMO_AREA_HALF)
 const float kHalfPlaneTolerance = 0.005; // écart de profondeur accepté, en part de la distance
 // Écart accepté entre les normales encodées (carré octaédrique [0, 1]²) : 0,1, soit 10 à 25 degrés selon la direction. Comparées
 // encodées : pas de décodage par voisin ; sur la couture du carré, deux normales proches paraissent loin (calcul entier).
@@ -29,6 +30,7 @@ const float kHalfMinWeight = 0.75;
 #endif
 
 bool orosmoHalfUsable = false;
+bool orosmoHalfSameSurface = false; // assez de voisins sur la surface du pixel ; en bords rapides, orosmoHalfUsable est vrai même sans eux
 ivec2 orosmoHalfTile;
 ivec2 orosmoHalfTexels[4];
 vec4 orosmoHalfWeights;
@@ -72,11 +74,12 @@ void orosmoHalfPrepare(vec3 position, vec3 n)
 #endif
     }
     const float total = weights.x + weights.y + weights.z + weights.w;
+    orosmoHalfSameSurface = total >= kHalfMinWeight;
 #ifdef OROSMO_HALF_ONLY
     orosmoHalfUsable = true;
     orosmoHalfWeights = total > 0.0 ? weights / total : vec4(equal(ivec4(nearest), ivec4(0, 1, 2, 3)));
 #else
-    orosmoHalfUsable = total >= kHalfMinWeight;
+    orosmoHalfUsable = orosmoHalfSameSurface;
     orosmoHalfWeights = orosmoHalfUsable ? weights / total : vec4(0.0);
 #endif
 }
