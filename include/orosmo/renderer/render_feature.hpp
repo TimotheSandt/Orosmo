@@ -14,12 +14,14 @@
 #include "orosmo/rhi/capabilities.hpp"
 #include "orosmo/rhi/types.hpp"
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -31,6 +33,20 @@ class Mesh;
 class RenderFeature;
 class SceneRenderer;
 struct HalfLightingTargets; // half_lighting.hpp
+
+// G1442 : effet qui ne fait que transformer la couleur de chaque pixel, sans lire ses voisins. L'effet d'avant peut l'appliquer dans sa
+// propre passe (`RenderFeature::pixelStage`) ; plusieurs étapes se suivent dans l'ordre de cette énumération, une de chaque au plus.
+enum class PixelStageKind : std::uint8_t
+{
+    kColorLut, // étalonnage : `texture` = LUT 3D, `params` = (taille - 1) / taille, 0,5 / taille, force
+    kVignette  // vignettage : `params` = intensité, rayon, douceur, rondeur
+};
+struct PixelStage
+{
+    PixelStageKind kind = PixelStageKind::kColorLut;
+    rhi::TextureHandle texture;
+    std::array<float, 4> params{};
+};
 
 // Vue du graphe de l'image donnée aux plugins : le graphe lui-même et les ressources connues du renderer.
 class RenderGraphBuilder
@@ -45,6 +61,8 @@ class RenderGraphBuilder
         std::array<RgTexture, kAovCount> aovs{}; // AOV de la passe de scène (REN-21) ; invalides s'ils ne sont pas actifs
         rhi::Extent2D renderSize{};
         rhi::Extent2D outputSize{};
+        rhi::Format sceneFormat =
+            rhi::Format::kUndefined; // format de la couleur de scène (kUndefined : inconnu, graphe sans SceneRenderer)
     };
 
     // `frameBindings` : liaisons que les plugins ajoutent au groupe 0 de l'image (nul : `addFrameBinding` est refusé).
@@ -184,6 +202,19 @@ class RenderGraphBuilder
         return presenter_ == &feature ? presentPass_ : std::nullopt;
     }
 
+    // G1442 : effets qui suivent `host` et qu'il applique dans sa passe (`RenderFeature::takesPixelStages`), choisis par le renderer.
+    void setPixelStages(const RenderFeature *host, std::span<RenderFeature *const> stages) noexcept
+    {
+        stageHost_ = host;
+        stages_ = stages;
+    }
+    std::span<RenderFeature *const> pixelStages(const RenderFeature &host) const noexcept
+    {
+        return stageHost_ == &host ? stages_ : std::span<RenderFeature *const>{};
+    }
+    // Vrai : l'effet d'avant applique déjà `feature`, qui ne déclare donc rien.
+    bool pixelStageTaken(const RenderFeature &feature) const noexcept { return std::ranges::find(stages_, &feature) != stages_.end(); }
+
     // Écrire APRÈS la mise à l'échelle (interface, superpositions) : une passe déclarée ici qui écrit `resources().output` suit
     // l'écriture de la mise à l'échelle (écrivains dans l'ordre de déclaration). Écrire AVANT (post-traitement de la scène) :
     // une passe qui écrit `resources().sceneColor` ; la mise à l'échelle la lit avec `readFinal`, donc après elle.
@@ -201,6 +232,8 @@ class RenderGraphBuilder
     std::optional<SceneAddition> addition_;
     const RenderFeature *presenter_ = nullptr; // G1344
     std::optional<RenderGraph::PassBuilder> presentPass_;
+    const RenderFeature *stageHost_ = nullptr; // G1442
+    std::span<RenderFeature *const> stages_;
 };
 
 // A61 C : mélange une valeur dans une signature de passes (`RenderFeature::passSignature`) ; même suite, même résultat.
@@ -290,6 +323,14 @@ class RenderFeature
     // G1343 : vrai si cet effet, à cette image, ajoute à la scène ce que l'effet enregistré juste avant lui laisse
     // (`RenderGraphBuilder::takeSceneAddition`). Faux par défaut.
     virtual bool acceptsSceneAddition() const noexcept { return false; }
+    // G1442 : vrai si cet effet, à cette image, applique dans sa passe les étapes par pixel des effets qui le suivent
+    // (`RenderGraphBuilder::pixelStages`). Faux par défaut.
+    virtual bool takesPixelStages() const noexcept { return false; }
+    // Genre d'étape, si cet effet n'est à cette image qu'une étape par pixel ; nullopt par défaut. Quand un effet la prend, le renderer
+    // n'attend plus aucune passe de celui-ci, et `givePixelStage` est appelée à la déclaration du graphe : ses réglages entrent
+    // comme d'habitude dans `passSignature`.
+    virtual std::optional<PixelStageKind> pixelStage() const noexcept { return std::nullopt; }
+    virtual PixelStage givePixelStage() { return {}; }
     // G1344 : vrai si les passes de ce plugin, à cette image, n'écrivent ni ne lisent `resources().sceneColor`. Un plugin enregistré
     // après le dernier effet qui répond faux (défaut, prudent) garde l'effet et la copie « upscale » séparés.
     virtual bool leavesSceneColor() const noexcept { return false; }
