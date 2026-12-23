@@ -868,57 +868,66 @@ TEST_SUITE("renderer/aa")
         }
     }
 
-    TEST_CASE(
-        "G1491: SMAA corrects in place an output written by the effect before it, or by the scene; blends into the output itself when "
-        "no shader can read it")
+    TEST_CASE("G1491: SMAA corrects in place an output written by the effect before it; blends into the output itself when no shader can "
+              "read it, or when an overlay is drawn in between")
     {
+        // Superposition enregistrée avant le SMAA.
+        struct Overlay final : rd::RenderFeature
+        {
+            std::string name() const override { return "test.overlay"; }
+            bool leavesSceneColor() const noexcept override { return true; }
+            core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+            {
+                builder.graph()
+                    .addPass(name(), rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    .writeColor(builder.resources().output, LoadOp::kLoad);
+                return {};
+            }
+        };
         FOR_EACH_BACKEND(backend)
         {
             AaScene s(backend, {80, 80});
             REQUIRE(s.gpu.device);
-            // Sans le TAA, qui demande des AOV : la scène peut aller droit dans la sortie (A63).
-            s.aa.taa = nullptr;
-            s.renderer->removeFeature(rd::TaaFeature::kName);
-            auto plain = s.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", s.renderer->aovShaderDefines());
-            REQUIRE(plain.has_value());
-            s.program = *plain;
             rd::Mesh triangle = s.mesh(slantedTriangle());
             REQUIRE(s.aa.select(rd::AntiAliasingMode::kSmaa).has_value());
-            const auto passes = [&](const char *name) { return std::ranges::count(s.renderer->renderGraph().executionOrder(), name); };
-            for (const bool tonemapped : {true, false})
-            {
-                CAPTURE(tonemapped);
-                s.fx.tonemap->setEnabled(tonemapped);
-                s.renderer->setRenderIntoOutput(false);
-                s.frame({&triangle});
-                CHECK(passes("upscale") == 1);
-                const auto copied = s.image();
-                CHECK(countBetween(copied, 0.02f, 0.98f) >= 30); // contours lissés
-                s.renderer->setRenderIntoOutput(true);
-                for (int i = 0; i < 2; ++i)
-                {
-                    s.frame({&triangle});
-                    CHECK(s.renderer->renderedIntoOutput());
-                    CHECK(s.renderer->graphReused() == (i == 1));
-                    CHECK(passes("upscale") == 0);
-                    CHECK(passes("aa.smaa.copy") == 1); // les carrés corrigés
-                    CHECK(passes("aa.smaa") == 0);      // aucune passe plein écran vers la sortie
-                    CHECK(passes("post.tonemap") == (tonemapped ? 1 : 0));
-                    CHECK(worstStep(s.image(), copied) <= 1);
-                }
-            }
             s.fx.tonemap->setEnabled(true);
-            s.fx.vignette->setEnabled(true);
-            s.fx.colorGrading->setEnabled(true); // pris par le tonemapping (G1442) : ne compte pas
+            const auto passes = [&](const char *name) { return std::ranges::count(s.renderer->renderGraph().executionOrder(), name); };
+            s.frame({&triangle});
+            CHECK(passes("upscale") == 1);
+            const auto copied = s.image();
+            CHECK(countBetween(copied, 0.02f, 0.98f) >= 30); // contours lissés
+            s.renderer->setRenderIntoOutput(true);
+            for (int i = 0; i < 2; ++i)
+            {
+                s.frame({&triangle});
+                CHECK(s.renderer->renderedIntoOutput());
+                CHECK(s.renderer->graphReused() == (i == 1));
+                CHECK(passes("upscale") == 0);
+                CHECK(passes("post.tonemap") == 1);
+                CHECK(passes("aa.smaa.copy") == 1); // les carrés corrigés
+                CHECK(passes("aa.smaa") == 0);      // aucune passe plein écran vers la sortie
+                CHECK(worstStep(s.image(), copied) <= 1);
+            }
+            s.fx.vignette->setEnabled(true); // pris par le tonemapping (G1442)
             s.frame({&triangle});
             CHECK(passes("aa.smaa.copy") == 1);
-            s.aa.fxaa->setEnabled(true); // remplace la scène, puis le SMAA : le FXAA écrit la sortie
+            s.fx.vignette->setEnabled(false);
+            s.aa.fxaa->setEnabled(true); // entre les deux : c'est lui qui écrit la sortie
             s.frame({&triangle});
             CHECK(passes("aa.fxaa") == 1);
             CHECK(passes("aa.smaa.copy") == 1);
             CHECK(passes("upscale") == 0);
             s.aa.fxaa->setEnabled(false);
-            // Sortie qu'aucun shader ne lit : comme avant.
+
+            // Sortie qu'aucun shader ne lit, puis superposition enregistrée avant le SMAA : il écrit la sortie d'après la scène (G1433).
+            const auto blendsItself = [&]
+            {
+                s.frame({&triangle});
+                CHECK(s.renderer->renderedIntoOutput());
+                CHECK(passes("aa.smaa") == 1);
+                CHECK(passes("aa.smaa.copy") == 0);
+                CHECK(worstStep(s.image(), copied) <= 1);
+            };
             TextureDesc desc;
             desc.format = Format::kRGBA8Unorm;
             desc.size = {80, 80, 1};
@@ -926,13 +935,19 @@ TEST_SUITE("renderer/aa")
             auto closed = s.gpu->createTexture(desc);
             REQUIRE(closed.has_value());
             const TextureHandle readable = std::exchange(s.out, *closed);
-            s.frame({&triangle});
-            CHECK(passes("aa.smaa") == 1);
-            CHECK(passes("aa.smaa.copy") == 0);
-            const auto blended = s.image();
+            blendsItself();
             s.gpu->destroy(std::exchange(s.out, readable));
-            s.frame({&triangle});
-            CHECK(worstStep(s.image(), blended) <= 1);
+
+            s.renderer->removeFeature(rd::SmaaFeature::kName);
+            REQUIRE(s.renderer->addFeature(std::make_unique<Overlay>()).has_value());
+            auto smaa = rd::SmaaFeature::create(s.context);
+            REQUIRE(smaa.has_value());
+            auto added = s.renderer->addFeature(std::move(*smaa));
+            REQUIRE(added.has_value());
+            s.aa.smaa = static_cast<rd::SmaaFeature *>(*added);
+            blendsItself();
+            const auto order = s.renderer->renderGraph().executionOrder();
+            CHECK(position(order, "aa.smaa") < position(order, "test.overlay")); // la superposition n'est pas lissée
             s.gpu.expectNoValidationErrors();
         }
     }

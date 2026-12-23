@@ -189,13 +189,9 @@ class RenderGraphBuilder
         if (handOffAllowed_)
         {
             resources_.sceneColor = texture;
-            handedOff_ = texture;
         }
         return handOffAllowed_;
     }
-    // G1493 : vrai si la couleur de scène est une texture gardée par un effet précédent : un effet `SceneColorUse::kModifiesOrReplaces`
-    // la remplace alors (`nextSceneColor`, toujours valide dans ce cas) au lieu d'écrire dedans.
-    bool sceneColorHandedOff() const noexcept { return handedOff_.valid() && resources_.sceneColor == handedOff_; }
 
     // G1343 : image floue qu'un effet (bloom) laisse à ajouter à la scène par l'effet suivant (tonemapping), qui la lit de toute façon :
     // une passe plein écran de moins. Le renderer dit avant chaque plugin si celui qui le suit l'accepte
@@ -271,7 +267,6 @@ class RenderGraphBuilder
     RgTexture primaryScene_;           // couleur de scène donnée par le renderer
     RgTexture alternateScene_;         // sa couleur de rechange
     bool handOffAllowed_ = false;      // G1430
-    RgTexture handedOff_;              // couleur de scène donnée par un effet qui la garde
     bool additionAccepted_ = false;    // G1343
     std::optional<SceneAddition> addition_;
     const RenderFeature *presenter_ = nullptr; // G1344
@@ -322,11 +317,10 @@ struct SceneSignature
 // G1430 : ce que les passes d'un plugin font de `resources().sceneColor` à une image.
 enum class SceneColorUse : std::uint8_t
 {
-    kNone,               // ni lue ni écrite
-    kReads,              // lue seulement
-    kReplaces,           // lue, puis remplacée : le résultat va dans `nextSceneColor` (ou la sortie), jamais dans la couleur lue
-    kModifies,           // écrite sur place, en tout ou en partie
-    kModifiesOrReplaces, // G1493 : comme kModifies, mais remplacée si elle est à un effet précédent (`sceneColorHandedOff`)
+    kNone,     // ni lue ni écrite
+    kReads,    // lue seulement
+    kReplaces, // lue, puis remplacée : le résultat va dans `nextSceneColor` (ou la sortie), jamais dans la couleur lue
+    kModifies, // écrite sur place, en tout ou en partie
 };
 
 // G1450 : pré-passe de profondeur d'une image (`RenderFeature::observePrepass`).
@@ -417,9 +411,12 @@ class RenderFeature
     }
     // G1491 : vrai si cet effet, à cette image, sait corriger sur place une image déjà affichable (`resources().sceneColor` est alors la
     // sortie, en RGBA8 échantillonnable), en n'y écrivant que ce qu'il change. L'effet d'avant peut alors écrire lui-même la sortie
-    // (`canPresentScene`), et la scène aller droit dans la sortie s'il n'y en a pas (`SceneRenderer::setRenderIntoOutput`). Faux par
-    // défaut.
+    // (`canPresentScene`). Faux par défaut.
     virtual bool refinesOutput() const noexcept { return false; }
+    // G1491 : vrai si ce plugin n'écrit jamais `resources().output` hors de `presentScene`. Enregistré entre deux tels effets, un plugin
+    // qui répond faux (défaut, prudent : une superposition, par exemple) les garde séparés, sinon le second corrigerait aussi ce qu'il
+    // dessine.
+    virtual bool leavesOutput() const noexcept { return false; }
     // G1450 : ce que la pré-passe de profondeur de cette image donne aux plugins, avant `prepare`. Rien par défaut.
     virtual void observePrepass(const PrepassContent &content) noexcept { (void)content; }
     // Données de l'image (caméra, temps, lumière principale), avant `declarePasses`. Un plugin peut y lire ce qu'il prépare

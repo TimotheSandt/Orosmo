@@ -130,8 +130,8 @@ class SceneRenderer
     // (`RenderFeature::canPresentScene` : tonemapping), écrit la sortie lui-même au lieu de la scène, sans copie « upscale » : mêmes
     // conditions, tout format de sortie, AOV permis, et aucun plugin enregistré après lui ne touche à la scène
     // (`leavesSceneColor`). La cible de scène garde alors l'image d'avant cet effet.
-    // G1491 : un effet qui corrige la sortie sur place (`RenderFeature::refinesOutput` : SMAA) n'empêche ni l'un ni l'autre, si la
-    // sortie est en RGBA8 échantillonnable.
+    // G1491 : un effet qui sait corriger la sortie sur place (`RenderFeature::refinesOutput` : SMAA) laisse celui d'avant l'écrire, si elle
+    // est en RGBA8 échantillonnable.
     void setRenderIntoOutput(bool enabled) noexcept { renderIntoOutput_ = enabled; }
     bool renderIntoOutput() const noexcept { return renderIntoOutput_; }
     // Vrai si la dernière image construite par endFrame a dessiné la scène, ou son dernier effet, dans la sortie (sans copie).

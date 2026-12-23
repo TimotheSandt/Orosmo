@@ -89,6 +89,7 @@ class PostEffect : public RenderFeature
     virtual bool needsHdr() const noexcept { return true; }
     bool postProcessesScene() const noexcept override { return enabled_; }
     bool leavesSceneColor() const noexcept override { return !enabled_; }
+    bool leavesOutput() const noexcept final { return true; }
     SceneColorUse sceneColorUse(bool additionAccepted) const noexcept final // G1430
     {
         return enabled_ ? activeSceneColorUse(additionAccepted) : SceneColorUse::kNone;

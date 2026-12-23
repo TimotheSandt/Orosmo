@@ -1698,6 +1698,10 @@ RenderFeature *SceneRenderer::scenePresenter(const UpscaleTarget &output) const
         {
             break; // ce plugin écrit dans la scène (ou la lit) après l'effet
         }
+        if (presenter != nullptr && !(*it)->leavesOutput())
+        {
+            break; // une superposition avant la correction : elle n'en fait pas partie
+        }
     }
     return presenter;
 }
@@ -1708,13 +1712,11 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     const rhi::Extent2D renderSize{static_cast<std::uint32_t>(frameWidth_), static_cast<std::uint32_t>(frameHeight_)};
     // A63 : la scène va droit dans la sortie quand la copie 1:1 serait la seule chose entre les deux (voir setRenderIntoOutput).
     // La couleur de scène et la sortie sont alors UNE ressource du graphe : l'ordre des passes qui écrivent la sortie est gardé.
-    const bool intoOutput = renderIntoOutput_ && !output.texture.isNull() && !scaled() && !modeRuns() && !needsHistory() &&
-                            frameGenMode_ == nullptr && postProcessPasses_.empty() && aovLayout_.set().list().empty() &&
-                            output.format == sceneTarget_.info().colorFormats[0] && output.size.width == renderSize.width &&
-                            output.size.height == renderSize.height &&
-                            std::ranges::none_of(features_, [refinable = outputRefinable(output)](const auto &f)
-                                                 { return f->postProcessesScene() && !(refinable && f->refinesOutput()); }) &&
-                            outputSampled(output.texture);
+    const bool intoOutput =
+        renderIntoOutput_ && !output.texture.isNull() && !scaled() && !modeRuns() && !needsHistory() && frameGenMode_ == nullptr &&
+        postProcessPasses_.empty() && aovLayout_.set().list().empty() && output.format == sceneTarget_.info().colorFormats[0] &&
+        output.size.width == renderSize.width && output.size.height == renderSize.height &&
+        std::ranges::none_of(features_, [](const auto &f) { return f->postProcessesScene(); }) && outputSampled(output.texture);
     mergePixelStages();
     presenter_ = intoOutput ? nullptr : scenePresenter(output);
     renderedIntoOutput_ = intoOutput || presenter_ != nullptr;
@@ -1919,7 +1921,6 @@ bool SceneRenderer::sceneReplacedAfter(std::size_t feature) const noexcept
             case SceneColorUse::kReads:
                 break;
             case SceneColorUse::kReplaces:
-            case SceneColorUse::kModifiesOrReplaces: // remplacée, puisqu'elle est donnée
                 return true;
             case SceneColorUse::kModifies:
                 return false;

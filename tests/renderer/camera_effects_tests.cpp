@@ -170,17 +170,13 @@ rd::MeshData box(const glm::vec3 &center, const glm::vec3 &half, const glm::vec3
 struct HandOffProbe final : rd::RenderFeature
 {
     std::string name() const override { return "test.hand-off"; }
-    bool leavesSceneColor() const noexcept override { return !blocks; }
-    std::optional<std::uint64_t> passSignature() const override { return 0; }
+    bool leavesSceneColor() const noexcept override { return true; }
     core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
     {
         allowed = builder.sceneColorHandOffAllowed();
-        handedOff = builder.sceneColorHandedOff();
         return {};
     }
     bool allowed = false;
-    bool handedOff = false; // la couleur de scène est l'historique du TAA
-    bool blocks = false; // dit écrire la scène (n'écrit rien) : l'effet d'avant garde sa copie
 };
 
 struct Options
@@ -496,8 +492,9 @@ TEST_SUITE("renderer/camera-effects")
 
 TEST_SUITE("renderer/camera-effects/gpu")
 {
-    TEST_CASE("G1430: the TAA hands its history over when what follows only reads the scene then replaces it: not with a motion blur "
-              "composited in place, effects applied by the tonemapping pass do not count; a depth of field replaces it (G1493)")
+    TEST_CASE(
+        "G1430: the TAA hands its history over when what follows only reads the scene then replaces it: not with a depth of field or a "
+        "motion blur composited in place, effects applied by the tonemapping pass do not count")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -522,14 +519,8 @@ TEST_SUITE("renderer/camera-effects/gpu")
             const auto order = s.renderer->renderGraph().executionOrder();
             CHECK(std::find(order.begin(), order.end(), "post.vignette") == order.end());
 
-            s.fx.depthOfField->setEnabled(true); // composée dans la couleur de rechange (G1493), pas sur place (G1441)
-            CHECK(allowed());
-            CHECK((s.fx.depthOfField->sceneColorUse(false) == rd::SceneColorUse::kModifiesOrReplaces));
-            s.camera.setOrthographic(4.0f); // pas de lentille, donc aucune passe : c'est l'effet d'après qui compte
-            CHECK(allowed());
-            CHECK((s.fx.depthOfField->sceneColorUse(false) == rd::SceneColorUse::kNone));
-            s.camera = {};
-            s.camera.setAspect(64, 64);
+            s.fx.depthOfField->setEnabled(true); // carrés flous mélangés sur place (G1441)
+            CHECK_FALSE(allowed());
             s.fx.depthOfField->setEnabled(false);
 
             s.fx.motionBlur->setEnabled(true);
@@ -722,58 +713,6 @@ TEST_SUITE("renderer/camera-effects/gpu")
             CHECK(passes("post.dof.copy") == 1);
             CHECK(largestDifference(half, s.image(), 0, 0, static_cast<int>(size.width), height) <= 1);
             s.gpu.expectNoValidationErrors();
-        }
-    }
-
-    TEST_CASE("G1493 depth of field after the TAA: composed into the other scene color, same picture as blended in place, the history "
-              "stays sharp")
-    {
-        FOR_EACH_BACKEND(backend)
-        {
-            const Extent2D size{317, 211}; // derniers carrés coupés
-            // L'image floue, puis la suivante sans l'effet : l'historique tel quel.
-            const auto run = [&](bool inPlace, float focus)
-            {
-                CamScene s(backend, size, {.chain = true, .probe = true});
-                REQUIRE(s.gpu.device);
-                s.camera.setFovDegrees(fovForFocal(85.0f));
-                rd::Mesh sharp = s.mesh(checker(-0.5f, -0.4f, 0.0f, 0.4f, -2.0f, 0.02f, {1, 0.8f, 0.2f}, {0.05f, 0.1f, 0.3f}));
-                rd::Mesh far = s.mesh(checker(-8, -8, 8, 8, -20.0f, 0.9f, {0.3f, 0.5f, 0.7f}, {0.9f, 0.4f, 0.1f}));
-                s.probe->blocks = inPlace;
-                s.taa->setEnabled(true);
-                s.post.tonemap->setEnabled(true);
-                s.fx.depthOfField->setEnabled(true);
-                s.fx.depthOfField->settings().focusDistance = focus;
-                const auto frame = [&]
-                {
-                    s.frame({&sharp, &far});
-                    s.gpu->waitIdle(); // sinon une image peut lire le décalage de sous-pixel de la suivante
-                    return s.image();
-                };
-                for (int i = 0; i < 5; ++i)
-                {
-                    frame();
-                }
-                rd::Image blurred = frame();
-                CHECK(s.probe->handedOff == !inPlace);
-                CHECK(s.renderer->graphReused()); // G1490
-                s.fx.depthOfField->setEnabled(false);
-                rd::Image history = frame();
-                CHECK(s.taa->historyValid());
-                s.gpu.expectNoValidationErrors();
-                return std::pair{std::move(blurred), std::move(history)};
-            };
-            const int width = static_cast<int>(size.width);
-            const int height = static_cast<int>(size.height);
-            for (const float focus : {2.0f, 20.0f}) // fond flou, premier plan flou
-            {
-                CAPTURE(focus);
-                const auto replaced = run(false, focus);
-                const auto inPlace = run(true, focus);
-                CHECK(largestDifference(replaced.first, inPlace.first, 0, 0, width, height) <= 1);
-                CHECK(largestDifference(replaced.second, inPlace.second, 0, 0, width, height) <= 1);
-                CHECK(largestDifference(replaced.first, replaced.second, 0, 0, width, height) > 30); // le flou agit
-            }
         }
     }
 
