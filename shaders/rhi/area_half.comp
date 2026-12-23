@@ -37,7 +37,8 @@ void main()
         light.rgb = unshadowedLightsAt(position, normal);
         if (localSharpness.x > 0.0) // des ponctuelles ou projecteurs ; les lumières de surface, plus douces : l'écart entre voisins suffit
         {
-            const float around = halfFootprint(position, normal, camera.position);
+            bool grazing; // l'estimation se contente de la borne
+            const float around = halfFootprint(position, normal, camera.position, grazing);
             const float turn = halfTurn(normal);
             light.a = halfTooSharp(light.rgb, dot(localSharpness, vec2(around * around, turn * turn))) ? 0.0 : 1.0;
         }

@@ -12,11 +12,15 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
+#include <numeric>
 #include <span>
 #include <string>
+#include <utility>
 
 namespace orosmo::renderer
 {
@@ -49,6 +53,10 @@ constexpr std::uint32_t kVariantPbr = 1u << 3;
 constexpr std::uint32_t kVariantShadows = 1u << 4;
 constexpr std::uint32_t kVariantIbl = 1u << 5;
 constexpr std::uint32_t kVariantTangent = 1u << 6;
+constexpr std::uint32_t kVariantTable = 1u << 7; // G1481
+constexpr std::uint32_t kRowBinding = 3;         // G1481 : numéro de ligne par instance (`drawRow` de gi_capture.vert)
+constexpr std::uint32_t kRowLocation = 12;
+constexpr std::uint32_t kAllFaces = (1u << kCaptureFaces) - 1;
 
 // Push constants de gi_capture.vert/frag (std430).
 struct CapturePush
@@ -1643,6 +1651,7 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
     stats_.probesCaptured = 0;
     stats_.reflectionsCaptured = 0;
     stats_.drawsRecorded = 0;
+    captureCollected_ = false;
     stats_.framesPerSweep = 0;
     stats_.largestProbeGap = 0;
 
@@ -1803,7 +1812,8 @@ core::Result<std::shared_ptr<ShaderProgram>> GiFeature::captureProgram(std::uint
                                                             {kVariantPbr, "OROSMO_GI_CAPTURE_PBR"},
                                                             {kVariantShadows, "OROSMO_SHADOWS"},
                                                             {kVariantIbl, "OROSMO_IBL"},
-                                                            {kVariantTangent, "OROSMO_GI_CAPTURE_TANGENT"}};
+                                                            {kVariantTangent, "OROSMO_GI_CAPTURE_TANGENT"},
+                                                            {kVariantTable, "OROSMO_DRAW_TABLE"}};
     for (const auto &[bit, name] : names)
     {
         if ((variant & bit) != 0)
@@ -1857,6 +1867,7 @@ core::Result<rhi::PipelineHandle> GiFeature::capturePipeline(const SceneGeometry
     }
     variant |= draw.pbrMaterial ? kVariantPbr : 0u;
     variant |= draw.shadows ? kVariantShadows : 0u;
+    variant |= captureTable_ ? kVariantTable : 0u;
     auto program = captureProgram(variant);
     if (!program)
     {
@@ -1865,6 +1876,13 @@ core::Result<rhi::PipelineHandle> GiFeature::capturePipeline(const SceneGeometry
     GraphicsState state;
     state.vertexBuffers = draw.mesh->vertexBuffers();
     state.vertexAttributes = draw.mesh->vertexAttributes();
+    if (captureTable_)
+    {
+        state.vertexBuffers.push_back(
+            {.binding = kRowBinding, .stride = sizeof(std::uint32_t), .stepRate = rhi::VertexStepRate::kInstance});
+        state.vertexAttributes.push_back(
+            {.location = kRowLocation, .binding = kRowBinding, .format = rhi::VertexFormat::kUint1, .offset = 0});
+    }
     state.raster.cull = rhi::CullMode::kNone; // les faces arrière comptent (sondes dans un objet)
     state.raster.frontFace = draw.frontFace;
     state.depth = {true, true, rhi::CompareOp::kGreater}; // reverse-Z
@@ -1872,6 +1890,78 @@ core::Result<rhi::PipelineHandle> GiFeature::capturePipeline(const SceneGeometry
     state.depthFormat = kCaptureDepthFormat;
     state.debugName = "gi.capture";
     return pipelines_.graphics(**program, state);
+}
+
+// Dessins de l'image rangés par état, dans l'ordre de leur première apparition : les captures ne relient presque rien d'un dessin à
+// l'autre.
+core::Result<> GiFeature::collectCaptureDraws(const FrameResources &frame)
+{
+    captureStates_.clear();
+    captureDraws_.clear();
+    captureUnsorted_.clear();
+    captureMemos_.clear();
+    captureTable_ = !frame.modelTable.isNull() && frame.modelRowBytes != 0;
+    if (frame.geometry == nullptr || frame.modelGroup.isNull())
+    {
+        return {};
+    }
+    constexpr std::size_t kRecent = 8;
+    std::uint32_t lastRow = 0;
+    for (const SceneGeometryDraw &draw : *frame.geometry)
+    {
+        const auto known = [&](const CaptureMemo &m)
+        {
+            return m.albedoMap == draw.albedoMap && m.pbrMaterial == draw.pbrMaterial && m.shadows == draw.shadows &&
+                   m.frontFace == draw.frontFace && sameVertexLayouts(m.layouts, *draw.mesh);
+        };
+        rhi::PipelineHandle pipeline;
+        const std::size_t recent = std::min(captureMemos_.size(), kRecent);
+        const auto memo = draw.mesh == nullptr
+                              ? captureMemos_.end()
+                              : std::find_if(captureMemos_.end() - static_cast<std::ptrdiff_t>(recent), captureMemos_.end(), known);
+        if (memo != captureMemos_.end())
+        {
+            pipeline = memo->pipeline;
+        }
+        else
+        {
+            auto made = capturePipeline(draw);
+            if (!made)
+            {
+                return std::unexpected(made.error());
+            }
+            pipeline = *made;
+            if (draw.mesh != nullptr)
+            {
+                captureMemos_.push_back({draw.mesh->layouts(), draw.albedoMap, draw.pbrMaterial, draw.shadows, draw.frontFace, pipeline});
+            }
+        }
+        if (pipeline.isNull())
+        {
+            continue; // dessin que la capture ne sait pas rejouer
+        }
+        const std::uint32_t state = captureStates_.add({pipeline, draw.materialGroup, draw.mesh->vertexBuffer(), draw.mesh->indexBuffer()});
+        captureUnsorted_.push_back({draw.bounds, state, draw.mesh->indexCount(), draw.mesh->vertexOffset(), draw.modelOffset});
+        lastRow = captureTable_ ? std::max(lastRow, draw.modelOffset / frame.modelRowBytes) : 0u;
+    }
+    captureStates_.arrange(captureUnsorted_, captureDraws_);
+    const std::uint64_t rowBytes = (std::uint64_t{lastRow} + 1) * sizeof(std::uint32_t);
+    if (captureTable_ && !captureDraws_.empty() && (!rowNumbers_.valid() || rowNumbers_.size() < rowBytes))
+    {
+        std::vector<std::uint32_t> rows(std::bit_ceil(std::max<std::size_t>(lastRow + 1, 256)));
+        std::iota(rows.begin(), rows.end(), 0u);
+        rhi::BufferDesc desc;
+        desc.size = rows.size() * sizeof(std::uint32_t);
+        desc.usage = rhi::BufferUsage::kVertex;
+        desc.debugName = "gi.capture.rows";
+        auto buffer = GpuBuffer::create(device_, desc, std::as_bytes(std::span(rows)));
+        if (!buffer)
+        {
+            return std::unexpected(buffer.error());
+        }
+        rowNumbers_ = std::move(*buffer); // l'ancien est détruit une fois les images en vol finies (RHI)
+    }
+    return {};
 }
 
 core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const glm::vec3> probes, std::uint32_t size)
@@ -1892,70 +1982,94 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
     {
         return std::unexpected(sky.error());
     }
-    // Pipelines des dessins, une fois par passe.
-    std::vector<rhi::PipelineHandle> drawPipelines;
-    static const std::vector<SceneGeometryDraw> kNoGeometry;
-    const std::vector<SceneGeometryDraw> &geometry =
-        frame->geometry != nullptr && !frame->modelGroup.isNull() ? *frame->geometry : kNoGeometry;
-    drawPipelines.reserve(geometry.size());
-    std::uint32_t replayed = 0;
-    for (const SceneGeometryDraw &draw : geometry)
+    if (!captureCollected_)
     {
-        auto pipeline = capturePipeline(draw);
-        if (!pipeline)
+        if (auto r = collectCaptureDraws(*frame); !r)
         {
-            return std::unexpected(pipeline.error());
+            return r;
         }
-        drawPipelines.push_back(*pipeline);
-        replayed += pipeline->isNull() ? 0u : 1u;
+        captureCollected_ = true;
     }
-    stats_.drawsReplayed = replayed;
+    stats_.drawsReplayed = static_cast<std::uint32_t>(captureDraws_.size());
 
     rhi::CommandEncoder &e = ctx.encoder();
     const glm::mat4 projection = captureProjection(settings_.nearPlane);
     e.setBindGroup(0, frame->group); // gardé d'un pipeline à l'autre
-    rhi::BindGroupHandle material;
+    if (captureTable_ && !captureDraws_.empty())
+    {
+        e.setBindGroup(2, frame->modelTable);
+        e.setVertexBuffer(kRowBinding, rowNumbers_.handle());
+    }
+    std::uint32_t bound = std::numeric_limits<std::uint32_t>::max(); // état lié, dans captureStates_
     for (std::size_t row = 0; row < probes.size(); ++row)
     {
+        for (std::vector<std::uint32_t> &draws : captureFaces_)
+        {
+            draws.clear();
+        }
+        for (std::uint32_t d = 0; d < captureDraws_.size(); ++d)
+        {
+            const Aabb &box = captureDraws_[d].bounds;
+            const std::uint32_t faces = box.valid() ? captureFaceMask(box, probes[row], size, settings_.nearPlane) : kAllFaces;
+            for (std::uint32_t rest = faces; rest != 0; rest &= rest - 1)
+            {
+                captureFaces_[static_cast<std::size_t>(std::countr_zero(rest))].push_back(d);
+            }
+        }
         for (std::uint32_t face = 0; face < kCaptureFaces; ++face)
         {
+            const std::vector<std::uint32_t> &draws = captureFaces_[face];
+            if (draws.empty())
+            {
+                continue;
+            }
             // Une seule mise à jour des push constants par face : elles restent d'un pipeline à l'autre (RHI), et OpenGL les envoie
             // par un tampon dont chaque mise à jour coûte.
             const CapturePush push{projection * captureFaceView(face, probes[row]), glm::vec4(probes[row], static_cast<float>(face))};
-            // Chaque face voit un sixième des directions : un dessin hors de sa pyramide n'y écrirait aucun pixel.
-            const Frustum frustum = Frustum::fromMatrix(push.viewProj);
-            bool open = false; // vue de la face posée au premier dessin qu'elle voit
-            for (std::size_t i = 0; i < geometry.size(); ++i)
+            const std::uint32_t x = face * size;
+            const std::uint32_t y = static_cast<std::uint32_t>(row) * size;
+            e.setViewport({.x = static_cast<float>(x),
+                           .y = static_cast<float>(y),
+                           .width = static_cast<float>(size),
+                           .height = static_cast<float>(size)});
+            e.setScissor({.x = static_cast<std::int32_t>(x), .y = static_cast<std::int32_t>(y), .width = size, .height = size});
+            e.setPushConstants(asBytes(push));
+            stats_.drawsRecorded += static_cast<std::uint32_t>(draws.size());
+            for (std::size_t k = 0; k < draws.size();)
             {
-                const SceneGeometryDraw &draw = geometry[i];
-                if (drawPipelines[i].isNull() || (draw.bounds.valid() && frustum.test(draw.bounds) == CullResult::kOutside))
+                const CaptureDraw &draw = captureDraws_[draws[k]];
+                if (draw.state != bound)
                 {
+                    bound = draw.state;
+                    const CaptureState &state = captureStates_[bound];
+                    e.setPipeline(state.pipeline);
+                    if (!state.material.isNull())
+                    {
+                        e.setBindGroup(1, state.material);
+                    }
+                    e.setVertexBuffer(0, state.vertices);
+                    e.setIndexBuffer(state.indices, rhi::IndexType::kUint32);
+                }
+                if (!captureTable_)
+                {
+                    e.setBindGroup(2, frame->modelGroup, std::span(&draw.modelOffset, 1));
+                    e.drawIndexed(draw.indexCount, 1, 0, draw.baseVertex);
+                    ++k;
                     continue;
                 }
-                if (!open)
+                // Mêmes sommets et lignes qui se suivent (maillage dessiné plusieurs fois) : un appel à instances.
+                std::uint32_t instances = 1;
+                const auto follows = [&](const CaptureDraw &next)
                 {
-                    const std::uint32_t x = face * size;
-                    const std::uint32_t y = static_cast<std::uint32_t>(row) * size;
-                    e.setViewport({.x = static_cast<float>(x),
-                                   .y = static_cast<float>(y),
-                                   .width = static_cast<float>(size),
-                                   .height = static_cast<float>(size)});
-                    e.setScissor({.x = static_cast<std::int32_t>(x), .y = static_cast<std::int32_t>(y), .width = size, .height = size});
-                    e.setPushConstants(asBytes(push));
-                    open = true;
-                }
-                ++stats_.drawsRecorded;
-                e.setPipeline(drawPipelines[i]);
-                if (!draw.materialGroup.isNull() && draw.materialGroup != material)
+                    return next.state == draw.state && next.baseVertex == draw.baseVertex && next.indexCount == draw.indexCount &&
+                           next.modelOffset == draw.modelOffset + instances * frame->modelRowBytes;
+                };
+                while (k + instances < draws.size() && follows(captureDraws_[draws[k + instances]]))
                 {
-                    e.setBindGroup(1, draw.materialGroup);
-                    material = draw.materialGroup;
+                    ++instances;
                 }
-                const std::uint32_t offset = draw.modelOffset;
-                e.setBindGroup(2, frame->modelGroup, std::span(&offset, 1));
-                e.setVertexBuffer(0, draw.mesh->vertexBuffer());
-                e.setIndexBuffer(draw.mesh->indexBuffer(), rhi::IndexType::kUint32);
-                e.drawIndexed(draw.mesh->indexCount(), 1, 0, draw.mesh->vertexOffset());
+                e.drawIndexed(draw.indexCount, instances, 0, draw.baseVertex, draw.modelOffset / frame->modelRowBytes);
+                k += instances;
             }
         }
     }

@@ -14,6 +14,7 @@ import Mesures from '../../../components/journal/Mesures.astro';
 import ssrAvant from '../../../assets/journal/m10bis/corrections-ssr-avant.webp';
 import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp';
 import Figure from '../../../components/journal/Figure.astro';
+import taauStable from '../../../assets/journal/m10bis/corrections-taau-stable.webp';
 import panneau from '../../../assets/journal/m10bis/corrections-panneau-lighting.webp';
 
 Le jalon M10 bis est passé dans `dev` (PR #159). L'auteur l'a essayé, puis a répondu aux questions ouvertes (A157 point 7,
@@ -426,6 +427,46 @@ L'image est identique à l'octet pour SMAA, FXAA et FSR 1, et à quelques pixels
 En option, le TAA peut lire la profondeur de la scène au lieu d'en demander une deuxième (`TaaSettings::sceneDepth`, `--taa-scene-depth on`
 dans la démo) : environ 0,1 ms de moins par image. Il voit alors les personnages d'une foule à leur vraie place, et leurs pixels changent un peu. C'est éteint par défaut.
 
+## Des effets d'image qui se passent le relais
+
+Les effets d'image se suivent : anticrénelage, profondeur de champ, bloom, conversion pour l'écran (*tonemapping*), agrandissement. Chacun est déjà
+allégé ; restait ce qui se perd entre deux.
+
+- **FSR 1** : pour agrandir l'image, il lit douze pixels et cherche la direction du contour. Sur un mur uni ou un dégradé doux, il n'y a pas de
+  contour. Son résultat ne peut de toute façon pas sortir des quatre pixels les plus proches : s'ils sont presque égaux, le programme s'arrête là.
+- **SMAA**, en option (`onOutput`) : il réécrivait tout l'écran pour ne changer que les bords. L'effet d'avant écrit alors l'image affichée, et le
+  SMAA y corrige les seuls carrés qui ont un bord.
+- **TAA** : le moteur garde son plan de travail (*render graph*) d'une image à l'autre, sauf si un effet l'en empêche. Le TAA, avec ses deux
+  images gardées qui alternent, l'en empêchait. Tous les effets allumés, le processeur exécute 14 % d'instructions en moins par image.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, médiane de deux ou trois tours en ordre alterné, temps ramenés à la même fréquence du GPU par la passe de scène ; portable partagé avec d'autres calculs" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| FSR 1, agrandissement à 67 % | 0,99 | 0,49 |
+| SMAA avec l'option, ses passes (GPU ralenti) | 0,96 | 0,74 |
+
+</Mesures>
+
+Le gain de FSR 1 dépend de l'image : moitié dans la cour de la démo, un quart dans la vallée, et une perte de 11 % si rien n'est uni.
+L'image ne change pas de plus d'un niveau sur 255. Avec l'option du SMAA, un bord dont le contraste tombe juste au seuil peut être lissé ou non :
+elle est donc éteinte par défaut.
+
+**Un défaut ancien, trouvé en route.** Le TAA et le TAAU comparent l'image gardée aux neuf pixels voisins de l'image en cours, et la ramènent entre
+leurs couleurs si elle en sort. Près d'un bord gris, la teinte ne varie pas du tout : le simple arrondi de l'image gardée suffisait à la faire
+« sortir », et une partie du lissage était perdue. Avec une petite marge, les bords sont plus proches d'une image calculée seize fois plus
+finement, et l'effet coûte moins cher : 7 à 17 % de moins pour le TAA, 11 à 23 % pour le TAAU, selon la scène.
+
+<Figure
+  src={taauStable}
+  alt="Trois vues agrandies du même toit et du même sapin de la vallée. À gauche, le bord droit du sapin est coupé de points clairs ; au milieu, il est continu ; à droite, la référence, continue aussi."
+>
+  Vallée de la démo, TAAU à 67 %, agrandie six fois : réglage par défaut, `stableClip`, référence calculée seize fois plus finement.
+</Figure>
+
+Comme des pixels de bord changent, c'est une option, éteinte par défaut : `TaaSettings::stableClip`, `TaauSettings::stableClip`,
+`--taa-stable-clip on` dans la démo.
+
 ## Des ombres de contact qui ne cherchent que là où il y a un contact
 
 L'ombre de contact (*contact shadow*) noircit le pied d'un objet posé au sol. Pour chaque pixel éclairé par le soleil, le shader avançait de
@@ -556,6 +597,44 @@ puisque les copies sont dessinées ensemble.
 
 Les **plans à relief** (`heightPlane`) y gagnent aussi : chaque sommet de la grille était calculé six fois, une fois par triangle qui le touche.
 La grille est maintenant découpée en tuiles qui partagent leurs sommets.
+
+## Mille personnages, avec leurs ombres et la lumière rebondie
+
+Mille personnages seuls ne coûtaient presque plus rien. Avec les ombres et l'éclairage global (*global illumination*) allumés ensemble, l'image
+passait pourtant à 22 ms de GPU : bien plus que la somme des deux effets.
+
+La cause était une information manquante. L'éclairage global photographie la scène depuis des points répartis dans la pièce, les **sondes**
+(*probes*) : huit par image, dans six directions chacune, soit quarante-huit petites photos de 16 pixels de côté. Le moteur ne dessine dans une photo que ce
+qu'elle peut voir. Mais il ne connaissait pas la taille d'un personnage en mouvement, alors il les dessinait tous, partout : 96 000 dessins par
+image.
+
+Il calcule maintenant une **boîte autour de chaque personnage** (*bounding box*), qui suit sa pose, et s'en sert à trois endroits :
+
+- **Photos des sondes.** Un personnage n'est dessiné que dans la direction où il se trouve. Et comme ces photos sont minuscules, un
+  personnage lointain y tombe souvent *entre* deux pixels : il n'en colorerait aucun, donc il est sauté. La photo est exactement la même.
+- **Images d'ombre.** Chacune ne dessine que ce qu'elle voit, et les objets de même forme se suivent sans rien rebrancher entre deux.
+- **Image principale.** Un objet hors du champ de la caméra (*frustum culling*) n'est plus dessiné. Il projette toujours son ombre et compte
+  toujours dans la lumière rebondie.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, banc d'une pièce avec une lampe qui bouge ; somme des passes, 10e centile, rapportée à une passe témoin du même lancement ; deux tours entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| 1000 personnages, ombres et éclairage global | 22,5 | 6,9 |
+| dont les photos des sondes | 15,3 | 0,4 |
+| 100 personnages, ombres et éclairage global | 6,0 | 4,9 |
+| 1000 personnages, la plupart hors champ | 1,3 | 0,7 |
+
+</Mesures>
+
+L'image est identique, à l'octet près. Il n'y a rien à régler : `renderer.setFrustumCulling(false)` existe seulement pour comparer.
+
+Ce qui reste cher, ce sont les ombres sur les personnages eux-mêmes : la moitié du temps qui reste. L'explication la plus probable, pas encore
+vérifiée : de loin, un personnage fait 25 pixels de haut, presque tout est du contour, et le calcul rapide des ombres ne sert pas sur les
+contours.
+
+Une option a été ajoutée, **éteinte** : mettre une foule (`CrowdRenderer`) dans la profondeur calculée d'avance (*depth pre-pass*). Elle
+n'est utile qu'avec les ombres de contact, et change un peu l'image autour de la foule. Sans elles, l'image coûte 0,4 ms de plus.
 
 ## Tout le code formaté d'un coup
 

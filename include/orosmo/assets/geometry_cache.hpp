@@ -53,12 +53,13 @@ class GeometryCache
   private:
     struct Key
     {
+        const rhi::Device *device = nullptr; // les tampons sont à un seul périphérique
         std::uint64_t a = 0;
         std::uint64_t b = 0;
         bool skinned = false;
         auto operator<=>(const Key &) const = default;
     };
-    static Key keyOf(const MeshPrimitive &primitive, bool skinned) noexcept;
+    static Key keyOf(const rhi::Device &device, const MeshPrimitive &primitive, bool skinned) noexcept;
 
     std::map<Key, std::weak_ptr<SharedPrimitive>> primitives_;
     renderer::PbrMaterialPool materials_;

@@ -47,6 +47,21 @@ Branche `fix/M10bis-perf4-eclairage` (2026-12-23), sur `fix/M10bis-perf4-base`. 
 - **Tests** : « G1470 packLights… », « G1470 half resolution also holds… » (`tests/renderer/area_light_tests.cpp`), `half_lighting_tests.cpp`,
   OpenGL et Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G1470*"`. Démo : `make run ARGS="--scene lighting"`.
 
+## M10 bis, performances : effets d'image ensemble (`fix/M10bis-perf4-image`, G1490 à G1496)
+
+Branche `fix/M10bis-perf4-image` (2026-12-23), depuis `fix/M10bis-perf4-base`. L'état des identifiants de `docs/02` ne change pas.
+- **FSR 1** (G1494) : EASU s'arrête après quatre texels quand ils sont presque égaux (murs, ciel, dégradés doux). Moitié moins cher dans le banc et la cour.
+- **SMAA** (G1491), option `SmaaSettings::onOutput` éteinte par défaut : l'effet d'avant écrit la sortie, le SMAA y corrige les seuls carrés qui
+  ont un contour (`RenderFeature::refinesOutput`, `leavesOutput`).
+- **TAA** : graphe de passes gardé d'une image à l'autre (G1490, `RenderFeature::refreshPasses`) ; enregistré en dernier, il écrit la sortie
+  lui-même (G1492, Vulkan).
+- **Option** (G1495, éteinte) : `TaaSettings::stableClip`, `TaauSettings::stableClip`, `--taa-stable-clip on` : contours plus proches d'une image de
+  référence, et passe moins chère : TAA −17 % dans le banc, −7 % dans la vallée ; TAAU −23 et −11 %. **À l'auteur de décider** si elle devient le défaut : des pixels de contours changent.
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : FSR 1 0,99 → 0,49 ms ; SMAA avec `onOutput`, total de l'image −8 à −11 % ; processeur, tous les effets ensemble, −14 % d'instructions.
+- **Image** : TAA et TAAU par défaut identiques à l'octet, FSR 1 et TAA en dernier à 1/255 au plus ; SMAA inchangé par défaut, un contour au seuil bascule avec `onOutput` (72 pixels).
+- **Tests** : « G1491 », « G1492 » (avec G1490) dans `tests/renderer/antialiasing_tests.cpp`, « G1494 », « G1495 » dans `uniform_area_tests.cpp`,
+  OpenGL et Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="G149*"`. Démo : `make run ARGS="--scene valley --post hdr --upscale taau --render-scale 0.67 --taa-stable-clip on"`.
+
 ## M10 bis, performances : anticrénelage et mise à l'échelle (`fix/M10bis-perf3-temporel`, G1430 à G1436)
 
 Branche `fix/M10bis-perf3-temporel` (2026-12-23), depuis `dev`. L'état des identifiants de `docs/02` ne change pas.
@@ -94,6 +109,24 @@ Branche `fix/M10bis-perf3-lampes` (2026-12-23), sur `dev` (#202).
 - **Tests** : « G1420 » à « G1423 » (`tests/renderer/area_light_tests.cpp`), `lights.glsl` (`forward_plus_tests.cpp`), foule avec et sans lampe
   (`tests/anim/crowd_tests.cpp`), Vulkan et OpenGL. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G142*,*lights.glsl*,*one crowd agent*"`.
   Démo : `make run ARGS="--lights 100"`.
+
+## M10 bis, performances : beaucoup d'objets avec les ombres et l'éclairage global (`fix/M10bis-perf4-geometrie`, G1480 à G1485)
+
+Branche `fix/M10bis-perf4-geometrie` (2026-12-23), sur `fix/M10bis-perf4-base` (#205, #206 et #207).
+- **Boîte des personnages animés** (G1480) : `Mesh::vertexBounds`, `setDeformedBounds`, calculée d'après la pose par `renderer::SkinnedGeometry`.
+- **Captures des sondes** (G1481, G1485) : `captureFaceMask` écarte d'une face ce qui ne peut y écrire aucun texel ; dessins rangés par état
+  (`StateOrder`), matrices lues en table (`FrameResources::modelTable`) ; portée d'une lumière vérifiée d'abord.
+- **Vues d'ombre** (G1482) : casters préparés une fois par image, matrice par instance (`OROSMO_SHADOW_MERGED`), rien de relié entre deux.
+- **Rejet hors champ** (G1483) : `SceneRenderer::setFrustumCulling` (allumé), `culledDrawCount`.
+- **Foule dans la pré-passe** (G1484) : option éteinte, `CrowdRenderer::setDepthPrepass`, `SceneRenderSystem::setCrowdDepthPrepass`.
+- **Mesuré** (`docs/PERF_BUDGETS.md`, « Beaucoup d'objets avec les ombres et l'éclairage global ») : 1000 personnages avec ombres et éclairage
+  global : GPU 22,5 → 6,9 ms, processeur 110 → 8,7 ms ; 100 personnages : 6,2 → 5,0 et 14,9 → 3,1. Avec les ombres seules : 5,5 → 5,2 et
+  14,8 → 6,6. Sans ombres ni éclairage global, et dans l'image complète : rien de changé.
+- **Image** : identique à l'octet sur le GPU (Vulkan, 10 configurations du banc et la scène `lighting`) ; en pilotes logiciels, six configurations en Vulkan et en OpenGL,
+  validation 0 message : identique, sauf une à 1/255.
+- **Tests** : « G1480 » (`tests/anim/model_copies_tests.cpp`), « G1481 » (`probe_volume_tests.cpp`), « GI captures… » (`gi_tests.cpp`), « G1482 »
+  (`shadow_tests.cpp`), « G1483 » (`scene_tests.cpp`), « G1484 » (`crowd_tests.cpp`), Vulkan et OpenGL. Commande :
+  `cd apps/demo && ./bin/tests/tests -tc="*G148*,GI captures*"`.
 
 ## M10 bis, performances : copies de modèles et dessins regroupés (`fix/M10bis-perf3-modeles`, G1460 à G1467)
 

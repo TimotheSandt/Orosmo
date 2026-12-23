@@ -111,6 +111,11 @@ struct SmaaSettings
     float predicationThreshold = 0.01f; // écart relatif de profondeur de vue qui fait un contour géométrique
     float predicationScale = 2.0f;      // seuil hors contour géométrique : threshold × scale
     float predicationStrength = 0.4f;   // sur un contour géométrique : threshold × scale × (1 - strength)
+    // G1491 : dernier effet de l'image, vrai : l'effet d'avant (tonemapping, FXAA) écrit lui-même la sortie, et le SMAA y corrige sur place
+    // les seuls carrés qui ont un contour (moins cher ; sortie RGBA8 échantillonnable, `SceneRenderer::setRenderIntoOutput`). Il lit alors
+    // des valeurs arrondies à 8 bits : un contour dont le contraste tombe juste au seuil peut basculer. Éteint par défaut : image
+    // inchangée.
+    bool onOutput = false;
 };
 
 class SmaaFeature final : public PostEffect
@@ -127,6 +132,7 @@ class SmaaFeature final : public PostEffect
     SmaaSettings &settings() noexcept { return settings_; }
     bool canPresentScene() const noexcept override { return enabled(); } // G1433 : dernier effet, le mélange va droit dans la sortie
     core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override;
+    bool refinesOutput() const noexcept override { return enabled() && settings_.onOutput; } // G1491
     // Vrai si la dernière image exécutée a détecté ses contours avec le seuil prédiqué (réglage actif et profondeur échantillonnable).
     bool lastFramePredicated() const noexcept { return lastFramePredicated_; }
 
@@ -167,6 +173,11 @@ struct TaaSettings
     // change là. À changer entre deux images ; comme pour tout changement d'AOV, les programmes de maillage chargés à la main sont à
     // recharger avec `SceneRenderer::aovShaderDefines()`.
     bool sceneDepth = false;
+    // G1495 : vrai : la boîte d'écrêtage est élargie d'un pas de l'historique (demi-flottants). Sans cette marge, dans un voisinage où un
+    // canal YCoCg ne varie pas, l'arrondi de l'historique suffit à le sortir de la boîte, et l'écrêtage l'efface en partie : contours
+    // moins lissés, sensibles au moindre arrondi. L'historique n'est alors pas lu non plus dans un voisinage presque uni (moins cher).
+    // Des pixels de contours changent : éteint par défaut. Même réglage : `TaauSettings::stableClip`.
+    bool stableClip = false;
 };
 
 // Historique propre au plugin (deux couleurs et deux informations RGBA16F en double tampon, à la résolution de rendu) :
@@ -187,6 +198,14 @@ class TaaFeature final : public PostEffect
     AovSet requiredAovs() const override { return settings_.sceneDepth ? AovSet{Aov::kMotion} : AovSet{Aov::kMotion, Aov::kLinearDepth}; }
     bool samplesSceneDepth() const noexcept override { return enabled() && settings_.sceneDepth; }
     bool wantsJitter() const noexcept override { return enabled(); }
+    // G1492 : dernier effet, il écrit la sortie avec son historique, dans la même passe. Le framebuffer d'une fenêtre OpenGL ne s'attache
+    // qu'à une passe à une seule cible.
+    bool canPresentScene() const noexcept override
+    {
+        const rhi::Capabilities &can = context_->device().capabilities();
+        return enabled() && can.maxColorAttachments >= 3 && can.backend != rhi::Backend::kOpenGL;
+    }
+    core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override { return resolve(ctx, format); }
     core::Result<> prepare(const FrameData &frame) override;
 
     TaaSettings &settings() noexcept { return settings_; }
@@ -202,16 +221,23 @@ class TaaFeature final : public PostEffect
   private:
     explicit TaaFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    // G1490 : rien de l'image n'est copié à la déclaration ; un graphe gardé reçoit les tampons de l'historique, échangés à chaque image.
+    std::optional<std::uint64_t> declareSignature() const override { return 0; }
+    core::Result<> refreshPasses(RenderGraph &graph) override;
+    void beginImage() noexcept; // choisit le tampon lu et le tampon écrit de cette image, et si l'historique vaut encore
+    // `extra` : format de la cible 0, qui reçoit la même couleur que l'historique (kUndefined : aucune).
+    core::Result<> resolve(RenderPassContext &ctx, rhi::Format extra);
     core::Result<> ensureTargets(rhi::Extent2D size);
     void destroyTargets() noexcept;
 
     TaaSettings settings_;
-    // Variante de taa_resolve.frag, compilée à son premier usage : [profondeur linéaire (AOV)][écrit aussi la couleur de rechange de la
-    // scène, G1430].
+    // Variante de taa_resolve.frag, compilée à son premier usage : profondeur linéaire (AOV), une cible de plus (G1430, G1492), écrêtage
+    // stable (G1495).
     core::Result<const ShaderProgram *> program(bool linearDepth, bool withScene);
-    std::array<std::array<std::shared_ptr<ShaderProgram>, 2>, 2> programs_;
+    std::array<std::shared_ptr<ShaderProgram>, 8> programs_;
     glm::mat4 proj_{1.0f};      // projection de l'image (`prepare`)
-    bool orthographic_ = false; // projection de la dernière information écrite
+    bool orthographic_ = false; // projection et échelle des profondeurs de la dernière information écrite
+    float depthScale_ = 0.0f;
     std::array<rhi::TextureHandle, 2> color_{};
     std::array<rhi::TextureHandle, 2> info_{};
     rhi::Extent2D size_{};
@@ -220,6 +246,18 @@ class TaaFeature final : public PostEffect
     bool resetRequested_ = true;
     std::uint64_t prepared_ = 0;     // images préparées (prepare est appelé à chaque image, plugin activé ou non)
     std::uint64_t lastResolved_ = 0; // valeur de prepared_ à la dernière exécution (une image sautée : historique ignoré)
+    bool reset_ = true;              // image en cours : historique ignoré (`beginImage`)
+    struct Graph                     // ressources de la passe déclarée
+    {
+        RgTexture scene;
+        RgTexture motion;
+        RgTexture sceneDepth;
+        RgTexture linearDepth;
+        RgTexture previousColor;
+        RgTexture previousInfo;
+        RgTexture nextColor;
+        RgTexture nextInfo;
+    } in_;
 };
 
 // ── Enregistrement ──────────────────────────────────────────────────────────────────────────────────────────────────

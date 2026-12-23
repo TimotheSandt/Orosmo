@@ -317,4 +317,83 @@ TEST_SUITE("renderer/mesh-pool")
             CHECK(gpu.device->validationErrorCount() == 0);
         }
     }
+
+    TEST_CASE("G1464 a mesh of a pool and its copy (Mesh::share): updateVertices on either leaves the other alone")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            rd::MeshPool pool;
+            const rd::MeshData before = box(0.5f, {1, 1, 1, 1});
+            const rd::MeshData data = box(1.0f, {1, 0, 0, 1});
+            const std::size_t floats = data.vertices.size();
+            const std::vector<float> moved(3, 9.0f);
+            std::vector<float> changed = data.vertices;
+            std::ranges::copy(moved, changed.begin());
+            for (const bool onCopy : {true, false})
+            {
+                CAPTURE(onCopy);
+                auto first = pool.create(*gpu.device, before); // la place voisine
+                auto second = pool.create(*gpu.device, before);
+                auto third = pool.create(*gpu.device, before);
+                auto mesh = pool.create(*gpu.device, data);
+                REQUIRE(mesh.has_value());
+                CHECK(mesh->vertexOffset() > 0);
+                auto copy = mesh->share("copy");
+                REQUIRE(copy.has_value());
+                CHECK(copy->vertexBuffer() == mesh->vertexBuffer());
+                CHECK(copy->vertexOffset() == mesh->vertexOffset());
+                rd::Mesh &written = onCopy ? *copy : *mesh;
+                const rd::Mesh &other = onCopy ? *mesh : *copy;
+                REQUIRE(written.updateVertices(moved).has_value());
+                CHECK(readBack(*gpu.device, written, floats) == changed);
+                CHECK(readBack(*gpu.device, other, floats) == data.vertices);
+                CHECK(readBack(*gpu.device, *third, floats) == before.vertices);
+                // Chacun a les siens : une autre écriture ne refait pas de copie.
+                const BufferHandle own = written.vertexBuffer();
+                REQUIRE(written.updateVertices(moved, 3).has_value());
+                CHECK(written.vertexBuffer() == own);
+                // Un maillage seul à sa place y écrit sur place.
+                const BufferHandle block = third->vertexBuffer();
+                REQUIRE(third->updateVertices(moved).has_value());
+                CHECK(third->vertexBuffer() == block);
+                CHECK(readBack(*gpu.device, other, floats) == data.vertices);
+            }
+            CHECK(gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1464 a pool given two devices keeps their buffers apart")
+    {
+        if (std::ranges::count(tests::backendsToRun(), Backend::kVulkan) == 0)
+        {
+            MESSAGE("needs two Vulkan devices: skipped");
+            return;
+        }
+        Gpu a(Backend::kVulkan);
+        Gpu b(Backend::kVulkan);
+        REQUIRE(a.device);
+        REQUIRE(b.device);
+        rd::MeshPool pool;
+        const rd::MeshData data = box(1.0f, {1, 0, 0, 1});
+        std::vector<rd::Mesh> meshes;
+        for (Gpu *gpu : {&a, &b, &a, &b})
+        {
+            auto mesh = pool.create(*gpu->device, data);
+            REQUIRE(mesh.has_value());
+            CHECK(readBack(*gpu->device, *mesh, data.vertices.size()) == data.vertices);
+            auto bytes = gpu->device->readBuffer(mesh->indexBuffer(), 0, data.indices.size() * sizeof(std::uint32_t));
+            REQUIRE(bytes.has_value());
+            std::vector<std::uint32_t> indices(data.indices.size());
+            std::memcpy(indices.data(), bytes->data(), bytes->size());
+            CHECK(indices == data.indices);
+            meshes.push_back(std::move(*mesh));
+        }
+        CHECK(meshes[0].indexBuffer() == meshes[2].indexBuffer()); // toujours partagés sur un même périphérique
+        CHECK(meshes[1].indexBuffer() == meshes[3].indexBuffer());
+        meshes.clear();
+        CHECK(a.device->validationErrorCount() == 0);
+        CHECK(b.device->validationErrorCount() == 0);
+    }
 }

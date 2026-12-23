@@ -580,8 +580,8 @@ struct SceneRenderSystem::Impl
         }
         if (fresh)
         {
-            // Boîte du maillage : chaque entité est rejetée des vues d'ombre qu'elle ne touche pas (comme les instances, API-26).
-            auto id = shadows->addMeshCaster(mesh, mesh.localBounds(), mobility);
+            // Boîte tenue par le maillage : chaque entité est rejetée des vues d'ombre qu'elle ne touche pas (comme les instances, API-26).
+            auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), mobility);
             if (!id)
             {
                 entityCasters.erase(it);
@@ -746,6 +746,7 @@ struct SceneRenderSystem::Impl
 
     // M10 L5 (REN-43) : budget des lumières des objets lumineux et sources de l'image (gardées d'une image à l'autre : sans allocation).
     std::uint32_t glowBudget = renderer::kDefaultGlowLightBudget;
+    bool crowdDepthPrepass = false; // G1484
     std::vector<renderer::GlowSource> glowSources;
 
     void collectGlowSources()
@@ -1358,6 +1359,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
         }
         if (auto set = crowd.renderer->setAgents(crowd.worlds, crowd.clips, crowd.times); !set)
             return std::unexpected(set.error());
+        crowd.renderer->setDepthPrepass(s.crowdDepthPrepass);
         auto drawn = crowd.renderer->draw(scene, camera.wireframe());
         if (!drawn)
             return std::unexpected(drawn.error());
@@ -1389,6 +1391,10 @@ const RenderComponentTypes &SceneRenderSystem::types() const noexcept { return i
 const SceneRenderStats &SceneRenderSystem::stats() const noexcept { return impl_->stats; }
 
 void SceneRenderSystem::setEmissiveLightBudget(std::uint32_t lights) noexcept { impl_->glowBudget = lights; }
+
+void SceneRenderSystem::setCrowdDepthPrepass(bool enabled) noexcept { impl_->crowdDepthPrepass = enabled; }
+
+bool SceneRenderSystem::crowdDepthPrepass() const noexcept { return impl_->crowdDepthPrepass; }
 
 std::uint32_t SceneRenderSystem::emissiveLightBudget() const noexcept { return impl_->glowBudget; }
 

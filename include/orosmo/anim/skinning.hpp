@@ -83,6 +83,7 @@ class SkinnedModel
         int skin = -1;
         std::shared_ptr<renderer::SkinnedGeometry::Output> output; // sa place dans la sortie commune aux copies
     };
+    void followBounds() const noexcept; // G1480 : boîte des sommets déformés, donnée aux maillages
     renderer::PipelineCache *pipelines_ = nullptr;
     std::shared_ptr<renderer::ShaderProgram> program_;
     assets::RenderModel *render_ = nullptr;

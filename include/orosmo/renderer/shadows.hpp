@@ -11,6 +11,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <optional>
 #include <span>
 #include <vector>
@@ -307,15 +308,34 @@ inline constexpr std::uint64_t kShadowServiceDeadlineFrames = 32;
 bool shadowServiceBefore(const ShadowServiceKey &a, const ShadowServiceKey &b,
                          std::uint64_t deadlineFrames = kShadowServiceDeadlineFrames) noexcept;
 
-// Hachage FNV-1a 64 bits (listes de casters et matrices : le cache compare les hachages d'une image à l'autre).
+// Hachage 64 bits par mots de 8 octets (listes de casters et matrices : le cache compare les hachages d'une image à l'autre).
 class ShadowHash
 {
   public:
-    void bytes(std::span<const std::byte> data) noexcept;
+    void bytes(std::span<const std::byte> data) noexcept
+    {
+        std::uint64_t word = 0;
+        for (; data.size() >= sizeof word; data = data.subspan(sizeof word))
+        {
+            std::memcpy(&word, data.data(), sizeof word);
+            mix(word);
+        }
+        if (!data.empty())
+        {
+            word = 0;
+            std::memcpy(&word, data.data(), data.size());
+            mix(word);
+        }
+    }
     template <typename T> void value(const T &v) noexcept { bytes(std::as_bytes(std::span<const T>(&v, 1))); }
     std::uint64_t digest() const noexcept { return state_; }
 
   private:
+    void mix(std::uint64_t word) noexcept
+    {
+        state_ = (state_ ^ word) * 0x9E3779B97F4A7C15ull;
+        state_ ^= state_ >> 32;
+    }
     std::uint64_t state_ = 14695981039346656037ull;
 };
 

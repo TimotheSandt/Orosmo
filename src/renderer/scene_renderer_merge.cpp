@@ -92,7 +92,7 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
         const SceneDraw &y = draws_[b];
         return x.pipeline == y.pipeline && x.prepassPipeline == y.prepassPipeline && x.textureGroup == y.textureGroup &&
                x.vertexBuffer == y.vertexBuffer && x.indexBuffer == y.indexBuffer && x.lightmapUvBuffer == y.lightmapUvBuffer &&
-               x.count == y.count && x.lights == y.lights && x.pushSize == y.pushSize &&
+               x.vertexOffset == y.vertexOffset && x.count == y.count && x.lights == y.lights && x.pushSize == y.pushSize &&
                std::ranges::equal(std::span(pushBytes_).subspan(x.pushOffset, x.pushSize),
                                   std::span(pushBytes_).subspan(y.pushOffset, y.pushSize));
     };
@@ -115,6 +115,11 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
     {
         const auto d = static_cast<std::uint32_t>(i);
         std::uint32_t found = kEnd;
+        if (draws_[i].culled)
+        {
+            groupOf[i - first] = kEnd; // hors champ (G1483) : ni groupe, ni dessin
+            continue;
+        }
         if (draws_[i].mergeable)
         {
             // Les primitives d'un modèle se suivent, puis recommencent pour la copie suivante : le groupe est souvent parmi les derniers.
@@ -187,6 +192,10 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
     {
         const std::uint32_t g = groupOf[i - first];
         const auto d = static_cast<std::uint32_t>(i);
+        if (g == kEnd)
+        {
+            continue;
+        }
         if (groups[g].merged < 0 || groups[g].lead == d)
         {
             plays_.push_back({.draw = d, .merged = groups[g].merged});
@@ -266,7 +275,7 @@ void SceneRenderer::playMerged(rhi::CommandEncoder &e, const MergedDraws &merged
     }
     e.setBindGroup(2, modelTableGroup_);
     pushDrawConstants(e, draw, prepass);
-    e.setVertexBuffer(0, draw.vertexBuffer);
+    e.setVertexBuffer(0, draw.vertexBuffer, draw.vertexOffset);
     if (!draw.lightmapUvBuffer.isNull())
     {
         e.setVertexBuffer(Mesh::kLightmapUvBinding, draw.lightmapUvBuffer);

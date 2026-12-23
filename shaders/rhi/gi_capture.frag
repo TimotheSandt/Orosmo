@@ -59,8 +59,17 @@ vec3 directLight(vec3 n, vec3 eye)
 {
     vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
     vec3 sum = vec3(0.0);
-    for (int i = lights.first; i < lights.size; i = lights.lights[i].next)
+    for (int next = lights.first; next < lights.size;)
     {
+        const int i = next;
+        next = lights.lights[i].next;
+        // G1421 : la portée d'abord, avec les seuls 32 premiers octets de la lumière (infinie : ambiante, directionnelle).
+        const vec3 toPoint = lights.lights[i].position - offset - crntPos;
+        const float reach = lights.lights[i].reach;
+        if (!(dot(toPoint, toPoint) < reach * reach))
+        {
+            continue;
+        }
         LightStruct l = lights.lights[i];
         if (l.type == 1)
         {
@@ -77,7 +86,6 @@ vec3 directLight(vec3 n, vec3 eye)
         else if (l.type == 3 || l.type == 4)
         {
             const bool spot = l.type == 4;
-            vec3 toPoint = l.position - offset - crntPos;
             float d = length(toPoint);
             float attenuation = lightAttenuation(d, l.a, l.b, l.range);
             if (attenuation <= 0.0)

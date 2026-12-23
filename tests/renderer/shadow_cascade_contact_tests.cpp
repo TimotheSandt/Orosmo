@@ -822,7 +822,52 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
             CHECK(settle(mask).contactShadows);
             CHECK(passes(mask, "shadow.contact") == 0);
             CHECK(mask.image() == old.back());
+
+            // Programme imposé compilé en pleine résolution, puis demi-résolution allumée : ses ombres de contact ne reviennent qu'une fois
+            // rechargé (`shaderDefines` a changé), mais il est dessiné sans erreur d'ici là.
+            mask.outsidePrepass = false;
+            rd::ShadowSettings full = settings;
+            full.halfResolution = false;
+            REQUIRE(mask.shadows->setSettings(full).has_value());
+            CHECK(settle(mask).contactShadows);
+            REQUIRE(mask.shadows->setSettings(settings).has_value());
+            mask.frame();
+            mask.frame();
+            CHECK(passes(mask, "shadow.contact") == 1);
+            CHECK(settle(mask).contactShadows);
             mask.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1450 a program compiled without the contact mask is drawn even when no depth was ever copied")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = baseSettings();
+            settings.contactShadows = true;
+            settings.halfResolution = true;
+            L11Scene scene(backend, settings, 96, 64);
+            REQUIRE(scene.gpu.device);
+            scene.renderer->setDepthAsTextureEnabled(true);
+            scene.sun(glm::normalize(glm::vec3(0.35f, 0.9f, -1.0f)), rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            // Les définitions de la scène, sans le masque : le programme lit la profondeur recopiée, que rien n'a encore écrite.
+            std::vector<rd::Define> defines = scene.renderer->shaderDefines();
+            CHECK(std::erase_if(defines, [](const rd::Define &d) { return d.first == "OROSMO_CONTACT_MASK"; }) == 1);
+            auto ground = rd::Mesh::create(*scene.gpu.device, quadData(-6, -6, 6, 6, 0.0f, 0.8f, "ground"));
+            REQUIRE(ground.has_value());
+            auto program = scene.shadows->receiverProgramWith(defines);
+            REQUIRE(program.has_value());
+            CHECK(std::ranges::any_of((*program)->reflection().bindings,
+                                      [](const ReflectedBinding &b) { return b.set == 0 && b.binding == rd::kContactDepthBinding; }));
+            scene.addReceiver(std::move(*ground), *program);
+            scene.camera.setPosition({0.0f, 1.5f, 2.5f});
+            scene.camera.setOrientation(glm::normalize(glm::vec3(0.0f, -1.5f, -2.5f)));
+            scene.frame();
+            scene.frame();
+            CHECK(std::ranges::count(scene.renderer->renderGraph().executionOrder(), "shadow.contact.depth") == 0);
+            const std::vector<int> image = scene.image();
+            CHECK(*std::ranges::max_element(image) > 60); // le sol est dessiné
+            scene.gpu.expectNoValidationErrors();
         }
     }
 

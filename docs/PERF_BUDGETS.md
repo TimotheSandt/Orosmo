@@ -521,6 +521,53 @@ Essais non gardés : deux boucles à part, les lampes ombrées après les ombres
 d'avance (58,2 contre 57,9) ; repli de la tuile à 25 ou 12 % d'écart entre voisins au lieu de 6 (38,3 partout, plus de pixels changés) ;
 passe `area.half` en deux temps, de loin puis de près (le compilateur reste en SIMD8).
 
+### Effets d'image ensemble (2026-12-23, G1490 à G1496)
+
+Même banc que ci-dessous, release, 1430 × 1683, Vulkan, 10e centile, médiane de deux ou trois tours en ordre alterné, machine partagée. Le GPU
+tournait entre 100 et 750 MHz (2 250 au plus) : chaque lancement est ramené à la même durée de `depth-prepass` + `scene`. **Lire de gauche
+à droite seulement** ; les temps absolus sont deux à quatre fois ceux d'une machine au calme, sauf la ligne marquée.
+
+| | Avant | Après |
+| --- | ---: | ---: |
+| FSR 1 à 0,67 : passe `upscale`, machine au calme (G1494) | 0,99 ms | **0,49 ms** |
+| — total de l'image | 1,52 ms | **1,02 ms** |
+| — cour de la démo, `upscale` | 4,07 ms | 1,92 ms |
+| — vallée de la démo, `upscale` | 4,02 ms | 2,96 ms |
+| — pire cas forcé, aucun pixel uni, `upscale` | 0,99 ms | 1,09 ms |
+| SMAA après le tonemapping, option `onOutput` (G1491) : ses passes ensemble | 0,96 ms | **0,74 ms** |
+| — total de l'image (trois séries) | 1 | 0,89 à 0,92 |
+| TAA en dernier (G1492) : sa passe + `upscale` | 1,90 ms | **1,65 ms** |
+| — total de l'image | 1 | 0,92 |
+| Option `stableClip` (G1495), TAA : `aa.taa.resolve` ; total | 1,67 ; 3,52 ms | 1,38 ; 3,22 ms |
+| — vallée de la démo, `aa.taa.resolve` ; total | 1,06 ; 2,32 ms | 0,99 ; 2,24 ms |
+| Option `stableClip` (G1495), TAAU à 0,67 : `upscale` ; total | 2,55 ; 3,52 ms | 1,97 ; 2,91 ms |
+| — vallée de la démo, `upscale` ; total | 3,99 ; 5,65 ms | 3,56 ; 5,22 ms |
+
+Processeur (G1490), instructions par image de tous les fils, shaders déjà en cache, sans dépendre de la fréquence : TAA seul 742 000 → 627 000
+(−15 %) ; tous les effets et l'éclairage global 4,53 → 3,91 millions (−14 %). Avant, le TAA faisait refaire le graphe entier à chaque image.
+
+Image, après le même nombre d'images : TAA et TAAU par défaut identiques à l'octet ; FSR 1, 1/255 au plus partout ; TAA en dernier, 1/255 au
+plus ; SMAA identique par défaut ; avec `onOutput`, 72 pixels sur 2,4 millions au-delà d'un niveau, 15/255 au plus, tous sur un même contour dont le contraste est au seuil ; tous les
+effets ensemble dans l'ordre conseillé, identique (TAA après le tonemapping : 1/255). Scène `lighting`, trois tours : total × 0,996.
+
+**Option `stableClip`** (`--taa-stable-clip on`), 960 × 720, 40 images, écart quadratique à un rendu 4 × 4 fois plus fin :
+
+| Vallée | Image entière | Pixels changés | Sur ces pixels |
+| --- | ---: | ---: | ---: |
+| TAA | 4,03 → 3,95 | 6 049 | 18,9 → 17,3 |
+| TAAU à 0,67 | 5,11 → 4,93 | 20 532 | 14,3 → 12,4 |
+
+**Essayé sans gain** :
+
+| Essai | Résultat |
+| --- | --- |
+| Image tonemappée en RGBA8 au lieu de RGBA16F avant FSR 1 et TAAU | `upscale` 3,73 → 3,74 ms et 3,40 → 3,60 : ces passes sont limitées par les calculs |
+| Tonemapping écrit en RGBA8, contours du SMAA lus en RGBA8 | 0,315 → 0,311 et 0,280 → 0,277 ms : le gain de G1491 vient des carrés, pas du format |
+| Profondeur de champ composée hors de l'historique du TAA (G1493) | total +1,7 et +2,1 % |
+| TAA : couleurs partagées par quatre pixels (`subgroupQuadSwap*`), ordre des sommes gardé | image identique, `aa.taa.resolve` 0,98 → 0,97 ms ; ordre libre : 0,87, mais 182 pixels changent |
+| Raccourci des zones unies dans le TAA et le TAAU sans `stableClip` | 582 et 2 576 pixels changés dans la vallée, 47/255 au plus |
+| RCAS arrêté dans une zone unie | `upscale` −0,02 ms |
+
 ### Anticrénelage et mise à l'échelle (2026-12-23, G1430 à G1436)
 
 Banc de comparaison hors du dépôt (une pièce fixe, bloom et tonemapping), release, 1430 × 1683, Vulkan, 10e centile de 80 images, médiane de trois ou
@@ -663,6 +710,52 @@ Essayé sans gain : boucle des ponctuelles à part, dans un programme qui a auss
 plus par image, même avec une seule lumière) ; boucle intérieure des groupes de quatre déroulée par le compilateur (ombres seules +18 %) ; « area.edges » pour
 des ponctuelles seules (0,44 ms de recherche des bords pour 0,13 gagnées sans objet, égalité avec 100 cubes) ; premier rejet du verre avec la direction du reflet
 gardée en registre (le programme perdait le SIMD16 : passe `transmission` 3,2 → 4,5 ms).
+
+### Beaucoup d'objets avec les ombres et l'éclairage global (2026-12-23, G1480 à G1485)
+
+Même banc et même calibrage que ci-dessous, 1430 × 1683, Vulkan, release. « Avant » : `aa064858` (copies de modèles et
+boucle des lumières comprises). Image identique à l'octet dans toutes ces lignes. « Ombres » : soleil, ombres douces ; « GI » : 300 sondes et
+une lampe qui bouge, donc des captures à chaque image.
+
+| GPU par image, ms | Avant | Après | Passe qui change |
+| --- | ---: | ---: | --- |
+| 1000 personnages, ombres et GI (*) | 20,7 à 22,5 | **6,5 à 6,9** | `gi.capture` 15,3 → 0,43 ; `shadow.atlas` 0,81 → 0,35 |
+| 100 personnages, ombres et GI | 6,2 | **5,0** | `gi.capture` 1,32 → 0,27 |
+| 1000 cubes séparés, ombres et GI | 5,8 | 5,4 | `gi.capture` 0,51 → 0,22 |
+| 1000 personnages, ombres | 5,5 | 5,2 | `shadow.atlas` 0,71 → 0,42 |
+| 1000 personnages dont la plupart hors champ (*) | 1,31 | **0,69** | `depth-prepass` 0,33 → 0,03 ; `scene` 0,31 → 0,02 |
+| 1000 personnages, ni ombres ni GI | 1,81 | 1,80 | aucune |
+| Image complète, tous les effets, peu d'objets (*) | 9,60 | 9,72 | aucune : dans le bruit |
+
+Témoin : la somme des passes que le lot ne touche pas (bloom, tonemapping, `half.guide`, `shadow.half`, `gi.project`), trois tours. (*) Témoin
+`post.bloom.down0` seul, deux tours. Scène `lighting` : image identique, total rapporté au témoin 34,2 → 34,6, dans le bruit. « gi.half » lit
+0,03 à 0,06 ms de plus quand `gi.capture` raccourcit, sans que son travail ait changé ; cause non cherchée, comprise dans les totaux.
+
+Processeur : fil principal, le plus petit des tours, sur une machine partagée (à comparer de gauche à droite) ; instructions et appels avec le
+pilote logiciel, qui ne dépendent pas de la charge.
+
+| Par image | Avant, ms | Après, ms | Instructions | Appels Vulkan |
+| --- | ---: | ---: | ---: | ---: |
+| 1000 personnages, ombres et GI | 110,5 | **8,7** | 494 → 37 M | 504 948 → 10 746 |
+| 1000 personnages, ombres | 14,8 | **6,6** | 50 → 25 M | 24 142 → 8 222 |
+| 100 personnages, ombres et GI | 14,9 | **3,1** | 50 → 6,5 M | 51 933 → 3 223 |
+| 1000 cubes séparés, ombres et GI | 7,3 | **3,2** | 41 → 13 M | 19 743 → 4 503 |
+| 1000 personnages, ni ombres ni GI | 4,7 | 4,1 | 17 à 19 M des deux côtés | 4 712 → 4 710 |
+| Tout × 100 (***) | 32,0 | **15,3** | 36 → 27 M | 9 555 → 5 039 |
+| Tout × 1000, image de 357 × 420 (**) | 66 | **21** | 254 → 124 M | 74 267 → 24 244 |
+
+(***) GPU inchangé (61,2 et 61,7) : ce sont les lampes. Instructions et appels avec 10 lampes de surface au lieu de 100.
+(**) Mesuré juste avant les dernières économies par objet ; instructions et appels avec 10 lampes de surface au lieu de 1000.
+
+Foule de 1000 membres dans la pré-passe (`CrowdRenderer::setDepthPrepass`, G1484, éteinte par défaut), un ou deux tours :
+
+| GPU par image, ms | Hors de la pré-passe | Dans la pré-passe |
+| --- | ---: | ---: |
+| 100 membres, ombres de contact | 4,75 | **4,05** |
+| 1000 membres, ombres de contact | 5,71 | 5,53 |
+| 1000 membres, ombres sans contact | **3,81** | 4,21 |
+| 1000 membres, TAA | **3,11** | 3,51 |
+| 1000 membres seuls | **1,49** | 1,82 |
 
 ### Copies de modèles, dessins regroupés, plans à relief (2026-12-23, G1460 à G1467)
 

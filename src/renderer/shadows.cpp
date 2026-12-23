@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace orosmo::renderer
@@ -740,15 +741,6 @@ std::uint64_t ShadowAtlasAllocator::freeArea() const noexcept
         }
     }
     return area;
-}
-
-void ShadowHash::bytes(std::span<const std::byte> data) noexcept
-{
-    for (const std::byte b : data)
-    {
-        state_ ^= static_cast<std::uint64_t>(b);
-        state_ *= 1099511628211ull;
-    }
 }
 
 } // namespace orosmo::renderer

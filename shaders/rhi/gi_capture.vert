@@ -2,7 +2,8 @@
 // M10 L6 (REN-15) : capture d'une face de sonde (GiFeature). Rejoue la géométrie de l'image (SceneGeometryDraw) avec la vue de la
 // face (push constants) ; le modèle vient de la tranche du dessin (groupe 2, ModelBlock de mesh.cpp). Variantes selon les
 // sommets du maillage : OROSMO_GI_CAPTURE_UV (uv à l'emplacement 2, maillage texturé ou PBR) sinon couleur RGB à 2 ;
-// OROSMO_GI_CAPTURE_TANGENT (tangente à 3, déclarée), OROSMO_GI_CAPTURE_COLOR4 (couleur RGBA à 4, maillage PBR).
+// OROSMO_GI_CAPTURE_TANGENT (tangente à 3, déclarée), OROSMO_GI_CAPTURE_COLOR4 (couleur RGBA à 4, maillage PBR). OROSMO_DRAW_TABLE
+// (G1481) : le bloc du modèle est lu dans la table de l'image, comme les dessins regroupés de la scène (mesh.vert).
 
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNormal;
@@ -24,6 +25,20 @@ layout(push_constant) uniform Push
     vec4 probe;    // xyz : position de la sonde (repère des shaders) ; w : face
 } pc;
 
+#ifdef OROSMO_DRAW_TABLE
+struct ModelData
+{
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uvec4 info;
+    vec4 lightmapScaleOffset;
+    vec4 unused0;
+    vec4 unused1;
+};
+layout(set = 2, binding = 0, std430) readonly buffer ModelTable { ModelData rows[]; } modelTable;
+layout(location = 12) in uint drawRow;
+#else
 layout(set = 2, binding = 0, std140) uniform ModelBlock
 {
     mat4 model;
@@ -31,6 +46,7 @@ layout(set = 2, binding = 0, std140) uniform ModelBlock
     mat4 prevModel;
     uvec4 info; // y : réglages d'ombre ; z, w : lueur (API-40)
 } model;
+#endif
 
 layout(location = 0) out vec3 normal;
 layout(location = 1) out vec3 crntPos;
@@ -41,6 +57,9 @@ layout(location = 10) flat out vec4 drawGlow;
 
 void main()
 {
+#ifdef OROSMO_DRAW_TABLE
+    const ModelData model = modelTable.rows[drawRow];
+#endif
     crntPos = vec3(model.model * vec4(aPos, 1.0));
     normal = mat3(model.normalMatrix) * aNormal;
 #ifdef OROSMO_GI_CAPTURE_UV

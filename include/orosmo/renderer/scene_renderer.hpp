@@ -130,6 +130,8 @@ class SceneRenderer
     // (`RenderFeature::canPresentScene` : tonemapping), écrit la sortie lui-même au lieu de la scène, sans copie « upscale » : mêmes
     // conditions, tout format de sortie, AOV permis, et aucun plugin enregistré après lui ne touche à la scène
     // (`leavesSceneColor`). La cible de scène garde alors l'image d'avant cet effet.
+    // G1491 : un effet qui sait corriger la sortie sur place (`RenderFeature::refinesOutput` : SMAA) laisse celui d'avant l'écrire, si elle
+    // est en RGBA8 échantillonnable.
     void setRenderIntoOutput(bool enabled) noexcept { renderIntoOutput_ = enabled; }
     bool renderIntoOutput() const noexcept { return renderIntoOutput_; }
     // Vrai si la dernière image construite par endFrame a dessiné la scène, ou son dernier effet, dans la sortie (sans copie).
@@ -266,6 +268,11 @@ class SceneRenderer
     // M10 bis L9 : programme PBR du matériau avec les définitions de l'image en cours (celles de `drawMesh`) et `extraDefines` en
     // plus (ex. OROSMO_OIT pour l'accumulation de TransparentFeature). Entre beginFrame et endFrame.
     core::Result<std::shared_ptr<ShaderProgram>> pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines);
+    // Change quand `pbrProgram` rend d'autres programmes que pour le dessin d'avant, même au milieu d'une image (première lumière de
+    // surface, G1420) : pour qui garde leurs pipelines d'un dessin à l'autre (`TransparentFeature`).
+    std::uint64_t programGeneration();
+    // Origine du rendu relatif, celle du dernier `setCamera` (`SceneDrawInfo::cameraOrigin` sans la copie des formats) ; zéro sans lui.
+    const glm::vec3 &cameraOrigin() const noexcept { return cameraOrigin_; }
 
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
     // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
@@ -385,6 +392,13 @@ class SceneRenderer
     void setDrawMerging(bool enabled) noexcept { mergeDraws_ = enabled; }
     bool drawMerging() const noexcept { return mergeDraws_ && mergeSupported_; }
     std::uint32_t mergedDrawCount() const noexcept { return mergedCount_; }
+    // G1483 : les maillages dont la boîte (`Mesh::vertexBounds`) est hors du champ de la caméra ne sont pas dessinés, ni dans la pré-passe
+    // ni dans la scène (défaut : oui). Même image. Jamais écartés : boîte inconnue, instances, dessins externes, vertex shader qui n'est
+    // pas du moteur (il peut déplacer les sommets). Les plugins qui rejouent la géométrie (sondes, ombres) la gardent entière.
+    // `culledDrawCount` : dessins écartés de la dernière image.
+    void setFrustumCulling(bool enabled) noexcept { frustumCulling_ = enabled; }
+    bool frustumCulling() const noexcept { return frustumCulling_; }
+    std::uint32_t culledDrawCount() const noexcept { return culledCount_; }
     // Copie le bloc du modèle de `mesh` (celui de son dernier `prepareTransform` / `uploadTransform`) dans une tranche propre à un dessin
     // de l'image et rend son décalage dynamique dans `FrameResources::modelGroup` (groupe 2). Chaque dessin garde ainsi SA transformation
     // jusqu'à sa lecture par le GPU, même si le maillage est redessiné ailleurs dans l'image. Entre beginFrame et endFrame.
@@ -430,11 +444,13 @@ class SceneRenderer
         std::uint32_t count = 0; // index (maillage) ou sommets (lignes de debug)
         std::uint32_t instanceCount = 1;
         std::int32_t baseVertex = 0;    // premier sommet du maillage dans son tampon (`Mesh::vertexOffset`)
-        std::uint64_t vertexOffset = 0; // octets, depuis le début des lignes de debug de l'image (dans l'anneau)
+        std::uint64_t vertexOffset = 0; // octets : liaison des sommets (dessin avec UV2) ; ou place dans les lignes de debug de l'image
         bool debugLines = false;
-        bool mergeable = false;    // opaque, sans rien que `MergedDraws` ne sache rejouer (G1462)
-        bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
-        float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
+        bool mergeable = false;      // opaque, sans rien que `MergedDraws` ne sache rejouer (G1462)
+        bool culled = false;         // G1483 : hors du champ de la caméra
+        Aabb bounds = Aabb::empty(); // G1483 : boîte dans le repère des shaders ; non valide : jamais écarté
+        bool transmission = false;   // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
+        float distance2 = 0.0f;      // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
         // G1340 : boîte d'un dessin transmissif (repère de la caméra de l'image) et plus grande échelle de sa matrice, pour ne copier
         // que ce qu'il lit de la scène ; boîte vide : inconnue (sommets animés, instances, programme imposé), copie entière.
         Aabb transmissionBox = Aabb::empty();
@@ -487,7 +503,7 @@ class SceneRenderer
     // (tableaux, clé de recherche) à chaque dessin. Vidé à chaque image et à chaque changement de mode de debug.
     struct RecordMemo
     {
-        const ShaderProgram *program = nullptr;
+        std::uint64_t program = 0; // ShaderProgram::id : une adresse peut resservir dans l'image
         std::uint64_t revision = 0;
         rhi::CullMode cull{};
         rhi::FrontFace frontFace{};
@@ -497,7 +513,10 @@ class SceneRenderer
         rhi::PipelineHandle prepassPipeline{};
         std::uint32_t pushSize = 0;
         bool mergeable = false;
+        bool keepsVertices = false; // G1483 : vertex shader du moteur, les sommets restent dans la boîte du maillage
     };
+    bool keepsVertices(const ShaderProgram &program) const;
+    void cullDraws();
     const RecordMemo *findMemo(const Mesh &mesh, const ShaderProgram &program) const;
     // Pipelines d'un dessin (scène, pré-passe) et de quoi le regrouper.
     core::Result<> recordPipelines(const Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram, const ShaderProgram &program,
@@ -535,6 +554,7 @@ class SceneRenderer
     bool wantsHalfAreaEdges() const noexcept;
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
+    bool outputRefinable(const UpscaleTarget &output) const; // G1491 : un effet peut la relire et la corriger sur place
     // Le plugin d'après ajoute-t-il à la scène ce que celui-ci lui laisse (G1343) ? La scène n'est-elle que lue après ce plugin, jusqu'à
     // un effet qui la remplace (G1430) ?
     bool acceptsAdditionAfter(std::size_t feature) const noexcept;
@@ -590,6 +610,7 @@ class SceneRenderer
     std::shared_ptr<ShaderProgram> defaultProgram_;                                 // mesh.vert / mesh.frag (disposition kColored)
     std::map<std::vector<Define>, std::shared_ptr<ShaderProgram>> defaultPrograms_; // gardés : les images en vol les référencent
     std::uint64_t resolvedRevision_ = 0;
+    std::uint64_t programGeneration_ = 0; // fois où les programmes résolus ont été vidés
     std::vector<Define> resolvedDefines_; // définitions de la révision résolue (beginFrame)
     bool areaLightPrograms_ = false;      // G1420 : les programmes contiennent le calcul des lumières de surface
     // M10 L7c-6 : variantes des dessins avec lightmap (mêmes règles ; vides tant qu'aucun plugin n'en demande).
@@ -646,6 +667,7 @@ class SceneRenderer
         bool intoOutput = false;
         const RenderFeature *presenter = nullptr; // G1344
         std::vector<RenderFeature *> stages;      // G1442 : effets appliqués par celui d'avant
+        std::vector<bool> handOffs;               // G1490 : par plugin, la couleur de scène peut être donnée (`sceneReplacedAfter`)
         bool prepass = false;
         bool clearDepth = true;
         std::array<float, 4> clearColor{};
@@ -703,6 +725,8 @@ class SceneRenderer
     bool mergeSupported_ = false;
     bool mergeDraws_ = true;
     std::uint32_t mergedCount_ = 0;
+    bool frustumCulling_ = true;
+    std::uint32_t culledCount_ = 0;
     std::vector<SceneGeometryDraw> geometry_; // M10 L6 : dessins opaques rejouables (si un plugin les demande)
     bool geometryWanted_ = false;             // un plugin demande la géométrie (lu au beginFrame)
     std::uint64_t geometrySignature_ = 0;     // M10 L6b : résumé des dessins de geometry_ (SceneSignature::geometry)

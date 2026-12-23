@@ -77,6 +77,7 @@ l'utiliser ensuite.
 | `wantsJitter()` | `false` | Vrai : caméra décalée d'un sous-pixel à chaque image (TAA). |
 | `postProcessesScene()` | `false` | Vrai : le plugin modifie ou échantillonne la couleur de scène après la passe de scène. |
 | `passSignature()` | aucune | Résumé de ce que `declarePasses` déclarerait à cette image (voir ci-dessous). Sans signature, le graphe est reconstruit à chaque image. |
+| `refreshPasses(graph)` | rien | Appelée à la place de `declarePasses` quand le graphe est gardé : y remettre ses textures importées qui changent d'une image à l'autre (`graph.setImportedTexture`). |
 | `frameEnded()` | rien | Fin de chaque `endFrame`, réussi ou non : oublier ce qui ne valait que pour l'image. |
 
 ## Garder le graphe d'une image à l'autre

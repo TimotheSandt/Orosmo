@@ -9,12 +9,12 @@
 //      pixel (désocclusion, coupure de scène), ou mouvement trop différent de celui de l'historique (rejet progressif) ;
 //   4. écrêtage de l'historique dans la boîte moyenne ± gamma × écart type (∩ min/max), vers son centre ;
 //   5. mélange : poids de l'image courante 1 / n (n images accumulées, au plus maxAccumulatedFrames ; 1 après un rejet).
-// Sorties : 0 couleur accumulée (RGBA16F, alpha de la scène), 1 information (RGBA16F : profondeur gardée du pixel, son mouvement, n) ;
-// OROSMO_TAA_SCENE_OUTPUT : 2, la même couleur dans la couleur de rechange de la scène.
+// Sorties : couleur accumulée (RGBA16F, alpha de la scène), information (RGBA16F : profondeur gardée du pixel, son mouvement, n) ;
+// OROSMO_TAA_SCENE_OUTPUT : avant elles, la même couleur dans la couleur de rechange de la scène, ou dans l'image affichée (G1492).
 // G1430 : ce sont les calculs qui coûtent, plus que les lectures. D'où : profondeurs 3×3 par quatre textureGather, dans l'ordre d'avant (à
 // profondeur égale, le premier texel gagne) ; celles de l'historique seulement si le texel reprojeté ne suffit pas (« au moins une des
 // 9 » est décidé par la première qui convient) ; bords bornés par l'échantillonneur ; divisions faites une fois par l'application.
-// ATTENTION : l'historique relu à chaque image est sensible aux arrondis. Écrire autrement le passage en YCoCg (facteurs réunis, axes à une
+// ATTENTION : sans OROSMO_STABLE_CLIP (G1495), l'historique relu à chaque image est sensible aux arrondis. Écrire autrement le passage en YCoCg (facteurs réunis, axes à une
 // autre échelle) ou l'ordre des sommes du voisinage changeait 380 à 450 pixels des contours dans `--scene anim`, jusqu'à 18/255.
 #include "post_common.glsl"
 
@@ -33,10 +33,26 @@ layout(push_constant) uniform Push
 } pc;
 
 layout(location = 0) in vec2 uv;
+#ifdef OROSMO_TAA_SCENE_OUTPUT
+layout(location = 0) out vec4 outScene;
+layout(location = 1) out vec4 outColor;
+layout(location = 2) out vec4 outInfo;
+#else
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outInfo;
-#ifdef OROSMO_TAA_SCENE_OUTPUT
-layout(location = 2) out vec4 outScene;
+#endif
+
+// G1495 : marge de la boîte d'écrêtage. OROSMO_STABLE_CLIP (`stableClip` des réglages) : deux pas d'un demi-flottant proche de 1, pour que
+// l'arrondi de l'historique ne l'en sorte pas là où un canal YCoCg ne varie pas ; et le raccourci des zones unies (écart relatif à la
+// luminance : un demi-niveau affiché),
+// sauf avec OROSMO_NO_UNIFORM_AREA (référence des tests).
+#ifdef OROSMO_STABLE_CLIP
+const float kClipMargin = 1e-3;
+#ifndef OROSMO_NO_UNIFORM_AREA
+#define OROSMO_UNIFORM_AREA (1.0 / 256.0)
+#endif
+#else
+const float kClipMargin = 1e-5;
 #endif
 
 // Couleur compressée c / (1 + L), en YCoCg.
@@ -57,7 +73,7 @@ vec3 decode(vec3 y)
 vec3 clipToBox(vec3 lo, vec3 hi, vec3 q)
 {
     const vec3 center = 0.5 * (hi + lo);
-    const vec3 extent = 0.5 * (hi - lo) + 1e-5;
+    const vec3 extent = 0.5 * (hi - lo) + kClipMargin;
     const vec3 v = q - center;
     const vec3 unit = abs(v / extent);
     const float m = max(unit.x, max(unit.y, unit.z));
@@ -147,7 +163,13 @@ void main()
         }
         const float motionDelta = length((info.gb - motion) * pc.size.xy);
         const float reject = depthOk ? saturate(motionDelta * pc.params.z - 1.0) : 1.0;
-        if (reject < 1.0)
+        bool uniformArea = false;
+#ifdef OROSMO_UNIFORM_AREA
+        // Voisinage presque uni : l'écrêtage y ramènerait l'historique, la couleur du pixel suffit, sans le lire.
+        uniformArea = pc.flags.y > 0.5 && all(lessThanEqual(hi - lo, vec3(hi.x * OROSMO_UNIFORM_AREA)));
+        frames = uniformArea ? mix(min(info.a + 1.0, pc.params.x), 1.0, reject) : 1.0;
+#endif
+        if (reject < 1.0 && !uniformArea)
         {
             vec3 history = encode(textureLod(historyColor, previousUv, 0.0).rgb);
             if (pc.flags.y > 0.5)

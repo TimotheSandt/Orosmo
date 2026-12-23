@@ -7,6 +7,7 @@
 //   - G1430 : le TAA donne son historique comme couleur de scène quand la suite ne fait que la lire puis la remplace, et l'écrit aussi
 //     dans la couleur de rechange sinon : même image, jamais de passe de copie, un effet qui écrit sur place ne touche pas l'historique ;
 //   - G1436 : profondeur du TAA, AOV par défaut ou profondeur de la scène : AOV demandés, même image sans foule, réglage changé en route ;
+//   - G1490, G1491, G1492 : graphe gardé avec le TAA, sortie corrigée sur place par le SMAA, TAA qui écrit la sortie ;
 //   - G1433, G1434 : FXAA et SMAA droit dans la sortie (même image), SMAA limité aux carrés qui ont un contour (même image que le
 //     mélange plein écran, contours aux limites des carrés compris) ;
 //   - SMAA complet (M10 bis L6) : diagonales (arête à 40° plus proche d'une référence suréchantillonnée, arête à 45° au dégradé plus
@@ -36,6 +37,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -797,6 +799,63 @@ TEST_SUITE("renderer/aa")
                 CHECK(s.aa.taa->historyValid());
                 choose(sceneDepth);
             }
+
+            // Plan proche à un dixième de millimètre : deux profondeurs sous le millimètre restent distinctes.
+            for (const float close : {0.0002f, 0.0008f})
+            {
+                rd::Mesh tiny = s.mesh(quad(0, 0, -close, 1.0f, {0.3f, 0.3f, 0.3f}));
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        rd::Camera camera;
+                        camera.setAspect(48, 48);
+                        camera.setNearPlane(0.0001f);
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        REQUIRE(s.renderer->drawMesh(tiny, camera).has_value());
+                        REQUIRE(s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size}).has_value());
+                    });
+                s.gpu->waitIdle();
+                CHECK(depthOf(24, 24) == doctest::Approx(close).epsilon(0.02));
+            }
+
+            // Vue orthographique immense : la profondeur gardée ne sature pas, deux plans lointains restent distincts.
+            const auto orthographic = [&](rd::Mesh *mesh)
+            {
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        rd::Camera camera;
+                        camera.setAspect(48, 48);
+                        camera.setOrthographic(10.0f);
+                        camera.setFarPlane(1.0e7f);
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        if (mesh != nullptr)
+                        {
+                            REQUIRE(s.renderer->drawMesh(*mesh, camera).has_value());
+                        }
+                        REQUIRE(s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size}).has_value());
+                    });
+                s.gpu->waitIdle();
+            };
+            for (const float far : {2.0e6f, 4.0e6f})
+            {
+                rd::Mesh distant = s.mesh(quad(0, 0, -far, 50.0f, {0.3f, 0.3f, 0.3f}));
+                orthographic(&distant);
+                CHECK(depthOf(24, 24) == doctest::Approx(far).epsilon(0.01));
+            }
+            // Le ciel n'est proche d'aucune surface, même avec une tolérance de 100 % : ce qui apparaît devant lui ne garde pas sa couleur.
+            s.aa.taa->settings().depthTolerance = 1.0f;
+            s.aa.taa->settings().clampHistory = false;
+            rd::Mesh appears = s.mesh(quad(0, 0, -5.0f, 50.0f, {0.8f, 0.8f, 0.8f}));
+            orthographic(nullptr);
+            orthographic(nullptr);
+            orthographic(&appears);
+            const auto first = s.image();
+            s.aa.taa->resetHistory();
+            orthographic(&appears);
+            CHECK(worstStep(first, s.image()) <= 1);
             s.gpu.expectNoValidationErrors();
         }
     }
@@ -861,6 +920,140 @@ TEST_SUITE("renderer/aa")
                     CHECK(apart <= 2);
                 }
                 s.gpu.expectNoValidationErrors();
+            }
+        }
+    }
+
+    TEST_CASE("G1491: with SmaaSettings::onOutput, SMAA corrects in place an output written by the effect before it; blends into the "
+              "output itself when no shader can "
+              "read it, or when an overlay is drawn in between")
+    {
+        // Superposition enregistrée avant le SMAA.
+        struct Overlay final : rd::RenderFeature
+        {
+            std::string name() const override { return "test.overlay"; }
+            bool leavesSceneColor() const noexcept override { return true; }
+            core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+            {
+                builder.graph()
+                    .addPass(name(), rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                    .writeColor(builder.resources().output, LoadOp::kLoad);
+                return {};
+            }
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            AaScene s(backend, {80, 80});
+            REQUIRE(s.gpu.device);
+            rd::Mesh triangle = s.mesh(slantedTriangle());
+            REQUIRE(s.aa.select(rd::AntiAliasingMode::kSmaa).has_value());
+            CHECK_FALSE(s.aa.smaa->refinesOutput()); // éteint par défaut
+            s.aa.smaa->settings().onOutput = true;
+            s.fx.tonemap->setEnabled(true);
+            const auto passes = [&](const char *name) { return std::ranges::count(s.renderer->renderGraph().executionOrder(), name); };
+            s.frame({&triangle});
+            CHECK(passes("upscale") == 1);
+            const auto copied = s.image();
+            CHECK(countBetween(copied, 0.02f, 0.98f) >= 30); // contours lissés
+            s.renderer->setRenderIntoOutput(true);
+            for (int i = 0; i < 2; ++i)
+            {
+                s.frame({&triangle});
+                CHECK(s.renderer->renderedIntoOutput());
+                CHECK(s.renderer->graphReused() == (i == 1));
+                CHECK(passes("upscale") == 0);
+                CHECK(passes("post.tonemap") == 1);
+                CHECK(passes("aa.smaa.copy") == 1); // les carrés corrigés
+                CHECK(passes("aa.smaa") == 0);      // aucune passe plein écran vers la sortie
+                CHECK(worstStep(s.image(), copied) <= 1);
+            }
+            s.fx.vignette->setEnabled(true); // pris par le tonemapping (G1442)
+            s.frame({&triangle});
+            CHECK(passes("aa.smaa.copy") == 1);
+            s.fx.vignette->setEnabled(false);
+            s.aa.fxaa->setEnabled(true); // entre les deux : c'est lui qui écrit la sortie
+            s.frame({&triangle});
+            CHECK(passes("aa.fxaa") == 1);
+            CHECK(passes("aa.smaa.copy") == 1);
+            CHECK(passes("upscale") == 0);
+            s.aa.fxaa->setEnabled(false);
+
+            // Sortie qu'aucun shader ne lit, puis superposition enregistrée avant le SMAA : il écrit la sortie d'après la scène (G1433).
+            const auto blendsItself = [&]
+            {
+                s.frame({&triangle});
+                CHECK(s.renderer->renderedIntoOutput());
+                CHECK(passes("aa.smaa") == 1);
+                CHECK(passes("aa.smaa.copy") == 0);
+                CHECK(worstStep(s.image(), copied) <= 1);
+            };
+            TextureDesc desc;
+            desc.format = Format::kRGBA8Unorm;
+            desc.size = {80, 80, 1};
+            desc.usage = TextureUsage::kRenderTarget | TextureUsage::kCopySrc;
+            auto closed = s.gpu->createTexture(desc);
+            REQUIRE(closed.has_value());
+            const TextureHandle readable = std::exchange(s.out, *closed);
+            blendsItself();
+            s.gpu->destroy(std::exchange(s.out, readable));
+
+            s.renderer->removeFeature(rd::SmaaFeature::kName);
+            REQUIRE(s.renderer->addFeature(std::make_unique<Overlay>()).has_value());
+            auto smaa = rd::SmaaFeature::create(s.context);
+            REQUIRE(smaa.has_value());
+            auto added = s.renderer->addFeature(std::move(*smaa));
+            REQUIRE(added.has_value());
+            s.aa.smaa = static_cast<rd::SmaaFeature *>(*added);
+            s.aa.smaa->settings().onOutput = true;
+            blendsItself();
+            const auto order = s.renderer->renderGraph().executionOrder();
+            CHECK(position(order, "aa.smaa") < position(order, "test.overlay")); // la superposition n'est pas lissée
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1492: TAA as the last effect writes the output with its history in one pass: same picture, no upscale pass (Vulkan)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            const auto run = [&](bool intoOutput, bool caching)
+            {
+                AaScene s(backend, {80, 80});
+                REQUIRE(s.gpu.device);
+                rd::Mesh triangle = s.mesh(slantedTriangle());
+                REQUIRE(s.aa.select(rd::AntiAliasingMode::kTaa).has_value());
+                s.renderer->setRenderIntoOutput(intoOutput);
+                s.renderer->setRenderGraphCaching(caching);
+                std::vector<std::vector<float>> images;
+                for (int i = 0; i < 8; ++i)
+                {
+                    if (i == 5)
+                    {
+                        s.aa.taa->resetHistory(); // lu par la passe d'un graphe gardé
+                    }
+                    s.frame({&triangle});
+                    s.gpu->waitIdle();
+                    CHECK(s.renderer->graphReused() == (caching && i > 0)); // G1490
+                    CHECK(s.aa.taa->historyValid());
+                    images.push_back(s.image());
+                }
+                const bool direct = intoOutput && backend == Backend::kVulkan;
+                const auto order = s.renderer->renderGraph().executionOrder();
+                CHECK(s.renderer->renderedIntoOutput() == direct);
+                CHECK((std::ranges::count(order, "upscale") == 0) == direct);
+                CHECK(std::ranges::count(order, direct ? "aa.taa" : "aa.taa.resolve") == 1);
+                s.gpu.expectNoValidationErrors();
+                return images;
+            };
+            const auto copied = run(false, true);
+            CHECK(countBetween(copied[4], 0.02f, 0.98f) >= 30); // contours lissés par l'historique
+            CHECK(copied[5] != copied[4]);                      // remis à zéro
+            CHECK(run(false, false) == copied);                 // G1490 : graphe gardé ou refait, mêmes images
+            const auto direct = run(true, true);
+            for (std::size_t i = 0; i < copied.size(); ++i)
+            {
+                CAPTURE(i);
+                CHECK(worstStep(direct[i], copied[i]) <= 1);
             }
         }
     }

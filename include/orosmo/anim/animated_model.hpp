@@ -230,6 +230,8 @@ class AnimatedModel
     int addTexture(assets::ImageData image);
 
     SkinningPath skinningPath() const noexcept { return skinned_ ? SkinningPath::kGpu : SkinningPath::kCpu; }
+    // La référence vaut tant que ce personnage vit. Le premier `setMaterial` ou `addTexture` d'une copie lui donne ses propres données :
+    // une référence prise avant montre toujours celles d'avant, relire `model()` pour voir le changement.
     const assets::Model &model() const noexcept { return *model_; }
     assets::RenderModel &renderModel() noexcept { return *render_; }
     const assets::RenderModel &renderModel() const noexcept { return *render_; }
@@ -290,7 +292,8 @@ class AnimatedModel
     AnimatedModelOptions options_;
     assets::Model &ownModel(); // les données de cette copie, à elle seule (recopiées si elles sont partagées)
     std::shared_ptr<const assets::Model> model_;
-    std::shared_ptr<assets::Model> ownModel_; // `model_` quand il est à cette copie seule, sinon nul
+    std::shared_ptr<assets::Model> ownModel_;            // `model_` quand il est à cette copie seule, sinon nul
+    std::shared_ptr<const assets::Model> replacedModel_; // données communes d'avant `ownModel_`, gardées pour qui en tient une référence
     std::vector<int> parents_;
     std::vector<Clip> clips_;
     Pose rest_;

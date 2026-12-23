@@ -47,14 +47,17 @@ bool halfSurface(out bool inTile, out vec3 position, out vec3 normal)
     return true;
 }
 
-// Rayon (m), sur la surface, de ce que ce texel peut agrandir : les pixels à trois pixels de lui au plus. Vue rasante : étiré, dix fois au plus.
-float halfFootprint(vec3 position, vec3 normal, vec3 eye)
+// Rayon (m), sur la surface, de ce que ce texel peut agrandir : les pixels à trois pixels de lui au plus. Vue rasante : étiré, dix fois au plus ;
+// `grazing` : il l'est davantage, le rayon rendu ne le borne plus.
+float halfFootprint(vec3 position, vec3 normal, vec3 eye, out bool grazing)
 {
     const bool orthographic = frame.proj[2][3] == 0.0;
     const vec3 toEye = orthographic ? vec3(frame.view[0][2], frame.view[1][2], frame.view[2][2]) : normalize(eye - position);
     const float w = orthographic ? 1.0 : -(frame.view * vec4(position, 1.0)).z;
     const float pixel = 2.0 * w / (abs(frame.proj[1][1]) * frame.viewport.y);
-    return 3.0 * pixel / max(abs(dot(normal, toEye)), 0.1);
+    const float facing = abs(dot(normal, toEye));
+    grazing = facing < 0.1;
+    return 3.0 * pixel / max(facing, 0.1);
 }
 
 void halfStore(vec4 value) { imageStore(halfTarget, ivec2(gl_GlobalInvocationID.xy) + ivec2(int(halfPush.offsetX), 0), value); }

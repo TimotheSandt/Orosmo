@@ -44,7 +44,9 @@ void main()
     vec4 visibility = vec4(1.0);
     if (surface)
     {
-        const float around = halfFootprint(position, normal, camera.position);
+        bool grazing;
+        float around = halfFootprint(position, normal, camera.position, grazing);
+        around = grazing ? 1.0e30 : around; // vue trop rasante pour le borner : la lumière est toujours calculée
         const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         // Un seul appel à orosmoLightShadow, dans la boucle : le pilote copie la fonction à chaque appel (G1155).
         for (int channel = 0; channel < OROSMO_SHADOW_HALF_LIGHTS; ++channel)
@@ -65,7 +67,9 @@ void main()
                 continue;
             }
             const vec3 toLight = away / max(span, 1.0e-6);
-            if (type == 4 && outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
+            // Cônes inversés (intérieur plus large) : `spotCone` éclaire hors du cône extérieur, pas de rejet (comme light_clusters.comp).
+            if (type == 4 && lights.lights[light].innerCone >= lights.lights[light].outerCone &&
+                outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
             {
                 continue;
             }

@@ -213,6 +213,10 @@ struct LaunchOptions
     orosmo::renderer::AntiAliasingMode antiAliasing = orosmo::renderer::AntiAliasingMode::kNone;
     // --taa-scene-depth on|off (G1436, défaut : off) : le TAA lit la profondeur de la scène au lieu d'un AOV. Demande --aa taa.
     bool taaSceneDepth = false;
+    // --taa-stable-clip on|off (G1495, défaut : off) : écrêtage de l'historique insensible aux arrondis. Demande --aa taa ou --upscale taau.
+    bool taaStableClip = false;
+    // --smaa-on-output on|off (G1491, défaut : off) : le SMAA corrige sur place l'image déjà affichable. Demande --aa smaa.
+    bool smaaOnOutput = false;
     // --upscale bilinear|fsr1|taau (M10 bis L13, REN-20) : mise à l'échelle de la scène. bilinear (défaut) : captures de référence
     // inchangées. taau remplace l'anticrénelage (--aa ignoré, voir resolveUpscale) et tourne aussi à l'échelle 1.
     UpscaleChoice upscale = UpscaleChoice::kBilinear;

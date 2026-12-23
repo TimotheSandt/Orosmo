@@ -39,7 +39,7 @@ core::Result<Mesh> MeshPool::create(rhi::Device &device, const MeshData &data)
                       std::erase_if(entry.second, [](const auto &block) { return block.expired(); });
                       return entry.second.empty();
                   });
-    auto &blocks = families_[Family{data.attributeSizes, bytes, data.indices.size(), hash}];
+    auto &blocks = families_[Family{&device, data.attributeSizes, bytes, data.indices.size(), hash}];
     std::shared_ptr<Block> block;
     std::shared_ptr<GpuBuffer> indices;
     std::uint64_t held = 0;

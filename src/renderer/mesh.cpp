@@ -11,6 +11,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <numeric>
 #include <string>
 
@@ -221,7 +223,7 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data, const
         }
         mesh.localArea_ = static_cast<float>(area);
     }
-    mesh.layouts_ = std::make_shared<const VertexLayouts>(VertexLayouts{std::move(layouts), std::move(attributes)});
+    mesh.layouts_ = commonLayouts({std::move(layouts), std::move(attributes)});
     mesh.device_ = &device;
     if (auto r = mesh.createModelBlock(data.name); !r)
     {
@@ -256,6 +258,32 @@ core::Result<> Mesh::createModelBlock(const std::string &name)
     return uploadTransform();
 }
 
+// Le même objet pour toutes les dispositions égales : les comparer d'un dessin à l'autre revient à comparer deux adresses.
+std::shared_ptr<const VertexLayouts> Mesh::commonLayouts(VertexLayouts &&layouts)
+{
+    static std::mutex mutex; // maillages créés par plusieurs fils (chargement)
+    static std::vector<std::weak_ptr<const VertexLayouts>> known;
+    const std::lock_guard lock(mutex);
+    std::shared_ptr<const VertexLayouts> found;
+    std::erase_if(known,
+                  [&](const std::weak_ptr<const VertexLayouts> &held)
+                  {
+                      auto live = held.lock();
+                      if (live != nullptr && found == nullptr && equalLayouts(*live, layouts))
+                      {
+                          found = std::move(live);
+                          return false;
+                      }
+                      return live == nullptr;
+                  });
+    if (found == nullptr)
+    {
+        found = std::make_shared<const VertexLayouts>(std::move(layouts));
+        known.push_back(found);
+    }
+    return found;
+}
+
 core::Result<Mesh> Mesh::share(const std::string &name) const
 {
     if (!valid() || instanced())
@@ -274,6 +302,7 @@ core::Result<Mesh> Mesh::share(const std::string &name) const
     out.indexCount_ = indexCount_;
     out.vertexRevision_ = vertexRevision_;
     out.localBounds_ = localBounds_;
+    out.deformedBounds_ = deformedBounds_;
     out.staticVertices_ = staticVertices_;
     out.localArea_ = localArea_;
     if (auto r = out.createModelBlock(name); !r)
@@ -287,8 +316,10 @@ void Mesh::setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t fi
 {
     vertexBuffer_ = std::move(vertices);
     firstVertex_ = firstVertex;
-    vertexOwner_ = std::move(owner);
+    // Tenue par une poignée à ce maillage et à ses copies (`share`) : son nombre dit si la place est partagée entre maillages.
+    vertexOwner_ = owner != nullptr ? std::make_shared<const std::shared_ptr<const void>>(std::move(owner)) : nullptr;
     staticVertices_ = false;
+    deformedBounds_ = Aabb::empty();
     ++vertexRevision_;
 }
 
@@ -304,11 +335,15 @@ bool sameVertexLayouts(const std::shared_ptr<const VertexLayouts> &layouts, cons
     {
         return true;
     }
-    return layouts != nullptr &&
-           std::ranges::equal(layouts->buffers, mesh.vertexBuffers(), [](const rhi::VertexBufferLayout &a, const rhi::VertexBufferLayout &b)
+    return layouts != nullptr && equalLayouts(*layouts, *mesh.layouts());
+}
+
+bool equalLayouts(const VertexLayouts &x, const VertexLayouts &y) noexcept
+{
+    return std::ranges::equal(x.buffers, y.buffers, [](const rhi::VertexBufferLayout &a, const rhi::VertexBufferLayout &b)
                               { return a.binding == b.binding && a.stride == b.stride && a.stepRate == b.stepRate; }) &&
            std::ranges::equal(
-               layouts->attributes, mesh.vertexAttributes(), [](const rhi::VertexAttribute &a, const rhi::VertexAttribute &b)
+               x.attributes, y.attributes, [](const rhi::VertexAttribute &a, const rhi::VertexAttribute &b)
                { return a.location == b.location && a.binding == b.binding && a.format == b.format && a.offset == b.offset; });
 }
 
@@ -503,23 +538,30 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
     {
         return makeError(ErrorCode::kOutOfRange, "Mesh::updateVertices: offset beyond the vertex buffer");
     }
-    if (vertexOwner_ == nullptr && vertexBuffer_.use_count() > 1)
+    const std::uint64_t stride = layouts_->buffers.front().stride;
+    if (vertexOwner_ != nullptr ? vertexOwner_.use_count() > 1 : vertexBuffer_.use_count() > 1)
     {
-        // Sommets partagés (`share`) : ce maillage reçoit d'abord les siens, les autres gardent les leurs.
-        auto bytes = vertexBuffer_->read(0, vertexBytes_);
+        // Sommets partagés (`share`), tampon entier ou place dans un tampon commun : ce maillage reçoit d'abord les siens, les autres
+        // gardent les leurs.
+        auto bytes = vertexBuffer_->read(std::uint64_t{firstVertex_} * stride, vertexBytes_);
         if (!bytes)
         {
             return std::unexpected(bytes.error());
         }
-        auto own = GpuBuffer::create(*device_, vertexBuffer_->desc(), *bytes);
+        rhi::BufferDesc desc = vertexBuffer_->desc();
+        desc.size = vertexBytes_;
+        auto own = GpuBuffer::create(*device_, desc, *bytes);
         if (!own)
         {
             return std::unexpected(own.error());
         }
         vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*own));
+        firstVertex_ = 0;
+        vertexOwner_.reset(); // la place reste à l'autre maillage
     }
     staticVertices_ = false;
-    const std::uint64_t first = std::uint64_t{firstVertex_} * layouts_->buffers.front().stride;
+    deformedBounds_ = Aabb::empty();
+    const std::uint64_t first = std::uint64_t{firstVertex_} * stride;
     auto written = vertexBuffer_->update(first + offsetFloats * sizeof(float), std::as_bytes(data));
     vertexRevision_ += written ? 1u : 0u;
     return written;
@@ -608,6 +650,7 @@ void Mesh::reset() noexcept
     instancedProgram_.reset();
     lightmapProgram_.reset();
     localBounds_ = Aabb::empty();
+    deformedBounds_ = Aabb::empty();
     staticVertices_ = true;
     localArea_ = 0.0f;
     material_.reset();
@@ -650,6 +693,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(instancedProgram_, other.instancedProgram_);
     std::swap(lightmapProgram_, other.lightmapProgram_);
     std::swap(localBounds_, other.localBounds_);
+    std::swap(deformedBounds_, other.deformedBounds_);
     std::swap(staticVertices_, other.staticVertices_);
     std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);

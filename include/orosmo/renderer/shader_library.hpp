@@ -42,6 +42,8 @@ class ShaderProgram
     std::uint64_t id() const noexcept { return id_; }
     // Augmente à chaque rechargement à chaud réussi : un pipeline construit avec une révision plus ancienne est périmé.
     std::uint64_t revision() const noexcept { return revision_; }
+    // Fichier du vertex shader (vide : sources en mémoire, programme de calcul).
+    const std::filesystem::path &vertexFile() const noexcept { return vertexFile_; }
 
   private:
     friend class ShaderLibrary;
@@ -61,6 +63,7 @@ class ShaderProgram
     std::string name_;
     std::uint64_t id_;
     std::uint64_t revision_ = 1;
+    std::filesystem::path vertexFile_;
     rhi::ShaderHandle vertex_;
     rhi::ShaderHandle fragment_;
     rhi::ShaderHandle compute_;

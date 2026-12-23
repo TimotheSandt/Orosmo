@@ -8,12 +8,15 @@
 #include "support/temp_dir.hpp"
 
 #include <orosmo/anim/animated_model.hpp>
+#include <orosmo/assets/geometry_cache.hpp>
 #include <orosmo/assets/model_loader.hpp>
+#include <orosmo/assets/render_model.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/render_context.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -21,6 +24,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <array>
 
 namespace fs = std::filesystem;
 namespace an = orosmo::anim;
@@ -186,18 +190,16 @@ struct Stage
 };
 
 // Sommets déformés d'une copie, lus à sa place dans le tampon commun, et ceux que le calcul du processeur donne pour sa pose.
-void checkSkinned(Device &device, const an::AnimatedModel &model)
+void checkSkinned(Device &device, const as::Model &data, const rd::Mesh &mesh, const an::Pose &pose)
 {
-    const rd::Mesh &mesh = model.renderModel().mesh(0);
     const std::size_t floats = 8 * rd::kPbrVertexFloats;
     auto bytes =
         device.readBuffer(mesh.vertexBuffer(), static_cast<std::uint64_t>(mesh.vertexOffset()) * rd::kPbrVertexFloats * 4, floats * 4);
     REQUIRE(bytes.has_value());
     std::vector<float> got(floats);
     std::memcpy(got.data(), bytes->data(), bytes->size());
-    const as::Model &data = model.model();
     const as::MeshPrimitive &prim = data.meshes[0].primitives[0];
-    auto world = an::worldMatrices(an::nodeParents(data), model.pose());
+    auto world = an::worldMatrices(an::nodeParents(data), pose);
     REQUIRE(world.has_value());
     auto expected = an::skinVertices(as::pbrVertices(prim), prim.joints, prim.weights, an::jointPalette(data.skins[0], *world, 0));
     REQUIRE(expected.has_value());
@@ -207,6 +209,11 @@ void checkSkinned(Device &device, const an::AnimatedModel &model)
         worst = std::max(worst, std::abs(got[i] - (*expected)[i]));
     }
     CHECK(worst <= 1e-4f);
+}
+
+void checkSkinned(Device &device, const an::AnimatedModel &model)
+{
+    checkSkinned(device, model.model(), model.renderModel().mesh(0), model.pose());
 }
 
 glm::mat4 placed(int i, int count)
@@ -219,7 +226,7 @@ glm::mat4 placed(int i, int count)
 
 } // namespace
 
-TEST_SUITE("anim/model-copies")
+TEST_SUITE("anim/model-copies/gpu")
 {
     TEST_CASE("G1460 ShaderLibrary::sharedCompute gives one program; variant adds a define once")
     {
@@ -286,6 +293,31 @@ TEST_SUITE("anim/model-copies")
             CHECK(*again != *held);
         }
         CHECK_FALSE(loader->loadShared(dir.path / "absent.gltf").has_value());
+
+        // Un chemin relatif : le même nom, la même taille et la même date dans un autre dossier courant font un autre fichier.
+        tests::TempDir other("model_copies_other");
+        const fs::path twin = writeArm(other.path);
+        fs::last_write_time(twin, fs::last_write_time(path));
+        if (fs::exists(buffer))
+        {
+            fs::last_write_time(other.path / "arm.bin", fs::last_write_time(buffer));
+        }
+        const struct CurrentPath
+        {
+            fs::path before = fs::current_path();
+            ~CurrentPath()
+            {
+                std::error_code ignored;
+                fs::current_path(before, ignored);
+            }
+        } restore;
+        fs::current_path(dir.path);
+        const auto here = loader->loadShared(path.filename());
+        fs::current_path(other.path);
+        const auto there = loader->loadShared(path.filename());
+        REQUIRE(here.has_value());
+        REQUIRE(there.has_value());
+        CHECK(*here != *there);
     }
 
     TEST_CASE("G1461 copies of a character: one geometry, one buffer, each its own place, pose and material")
@@ -497,6 +529,298 @@ TEST_SUITE("anim/model-copies")
                 }
                 CHECK(litPixels(one) > 0);
                 CHECK(one == merged);
+            }
+            CHECK(s.gpu->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1461 model(): a reference taken before a copy changes its data stays valid")
+    {
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        tests::TempDir dir("model_copies");
+        const fs::path path = writeArm(dir.path);
+        Gpu gpu(backends.front());
+        REQUIRE(gpu.device);
+        auto context = rd::RenderContext::create(*gpu.device, shaderDir());
+        auto loader = as::ModelLoader::create(*context);
+        REQUIRE(loader.has_value());
+        std::weak_ptr<const as::Model> data;
+        {
+            auto shared = loader->loadShared(path);
+            REQUIRE(shared.has_value());
+            data = *shared;
+        }
+        CHECK(data.expired()); // le chargeur ne garde rien vivant
+        auto arm = an::AnimatedModel::create(*context, *loader, path);
+        REQUIRE(arm.has_value());
+        {
+            auto shared = loader->loadShared(path);
+            REQUIRE(shared.has_value());
+            data = *shared;
+        }
+        REQUIRE_FALSE(data.expired()); // tenues par le personnage seul
+        const as::Model &before = (*arm)->model();
+        as::MaterialData green = before.materials[0];
+        green.baseColorFactor = {0.0f, 1.0f, 0.0f, 1.0f};
+        REQUIRE((*arm)->setMaterial(0, green).has_value());
+        REQUIRE_FALSE(data.expired());
+        CHECK(before.nodes.size() == 3);
+        CHECK(before.materials[0].baseColorFactor.x == doctest::Approx(1.0f));
+        CHECK((*arm)->model().materials[0].baseColorFactor.x == doctest::Approx(0.0f));
+        arm->reset();
+        CHECK(data.expired());
+    }
+
+    TEST_CASE("G1461 loadGltf names each file before it reads it: a buffer replaced after its date was taken is the one read")
+    {
+        tests::TempDir dir("model_copies");
+        const fs::path path = writeArm(dir.path);
+        const fs::path buffer = dir.path / "arm.bin";
+        REQUIRE(fs::exists(buffer));
+        as::Model moved = makeArm();
+        for (Vec3 &position : moved.meshes[0].primitives[0].positions)
+        {
+            position.x += 10.0f;
+        }
+        REQUIRE(as::saveGltf(moved, dir.path / "moved.gltf").has_value());
+        std::vector<fs::path> files;
+        auto model = as::loadGltf(path,
+                                  [&](const fs::path &file)
+                                  {
+                                      files.push_back(file.filename());
+                                      if (file.filename() == "arm.bin") // un éditeur l'enregistre juste après qu'il a été daté
+                                      {
+                                          fs::copy_file(dir.path / "moved.bin", buffer, fs::copy_options::overwrite_existing);
+                                      }
+                                  });
+        REQUIRE(model.has_value());
+        CHECK(files == std::vector<fs::path>{"arm.gltf", "arm.bin"});
+        CHECK(model->meshes[0].primitives[0].positions[0].x == doctest::Approx(9.75f));
+    }
+
+    TEST_CASE("G1461 a skinned model that shares nothing (shareVertices off) is deformed on the GPU too")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Stage s(backend);
+            if (!an::SkinnedModel::supportedBy(s.gpu->capabilities()))
+            {
+                MESSAGE("no compute skinning on this device: skipped");
+                continue;
+            }
+            auto loader = as::ModelLoader::create(*s.context);
+            REQUIRE(loader.has_value());
+            const as::Model data = makeArm();
+            as::RenderModelOptions options;
+            options.skinnable = true;
+            options.shareVertices = false;
+            auto render = loader->createRenderModel(data, options);
+            INFO((render ? std::string() : render.error().message));
+            REQUIRE(render.has_value());
+            auto skinned = an::SkinnedModel::create(*s.context, data, *render);
+            REQUIRE(skinned.has_value());
+            an::Pose pose = an::restPose(data);
+            pose.nodes[2].rotation = glm::angleAxis(1.0f, Vec3(0, 0, 1));
+            REQUIRE(skinned->setPose(pose).has_value());
+            s.gpu.run([&](CommandEncoder &e) { REQUIRE(skinned->dispatch(e).has_value()); });
+            checkSkinned(*s.gpu.device, data, render->mesh(0), pose);
+            CHECK(s.gpu->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1461 the second UVs of a character are read at its own vertices, wherever its place is")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Stage s(backend);
+            auto loader = as::ModelLoader::create(*s.context);
+            REQUIRE(loader.has_value());
+            as::Model data = makeArm();
+            for (const auto &uv : data.meshes[0].primitives[0].uv0)
+            {
+                data.meshes[0].primitives[0].uv1.emplace_back(0.25f + 0.5f * uv.x, 0.9f - 0.6f * uv.y);
+            }
+            std::vector<std::unique_ptr<an::AnimatedModel>> arms;
+            for (int i = 0; i < 4; ++i) // blocs de 1, 1 et 2 places : la dernière commence à son neuvième sommet
+            {
+                auto arm = an::AnimatedModel::create(*s.context, *loader, data);
+                REQUIRE(arm.has_value());
+                arms.push_back(std::move(*arm));
+            }
+            if (an::SkinnedModel::supportedBy(s.gpu->capabilities()))
+            {
+                CHECK(arms.back()->renderModel().mesh(0).vertexOffset() == 8);
+            }
+            REQUIRE(s.renderer->setDebugView(rd::DebugView::kLightmapUv).has_value());
+            const auto alone = [&](std::size_t i)
+            {
+                return s.frame([&](CommandEncoder &e) { REQUIRE(arms[i]->dispatch(e).has_value()); },
+                               [&] { REQUIRE(arms[i]->draw(*s.renderer, s.camera).has_value()); });
+            };
+            const auto first = alone(0);
+            CHECK(litPixels(first) > 0);
+            // La vue ne lit ni la tangente ni la couleur d'un sommet PBR : le pipeline du premier dessin en est averti, pas les suivants.
+            const std::uint64_t warned = s.gpu->validationErrorCount();
+            for (std::size_t i = 1; i < arms.size(); ++i)
+            {
+                CAPTURE(i);
+                CHECK(alone(i) == first);
+            }
+            CHECK(s.gpu->validationErrorCount() == warned);
+        }
+    }
+
+    TEST_CASE("G1461 a dispatch deforms the characters it is given, not one between them whose next pose is ready")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            tests::TempDir dir("model_copies");
+            const fs::path path = writeArm(dir.path);
+            Stage s(backend);
+            if (!an::SkinnedModel::supportedBy(s.gpu->capabilities()))
+            {
+                MESSAGE("no compute skinning on this device: skipped");
+                continue;
+            }
+            auto loader = as::ModelLoader::create(*s.context);
+            REQUIRE(loader.has_value());
+            std::vector<std::unique_ptr<an::AnimatedModel>> arms;
+            std::vector<const an::AnimatedModel *> all;
+            for (int i = 0; i < 7; ++i) // 4, 5 et 6 : trois places de suite du bloc de quatre
+            {
+                auto arm = an::AnimatedModel::create(*s.context, *loader, path);
+                REQUIRE(arm.has_value());
+                REQUIRE((*arm)->play("bend").has_value());
+                REQUIRE((*arm)->update(0.1f).has_value());
+                all.push_back(arm->get());
+                arms.push_back(std::move(*arm));
+            }
+            s.gpu.run([&](CommandEncoder &e) { REQUIRE(an::AnimatedModel::dispatchAll(e, all).has_value()); });
+            const an::Pose drawn = arms[5]->pose();
+            for (std::size_t i = 4; i < 7; ++i)
+            {
+                REQUIRE(arms[i]->update(0.5f).has_value());
+            }
+            all = {arms[4].get(), arms[6].get()};
+            s.gpu.run([&](CommandEncoder &e) { REQUIRE(an::AnimatedModel::dispatchAll(e, all).has_value()); });
+            checkSkinned(*s.gpu.device, *arms[4]);
+            checkSkinned(*s.gpu.device, arms[5]->model(), arms[5]->renderModel().mesh(0), drawn); // sa pose d'avant
+            checkSkinned(*s.gpu.device, *arms[6]);
+            CHECK(s.gpu->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1461 GeometryCache: two devices never share a geometry")
+    {
+        if (std::ranges::count(tests::backendsToRun(), Backend::kVulkan) == 0)
+        {
+            MESSAGE("needs two Vulkan devices: skipped");
+            return;
+        }
+        Gpu a(Backend::kVulkan);
+        Gpu b(Backend::kVulkan);
+        REQUIRE(a.device);
+        REQUIRE(b.device);
+        const as::MeshPrimitive prim = makeArm().meshes[0].primitives[0];
+        as::GeometryCache cache;
+        const auto first = cache.primitive(*a.device, prim, false, "arm");
+        const auto other = cache.primitive(*b.device, prim, false, "arm");
+        REQUIRE(first.has_value());
+        REQUIRE(other.has_value());
+        CHECK(*first != *other);
+        CHECK(cache.primitiveCount() == 2);
+        CHECK(*cache.primitive(*a.device, prim, false, "arm") == *first); // toujours partagée sur le sien
+    }
+
+    TEST_CASE("G1480 Mesh::vertexBounds follows the skinned vertices the draw reads: rest, posed, dispatched, neighbour and CPU path")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            tests::TempDir dir("model_copies");
+            const fs::path path = writeArm(dir.path);
+            Stage s(backend);
+            auto loader = as::ModelLoader::create(*s.context);
+            REQUIRE(loader.has_value());
+            for (const bool cpu : {false, true})
+            {
+                CAPTURE(cpu);
+                std::vector<std::unique_ptr<an::AnimatedModel>> arms;
+                for (int i = 0; i < 16; ++i)
+                {
+                    auto arm = an::AnimatedModel::create(*s.context, *loader, path, {.forceCpuSkinning = cpu});
+                    REQUIRE(arm.has_value());
+                    REQUIRE((*arm)->play(i % 2 == 0 ? "bend" : "twist").has_value());
+                    arms.push_back(std::move(*arm));
+                }
+                // Tous les sommets lus sur le GPU sont dans la boîte ; `slack` : agrandissement permis de leur propre boîte.
+                const auto check = [&](std::size_t i, float slack)
+                {
+                    CAPTURE(i);
+                    const rd::Mesh &mesh = arms[i]->renderModel().mesh(0);
+                    CHECK_FALSE(mesh.staticVertices());
+                    const rd::Aabb box = mesh.vertexBounds();
+                    REQUIRE(box.valid());
+                    const std::size_t floats = 8 * rd::kPbrVertexFloats;
+                    auto bytes = s.gpu->readBuffer(mesh.vertexBuffer(),
+                                                   static_cast<std::uint64_t>(mesh.vertexOffset()) * rd::kPbrVertexFloats * 4, floats * 4);
+                    REQUIRE(bytes.has_value());
+                    std::vector<float> got(floats);
+                    std::memcpy(got.data(), bytes->data(), bytes->size());
+                    rd::Aabb real = rd::Aabb::empty();
+                    for (std::size_t v = 0; v < floats; v += rd::kPbrVertexFloats)
+                    {
+                        real.merge({{got[v], got[v + 1], got[v + 2]}, {got[v], got[v + 1], got[v + 2]}});
+                    }
+                    CHECK(glm::all(glm::lessThanEqual(box.min, real.min + 1e-4f)));
+                    CHECK(glm::all(glm::greaterThanEqual(box.max, real.max - 1e-4f)));
+                    CHECK(glm::all(glm::greaterThanEqual(box.min, real.min - slack)));
+                    CHECK(glm::all(glm::lessThanEqual(box.max, real.max + slack)));
+                };
+                const auto poseAll = [&](float step)
+                {
+                    for (const auto &arm : arms)
+                    {
+                        REQUIRE(arm->update(step).has_value());
+                    }
+                };
+                poseAll(0.6f);
+                if (!cpu)
+                {
+                    check(3, 4.0f); // posé, pas encore déformé : les sommets au repos sont lus
+                }
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        for (const auto &arm : arms)
+                        {
+                            REQUIRE(arm->dispatch(e).has_value());
+                        }
+                    });
+                for (std::size_t i = 0; i < arms.size(); ++i)
+                {
+                    check(i, 0.8f);
+                }
+                poseAll(0.35f); // sommets d'avant sur le GPU, nouvelle palette sur le processeur
+                check(5, 4.0f);
+                // Deux copies du même bloc envoyées ensemble : celle qui est entre elles garde ses sommets d'avant.
+                if (!cpu)
+                {
+                    const std::array<const an::AnimatedModel *, 2> pair{arms[9].get(), arms[11].get()};
+                    s.gpu.run([&](CommandEncoder &e) { REQUIRE(an::AnimatedModel::dispatchAll(e, pair).has_value()); });
+                    check(9, 0.8f);
+                    check(10, 4.0f);
+                    check(11, 0.8f);
+                    // Des sommets écrits par l'application : boîte inconnue.
+                    rd::Mesh &mesh = arms[0]->renderModel().mesh(0);
+                    const std::vector<float> moved(3, 9.0f);
+                    REQUIRE(mesh.updateVertices(moved).has_value());
+                    CHECK_FALSE(mesh.vertexBounds().valid());
+                }
             }
             CHECK(s.gpu->validationErrorCount() == 0);
         }
