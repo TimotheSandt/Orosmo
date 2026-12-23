@@ -7,6 +7,7 @@
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/forward_plus.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
@@ -435,6 +436,9 @@ void main()
         worst = max(worst, abs(phongLobes(dot(n, l), dot(v, l), dot(n, v), spot) - before));
     }
     o[20] = worst;
+    // Au centre de la lumière, la direction reste unitaire (vers le haut), comme dans localLightRadiance.
+    o[21] = directionToLight(vec3(0.0), 0.0).y;
+    o[22] = directionToLight(vec3(0.0, 0.0, -2.0), 4.0).z;
 }
 )";
         FOR_EACH_BACKEND(backend)
@@ -497,6 +501,8 @@ void main()
             CHECK(v[18] == doctest::Approx(rd::lightAttenuation(0.3f, 20.0f, 1.0f, range)).epsilon(1e-4));
             CHECK(v[19] == doctest::Approx(rd::lightRange(*lights->light(1))));
             CHECK(v[20] < 1.0e-3f);
+            CHECK(v[21] == 1.0f);
+            CHECK(v[22] == doctest::Approx(-1.0f));
             CHECK(v[17] > 0.0f);
             CHECK(v[17] == doctest::Approx(rd::lightRange(rd::pointLight({}, {1, 1, 1}, 1.0f, 1.0f, 1.0e6f))).epsilon(1e-3));
             gpu.expectNoValidationErrors();
@@ -665,6 +671,17 @@ void main()
             (void)f.render(f.forwardPlus);
             CHECK(listOf(redAt) == std::vector<std::uint32_t>{0, 1});
             CHECK(listOf(blueAt) == std::vector<std::uint32_t>{0});
+            // Seules les lumières qui éclairent comptent, celles de surface après les autres.
+            f.lights->addLight(rd::pointLight(blueAt, {0, 0, 1}, 0.0f, 20.0f, 1.0f)); // 3 : éteinte
+            f.lights->addLight(rd::diskLight({.position = redAt, .radius = 0.2f}));   // 4
+            few.maxLights = 3;
+            REQUIRE(fp->setSettings(few).has_value());
+            (void)f.render(f.forwardPlus);
+            CHECK(listOf(redAt) == std::vector<std::uint32_t>{0, 1});
+            few.maxLights = 4;
+            REQUIRE(fp->setSettings(few).has_value());
+            (void)f.render(f.forwardPlus);
+            CHECK(listOf(redAt) == std::vector<std::uint32_t>{0, 1, 4});
             CHECK_FALSE(fp->setSettings(rd::ForwardPlusSettings{.gridX = 0}).has_value());
 
             // Les lectures décrivent les tampons existants, pas les réglages en attente (tampons recréés à la prochaine image).

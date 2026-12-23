@@ -62,6 +62,12 @@ float lightFalloff(float distance2, float a, float b, float range)
     return window * window / (a * distance2 + b * sqrt(distance2) + 1.0);
 }
 
+// Direction unitaire du point vers la lumière, d'après leur écart et son carré ; au centre même de la lumière : vers le haut.
+vec3 directionToLight(vec3 toLight, float distance2)
+{
+    return distance2 > kEpsilon * kEpsilon ? toLight * inversesqrt(distance2) : vec3(0.0, 1.0, 0.0);
+}
+
 // Diffus + spéculaire (Phong, 0,5 × cos^16, ou cos^64 pour un projecteur) d'une lumière dans la direction l, d'après les produits scalaires
 // n · l, v · l et n · v (v vers l'œil). v · reflet(l) = 2 (n · l) (n · v) - v · l, et la puissance en multiplications : ni reflet, ni log, ni exp.
 float phongLobes(float nDotL, float vDotL, float nDotV, bool spot)

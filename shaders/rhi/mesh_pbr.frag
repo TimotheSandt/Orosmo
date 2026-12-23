@@ -388,7 +388,7 @@ vec3 lightContribution(int i, int type, vec3 toLight, float distance2, vec3 offs
         }
         else
         {
-            l = toLight * inversesqrt(max(distance2, 1.0e-12));
+            l = directionToLight(toLight, distance2);
             incoming *= lightFalloff(distance2, lights.lights[i].a, lights.lights[i].b, lights.lights[i].range);
             if (type == 4)
             {

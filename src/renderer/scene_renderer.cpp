@@ -257,8 +257,8 @@ std::uint32_t SceneRenderer::featureHalfTiles() const noexcept
 
 bool SceneRenderer::halfAreaPays() const noexcept
 {
-    const std::uint32_t asked = std::max(featureHalfTiles() != 0 ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
-    const std::uint32_t minimum = usesLightClusters() ? 2 * asked : asked;
+    const std::uint64_t asked = std::max(featureHalfTiles() != 0 ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
+    const std::uint64_t minimum = usesLightClusters() ? 2 * asked : asked; // 64 bits : un seuil énorme (« jamais ») ne revient pas à zéro
     // Déjà faite : elle reste jusqu'à un quart sous le seuil, un nombre qui va et vient autour de lui ne change rien.
     return activeLights().unshadowedAreaLightCount() >= (halfAreaKept_ != 0 ? minimum - minimum / 4 : minimum);
 }

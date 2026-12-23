@@ -7,7 +7,8 @@
 // addFrameBinding). Le forward et le forward+ utilisent la même fonction d'éclairage dans le même ordre : même image (une lumière
 // écartée d'un cluster n'apporte exactement rien, lights.glsl).
 //
-// Budgets réglables : `maxLights` (lumières examinées, dans l'ordre du tampon ; les suivantes sont ignorées) et
+// Budgets réglables : `maxLights` (lumières examinées parmi celles qui éclairent, dans l'ordre du tampon, celles de surface
+// en dernier ; les suivantes sont ignorées) et
 // `maxLightsPerCluster` (lumières listées par cluster ; au-delà, le cluster est « en débordement » et les suivantes sont ignorées).
 // Capacités (règle 11) : compute et cinq emplacements de tampons de stockage au moins ; sinon `supports` est faux et
 // `enableForwardPlus` refuse (kUnsupported) : l'application garde le forward.

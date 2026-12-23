@@ -438,6 +438,16 @@ TEST_SUITE("renderer/area-light")
         }
         CHECK(lights.unshadowedAreaLightCount() == 0u);
         CHECK(lights.hadAreaLight());
+
+        // Une lumière du gestionnaire lui-même, ajoutée pendant que son tableau grandit (ASan).
+        rd::LightManager copies;
+        copies.addLight(rd::pointLight({0, 1, 0}, glm::vec3(1.0f), 1.0f, 1.0f, 0.0f));
+        for (int i = 0; i < 20; ++i)
+        {
+            copies.addLight(copies.lights().front());
+        }
+        CHECK(copies.lights().size() == 21u);
+        CHECK_FALSE(copies.hadAreaLight());
     }
 
     TEST_CASE("G1400 packLights: the area lights with a real-time shadow come before those without one, at the end of the chain")
@@ -1324,7 +1334,10 @@ TEST_SUITE("renderer/area-light")
             f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1});
             f.renderer->setHalfAreaLights(true);
             (void)f.render(nullptr);
-            CHECK(passes(rd::kHalfAreaPass) == 0); // six lampes, en forward+ il en faut le double
+            CHECK(passes(rd::kHalfAreaPass) == 0);                                         // six lampes, en forward+ il en faut le double
+            f.renderer->setHalfAreaMinimum({.alone = 0x80000000u, .shared = 0x80000000u}); // « jamais » : le double ne revient pas à zéro
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 0);
             f.renderer->setHalfAreaMinimum({.alone = 3, .shared = 1});
             const rd::Image tile = f.render(nullptr);
             CHECK(passes(rd::kHalfAreaPass) == 1);
