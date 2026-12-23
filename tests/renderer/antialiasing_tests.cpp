@@ -715,16 +715,15 @@ TEST_SUITE("renderer/aa")
         }
     }
 
-    TEST_CASE("G1436: TAA reads the linear depth AOV by default, the scene depth with TaaSettings::sceneDepth: AOVs follow the setting, "
+    TEST_CASE("G1436: TAA reads the scene depth by default, the linear depth AOV without TaaSettings::sceneDepth: AOVs follow the setting, "
               "same picture without a crowd, switching while running is safe")
     {
         FOR_EACH_BACKEND(backend)
         {
             AaScene s(backend, {48, 48});
             REQUIRE(s.gpu.device);
-            CHECK_FALSE(s.aa.taa->settings().sceneDepth);
-            CHECK(s.renderer->activeAovs().has(rd::Aov::kLinearDepth));
-            CHECK_FALSE(s.aa.taa->samplesSceneDepth());
+            CHECK(s.aa.taa->settings().sceneDepth);
+            CHECK_FALSE(s.renderer->activeAovs().has(rd::Aov::kLinearDepth));
             rd::Mesh background = s.mesh(quad(0, 0, -5.0f, 50.0f, {0.3f, 0.3f, 0.3f}));
             rd::Mesh object = s.mesh(quad(0, 0, -2.0f, 0.4f, {1, 1, 1}));
             const auto frame = [&](float x)
@@ -758,6 +757,8 @@ TEST_SUITE("renderer/aa")
                 background.setProgram(*program);
                 object.setProgram(*program);
             };
+            choose(false);
+            CHECK_FALSE(s.aa.taa->samplesSceneDepth());
             const auto fromAov = run();
             const auto depthOf = [&](std::size_t x, std::size_t y)
             {
@@ -907,7 +908,7 @@ TEST_SUITE("renderer/aa")
                     CHECK(s.renderer->renderedIntoOutput());
                     CHECK(s.renderer->graphReused() == (i == 1));
                     CHECK(std::find(order.begin(), order.end(), "upscale") == order.end());
-                    CHECK(std::find(order.begin(), order.end(), mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa" : "aa.smaa") !=
+                    CHECK(std::find(order.begin(), order.end(), mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa" : "aa.smaa.copy") !=
                           order.end());
                     const auto direct = s.image();
                     // Même image à un niveau près. Un pixel où FXAA hésite entre deux directions (égalité au dernier bit) peut basculer
@@ -924,7 +925,7 @@ TEST_SUITE("renderer/aa")
         }
     }
 
-    TEST_CASE("G1491: with SmaaSettings::onOutput, SMAA corrects in place an output written by the effect before it; blends into the "
+    TEST_CASE("G1491: SMAA corrects in place an output written by the effect before it; blends into the "
               "output itself when no shader can "
               "read it, or when an overlay is drawn in between")
     {
@@ -947,8 +948,7 @@ TEST_SUITE("renderer/aa")
             REQUIRE(s.gpu.device);
             rd::Mesh triangle = s.mesh(slantedTriangle());
             REQUIRE(s.aa.select(rd::AntiAliasingMode::kSmaa).has_value());
-            CHECK_FALSE(s.aa.smaa->refinesOutput()); // éteint par défaut
-            s.aa.smaa->settings().onOutput = true;
+            CHECK(s.aa.smaa->refinesOutput()); // par défaut
             s.fx.tonemap->setEnabled(true);
             const auto passes = [&](const char *name) { return std::ranges::count(s.renderer->renderGraph().executionOrder(), name); };
             s.frame({&triangle});
@@ -1004,7 +1004,6 @@ TEST_SUITE("renderer/aa")
             auto added = s.renderer->addFeature(std::move(*smaa));
             REQUIRE(added.has_value());
             s.aa.smaa = static_cast<rd::SmaaFeature *>(*added);
-            s.aa.smaa->settings().onOutput = true;
             blendsItself();
             const auto order = s.renderer->renderGraph().executionOrder();
             CHECK(position(order, "aa.smaa") < position(order, "test.overlay")); // la superposition n'est pas lissée

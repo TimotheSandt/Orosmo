@@ -2468,7 +2468,7 @@ class Game
     // edges of the objects, and what is close to a light, are computed whole). Without a shadow : `setShadow(Shadow::NoCast)`, or a game
     // without `enableShadows`. Only when there are enough of them for it to pay (10 area lights or 32 point and spot lights, 3 or 6 with
     // another half resolution, twice that in forward+, see `renderer::SceneRenderer::setHalfAreaMinimum`) : below, each pixel is computed.
-    // Any time, from the main thread ; off by default. Needs compute shaders (without them : no effect).
+    // Any time, from the main thread ; on by default. Needs compute shaders (without them : no effect).
     Game &setAreaLightHalfResolution(bool on);
     bool areaLightHalfResolution() const noexcept { return areaHalf_; }
     // M10 L3 : reflections on what shines (`Shape::roughness`, `Entity::setRoughness`), found in the picture itself (screen-space
@@ -3032,7 +3032,7 @@ class Game
     bool softShadows_ = false;        // M10 L4 : `setSoftShadows`
     bool shadowHalf_ = false;         // G1312 : `setShadowHalfResolution`
     void applyShadowHalfResolution();
-    bool areaHalf_ = false;       // G1380 : `setAreaLightHalfResolution`
+    bool areaHalf_ = true;        // G1380 : `setAreaLightHalfResolution`
     bool areaHalfAsked_ = false;  // called : else the application keeps its own
     bool areaHalfBefore_ = false; // the application's own, given back by `detach` and by an `attach` that fails
     void applyAreaLightHalfResolution();
