@@ -81,6 +81,7 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
         std::uint32_t count = 0;
         std::uint32_t head = 0; // premier et dernier dessins de la chaîne `next`
         std::uint32_t tail = 0;
+        std::int32_t merged = -1; // dans mergedDraws_
     };
     constexpr std::uint32_t kEnd = 0xFFFFFFFFu;
     const auto same = [this](std::uint32_t a, std::uint32_t b)
@@ -89,7 +90,9 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
         const SceneDraw &y = draws_[b];
         return x.pipeline == y.pipeline && x.prepassPipeline == y.prepassPipeline && x.textureGroup == y.textureGroup &&
                x.vertexBuffer == y.vertexBuffer && x.indexBuffer == y.indexBuffer && x.lightmapUvBuffer == y.lightmapUvBuffer &&
-               x.count == y.count && x.lights == y.lights && x.pushConstants == y.pushConstants;
+               x.count == y.count && x.lights == y.lights && x.pushSize == y.pushSize &&
+               std::ranges::equal(std::span(pushBytes_).subspan(x.pushOffset, x.pushSize),
+                                  std::span(pushBytes_).subspan(y.pushOffset, y.pushSize));
     };
     const auto hashOf = [this](std::uint32_t d)
     {
@@ -104,8 +107,8 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
     };
     std::vector<Group> groups;
     std::vector<std::uint32_t> next(last - first, kEnd);
+    std::vector<std::uint32_t> groupOf(last - first, 0);
     std::unordered_multimap<std::uint64_t, std::uint32_t> byHash;
-    bool any = false;
     for (std::size_t i = first; i < last; ++i)
     {
         const auto d = static_cast<std::uint32_t>(i);
@@ -132,6 +135,7 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
                 }
             }
         }
+        groupOf[i - first] = found == kEnd ? static_cast<std::uint32_t>(groups.size()) : found;
         if (found == kEnd)
         {
             groups.push_back({.lead = d, .count = 1, .head = d, .tail = d});
@@ -140,75 +144,35 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
         Group &group = groups[found];
         next[group.tail - first] = d;
         group.tail = d;
-        any = ++group.count >= kMergeFrom || any;
+        ++group.count;
     }
-    if (!any)
+    // Seuls les groupes retenus bougent, à la place de leur premier dessin ; les autres dessins gardent la leur.
+    for (std::uint32_t g = 0; g < groups.size(); ++g)
     {
-        for (std::size_t i = first; i < last; ++i)
+        Group &group = groups[g];
+        if (group.count < kMergeFrom)
         {
-            plays_.push_back({.draw = static_cast<std::uint32_t>(i)});
+            continue;
         }
-        return {};
-    }
-    std::vector<std::uint32_t> rows;
-    std::vector<rhi::DrawIndexedIndirectCommand> commands;
-    const rhi::Capabilities &caps = device_.capabilities();
-    const bool indirect = caps.multiDrawIndirect && caps.drawIndirectFirstInstance;
-    for (const Group &group : groups)
-    {
         const SceneDraw &lead = draws_[group.lead];
-        const auto source = group.count >= kMergeFrom ? mergeSources_.find({lead.pipeline, lead.prepassPipeline}) : mergeSources_.end();
-        std::shared_ptr<ShaderProgram> program;
-        if (source != mergeSources_.end() && !source->second.refused)
+        auto merged = mergePipelines(lead);
+        if (!merged)
         {
-            auto variant = library_.variant(source->second.program, {"OROSMO_DRAW_TABLE", "1"});
-            const auto reads = [](const ShaderProgram &p)
-            {
-                return std::ranges::any_of(p.reflection().bindings, [](const rhi::ReflectedBinding &b)
-                                           { return b.set == 2 && b.binding == 0 && b.type == rhi::BindingType::kStorageBuffer; });
-            };
-            if (variant && reads(**variant))
-            {
-                program = *variant;
-            }
-            else
-            {
-                source->second.refused = true; // shader d'un jeu : ses dessins restent un par un
-                if (!variant)
-                {
-                    LOG_WARNING("SceneRenderer: draws of '", source->second.program->name(), "' are not merged: ", variant.error().message);
-                }
-            }
+            return std::unexpected(merged.error());
         }
-        MergedDraws merged{.draw = group.lead, .count = group.count};
-        if (program != nullptr)
+        if (merged->pipeline.isNull())
         {
-            auto pipeline = pipelines_.graphics(*program, source->second.state);
-            if (!pipeline)
-            {
-                return std::unexpected(pipeline.error());
-            }
-            merged.pipeline = *pipeline;
-            if (!lead.prepassPipeline.isNull())
-            {
-                auto prepass = pipelines_.graphics(*program, source->second.prepassState);
-                if (!prepass)
-                {
-                    return std::unexpected(prepass.error());
-                }
-                merged.prepassPipeline = *prepass;
-            }
+            continue; // vertex shader sans table
         }
-        rows.clear();
-        commands.clear();
+        merged->draw = group.lead;
+        merged->count = group.count;
+        std::vector<std::uint32_t> rows;
+        std::vector<rhi::DrawIndexedIndirectCommand> commands;
+        rows.reserve(group.count);
+        commands.reserve(group.count);
         bool sameVertices = true;
         for (std::uint32_t d = group.head; d != kEnd; d = next[d - first])
         {
-            if (program == nullptr)
-            {
-                plays_.push_back({.draw = d});
-                continue;
-            }
             const SceneDraw &draw = draws_[d];
             sameVertices = sameVertices && draw.baseVertex == lead.baseVertex;
             commands.push_back({.indexCount = draw.count,
@@ -218,35 +182,67 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
                                 .firstInstance = static_cast<std::uint32_t>(rows.size())});
             rows.push_back(draw.modelOffset / static_cast<std::uint32_t>(modelSliceStride_));
         }
-        if (program == nullptr)
+        const rhi::Capabilities &caps = device_.capabilities();
+        if (!sameVertices && !(caps.multiDrawIndirect && caps.drawIndirectFirstInstance))
         {
-            continue;
+            continue; // premiers sommets différents sans commandes indirectes : rien à gagner
         }
-        merged.rows = append<std::uint32_t>(ringBytes_, rows);
-        if (!sameVertices && indirect)
-        {
-            merged.commands = append<rhi::DrawIndexedIndirectCommand>(ringBytes_, commands);
-        }
-        else if (!sameVertices)
-        {
-            // Sans commandes indirectes : les mêmes dessins un par un (mêmes programmes et liaisons), leur premier sommet relu.
-            for (const rhi::DrawIndexedIndirectCommand &c : commands)
-            {
-                MergedDraws one = merged;
-                one.count = 1;
-                one.rows = merged.rows + std::uint64_t{c.firstInstance} * sizeof(std::uint32_t);
-                one.baseVertex = c.vertexOffset;
-                plays_.push_back({.draw = group.lead, .merged = static_cast<std::int32_t>(mergedDraws_.size())});
-                mergedDraws_.push_back(one);
-            }
-            continue;
-        }
-        merged.baseVertex = lead.baseVertex;
+        merged->rows = append<std::uint32_t>(ringBytes_, rows);
+        merged->commands = sameVertices ? 0 : append<rhi::DrawIndexedIndirectCommand>(ringBytes_, commands);
+        merged->baseVertex = lead.baseVertex;
         mergedCount_ += group.count;
-        plays_.push_back({.draw = group.lead, .merged = static_cast<std::int32_t>(mergedDraws_.size())});
-        mergedDraws_.push_back(merged);
+        group.merged = static_cast<std::int32_t>(mergedDraws_.size());
+        mergedDraws_.push_back(*merged);
+    }
+    for (std::size_t i = first; i < last; ++i)
+    {
+        const std::uint32_t g = groupOf[i - first];
+        const auto d = static_cast<std::uint32_t>(i);
+        if (groups[g].merged < 0 || groups[g].lead == d)
+        {
+            plays_.push_back({.draw = d, .merged = groups[g].merged});
+        }
     }
     return {};
+}
+
+// Pipelines à table du dessin `lead` ; nuls si son vertex shader ne lit pas la table.
+core::Result<SceneRenderer::MergedDraws> SceneRenderer::mergePipelines(const SceneDraw &lead)
+{
+    MergedDraws merged;
+    const auto found = mergeSources_.find({lead.pipeline, lead.prepassPipeline});
+    if (found == mergeSources_.end() || found->second.refused)
+    {
+        return merged;
+    }
+    MergeSource &source = found->second;
+    auto program = library_.variant(source.program, {"OROSMO_DRAW_TABLE", "1"});
+    if (!program || std::ranges::none_of((*program)->reflection().bindings, [](const rhi::ReflectedBinding &b)
+                                         { return b.set == 2 && b.binding == 0 && b.type == rhi::BindingType::kStorageBuffer; }))
+    {
+        source.refused = true; // shader d'un jeu : ses dessins restent un par un
+        if (!program)
+        {
+            LOG_WARNING("SceneRenderer: draws of '", source.program->name(), "' are not merged: ", program.error().message);
+        }
+        return merged;
+    }
+    auto pipeline = pipelines_.graphics(**program, source.state);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    if (!lead.prepassPipeline.isNull())
+    {
+        auto prepass = pipelines_.graphics(**program, source.prepassState);
+        if (!prepass)
+        {
+            return std::unexpected(prepass.error());
+        }
+        merged.prepassPipeline = *prepass;
+    }
+    merged.pipeline = *pipeline;
+    return merged;
 }
 
 void SceneRenderer::noteMergeSource(SceneDraw &draw, const std::shared_ptr<ShaderProgram> &program, const GraphicsState &state)

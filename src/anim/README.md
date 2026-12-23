@@ -1,19 +1,13 @@
-#anim
+# anim
 
-Couche 5 de `docs / 03` §1 : animation.Archive : `libanim.a` (`src / anim /`), API publique `include / orosmo / anim /`.Dépend de `assets`,
-`renderer`, `rhi` et `core`.Namespace `orosmo::anim`.Créé en M6(lot E, `docs / 05`, A70).Tout est déterministe : aucune horloge,
-    aucun aléa;
-le temps vient de l'appelant.
+Couche 5 de `docs/03` §1 : animation. Archive : `libanim.a` (`src/anim/`), API publique `include/orosmo/anim/`. Dépend de `assets`,
+`renderer`, `rhi` et `core`. Namespace `orosmo::anim`. Créé en M6 (lot E, `docs/05`, A70). Tout est déterministe : aucune horloge,
+aucun aléa ; le temps vient de l'appelant.
 
 | En-tête | Rôle |
 | --- | --- |
-| `pose.hpp` | `Transform` (TRS), `Pose` (une transformation par nœud du `assets::Model`) ;
-`restPose`, `nodeParents`, `worldMatrices` ;
-`blend` / `blendPoses` (slerp, masque par nœud);
-couches additives `additiveDelta` / `applyAdditive` (poids, masque) — ANIM - 02 | | `clip.hpp` | `Clip` : animation glTF(translation, rotation, échelle; STEP, LINEAR avec slerp, CUBICSPLINE de glTF), `sample` dans
-    une pose,
-    événements nommés(`addEvent`, `collectEvents` avec bouclage);
-`advanceClipTime` (`LoopMode::kOnce` / `kLoop`) — ANIM - 02; **ANIM-07** `data()`, `remapped(nœuds, nombre)` (le même clip pour un autre modèle : pistes posées sur d'autres nœuds, celles des os absents retirées ; même durée, mêmes événements), `stretched(durée)` (même courbe sur une autre durée : clés et événements multipliés, tangentes CUBICSPLINE divisées) |
+| `pose.hpp` | `Transform` (TRS), `Pose` (une transformation par nœud du `assets::Model`) ; `restPose`, `nodeParents`, `worldMatrices` ; `blend` / `blendPoses` (slerp, masque par nœud) ; couches additives `additiveDelta` / `applyAdditive` (poids, masque) — ANIM-02 |
+| `clip.hpp` | `Clip` : animation glTF (translation, rotation, échelle ; STEP, LINEAR avec slerp, CUBICSPLINE de glTF), `sample` dans une pose, événements nommés (`addEvent`, `collectEvents` avec bouclage) ; `advanceClipTime` (`LoopMode::kOnce` / `kLoop`) — ANIM-02 ; **ANIM-07** `data()`, `remapped(nœuds, nombre)` (le même clip pour un autre modèle : pistes posées sur d'autres nœuds, celles des os absents retirées ; même durée, mêmes événements), `stretched(durée)` (même courbe sur une autre durée : clés et événements multipliés, tangentes CUBICSPLINE divisées) |
 | `state_machine.hpp` | `StateMachine` : états (clip, boucle, vitesse), transitions par booléen, déclencheur consommé et/ou fin de clip, fondu enchaîné, événements (`takeEvents`) — ANIM-02 |
 | `curves.hpp` | `Curve<T>` (float, vec2, vec3, vec4 ; palier, linéaire, Hermite cubique) ; `PropertyAnimation` : courbes nommées liées à des fonctions qui posent la valeur (caméra, lumière, matériau, transformation) — ANIM-03 |
 | `animated_model.hpp` | `AnimatedModel` (M8-L12a, A75.2) : un glTF animé en une fabrique (`create(context, path)`, chargeur propre ou partagé, ou modèle en mémoire) ; lecteur `play`, `crossFade` (même calcul que `StateMachine`), `update`, `setPose` ; **API-39** `finished` (clip joué une fois arrivé au bout), `stop(seconds)` (fondu vers la pose de repos), `setSpeed` / `setLoop` (en place), `setPaused` / `paused`, `playOptions`, `playback` / `setPlayback` (`Playback` : l'état entier, fondu compris, par noms de clips : niveaux de détail) ; **API-39 lot 2** couches par-dessus le clip du corps (couche 0) : `playLayer(n, clip, fondu, LayerOptions)`, `stopLayer`, `layerClip`, `layerTime`, `layerFinished`, `layerInTransition`, `setLayerSpeed`, `setLayerLoop`, `layers`, `freeLayer`, `layerStack` ; `stop` les arrête toutes, `setPose` aussi, `Playback::layers` les porte ; `dispatch`, `draw`, `setTransform` ; skinning en compute ou repli CPU (`SkinningPath`, `forceCpuSkinning`) ; `rebuild` et `reloadChanged` (textures) ; **M10 bis L20** `setMaterial(index, assets::MaterialData)` (matériau changé dans les données du modèle, donc gardé par `rebuild`, et posé tout de suite par `RenderModel::setMaterial`) et `addTexture(assets::ImageData)` (verre de l'API simple) ; **M10 L8** `poseBounds` (boîte de la pose actuelle, repère du modèle) et `poseHash` (empreinte de la pose : révision des casters d'ombre) ; **ANIM-07** niveaux de détail : `useClipsOf(base)` → `LevelClips` (`own`, `stretched`, `shared`) : le niveau peut jouer chaque clip de `base` par son nom, à la même durée : (b) ses propres clips aux mêmes noms, étirés à la durée de ceux de `base` (`Clip::stretched`), ou (a) ceux de `base` posés sur ses nœuds de mêmes noms (`Clip::remapped` ; squelette compatible : chaque os du niveau existe dans `base` sous ce nom et pend au même parent, il peut en avoir moins) ; sinon kInvalidArgument qui nomme les clips et les os en cause, et rien ne change ; le changement de niveau passe ensuite par `playback` / `setPlayback` |

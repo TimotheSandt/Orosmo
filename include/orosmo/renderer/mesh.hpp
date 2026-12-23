@@ -52,6 +52,13 @@ struct TextureBinding
 
 // Historique pour les vecteurs de mouvement (REN-21) : `TransformHistory`, `TransformTrack` (transform_history.hpp).
 
+// Disposition des sommets d'un maillage : commune à ses copies (`Mesh::share`).
+struct VertexLayouts
+{
+    std::vector<rhi::VertexBufferLayout> buffers;
+    std::vector<rhi::VertexAttribute> attributes;
+};
+
 // Place d'un maillage dans des tampons communs, déjà écrits ; `owner` la garde tant que le maillage vit.
 struct MeshPlacement
 {
@@ -247,8 +254,9 @@ class Mesh
     std::uint32_t indexCount() const noexcept { return indexCount_; }
     std::uint32_t instanceCount() const noexcept { return instanceCount_; }
     bool instanced() const noexcept { return instanceCount_ > 1 || !instanceSizes_.empty(); }
-    const std::vector<rhi::VertexBufferLayout> &vertexBuffers() const noexcept { return layouts_; }
-    const std::vector<rhi::VertexAttribute> &vertexAttributes() const noexcept { return attributes_; }
+    const std::vector<rhi::VertexBufferLayout> &vertexBuffers() const noexcept { return layouts_->buffers; }
+    const std::vector<rhi::VertexAttribute> &vertexAttributes() const noexcept { return layouts_->attributes; }
+    const std::shared_ptr<const VertexLayouts> &layouts() const noexcept { return layouts_; }
     // Tampon des sommets et premier sommet de CE maillage dedans : 0 pour `create`, sa place dans un tampon commun pour un personnage
     // animé (`setVertexSource`) ou un maillage d'une réserve (`MeshPool`). Tout dessin donne `vertexOffset()` à `drawIndexed` (décalage de
     // sommet) ; toute lecture part de `vertexOffset() × stride`.
@@ -297,8 +305,8 @@ class Mesh
     rhi::BindGroupHandle modelGroup_;
     rhi::BindGroupHandle textureGroup_;
     bool ownsTextureGroup_ = true; // faux : groupe donné par setMaterialGroup
-    std::vector<rhi::VertexBufferLayout> layouts_;
-    std::vector<rhi::VertexAttribute> attributes_;
+    static const std::shared_ptr<const VertexLayouts> &noLayouts();
+    std::shared_ptr<const VertexLayouts> layouts_ = noLayouts(); // jamais nul
     std::vector<std::uint32_t> instanceSizes_;
     std::uint32_t indexCount_ = 0;
     std::uint64_t vertexRevision_ = 0;
@@ -338,8 +346,7 @@ class Mesh
     std::array<std::byte, kModelBlockSize> modelBlock_{};
 };
 
-// Vrai si `buffers` et `attributes` sont la disposition de `mesh` (pipelines déjà trouvés, G1465).
-bool sameVertexLayouts(std::span<const rhi::VertexBufferLayout> buffers, std::span<const rhi::VertexAttribute> attributes,
-                       const Mesh &mesh) noexcept;
+// Vrai si `layouts` est la disposition de `mesh`, le même objet ou un égal (pipelines déjà trouvés, G1465).
+bool sameVertexLayouts(const std::shared_ptr<const VertexLayouts> &layouts, const Mesh &mesh) noexcept;
 
 } // namespace orosmo::renderer

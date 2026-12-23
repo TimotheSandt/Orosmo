@@ -290,7 +290,7 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
     const auto same = [&](const SubmitMemo &memo)
     {
         return memo.mode == material.mode && memo.features == features && memo.cull == mesh.cullMode() &&
-               memo.frontFace == mesh.frontFace() && sameVertexLayouts(memo.vertexBuffers, memo.vertexAttributes, mesh);
+               memo.frontFace == mesh.frontFace() && sameVertexLayouts(memo.layouts, mesh);
     };
     const auto recent = memos_.size() > 8 ? memos_.end() - 8 : memos_.begin();
     if (const auto memo = std::find_if(recent, memos_.end(), same); memo != memos_.end())
@@ -306,8 +306,8 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         {
             return std::unexpected(r.error());
         }
-        memos_.push_back({material.mode, features, mesh.cullMode(), mesh.frontFace(), mesh.vertexBuffers(), mesh.vertexAttributes(),
-                          e.pipeline, e.revealagePipeline, e.weightedBlended, e.pushSize});
+        memos_.push_back({material.mode, features, mesh.cullMode(), mesh.frontFace(), mesh.layouts(), e.pipeline, e.revealagePipeline,
+                          e.weightedBlended, e.pushSize});
     }
     e.pbr = mesh.material();
     e.modelOffset = *slice;

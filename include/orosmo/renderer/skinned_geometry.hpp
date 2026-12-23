@@ -97,6 +97,7 @@ class SkinnedGeometry : public std::enable_shared_from_this<SkinnedGeometry>
         rhi::BindGroupHandle group;
         std::vector<bool> used;
         std::uint32_t free = 0;
+        std::vector<char> wanted; // travail de `dispatch` : places demandées ; vide en dehors
     };
     SkinnedGeometry() = default;
     core::Result<Block *> addBlock();

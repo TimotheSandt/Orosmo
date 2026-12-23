@@ -350,7 +350,8 @@ class SceneRenderer
     core::Result<> drawCustom(SceneDrawCallback draw, SceneDrawCallback prepass = {});
     // G1462 : regroupe les dessins identiques à leur bloc du modèle près (défaut : oui) : copies d'un modèle, personnages d'un même
     // fichier, maillage dessiné plusieurs fois ; à partir de 8, un seul appel par passe. Même image ; dans une suite de dessins
-    // opaques, les dessins d'un groupe sont joués ensemble, à la place du premier. Demande des tampons de stockage lus par le vertex
+    // opaques, les dessins d'un groupe sont joués ensemble, à la place du premier (deux surfaces exactement confondues peuvent
+    // alors changer de vainqueur). Demande des tampons de stockage lus par le vertex
     // shader (`Capabilities::maxStorageBufferBindings` > 16), sinon sans effet. Un vertex shader qui n'est pas du moteur garde ses
     // dessins un par un. `mergedDrawCount` : dessins regroupés de la dernière image.
     void setDrawMerging(bool enabled) noexcept { mergeDraws_ = enabled; }
@@ -388,7 +389,8 @@ class SceneRenderer
     {
         rhi::PipelineHandle pipeline;
         rhi::PipelineHandle prepassPipeline; // pré-passe de profondeur (nul : absent de la pré-passe)
-        std::vector<std::byte> pushConstants;
+        std::uint32_t pushOffset = 0;        // constantes poussées, dans pushBytes_
+        std::uint32_t pushSize = 0;
         LightManager *lights = nullptr;
         rhi::BindGroupHandle textureGroup;
         std::shared_ptr<const PbrMaterial> material; // garde le groupe 1 du matériau jusqu'à endFrame (Mesh::setMaterial après le dessin)
@@ -461,8 +463,7 @@ class SceneRenderer
         rhi::CullMode cull{};
         rhi::FrontFace frontFace{};
         AovMaterial material{};
-        std::vector<rhi::VertexBufferLayout> vertexBuffers{};
-        std::vector<rhi::VertexAttribute> vertexAttributes{};
+        std::shared_ptr<const VertexLayouts> layouts{};
         rhi::PipelineHandle pipeline{};
         rhi::PipelineHandle prepassPipeline{};
         std::uint32_t pushSize = 0;
@@ -474,6 +475,7 @@ class SceneRenderer
                                    bool lines, bool lightmapStream, SceneDraw &draw);
     core::Result<> mergeDraws();
     core::Result<> mergeRun(std::size_t first, std::size_t last); // dessins [first, last) sans dessin externe ni transparent entre eux
+    core::Result<MergedDraws> mergePipelines(const SceneDraw &lead);
     void playMerged(rhi::CommandEncoder &encoder, const MergedDraws &merged, bool prepass);
     // Après la construction des pipelines d'un dessin opaque : il pourra être regroupé.
     void noteMergeSource(SceneDraw &draw, const std::shared_ptr<ShaderProgram> &program, const GraphicsState &state);
@@ -650,6 +652,7 @@ class SceneRenderer
     std::vector<std::string> pendingPostRemovals_; // removePostProcessPass pendant endFrame : appliqués à sa fin
     std::vector<SceneDraw> draws_;
     // G1462 : ordre joué quand des dessins sont regroupés ; vide : `draws_` dans l'ordre d'enregistrement.
+    std::vector<std::byte> pushBytes_; // constantes poussées des dessins de l'image, les unes après les autres
     std::vector<RecordMemo> recordMemos_;
     std::vector<Play> plays_;
     std::vector<MergedDraws> mergedDraws_;

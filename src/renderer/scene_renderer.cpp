@@ -746,6 +746,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     prepassThisFrame_ = depthPrepass_ || halfTiles_ != 0;
     draws_.clear();
     recordMemos_.clear();
+    pushBytes_.clear();
     geometry_.clear();
     geometrySignature_ = 0;
     geometryWanted_ = std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsSceneGeometry(); });
@@ -925,7 +926,7 @@ const SceneRenderer::RecordMemo *SceneRenderer::findMemo(const Mesh &mesh, const
         const RecordMemo &memo = recordMemos_[recordMemos_.size() - 1 - i];
         if (memo.program == &program && memo.revision == program.revision() && memo.cull == mesh.cullMode() &&
             memo.frontFace == mesh.frontFace() && memo.material.blend == mesh.aovMaterial().blend &&
-            memo.material.request == mesh.aovMaterial().request && sameVertexLayouts(memo.vertexBuffers, memo.vertexAttributes, mesh))
+            memo.material.request == mesh.aovMaterial().request && sameVertexLayouts(memo.layouts, mesh))
         {
             return &memo;
         }
@@ -1037,8 +1038,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
                                     .cull = mesh.cullMode(),
                                     .frontFace = mesh.frontFace(),
                                     .material = mesh.aovMaterial(),
-                                    .vertexBuffers = mesh.vertexBuffers(),
-                                    .vertexAttributes = mesh.vertexAttributes(),
+                                    .layouts = mesh.layouts(),
                                     .pipeline = draw.pipeline,
                                     .prepassPipeline = draw.prepassPipeline,
                                     .pushSize = pushSize,
@@ -1048,16 +1048,19 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
     // Les valeurs sont celles de CE dessin : copiées maintenant.
     if (pushSize > 0)
     {
-        draw.pushConstants.assign(pushSize, std::byte{0});
+        draw.pushOffset = static_cast<std::uint32_t>(pushBytes_.size());
+        draw.pushSize = pushSize;
+        pushBytes_.resize(pushBytes_.size() + pushSize, std::byte{0});
+        std::byte *constants = pushBytes_.data() + draw.pushOffset;
         if (const std::size_t n = std::min<std::size_t>(pushSize, mesh.pushConstants().size());
             n > 0) // memcpy(…, nullptr, 0) est un comportement indéfini
         {
-            std::memcpy(draw.pushConstants.data(), mesh.pushConstants().data(), n);
+            std::memcpy(constants, mesh.pushConstants().data(), n);
         }
         if (pushSize >= sizeof(std::int32_t))
         {
             const std::int32_t flag = lines ? 1 : 0; // convention mesh.frag : premier entier = fil de fer
-            std::memcpy(draw.pushConstants.data(), &flag, sizeof flag);
+            std::memcpy(constants, &flag, sizeof flag);
         }
     }
     draw.lights = &activeLights(); // les lumières choisies au moment du dessin, comme avant l'enregistrement différé
@@ -1387,18 +1390,19 @@ core::Result<> SceneRenderer::drawDebug(const DebugDraw &debug)
 
 void SceneRenderer::pushDrawConstants(rhi::CommandEncoder &e, const SceneDraw &draw, bool prepass) const
 {
-    if (prepass && draw.pushConstants.size() >= sizeof(std::int32_t))
+    const std::span<const std::byte> values = std::span(pushBytes_).subspan(draw.pushOffset, draw.pushSize);
+    if (prepass && values.size() >= sizeof(std::int32_t))
     {
         // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage), 3 si elle
         // écrit aussi les normales (G1312).
-        std::vector<std::byte> constants = draw.pushConstants;
+        std::vector<std::byte> constants(values.begin(), values.end());
         const std::int32_t flag = prepassFlag();
         std::memcpy(constants.data(), &flag, sizeof flag);
         e.setPushConstants(constants);
     }
-    else if (!draw.pushConstants.empty())
+    else if (!values.empty())
     {
-        e.setPushConstants(draw.pushConstants);
+        e.setPushConstants(values);
     }
 }
 

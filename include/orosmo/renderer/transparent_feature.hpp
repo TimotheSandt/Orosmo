@@ -176,8 +176,7 @@ class TransparentFeature final : public RenderFeature
         std::uint32_t features = 0; // variante du matériau PBR ; kNoPbr : aucun
         rhi::CullMode cull{};
         rhi::FrontFace frontFace{};
-        std::vector<rhi::VertexBufferLayout> vertexBuffers;
-        std::vector<rhi::VertexAttribute> vertexAttributes;
+        std::shared_ptr<const VertexLayouts> layouts;
         rhi::PipelineHandle pipeline;
         rhi::PipelineHandle revealagePipeline;
         bool weightedBlended = false;

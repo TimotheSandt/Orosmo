@@ -176,59 +176,55 @@ core::Result<> SkinnedGeometry::dispatch(rhi::CommandEncoder &encoder, PipelineC
     {
         return std::unexpected(pipeline.error());
     }
-    // Par bloc, dans l'ordre de la première place demandée, puis par place : même ordre d'une exécution à l'autre.
-    struct Wanted
-    {
-        std::uint32_t order;
-        const Output *output;
-    };
-    std::vector<Wanted> wanted;
-    wanted.reserve(outputs.size());
-    std::vector<const Block *> blocks;
+    // Places demandées, marquées dans leur bloc ; les blocs dans l'ordre de leur première demande, leurs places dans l'ordre.
+    std::vector<const Output *> firsts;
     for (const Output *output : outputs)
     {
-        // Les places des copies d'un personnage se suivent : le bloc cherché est le plus souvent parmi les derniers vus.
-        auto found = std::find(blocks.rbegin(), blocks.rend(), output->block_);
-        if (found == blocks.rend())
+        Block &block = *output->block_;
+        if (block.wanted.empty())
         {
-            blocks.push_back(output->block_);
-            found = blocks.rbegin();
+            block.wanted.assign(block.used.size(), 0);
+            firsts.push_back(output);
         }
-        wanted.push_back({static_cast<std::uint32_t>(blocks.rend() - found) - 1u, output});
+        block.wanted[output->slot_] = 1;
     }
-    std::ranges::sort(wanted, [](const Wanted &a, const Wanted &b)
-                      { return a.order != b.order ? a.order < b.order : a.output->slot_ < b.output->slot_; });
-
     const std::uint32_t maxRun = std::max(1u, pipelines.device().capabilities().maxComputeWorkGroupCount[1]);
     encoder.beginDebugGroup("anim.skin");
     encoder.bindComputePipeline(*pipeline);
-    for (std::size_t i = 0; i < wanted.size();)
+    core::Result<> done;
+    for (const Output *output : firsts)
     {
-        Block &block = *wanted[i].output->block_;
-        const SkinnedGeometry &geometry = *wanted[i].output->geometry_;
-        const std::uint32_t first = wanted[i].output->slot_;
-        std::uint32_t last = first;
-        for (++i; i < wanted.size() && wanted[i].output->block_ == &block && wanted[i].output->slot_ - last <= kMaxGap + 1 &&
-                  wanted[i].output->slot_ - first < maxRun;
-             ++i)
+        Block &block = *output->block_;
+        const SkinnedGeometry &geometry = *output->geometry_;
+        const std::vector<char> wanted = std::exchange(block.wanted, {});
+        const auto places = static_cast<std::uint32_t>(wanted.size());
+        for (std::uint32_t first = 0; done && first < places; ++first)
         {
-            last = wanted[i].output->slot_;
+            if (wanted[first] == 0)
+            {
+                continue;
+            }
+            std::uint32_t last = first;
+            for (std::uint32_t i = first + 1; i < places && i - last <= kMaxGap + 1 && i - first < maxRun; ++i)
+            {
+                last = wanted[i] != 0 ? i : last;
+            }
+            const std::uint32_t count = last - first + 1;
+            const std::span<const glm::mat4> matrices =
+                std::span(block.matrices).subspan(std::size_t{first} * geometry.jointCount_, std::size_t{count} * geometry.jointCount_);
+            done = block.palettes.update(std::uint64_t{first} * geometry.jointCount_ * sizeof(glm::mat4), std::as_bytes(matrices));
+            if (done)
+            {
+                encoder.setBindGroup(0, block.group);
+                const std::array<std::uint32_t, 2> range{first, geometry.jointCount_};
+                encoder.setPushConstants(std::as_bytes(std::span(range)));
+                encoder.dispatch((geometry.vertexCount_ + kSkinWorkgroupSize - 1) / kSkinWorkgroupSize, count, 1);
+            }
+            first = last;
         }
-        const std::uint32_t count = last - first + 1;
-        const std::span<const glm::mat4> matrices =
-            std::span(block.matrices).subspan(std::size_t{first} * geometry.jointCount_, std::size_t{count} * geometry.jointCount_);
-        if (auto r = block.palettes.update(std::uint64_t{first} * geometry.jointCount_ * sizeof(glm::mat4), std::as_bytes(matrices)); !r)
-        {
-            encoder.endDebugGroup();
-            return r;
-        }
-        encoder.setBindGroup(0, block.group);
-        const std::array<std::uint32_t, 2> range{first, geometry.jointCount_};
-        encoder.setPushConstants(std::as_bytes(std::span(range)));
-        encoder.dispatch((geometry.vertexCount_ + kSkinWorkgroupSize - 1) / kSkinWorkgroupSize, count, 1);
     }
     encoder.endDebugGroup();
-    return {};
+    return done;
 }
 
 } // namespace orosmo::renderer

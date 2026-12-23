@@ -32,7 +32,6 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -220,7 +219,8 @@ struct SceneRenderSystem::Impl
 
     // Modèles `kSingle` visibles (un par poignée), fixés par `update`.
     std::vector<core::Handle<anim::AnimatedModel>> singleModels;
-    std::unordered_set<std::uint64_t> singleSeen;           // leurs poignées (keyOf), pour ne prendre chacun qu'une fois
+    std::vector<std::uint64_t> singleSeen; // par emplacement de la réserve : numéro du dernier `update` qui l'a pris
+    std::uint64_t updateSerial = 0;
     std::vector<const anim::AnimatedModel *> skinnedModels; // travail de `dispatch`
 
     // Instanciation : un maillage et un matériau de l'InstanceRenderer par poignée.
@@ -931,10 +931,14 @@ core::Result<> SceneRenderSystem::update(float dt)
     s.world->updateTransforms();
 
     s.singleModels.clear();
-    s.singleSeen.clear();
+    ++s.updateSerial;
     const auto play = [&s](core::Handle<anim::AnimatedModel> handle)
     {
-        if (s.resources->animatedModels.contains(handle) && s.singleSeen.insert(keyOf(handle)).second)
+        if (!s.resources->animatedModels.contains(handle))
+            return;
+        if (handle.index >= s.singleSeen.size())
+            s.singleSeen.resize(std::size_t{handle.index} + 1, 0);
+        if (std::exchange(s.singleSeen[handle.index], s.updateSerial) != s.updateSerial)
             s.singleModels.push_back(handle);
     };
     // API-40 : ce qui brille et sera dessiné (lueur propre, ou matériau qui émet), pour le bloom automatique.
