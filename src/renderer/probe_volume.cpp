@@ -261,6 +261,23 @@ std::uint32_t captureFaceMask(const Aabb &box, const glm::vec3 &position, std::u
         const float high = std::min((b >= 0.0f ? b / from : b / to) * half + half + kTexelSlack, static_cast<float>(size)) - 0.5f;
         return high >= 0.0f && static_cast<float>(static_cast<int>(high)) >= low;
     };
+    // Cas courant, un objet petit devant sa distance : toute la boîte est dans la pyramide de la face vers laquelle est son centre.
+    {
+        const glm::vec3 center = lo + hi;
+        const glm::vec3 size3 = glm::abs(center);
+        const int axis = size3.x >= size3.y ? (size3.x >= size3.z ? 0 : 2) : (size3.y >= size3.z ? 1 : 2);
+        const bool negative = center[axis] < 0.0f;
+        const int u = (axis + 1) % 3;
+        const int v = (axis + 2) % 3;
+        const float from = negative ? -hi[axis] : lo[axis];
+        if (from >= nearPlane && std::max(-lo[u], hi[u]) <= from && std::max(-lo[v], hi[v]) <= from)
+        {
+            const float to = negative ? -lo[axis] : hi[axis];
+            return coversCenter(lo[u], hi[u], from, to) && coversCenter(lo[v], hi[v], from, to)
+                       ? 1u << (2u * static_cast<std::uint32_t>(axis) + (negative ? 1u : 0u))
+                       : 0u;
+        }
+    }
     std::uint32_t mask = 0;
     for (int axis = 0; axis < 3; ++axis)
     {

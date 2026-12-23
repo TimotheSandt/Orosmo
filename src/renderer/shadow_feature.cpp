@@ -384,8 +384,22 @@ ShadowFeature::CasterId ShadowFeature::addObjectCasters(ObjectSet &objects, cons
 
 ShadowFeature::Caster *ShadowFeature::findCaster(CasterId id) noexcept
 {
+    // Les réglages d'une image suivent l'ordre des casters : le même que la dernière fois, ou celui d'après.
+    for (std::size_t k = lastCaster_; k < casters_.size() && k <= lastCaster_ + 1; ++k)
+    {
+        if (casters_[k].id == id)
+        {
+            lastCaster_ = k;
+            return &casters_[k];
+        }
+    }
     const auto it = std::lower_bound(casters_.begin(), casters_.end(), id, [](const Caster &c, CasterId value) { return c.id < value; });
-    return it != casters_.end() && it->id == id ? &*it : nullptr;
+    if (it == casters_.end() || it->id != id)
+    {
+        return nullptr;
+    }
+    lastCaster_ = static_cast<std::size_t>(it - casters_.begin());
+    return &*it;
 }
 
 core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const TransparentShadow &shadow)

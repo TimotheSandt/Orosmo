@@ -699,6 +699,7 @@ class ShadowFeature : public RenderFeature
     std::map<ViewKey, ViewState> views_;
     std::vector<ViewKey> pending_; // vues mises à jour cette image, pas encore validées (enregistrement de la passe de l'atlas réussi)
     std::vector<Caster> casters_;
+    std::size_t lastCaster_ = 0; // findCaster : place du dernier trouvé
     // (lumière, groupe) des ombres dédiées qui ont une tuile cette image (triés).
     std::vector<std::pair<std::size_t, std::uint64_t>> served_;
     bool dedicatedWarned_ = false;

@@ -743,26 +743,4 @@ std::uint64_t ShadowAtlasAllocator::freeArea() const noexcept
     return area;
 }
 
-void ShadowHash::bytes(std::span<const std::byte> data) noexcept
-{
-    // Par mots de 8 octets : des milliers de matrices par image.
-    const auto mix = [this](std::uint64_t word)
-    {
-        state_ = (state_ ^ word) * 0x9E3779B97F4A7C15ull;
-        state_ ^= state_ >> 32;
-    };
-    for (; data.size() >= sizeof(std::uint64_t); data = data.subspan(sizeof(std::uint64_t)))
-    {
-        std::uint64_t word = 0;
-        std::memcpy(&word, data.data(), sizeof word);
-        mix(word);
-    }
-    if (!data.empty())
-    {
-        std::uint64_t word = 0;
-        std::memcpy(&word, data.data(), data.size());
-        mix(word);
-    }
-}
-
 } // namespace orosmo::renderer
