@@ -131,6 +131,25 @@ l'auteur).
   « SSR guide rays » (deux cas), « SSR Hi-Z and linear give the same picture on an odd-sized target ».
   Commande : `cd apps/demo && ./bin/tests/tests -ts="renderer/ssr*"`. Démo : `make run ARGS="--scene lighting"` (touche 3).
 
+## M10 bis, performances : profondeur de champ, exposition, flou de mouvement (`fix/M10bis-perf3-optique`, G1440 à G1447)
+
+Branche `fix/M10bis-perf3-optique` (2026-12-23). L'état des identifiants de `docs/02` ne change pas.
+- **Exposition automatique** (G1440, `histogramStep`, `histogram.comp`) : un pixel lu par carré, au moins 256 par côté de l'image.
+- **Profondeur de champ** (G1441, `dof_squares.vert`, `dof_dilate.frag`) : seuls les carrés flous sont dessinés, une zone de couleur unie n'est
+  pas échantillonnée, la composition se mélange sur place à la scène.
+- **Étalonnage et vignettage** (G1442, `RenderFeature::pixelStage`, `takesPixelStages`, `RenderGraphBuilder::pixelStages`) : appliqués dans la
+  passe du tonemapping quand ils le suivent.
+- **Flou de mouvement** (G1444, `motion_blur_squares.vert`) : caméra immobile, seuls les carrés où un objet bouge sont reconstruits ;
+  caméra qui bouge, une lecture par échantillon au lieu de trois quand tout le voisinage bouge ensemble (G1447).
+- **Processeur** : exposition automatique, profondeur de champ et flou de mouvement gardent le graphe de passes d'une image à l'autre
+  (`declareSignature`, reste de G340).
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : profondeur de champ 1,62 → 0,81 ms, exposition 1,35 → 0,07 ms, flou de mouvement 0,33 → 0,14 ms (caméra
+  qui tourne : 1,76 → 1,08), étalonnage et vignettage 0,39 → 0,06 ms ; les cinq ensemble, avec le bloom, 5,15 → 2,42 ms.
+- **Image** : 1/255 d'écart au plus avec la version d'avant, sur toutes les configurations comparées.
+- **Tests** : cas « G1440 », « G1441 », « G1442 », « G1444 » (`tests/renderer/post_effects_tests.cpp`, `camera_effects_tests.cpp`),
+  OpenGL et Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G1440*,*G1441*,*G1442*,*G1444*"`.
+  Démo : `make run ARGS="--post full --dof 8,1.4,85 --motion-blur 0.5"`.
+
 ## M10 bis, performances : cibles de la scène, verre et réflexions (`fix/M10bis-perf2-image`, G1381, G1410 à G1417)
 
 Branche `fix/M10bis-perf2-image` (2026-12-22), sur la pile des six branches de performance. L'état des identifiants de `docs/02` ne change pas.
