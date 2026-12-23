@@ -4,8 +4,9 @@
 #ifndef OROSMO_AREA_UPSAMPLE_GLSL
 #define OROSMO_AREA_UPSAMPLE_GLSL
 
-// Écart entre voisins, en part de la plus grande valeur, au-delà duquel l'agrandir l'étalerait (pied d'une lampe posée sur une surface).
-const float kHalfAreaEdge = 0.25;
+// Écart entre voisins, en part de la plus grande valeur, au-delà duquel l'agrandir l'étalerait (pied d'une lampe posée sur une surface). À
+// 0,25 : même temps, 59 pixels à plus de 1/255 au lieu de 10 dans la scène `lighting`, 9/255 au plus au lieu de 2.
+const float kHalfAreaEdge = 0.06;
 
 // Faux, et `sum` nul : calcul entier (bord d'objet, ou apport qui change trop entre voisins). En bords rapides aussi (OROSMO_HALF_ONLY) : au
 // pied d'une lampe, le voisin le plus ressemblant ferait une ligne visible (jusqu'à 105/255), pour 1 à 2 % du temps GPU.
