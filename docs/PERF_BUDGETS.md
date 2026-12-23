@@ -485,7 +485,8 @@ Avec la démo (`--post hdr`, trois tours, temps ramenés à la même passe `scen
 anticrénelage 0,80 → 0,56 ms, FXAA 1,08 → 0,87 ms, SMAA 1,50 → 1,30 ms. SMAA par carrés dans la cour de la démo, pleine de contours : aucun gain.
 
 Image, après le même nombre d'images. SMAA, FXAA et FSR 1 : identiques à l'octet, Vulkan et OpenGL. TAAU : 4 pixels sur 2,4 millions au-delà d'un
-niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA, scène fixe : 4 pixels, 2/255. **TAA, foule animée : 507 pixels
+niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA, scène fixe : 4 pixels, 2/255 ; image
+plus chargée (605 000 pixels), 20 pixels sous Vulkan, 70 sous OpenGL, 6/255. **TAA, foule animée : 507 pixels
 au-delà d'un niveau, 41 au-delà de 8, 103/255 au plus**, surtout dans la foule, dont il voit maintenant la profondeur (elle n'écrit pas les AOV).
 Face à une image suréchantillonnée 4 × 4, l'erreur quadratique de ces pixels baisse de 11,7 à 10,3.
 
