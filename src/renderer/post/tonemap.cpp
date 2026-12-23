@@ -189,6 +189,8 @@ std::uint32_t histogramBin(float lum, float minLog2, float maxLog2) noexcept
     return static_cast<std::uint32_t>(t * 254.0f + 1.0f);
 }
 
+std::uint32_t histogramStep(std::uint32_t width, std::uint32_t height) noexcept { return std::max(std::min(width, height) / 256u, 1u); }
+
 float histogramAverageLuminance(std::span<const std::uint32_t> bins, float minLog2, float maxLog2) noexcept
 {
     double weighted = 0.0;

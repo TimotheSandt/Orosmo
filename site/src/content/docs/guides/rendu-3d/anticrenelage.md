@@ -64,14 +64,16 @@ Source : `src/renderer/README.md` (§ Anticrénelage) et `Game::createPostEffect
 
 ## TAA : sorties auxiliaires et programmes
 
-Le TAA lit la profondeur de la scène et une sortie auxiliaire (AOV) : le mouvement (`Aov::kMotion`). Les programmes de
-maillage doivent l'écrire, donc être compilés avec `aovShaderDefines()` une fois cet AOV connu du renderer. Deux façons :
+Le TAA lit deux sorties auxiliaires (AOV) de la scène : le mouvement (`Aov::kMotion`) et la profondeur linéaire
+(`Aov::kLinearDepth`). Les programmes de maillage doivent les écrire, donc être compilés avec `aovShaderDefines()` une fois
+ces AOV connus du renderer. Deux façons :
 
-- enregistrer le TAA d'abord, puis compiler les programmes (le plugin l'exige par `requiredAovs`, même désactivé) ;
-- ou, comme la démo, déclarer l'AOV avant de compiler, puis enregistrer le TAA plus tard :
+- enregistrer le TAA d'abord, puis compiler les programmes (le plugin les exige par `requiredAovs`, même désactivé) ;
+- ou, comme la démo, déclarer les AOV avant de compiler, puis enregistrer le TAA plus tard :
 
 ```cpp
-if (auto r = renderer.declareAov(rd::Aov::kMotion); !r) { /* kUnsupported : pas assez de cibles */ }
+for (const rd::Aov aov : rd::AovSet{rd::Aov::kMotion, rd::Aov::kLinearDepth}.list())
+    if (auto r = renderer.declareAov(aov); !r) { /* kUnsupported : pas assez de cibles */ }
 auto program = shaders.loadGraphics(shaderDir / "mesh.vert", shaderDir / "mesh.frag", renderer.aovShaderDefines());
 ```
 
@@ -112,6 +114,7 @@ tout seul à la première image, après un changement de taille et après une im
 | `clampHistory` | `bool` | `true` | Faux : aucun écrêtage (debug). |
 | `depthTolerance` | `float` | `0.1` | Écart relatif de profondeur toléré avant de rejeter l'historique. |
 | `motionTolerancePixels` | `float` | `2` | Écart de mouvement (pixels) au-delà duquel l'historique est rejeté progressivement. |
+| `sceneDepth` | `bool` | `false` | Vrai : lit la profondeur de la scène au lieu de l'AOV `kLinearDepth`, qui n'est plus demandé. Un peu moins cher ; l'image change dans une foule, que l'AOV ne voit pas. À régler avant de charger les programmes de maillage. Démo : `--taa-scene-depth on`. |
 
 Chaque plugin expose `settings()` en référence : `aa.smaa->settings().threshold = 0.05f;`.
 

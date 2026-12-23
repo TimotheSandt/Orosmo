@@ -165,11 +165,25 @@ rd::MeshData box(const glm::vec3 &center, const glm::vec3 &half, const glm::vec3
     return d;
 }
 
+// Placé juste après le TAA, note si ce qui le suit laisserait la couleur de scène à un effet qui la garde (G1430).
+struct HandOffProbe final : rd::RenderFeature
+{
+    std::string name() const override { return "test.hand-off"; }
+    bool leavesSceneColor() const noexcept override { return true; }
+    core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+    {
+        allowed = builder.sceneColorHandOffAllowed();
+        return {};
+    }
+    bool allowed = false;
+};
+
 struct Options
 {
     bool effects = true;     // enregistre la profondeur de champ et le flou de mouvement
     bool chain = false;      // TAA avant, post-traitements après (ordre du graphe)
     bool ambientOnly = true; // lumière ambiante 1 : couleur affichée = couleur des sommets
+    bool probe = false;      // HandOffProbe entre le TAA et les effets de caméra
 };
 
 // SceneRenderer + effets de caméra (éteints), sortie RGBA8.
@@ -184,6 +198,7 @@ struct CamScene
     rd::CameraEffects fx;
     rd::PostEffects post;
     rd::TaaFeature *taa = nullptr;
+    HandOffProbe *probe = nullptr;
     std::shared_ptr<rd::ShaderProgram> program;
     rd::Camera camera;
     Extent2D size;
@@ -209,6 +224,12 @@ struct CamScene
             auto t = rd::addTemporalAntiAliasing(*renderer, context);
             REQUIRE(t.has_value());
             taa = *t;
+        }
+        if (options.probe)
+        {
+            auto added = renderer->addFeature(std::make_unique<HandOffProbe>());
+            REQUIRE(added.has_value());
+            probe = static_cast<HandOffProbe *>(*added);
         }
         if (options.effects)
         {
@@ -469,6 +490,47 @@ TEST_SUITE("renderer/camera-effects")
 
 TEST_SUITE("renderer/camera-effects/gpu")
 {
+    TEST_CASE(
+        "G1430: the TAA hands its history over when what follows only reads the scene then replaces it: not with a depth of field or a "
+        "motion blur composited in place, effects applied by the tonemapping pass do not count")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            CamScene s(backend, {64, 64}, {.chain = true, .probe = true});
+            REQUIRE(s.gpu.device);
+            REQUIRE(s.probe != nullptr);
+            s.taa->setEnabled(true);
+            s.post.bloom->setEnabled(true);
+            s.post.tonemap->setEnabled(true);
+            const auto allowed = [&]
+            {
+                s.frame({});
+                const auto order = s.renderer->renderGraph().executionOrder();
+                CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end()); // jamais de passe de copie sur une scène HDR
+                CHECK(s.taa->historyValid());
+                return s.probe->allowed;
+            };
+            CHECK(allowed());
+            s.post.colorGrading->setEnabled(true);
+            s.post.vignette->setEnabled(true); // les deux dans la passe du tonemapping (G1442)
+            CHECK(allowed());
+            const auto order = s.renderer->renderGraph().executionOrder();
+            CHECK(std::find(order.begin(), order.end(), "post.vignette") == order.end());
+
+            s.fx.depthOfField->setEnabled(true); // carrés flous mélangés sur place (G1441)
+            CHECK_FALSE(allowed());
+            s.fx.depthOfField->setEnabled(false);
+
+            s.fx.motionBlur->setEnabled(true);
+            allowed();
+            CHECK_FALSE(allowed()); // caméra immobile : carrés remis dans la scène (G1444)
+            s.camera.setPosition({0.1f, 0.0f, 0.0f});
+            CHECK(allowed()); // caméra qui bouge : image remplacée
+            CHECK_FALSE(allowed());
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("REN-20a: graph order TAA -> depth of field -> motion blur -> bloom -> tonemapping; disabled effects add no pass")
     {
         FOR_EACH_BACKEND(backend)
@@ -494,6 +556,7 @@ TEST_SUITE("renderer/camera-effects/gpu")
             const char *chain[] = {"scene",
                                    "aa.taa.resolve",
                                    "post.dof.setup",
+                                   "post.dof.tiles-x",
                                    "post.dof.tiles",
                                    "post.dof.dilate",
                                    "post.dof.gather",
@@ -601,6 +664,42 @@ TEST_SUITE("renderer/camera-effects/gpu")
         }
     }
 
+    TEST_CASE("G1441 depth of field: the sharp part of the picture is untouched, a flat blurred part keeps its color")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            const Extent2D size{317, 211}; // ni pair, ni multiple d'une tuile (16) ou d'un carré (64)
+            CamScene s(backend, size);
+            REQUIRE(s.gpu.device);
+            s.camera.setFovDegrees(fovForFocal(85.0f));
+            // Damier net à 2 m sur la gauche ; à droite, un fond uni à 20 m, très flou.
+            rd::Mesh sharp = s.mesh(checker(-0.5f, -0.4f, 0.0f, 0.4f, -2.0f, 0.02f, {1, 0.8f, 0.2f}, {0.05f, 0.1f, 0.3f}));
+            rd::Mesh far = s.mesh(quad(-8, -8, 8, 8, -20.0f, {0.3f, 0.5f, 0.7f}, "camfx.far"));
+            s.frame({&sharp, &far});
+            const rd::Image before = s.image();
+            s.fx.depthOfField->setEnabled(true);
+            rd::DepthOfFieldSettings &dof = s.fx.depthOfField->settings();
+            dof.focusDistance = 2.0f;
+            dof.aperture = 1.4f;
+            s.frame({&sharp, &far});
+            const rd::Image after = s.image();
+            const int middle = static_cast<int>(size.width) / 2;
+            const int height = static_cast<int>(size.height);
+            CHECK(rd::dofCocRadius(s.fx.depthOfField->lastCoc(), 20.0f) > 10.0f);
+            CHECK(contrast(before, 8, 8, middle - 8, height - 8) > 0.3f);
+            CHECK(largestDifference(before, after, 0, 0, middle - 2, height) == 0);
+            CHECK(largestDifference(before, after, middle + 2, 0, static_cast<int>(size.width), height) <= 1);
+            // Tout est au point : l'image est exactement celle d'avant.
+            dof.focusDistance = 20.0f;
+            s.frame({&far});
+            const rd::Image focused = s.image();
+            s.fx.depthOfField->setEnabled(false);
+            s.frame({&far});
+            CHECK(s.image().rgba == focused.rgba);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("REN-20a: an out-of-focus foreground bleeds over the sharp background")
     {
         FOR_EACH_BACKEND(backend)
@@ -652,6 +751,87 @@ TEST_SUITE("renderer/camera-effects/gpu")
             s.frame({&far, &object});
             s.frame({&far, &object});
             CHECK(s.image().rgba == without.rgba);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1444 motion blur: with a still camera only the squares that move are rebuilt, same picture as rebuilding everything")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            const Extent2D size{317, 211}; // ni pair, ni multiple d'une tuile (16) ou d'un carré (64)
+            CamScene s(backend, size);
+            REQUIRE(s.gpu.device);
+            rd::Mesh background = s.mesh(checker(-6, -4, 6, 4, -5.0f, 0.25f, {0.9f, 0.6f, 0.1f}, {0.1f, 0.2f, 0.5f}));
+            rd::Mesh object = s.mesh(box({0.0f, 0.0f, -3.0f}, glm::vec3(0.3f), {0.2f, 0.9f, 0.3f}, "camfx.box"));
+            s.fx.motionBlur->setEnabled(true);
+            const auto passes = [&] { return s.renderer->renderGraph().executionOrder(); };
+            const auto has = [](const std::vector<std::string> &names, const char *name)
+            { return std::find(names.begin(), names.end(), name) != names.end(); };
+            // Le même mouvement de l'objet, la caméra immobile ou déplacée d'un rien (assez pour refaire toute l'image).
+            const auto moved = [&](bool nudge)
+            {
+                s.camera.setPosition({0.0f, 0.0f, 0.0f});
+                object.setPosition({-0.7f, 0.1f, 0.0f});
+                s.frame({&background, &object});
+                s.frame({&background, &object});
+                object.setPosition({-0.4f, 0.0f, 0.0f});
+                s.camera.setPosition({nudge ? 1e-6f : 0.0f, 0.0f, 0.0f});
+                s.frame({&background, &object});
+                CHECK(has(passes(), "post.motion-blur.reconstruct") == s.fx.motionBlur->enabled());
+                return s.image();
+            };
+            const rd::Image squares = moved(false);
+            const rd::Image whole = moved(true);
+            CHECK(largestDifference(squares, whole, 0, 0, static_cast<int>(size.width), static_cast<int>(size.height)) <= 1);
+            s.fx.motionBlur->setEnabled(false);
+            const rd::Image sharp = moved(false);
+            CHECK(largestDifference(squares, sharp, 0, 0, static_cast<int>(size.width), static_cast<int>(size.height)) > 20);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1447 motion blur: one reading per sample where the whole neighbourhood moves gives the same picture as three")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            const Extent2D size{320, 192};
+            CamScene s(backend, size);
+            REQUIRE(s.gpu.device);
+            rd::Mesh background = s.mesh(checker(-9, -6, 9, 6, -5.0f, 0.25f, {0.9f, 0.6f, 0.1f}, {0.1f, 0.2f, 0.5f}));
+            rd::Mesh carried = s.mesh(box({0.0f, 0.0f, -3.0f}, glm::vec3(0.1f), {0.2f, 0.9f, 0.3f}, "camfx.carried"));
+            s.fx.motionBlur->setEnabled(true);
+            // The camera slides sideways. `carried` moves with it, so it stands still in the picture : the shortest motion of the tiles
+            // around it is zero, their samples read the motion and the depth ; everywhere else they do not.
+            const auto slide = [&](bool withCarried)
+            {
+                for (const float x : {0.0f, 0.0f, 0.25f})
+                {
+                    s.camera.setPosition({x, 0.0f, 0.0f});
+                    carried.setPosition({x, 0.0f, 0.0f});
+                    if (withCarried)
+                    {
+                        s.frame({&background, &carried});
+                    }
+                    else
+                    {
+                        s.frame({&background});
+                    }
+                }
+                return s.image();
+            };
+            const rd::Image alone = slide(false);
+            const rd::Image with = slide(true);
+            const int w = static_cast<int>(size.width);
+            const int h = static_cast<int>(size.height);
+            // The motion is along the rows : a row without `carried` reads none of its pixels, whatever the tile.
+            const int top = h / 2 - 10;
+            const int bottom = h / 2 + 10;
+            CHECK(largestDifference(alone, with, 0, top, w, bottom) > 40); // it is there
+            CHECK(largestDifference(alone, with, 0, 0, w, top) <= 1);
+            CHECK(largestDifference(alone, with, 0, bottom, w, h) <= 1);
+            s.fx.motionBlur->setEnabled(false);
+            CHECK(largestDifference(alone, slide(false), 0, 0, w, h) > 40); // and the picture is blurred
             s.gpu.expectNoValidationErrors();
         }
     }
@@ -825,8 +1005,8 @@ TEST_SUITE("renderer/camera-effects/gpu")
                 }
                 return std::pair{sum, detail};
             };
-            const auto [dofMs, dofDetail] =
-                total({"post.dof.setup", "post.dof.tiles", "post.dof.dilate", "post.dof.gather", "post.dof.composite", "post.dof.copy"});
+            const auto [dofMs, dofDetail] = total({"post.dof.setup", "post.dof.tiles-x", "post.dof.tiles", "post.dof.dilate",
+                                                   "post.dof.gather", "post.dof.composite", "post.dof.copy"});
             const auto [blurMs, blurDetail] = total({"post.motion-blur.tiles-x", "post.motion-blur.tiles", "post.motion-blur.neighbor",
                                                      "post.motion-blur.reconstruct", "post.motion-blur.copy"});
             const double sceneMs = milliseconds(core::Profiler::GetLastTime(prefix + "scene"));

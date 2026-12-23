@@ -328,6 +328,44 @@ du report, la pyramide y coûte autant qu'avant (0,06).
 Image par défaut : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus. Avec les guides : 13 pixels de plus
 d'un niveau d'écart avec elle, 18/255 au plus.
 
+### Profondeur de champ, exposition automatique, flou de mouvement (2026-12-23, G1440 à G1447)
+
+Une pièce, neuf blocs, soleil et bloom ; Vulkan, release, 1430 × 1683, sans fenêtre, 10e centile GPU, médiane de trois tours en ordre inversé. La
+machine compilait en même temps : chaque temps est divisé par celui de `post.bloom.down0` (passe non touchée) du même lancement, puis multiplié
+par sa valeur machine calme (0,174 ms). Profondeur de champ : mise au point à 16 m, f/1.4, 85 mm.
+
+| Effet | Passes de l'effet, avant | Après | Total des passes, avant | Après |
+| --- | ---: | ---: | ---: | ---: |
+| Profondeur de champ, presque toute l'image floue | 1,62 ms | **0,81** | 2,72 ms | 1,90 |
+| La même, 1000 petits cubes de couleurs (peu de zones unies) | 1,61 | **1,04** | 2,80 | 2,21 |
+| La même, tout au point (f/22) | 0,91 | **0,32** | 2,02 | 1,44 |
+| Exposition automatique | 1,35 | **0,07** | 2,34 | 1,05 |
+| Flou de mouvement, caméra immobile | 0,33 | **0,14** | 1,63 | 1,45 |
+| Flou de mouvement, caméra qui tourne | 1,76 | **1,08** | 2,87 | 2,21 |
+| Étalonnage et vignettage, après le tonemapping (copie finale comprise) | 0,39 | **0,06** | 1,38 | 1,05 |
+| Les cinq ensemble, caméra immobile, avec le bloom | | | 5,15 | **2,42** |
+
+Image : 1/255 d'écart au plus, aucun pixel au-delà, dans toutes ces configurations. Exposition obtenue : la même à 0,01 % près dans une scène
+sombre, une scène claire et le passage de l'une à l'autre ; −0,15 % sur une image faite exprès (rayures au pas de lecture, damier d'un pixel).
+
+**À retenir** :
+- Le flou de la profondeur de champ est limité par ses lectures : sin et cos remplacés par une rotation, rien ; deux fois moins
+  d'échantillons, −47 %. Le gain vient des lectures évitées (tuile nette ou unie), sans toucher au nombre d'échantillons.
+- Réduire l'image en tuiles : une petite cible où chaque pixel fait 64 lectures à la suite n'occupe pas le GPU. En deux passes (une ligne,
+  puis huit), la même réduction passe de 0,086 à 0,057 ms ; en sens inverse, réunir les deux passes du flou de mouvement les a fait
+  passer de 0,10 à 0,21 ms.
+
+**Essayé sans le garder** :
+
+| Essai | Résultat |
+| --- | --- |
+| Bloom : dernier agrandissement filtré d'avance à demi-résolution, une lecture par pixel au tonemapping (G1445) | `post.tonemap` −0,056 ms, passe de plus +0,072 |
+| Profondeur de champ : couleurs « unies » à 1/64 près au lieu de 1/128 | `post.dof.gather` 0,287 → 0,285 ms : rien |
+| Flou de mouvement : TileMax en une passe, quatre pixels par lecture | 0,10 → 0,21 ms |
+
+**Budget proposé** à cette taille : profondeur de champ ≤ 1,1 ms, exposition automatique ≤ 0,1 ms, flou de mouvement ≤ 0,2 ms caméra immobile
+et ≤ 1,2 ms caméra qui bouge.
+
 ### Cibles de la scène, verre et marche des réflexions (2026-12-22, G1381, G1410 à G1417)
 
 Scène `lighting`, tous les effets, release, 1430 × 1683, sans fenêtre, 10e centile GPU de 300 images, cinq tours (OpenGL : trois) dont l'ordre
@@ -459,7 +497,7 @@ Essais non gardés : deux boucles à part, les lampes ombrées après les ombres
 d'avance (58,2 contre 57,9) ; repli de la tuile à 25 ou 12 % d'écart entre voisins au lieu de 6 (38,3 partout, plus de pixels changés) ;
 passe `area.half` en deux temps, de loin puis de près (le compilateur reste en SIMD8).
 
-### Anticrénelage et mise à l'échelle (2026-12-23, G1430 à G1434)
+### Anticrénelage et mise à l'échelle (2026-12-23, G1430 à G1436)
 
 Banc de comparaison hors du dépôt (une pièce fixe, bloom et tonemapping), release, 1430 × 1683, Vulkan, 10e centile de 80 images, médiane de trois ou
 quatre tours en ordre alterné. La machine était partagée et la fréquence du GPU changeait d'un lancement à l'autre : chaque lancement est
@@ -468,9 +506,10 @@ les deux agrandissements, les témoins tournent sur une image plus petite, donc 
 
 | | Avant | Après |
 | --- | ---: | ---: |
-| TAA : `aa.taa.resolve` | 1,29 ms | **0,91 ms** |
+| TAA : `aa.taa.resolve` | 1,29 ms | **(mesure en cours : resolve) ms** |
 | TAA : `aa.taa.copy` | 0,19 ms | 0 |
-| TAA : total de l'image | 2,75 ms | 2,17 ms |
+| TAA : total de l'image | (mesure en cours : t0) ms | (mesure en cours : t1) ms |
+| TAA avec `TaaSettings::sceneDepth` (option, G1436) : total | | (mesure en cours : t2) ms |
 | TAAU à 0,67 : passe `upscale` | 1 | **0,61** |
 | TAAU à 0,67 : total de l'image (temps bruts, GPU stable) | 2,84 ms | 1,98 ms |
 | SMAA : ses passes ensemble | 0,59 ms | **0,46 ms** |
@@ -478,21 +517,23 @@ les deux agrandissements, les témoins tournent sur une image plus petite, donc 
 | SMAA : total de l'image | 1,64 ms | 1,53 ms |
 | FSR 1 à 0,67 : passe `upscale` | 1 | 0,97 |
 
-Compilateur Intel (Mesa 26.1.6) : `taa_resolve.frag` 675 instructions et 34 lectures ou écritures → 561 et 24, en SIMD16 ; `taau_resolve.frag`
+Compilateur Intel (Mesa 26.1.6) : `taa_resolve.frag` 675 instructions et 34 lectures ou écritures → 619 et 24, en SIMD16 ; `taau_resolve.frag`
 735 et 29 en SIMD8 → 737 et 26 en SIMD16 ; EASU 442 et 14 en SIMD8 → 443 et 13 en SIMD16.
 
 Avec la démo (`--post hdr`, trois tours, temps ramenés à la même passe `scene`), où le dernier effet écrit maintenant la sortie lui-même : sans
 anticrénelage 0,80 → 0,56 ms, FXAA 1,08 → 0,87 ms, SMAA 1,50 → 1,30 ms. SMAA par carrés dans la cour de la démo, pleine de contours : aucun gain.
 
 Image, après le même nombre d'images. SMAA, FXAA et FSR 1 : identiques à l'octet, Vulkan et OpenGL. TAAU : 4 pixels sur 2,4 millions au-delà d'un
-niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA, scène fixe : 4 pixels, 2/255 ; image
-plus chargée (605 000 pixels), 20 pixels sous Vulkan, 70 sous OpenGL, 6/255. **TAA, foule animée : 507 pixels
-au-delà d'un niveau, 41 au-delà de 8, 103/255 au plus**, surtout dans la foule, dont il voit maintenant la profondeur (elle n'écrit pas les AOV).
-Face à une image suréchantillonnée 4 × 4, l'erreur quadratique de ces pixels baisse de 11,7 à 10,3.
+niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA : 1/255 au plus, scène fixe et foule animée, Vulkan et OpenGL.
+
+**Option `TaaSettings::sceneDepth`** (`--taa-scene-depth on`, G1436) : (mesure en cours : gain). Foule animée : (mesure en cours : ecart). Tout vient de la foule, qui n'écrit
+pas les AOV et que le TAA voit alors à sa vraie profondeur : avec l'AOV, l'écart tombe à 1/255. Face à une image suréchantillonnée 4 × 4, l'erreur
+quadratique des pixels changés baisse ((mesure en cours : ref)).
 
 Essais non gardés : TAAU avec encore moins de calculs (622 instructions, passe × 0,55, soit 0,12 ms de moins), car l'historique est sensible aux
 arrondis : 1 641 pixels des contours changeaient dans la foule animée, 45/255 au plus, sans être plus près de la référence (6,867 contre 6,865) ;
-couleurs du TAA en demi-flottants (`float16_t` : 602 instructions au lieu de 561, non mesuré en temps) ; marquage du SMAA par
+TAA à 561 instructions (facteurs du passage en YCoCg réunis, centre compté en premier) : environ 0,1 ms de moins, mais 436 pixels de contours changés dans
+la foule animée, 18/255 au plus ; couleurs du TAA en demi-flottants (`float16_t` : 602 instructions au lieu de 561, non mesuré en temps) ; marquage du SMAA par
 carrés de 32 pixels, 289 lectures chacun (0,15 ms : trop peu de fils, qui attendent leurs lectures ; 0,09 ms avec 25 lectures par carré de 8, 0,05
 avec 16).
 

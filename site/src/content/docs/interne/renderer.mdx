@@ -287,14 +287,18 @@ elle couvre tout ce qui écrit la profondeur de la scène. `addCameraEffects` re
 (`SceneRenderer::setDepthAsTextureEnabled(true)`).
 
 - **Profondeur de champ** : `post.dof.setup` (demi-résolution : couleur et cercle de confusion signé du plus proche des 2×2),
-  `post.dof.tiles` et `post.dof.dilate` (cercle proche maximal par tuile de 16 pixels, étendu aux voisines), `post.dof.gather`
-  (deux sorties : champ proche des échantillons nettement devant le pixel, en scatter-as-gather avec couverture ; champ du
-  pixel, un fond plus loin borné), `post.dof.composite` (agrandissement bilatéral selon le cercle de confusion) et `post.dof.copy`. Le cercle de confusion vient d'une lentille mince ; `depthOfFieldCoc` est le seul endroit qui transforme les
+  `post.dof.tiles-x`, `post.dof.tiles` et `post.dof.dilate` (par tuile de 16 pixels et ses voisines : cercle proche maximal, et classe de la tuile, nette, unie
+  ou floue), `post.dof.gather` (deux sorties : champ proche des échantillons nettement devant le pixel, en scatter-as-gather avec
+  couverture ; champ du pixel, un fond plus loin borné), `post.dof.composite` (agrandissement bilatéral selon le cercle de confusion,
+  mélangé sur place à la scène). Ces deux dernières ne dessinent que les carrés de 64 pixels qui contiennent une tuile floue
+  (`dof_squares.vert`) : une partie nette de l'image n'est ni floutée ni réécrite, et une tuile de couleur unie n'est pas floutée. Le cercle de confusion vient d'une lentille mince ; `depthOfFieldCoc` est le seul endroit qui transforme les
   réglages physiques en paramètres de shader, ce qui laisse la place à un modèle simplifié.
 - **Flou de mouvement** : `post.motion-blur.tiles-x` et `post.motion-blur.tiles` (TileMax séparable sur l'AOV `motion`),
   `post.motion-blur.neighbor` (NeighborMax 3×3), `post.motion-blur.reconstruct` (échantillons le long du vecteur du voisinage,
-  parts tout ou rien selon la profondeur douce et les vitesses) et `post.motion-blur.copy`. Un voisinage immobile garde la couleur
-  exacte du pixel.
+  parts tout ou rien selon la profondeur douce et les vitesses). Caméra immobile, seuls les carrés de 64 pixels où un objet bouge sont
+  reconstruits (`motion_blur_squares.vert`) puis remis dans la scène par `post.motion-blur.copy` ; caméra qui bouge, toute l'image est
+  reconstruite, et un échantillon dont tout le voisinage bouge à la même vitesse se passe de la profondeur et du mouvement. Un voisinage
+  immobile garde la couleur exacte du pixel.
 
 Les références CPU (`thinLensCocDiameter`, `dofCocRadius`, `motionBlurVector`, `motionBlurTileMax`, `motionBlurNeighborMax`) sont
 testées sans GPU ; `tests/renderer/camera_effects_tests.cpp` vérifie aussi sur OpenGL et Vulkan la netteté du plan au point, le

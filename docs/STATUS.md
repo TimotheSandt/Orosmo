@@ -33,19 +33,19 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
-## M10 bis, performances : anticrénelage et mise à l'échelle (`fix/M10bis-perf3-temporel`, G1430 à G1435)
+## M10 bis, performances : anticrénelage et mise à l'échelle (`fix/M10bis-perf3-temporel`, G1430 à G1436)
 
 Branche `fix/M10bis-perf3-temporel` (2026-12-23), depuis `dev`. L'état des identifiants de `docs/02` ne change pas.
 - **TAA** (G1430) : l'historique devient la couleur de scène, sans copie (`RenderFeature::sceneColorUse`, `RenderGraphBuilder::handOffSceneColor`) ;
-  profondeur de la scène au lieu d'un AOV ; `taa_resolve.frag` réécrit, mêmes étapes.
+  information sur 8 octets au lieu de 16 ; `taa_resolve.frag` allégé, mêmes étapes, même image.
+- **Option** (G1436, éteinte) : `TaaSettings::sceneDepth`, `--taa-scene-depth on` : profondeur de la scène au lieu d'un AOV ; l'image change dans une foule.
 - **TAAU** (G1431) : SIMD16 au lieu de SIMD8 sur Intel, sortie écrite par la passe de résolution.
 - **FSR 1** (G1432) : EASU en SIMD16, mêmes texels.
 - **FXAA et SMAA** (G1433) : derniers effets de l'image, ils écrivent droit dans la sortie ; graphe gardé d'une image à l'autre.
 - **SMAA** (G1434) : poids et mélange seulement dans les carrés qui ont un contour (`smaa_tiles.*`).
-- **Mesuré** (`docs/PERF_BUDGETS.md`) : TAA 1,29 → 0,91 ms et plus de copie ; passe du TAAU × 0,61 ; SMAA 0,59 → 0,46 ms ; démo avec post-traitement −0,2 ms (plus de copie finale).
-- **Image** : SMAA, FXAA et FSR 1 identiques à l'octet ; TAAU, quelques pixels isolés. TAA : change dans une foule animée (507 pixels sur 691 000,
-  103/255 au plus), dont il voit maintenant la profondeur ; plus près d'une référence suréchantillonnée.
-- **Tests** : « G1430 », « G1433 », « G1434 » (`tests/renderer/antialiasing_tests.cpp`), « G1431 » (`taau_tests.cpp`), OpenGL et Vulkan. Commande :
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : TAA 1,29 → (mesure en cours : resolve) ms et plus de copie ; passe du TAAU × 0,61 ; SMAA 0,59 → 0,46 ms ; démo avec post-traitement −0,2 ms (plus de copie finale).
+- **Image** : SMAA, FXAA et FSR 1 identiques à l'octet ; TAA à 1/255 près ; TAAU, quelques pixels isolés.
+- **Tests** : « G1430 », « G1433 », « G1434 », « G1436 » (`tests/renderer/antialiasing_tests.cpp`, `camera_effects_tests.cpp`), « G1431 » (`taau_tests.cpp`), OpenGL et Vulkan. Commande :
   `cd apps/demo && ./bin/tests/tests -tc="G143*"`. Démo : `make run ARGS="--post full --aa taa"`.
 
 ## M10 bis, performances : boucle des lumières, lampes de surface en forward+ (`fix/M10bis-perf3-lampes`, G1420 à G1423)
@@ -128,6 +128,25 @@ l'auteur).
 - **Tests** : suites `renderer/ssr` et `renderer/ssr/gpu` (14 cas, OpenGL et Vulkan) ; nouveaux : « SSR Hi-Z skips nothing it should hit »,
   « SSR guide rays » (deux cas), « SSR Hi-Z and linear give the same picture on an odd-sized target ».
   Commande : `cd apps/demo && ./bin/tests/tests -ts="renderer/ssr*"`. Démo : `make run ARGS="--scene lighting"` (touche 3).
+
+## M10 bis, performances : profondeur de champ, exposition, flou de mouvement (`fix/M10bis-perf3-optique`, G1440 à G1447)
+
+Branche `fix/M10bis-perf3-optique` (2026-12-23). L'état des identifiants de `docs/02` ne change pas.
+- **Exposition automatique** (G1440, `histogramStep`, `histogram.comp`) : un pixel lu par carré, au moins 256 par côté de l'image.
+- **Profondeur de champ** (G1441, `dof_squares.vert`, `dof_dilate.frag`) : seuls les carrés flous sont dessinés, une zone de couleur unie n'est
+  pas échantillonnée, la composition se mélange sur place à la scène.
+- **Étalonnage et vignettage** (G1442, `RenderFeature::pixelStage`, `takesPixelStages`, `RenderGraphBuilder::pixelStages`) : appliqués dans la
+  passe du tonemapping quand ils le suivent.
+- **Flou de mouvement** (G1444, `motion_blur_squares.vert`) : caméra immobile, seuls les carrés où un objet bouge sont reconstruits ;
+  caméra qui bouge, une lecture par échantillon au lieu de trois quand tout le voisinage bouge ensemble (G1447).
+- **Processeur** : exposition automatique, profondeur de champ et flou de mouvement gardent le graphe de passes d'une image à l'autre
+  (`declareSignature`, reste de G340).
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : profondeur de champ 1,62 → 0,81 ms, exposition 1,35 → 0,07 ms, flou de mouvement 0,33 → 0,14 ms (caméra
+  qui tourne : 1,76 → 1,08), étalonnage et vignettage 0,39 → 0,06 ms ; les cinq ensemble, avec le bloom, 5,15 → 2,42 ms.
+- **Image** : 1/255 d'écart au plus avec la version d'avant, sur toutes les configurations comparées.
+- **Tests** : cas « G1440 », « G1441 », « G1442 », « G1444 » (`tests/renderer/post_effects_tests.cpp`, `camera_effects_tests.cpp`),
+  OpenGL et Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G1440*,*G1441*,*G1442*,*G1444*"`.
+  Démo : `make run ARGS="--post full --dof 8,1.4,85 --motion-blur 0.5"`.
 
 ## M10 bis, performances : cibles de la scène, verre et réflexions (`fix/M10bis-perf2-image`, G1381, G1410 à G1417)
 
