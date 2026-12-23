@@ -13,12 +13,13 @@
 const float kDiskPolygonScale = 1.0130015; // rayon circonscrit du polygone de même aire que le disque
 
 // Lumières de surface dans leur propre boucle (OROSMO_AREA_LIGHTS_APART), avant l'éclairage global et les ombres : leur calcul ne partage
-// alors pas les registres avec eux, et le pilote ne range plus rien en mémoire (G1311, G1364). Le forward+ suit la liste de son cluster, en
-// une boucle. Celles qui ont une ombre (G1400 ; aucune : définition OROSMO_AREA_LIGHTS_UNSHADOWED, ShadowFeature, ou programme sans ombres) :
+// alors pas les registres avec eux, et le pilote ne range plus rien en mémoire (G1311, G1364). Celles qui ont une ombre (G1400 ; aucune : définition OROSMO_AREA_LIGHTS_UNSHADOWED, ShadowFeature, ou programme sans ombres) :
 // - ombres de toutes les lumières déjà calculées par orosmoHalfShadowPrepare (OROSMO_SHADOW_HALF_ALL) : même boucle, juste après elle
 //   (OROSMO_AREA_SHADOWS_READY) ;
 // - sinon : dans la boucle commune (OROSMO_AREA_LIGHTS_COMMON), où il n'y a qu'une copie de orosmoLightShadow (G1155).
-#if !defined(OROSMO_FORWARD_PLUS) && !defined(OROSMO_CASCADE_DEBUG)
+// Aucune lumière de surface dans la scène (OROSMO_NO_AREA_LIGHTS, SceneRenderer::keepAreaLights, G1420) : ni l'une ni l'autre.
+#if defined(OROSMO_NO_AREA_LIGHTS)
+#elif !defined(OROSMO_CASCADE_DEBUG)
 #define OROSMO_AREA_LIGHTS_APART 1
 #if defined(OROSMO_SHADOWS) && !defined(OROSMO_AREA_LIGHTS_UNSHADOWED)
 #if defined(OROSMO_SHADOW_HALF_ALL) && defined(OROSMO_HALF_LIGHTING)
@@ -32,12 +33,20 @@ const float kDiskPolygonScale = 1.0130015; // rayon circonscrit du polygone de m
 #endif
 
 // Bornes des deux boucles : la commune va de `lights.first` à OROSMO_LIGHTS_END exclu, la boucle à part de là à la fin de la chaîne.
-#if !defined(OROSMO_AREA_LIGHTS_APART)
+// En forward+ (G1423), la liste du cluster est rangée comme la chaîne : la boucle commune s'arrête à la première entrée qui a un bit de
+// OROSMO_CLUSTER_APART, la boucle à part part de la fin et s'arrête à la première qui n'en a pas.
+#if defined(OROSMO_NO_AREA_LIGHTS)
+#define OROSMO_LIGHTS_END lights.firstArea
+#define OROSMO_CLUSTER_APART kClusterAreaBit
+#elif !defined(OROSMO_AREA_LIGHTS_APART)
 #define OROSMO_LIGHTS_END lights.size
+#define OROSMO_CLUSTER_APART 0u
 #elif defined(OROSMO_AREA_LIGHTS_COMMON)
 #define OROSMO_LIGHTS_END lights.firstUnshadowedArea
+#define OROSMO_CLUSTER_APART kClusterUnshadowedBit
 #else
 #define OROSMO_LIGHTS_END lights.firstArea
+#define OROSMO_CLUSTER_APART kClusterAreaBit
 #endif
 
 bool isAreaLight(int type) { return type >= 5 && type <= 7; }

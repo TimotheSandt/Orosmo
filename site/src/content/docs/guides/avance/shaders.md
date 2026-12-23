@@ -85,7 +85,7 @@ La boîte à outils (`shaders/include/orosmo/`) :
 | `depth.glsl` | `viewPositionFromDepth`, `worldPositionFromDepth`, `linearDepth`, `linearDepthInfiniteReverseZ`, `linearDepthReverseZ`. |
 | `noise.glsl` | Hachage PCG (`pcgHash`, `hash11`, `hash21`, `hash31`), `valueNoise`, `gradientNoise`, `fbm`, `interleavedGradientNoise`. Déterministe. |
 | `pbr.glsl` | `distributionGGX`, `visibilitySmithGGXCorrelated`, `fresnelSchlick`, `brdfGGX`. |
-| `lights.glsl` | `lightRange`, `lightAttenuation`, `spotCone` (forward et forward+). |
+| `lights.glsl` | `lightRange`, `lightAttenuation`, `lightFalloff` (la même d'après la distance au carré, qui doit être inférieure à la portée au carré : à vérifier avant), `directionToLight`, `phongLobes`, `spotCone` (forward et forward+). |
 | `shadow.glsl` | `shadowSlopeBias`, `shadowInsideMap`, `shadowPcf`. |
 
 Ces fichiers ne contiennent que des fonctions pures, sans liaison. Chacun est compilé sur chaque backend par

@@ -496,6 +496,55 @@ couleurs du TAA en demi-flottants (`float16_t` : 602 instructions au lieu de 561
 carrés de 32 pixels, 289 lectures chacun (0,15 ms : trop peu de fils, qui attendent leurs lectures ; 0,09 ms avec 25 lectures par carré de 8, 0,05
 avec 16).
 
+### Boucle des lumières (2026-12-23, G1420 à G1423)
+
+Banc de la comparaison par effet (une pièce, neuf blocs, soleil, bloom, pré-passe), release, 1430 × 1683, Vulkan, 10e centile, médiane de deux ou trois
+tours entrelacés. La machine compilait pendant les séries et la fréquence du GPU variait d'un facteur cinq : les temps sont rapportés à un
+témoin du même lancement (`post.bloom.down0` et `down1`) et ramenés à sa valeur sur la machine au repos (0,227 ms). « Avant » : `5fa0ff3a`.
+
+| Total calibré par image (passe `scene`), ms | Avant | Après | Écart du total |
+| --- | ---: | ---: | ---: |
+| 1 lumière ponctuelle | 1,16 (0,49) | 0,88 (0,25) | −24 % |
+| 10 lumières ponctuelles | 2,81 (2,11) | 1,26 (0,62) | −55 % |
+| 100 lumières ponctuelles | 17,5 (16,6) | 5,1 (4,4) | **−71 %** |
+| 100 lumières ponctuelles, forward+ | 6,75 (5,80) | 3,16 (2,33) | −53 % |
+| 1 lampe de surface, demi-résolution permise | 1,91 (0,78) | 1,25 (0,55) | −34 % |
+| 10 lampes de surface | 2,27 (0,82) | 2,15 (0,82) | −5 % |
+| 100 lampes de surface | 6,55 (1,35) | 5,18 (1,18) | −21 % |
+| 100 lampes de surface, forward+ | 11,7 (10,8) | 5,6 (2,4) | **−52 %** |
+| Vallée de la démo, passe `scene` seule | 1,15 | 0,85 | −26 % |
+| Foule de 1000 de la démo, passe `scene` seule | 0,84 | 0,62 | −26 % |
+
+La vallée et la foule avaient reculé avec les optimisations du 2026-12-22 : 0,83 et 0,62 avant elles (`e3faee37`). Elles sont revenues à ce temps.
+
+**Pourquoi** : le compilateur d'Intel refusait le SIMD16 à `mesh.frag` dès que le calcul des lumières de surface était dans le programme, même
+sans aucune lampe dans la scène. Sans lui : 1 554 → 305 instructions, huit boucles → une, SIMD8 → SIMD16. Pour 100
+lumières ponctuelles, la passe `scene` rapportée au témoin passe ainsi de 81 à 47 ; la nouvelle boucle (portée d'abord, Phong sans `pow`)
+fait le reste, jusqu'à 23.
+Relire la borne de la boucle à chaque tour, soupçonné d'abord, ne change rien : le compilateur la sortait déjà.
+
+Seuils de la tuile des lampes de surface (G1422), total calibré en ms, lampes de 1,2 × 0,3 m :
+
+| Lampes | Tuile | Chaque pixel | | Lampes | Tuile | Chaque pixel |
+| --- | ---: | ---: | --- | --- | ---: | ---: |
+| 4, seules | 1,98 | **1,59** | | 2, avec ombres à demi-résolution | 2,44 | **2,31** |
+| 6, seules | 2,01 | **1,75** | | 3, avec ombres | 2,42 | 2,43 |
+| 8, seules | 2,12 | **2,04** | | 4, avec ombres | 2,60 | 2,56 |
+| 10, seules | 2,12 | 2,11 | | 2, avec éclairage global à demi-résolution | 2,65 | **2,48** |
+| 8, forward+ | 2,24 | **1,91** | | 3, avec éclairage global | 2,70 | **2,62** |
+| 14, forward+ | 2,39 | **2,26** | | 4, avec éclairage global | **2,71** | 2,77 |
+| 24, forward+ | **2,85** | 3,14 | | 50, forward+ | **3,58** | 4,47 |
+
+Retenu : 10 seules, 3 avec une autre demi-résolution, le double en forward+. À trois lampes les deux se valent dans ce banc, mais la scène
+`lighting` (néon, disque et cube, plus chers) y gagne encore : total rapporté au témoin 39,9 à chaque pixel, 35,3 avec la tuile.
+
+Forward ou forward+, lumières ponctuelles de 6 m de portée, total calibré en ms (pré-passe comprise des deux côtés) :
+
+| Lumières | 4 | 8 | 16 | 32 | 100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Forward | 0,97 | 1,16 | 1,53 | 2,17 | 4,5 |
+| Forward+ | 0,93 | 1,02 | 1,23 | 1,52 | 3,1 |
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des
