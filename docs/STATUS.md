@@ -91,9 +91,9 @@ Branche `fix/M10bis-perf4-geometrie` (2026-12-23), sur `fix/M10bis-perf4-base` (
 - **Rejet hors champ** (G1483) : `SceneRenderer::setFrustumCulling` (allumé), `culledDrawCount`.
 - **Foule dans la pré-passe** (G1484) : option éteinte, `CrowdRenderer::setDepthPrepass`, `SceneRenderSystem::setCrowdDepthPrepass`.
 - **Mesuré** (`docs/PERF_BUDGETS.md`, « Beaucoup d'objets avec les ombres et l'éclairage global ») : 1000 personnages avec ombres et éclairage
-  global : GPU 22,5 → 6,9 ms ; 100 personnages : 6,0 → 4,9. Rien de changé sur le GPU quand un seul des deux effets est allumé, ni dans l'image
-  complète.
-- **Image** : identique à l'octet sur le GPU (Vulkan, 10 configurations) ; en pilotes logiciels, six configurations en Vulkan et en OpenGL,
+  global : GPU 22,5 → 6,9 ms, processeur 110 → 8,7 ms ; 100 personnages : 6,2 → 5,0 et 14,9 → 3,1. Avec les ombres seules : 5,5 → 5,2 et
+  14,8 → 6,6. Sans ombres ni éclairage global, et dans l'image complète : rien de changé.
+- **Image** : identique à l'octet sur le GPU (Vulkan, 10 configurations du banc et la scène `lighting`) ; en pilotes logiciels, six configurations en Vulkan et en OpenGL,
   validation 0 message : identique, sauf une à 1/255.
 - **Tests** : « G1480 » (`tests/anim/model_copies_tests.cpp`), « G1481 » (`probe_volume_tests.cpp`), « GI captures… » (`gi_tests.cpp`), « G1482 »
   (`shadow_tests.cpp`), « G1483 » (`scene_tests.cpp`), « G1484 » (`crowd_tests.cpp`), Vulkan et OpenGL. Commande :
