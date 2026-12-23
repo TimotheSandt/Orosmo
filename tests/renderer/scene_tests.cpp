@@ -11,6 +11,7 @@
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 
@@ -1183,6 +1184,160 @@ TEST_SUITE("renderer/scene")
                     REQUIRE(scene.renderer->beginFrame(e).has_value());
                     REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
                 });
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE(
+        "G1483 draws out of the camera's view are dropped: same picture to the byte, plugins keep the whole geometry; a moved vertex, "
+        "an unknown box or a shader of the game are never dropped")
+    {
+        // Plugin qui rejoue la géométrie : il doit la recevoir entière.
+        struct Replayer final : rd::RenderFeature
+        {
+            std::string name() const override { return "replayer"; }
+            bool wantsSceneGeometry() const noexcept override { return true; }
+            orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+            {
+                builder.graph()
+                    .addPass("replay", rd::PassType::kGeneric,
+                             [this](rd::RenderPassContext &ctx) -> orosmo::core::Result<>
+                             {
+                                 draws = ctx.frame()->geometry != nullptr ? ctx.frame()->geometry->size() : 0;
+                                 return {};
+                             })
+                    .sideEffect();
+                return {};
+            }
+            std::size_t draws = 0;
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr int kSide = 48;
+            Scene scene(backend);
+            REQUIRE(scene.gpu.device);
+            auto added = scene.renderer->addFeature(std::make_unique<Replayer>());
+            REQUIRE(added.has_value());
+            const auto *replayer = static_cast<const Replayer *>(*added);
+            auto lights = rd::LightManager::create(*scene.gpu.device);
+            REQUIRE(lights.has_value());
+            lights->setAmbientLight(glm::vec3(1.0f), 0.5f);
+            lights->addLight(rd::directionalLight({.direction = {0.3f, -1.0f, -0.5f}, .color = glm::vec3(1.0f), .intensity = 0.5f}));
+            REQUIRE(lights->upload().has_value());
+            scene.renderer->setLights(&*lights);
+            scene.renderer->setOutputResolution(kSide, kSide);
+            const TextureHandle out = scene.output(kSide, kSide);
+            auto data = rd::MeshBuilder(rd::MeshLayout::kColored).addBox(glm::vec3(0.4f), {0.9f, 0.5f, 0.2f, 1.0f}).build();
+            REQUIRE(data.has_value());
+            auto box = rd::Mesh::create(*scene.gpu.device, *data);
+            REQUIRE(box.has_value());
+            // Un cercle autour de la caméra : devant, à cheval sur les bords, sur les côtés, derrière.
+            constexpr int kCount = 48;
+            const auto placeOn = [](rd::Mesh &mesh, int i)
+            {
+                const float angle = 2.0f * glm::pi<float>() * static_cast<float>(i) / static_cast<float>(kCount);
+                mesh.setPosition({5.0f * std::sin(angle), 0.8f * std::sin(5.0f * angle), -5.0f * std::cos(angle)});
+                mesh.setRotation({0.0f, 40.0f * static_cast<float>(i), 15.0f});
+            };
+            rd::Camera camera;
+            camera.setAspect(kSide, kSide);
+            camera.setPosition({0.0f, 0.0f, 0.0f});
+            camera.setOrientation({0.0f, 0.0f, -1.0f});
+            const auto picture = [&](bool culling, rd::Mesh *extra = nullptr)
+            {
+                scene.renderer->setFrustumCulling(culling);
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(scene.renderer->setCamera(camera).has_value());
+                        for (int i = 0; i < kCount; ++i)
+                        {
+                            placeOn(*box, i);
+                            REQUIRE(scene.renderer->drawMesh(*box).has_value());
+                        }
+                        if (extra != nullptr)
+                        {
+                            REQUIRE(scene.renderer->drawMesh(*extra).has_value());
+                        }
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSide, kSide}}).has_value());
+                    });
+                auto bytes = scene.gpu->readTexture(out);
+                REQUIRE(bytes.has_value());
+                return *bytes;
+            };
+            CHECK(scene.renderer->frustumCulling()); // allumé par défaut
+            for (const bool merging : {true, false})
+            {
+                for (const bool prepass : {false, true})
+                {
+                    for (const bool relative : {false, true})
+                    {
+                        CAPTURE(merging);
+                        CAPTURE(prepass);
+                        CAPTURE(relative);
+                        scene.renderer->setDrawMerging(merging);
+                        scene.renderer->setDepthPrepass(prepass);
+                        scene.renderer->setCameraRelative(relative);
+                        const auto whole = picture(false);
+                        CHECK(scene.renderer->culledDrawCount() == 0);
+                        const auto culled = picture(true);
+                        CHECK(scene.renderer->culledDrawCount() > kCount / 2); // champ de 45 à 60 degrés : au moins la moitié est dehors
+                        CHECK(scene.renderer->culledDrawCount() < kCount);
+                        CHECK(replayer->draws == kCount);
+                        CHECK((whole == culled));
+                        CHECK(std::ranges::count_if(whole, [](std::byte b) { return b != std::byte{0}; }) > kSide * kSide + 200);
+                    }
+                }
+            }
+            scene.renderer->setCameraRelative(false);
+            const auto plain = picture(true);
+            const std::uint32_t dropped = scene.renderer->culledDrawCount();
+
+            // Sommets réécrits devant la caméra, la boîte de `create` est derrière : inconnue, donc dessiné.
+            auto moved = rd::Mesh::create(*scene.gpu.device, *data);
+            REQUIRE(moved.has_value());
+            moved->setPosition({0.0f, 0.0f, 20.0f});
+            const auto behind = picture(true, &*moved);
+            CHECK((behind == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped + 1);
+            std::vector<float> vertices = data->vertices;
+            const std::size_t stride = vertices.size() / 24;
+            for (std::size_t v = 0; v < vertices.size(); v += stride)
+            {
+                vertices[v + 2] -= 23.0f;
+            }
+            REQUIRE(moved->updateVertices(vertices).has_value());
+            const auto rewritten = picture(true, &*moved);
+            CHECK_FALSE((rewritten == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped);
+            // Sa boîte donnée, il est de nouveau écarté quand elle est dehors.
+            moved->setDeformedBounds({{-0.4f, -0.4f, -23.4f}, {0.4f, 0.4f, -22.6f}});
+            CHECK((picture(true, &*moved) == rewritten));
+            moved->setPosition({0.0f, 0.0f, 60.0f});
+            CHECK((picture(true, &*moved) == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped + 1);
+
+            // Vertex shader du jeu qui déplace ses sommets de derrière la caméra à devant : jamais écarté.
+            tests::TempDir dir("g1483");
+            std::ifstream source(shaderDir() / "mesh.vert");
+            std::stringstream text;
+            text << source.rdbuf();
+            std::string shader = text.str();
+            const std::string line = "crntPos = vec3(model.model * vec4(aPos, 1.0f));";
+            const std::size_t at = shader.find(line);
+            REQUIRE(at != std::string::npos);
+            shader.replace(at, line.size(), "crntPos = vec3(model.model * vec4(aPos, 1.0f)) - vec3(0.0f, 0.0f, 23.0f);");
+            std::ofstream(dir.path / "mesh.vert") << shader;
+            auto program = scene.library->loadGraphics(dir.path / "mesh.vert", shaderDir() / "mesh.frag");
+            INFO((program ? std::string() : program.error().message));
+            REQUIRE(program.has_value());
+            auto own = rd::Mesh::create(*scene.gpu.device, *data);
+            REQUIRE(own.has_value());
+            own->setPosition({0.0f, 0.0f, 20.0f});
+            own->setProgram(*program);
+            CHECK_FALSE((picture(true, &*own) == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped);
             scene.gpu.expectNoValidationErrors();
         }
     }
