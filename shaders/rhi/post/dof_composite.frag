@@ -14,19 +14,20 @@ layout(set = 1, binding = 2) uniform sampler2D nearField;    // linéaire
 
 layout(location = 0) in vec2 uv;
 layout(location = 1) flat in vec3 reach; // CoC proche maximal, CoC signés minimal et maximal du carré (dof_squares.vert)
+layout(location = 2) flat in float even; // 1 : écarts de CoC du carré tous dans la tolérance
 layout(location = 0) out vec4 outColor;
 
 vec3 bilateralOwn(float c)
 {
-    // Écarts de CoC tous dans la tolérance (au moins 1 pixel) : rien à écarter, le filtre bilinéaire de la carte suffit.
-    if (reach.z - reach.y <= 1.0 && c >= reach.y - 0.01 && c <= reach.z + 0.01)
+    // Écarts de CoC tous dans la tolérance : rien à écarter, le filtre bilinéaire de la carte suffit.
+    if (even > 0.5 && c >= reach.y - 0.01 && c <= reach.z + 0.01)
     {
         return texture(ownField, uv).rgb;
     }
     const ivec2 halfSize = textureSize(ownField, 0);
     const vec2 position = uv * vec2(halfSize) - 0.5;
     const ivec2 base = ivec2(floor(position));
-    const float tolerance = max(1.0, 0.5 * abs(c));
+    const float tolerance = dofTolerance(c);
     const vec4 cocs = textureGather(ownField, vec2(base + 1) / vec2(halfSize), 3);
     if (all(lessThanEqual(abs(cocs - c), vec4(tolerance))))
     {
@@ -50,7 +51,7 @@ vec3 bilateralOwn(float c)
 
 void main()
 {
-    if (reach.x <= 1.0 && reach.y >= 2.0 && reach.z - reach.y <= 1.0)
+    if (reach.x <= 1.0 && reach.y >= 2.0 && even > 0.5)
     {
         outColor = vec4(texture(ownField, uv).rgb, 1.0); // carré entier loin derrière la mise au point : le champ du pixel seul
         return;

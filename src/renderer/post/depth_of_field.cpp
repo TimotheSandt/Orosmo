@@ -8,6 +8,7 @@
 #include <cmath>
 #include <filesystem>
 #include <string>
+#include <vector>
 
 namespace orosmo::renderer
 {
@@ -92,19 +93,20 @@ core::Result<std::unique_ptr<DepthOfFieldFeature>> DepthOfFieldFeature::create(s
         std::shared_ptr<ShaderProgram> *slot;
         const char *fragment;
         const char *vertex;
+        std::vector<Define> defines;
     };
     const Program programs[] = {
-        {&feature->setup_, "dof_setup.frag", nullptr},
-        {&feature->tiles_, "dof_tiles.frag", nullptr},
-        {&feature->dilate_, "dof_dilate.frag", nullptr},
-        {&feature->gather_, "dof_gather.frag", "dof_squares.vert"},
-        {&feature->composite_, "dof_composite.frag", "dof_squares.vert"},
+        {&feature->setup_, "dof_setup.frag", nullptr, {}},
+        {&feature->tiles_, "dof_tiles.frag", nullptr, {}},
+        {&feature->dilate_, "dof_dilate.frag", nullptr, {}},
+        {&feature->gather_, "dof_gather.frag", "dof_squares.vert", {}},
+        {&feature->composite_, "dof_composite.frag", "dof_squares.vert", {{"OROSMO_DOF_REACH", "1"}}},
     };
-    for (const auto &[slot, file, vertex] : programs)
+    for (const auto &[slot, file, vertex, defines] : programs)
     {
         const std::filesystem::path post = feature->context_->shaderDirectory() / "post";
         auto program = vertex == nullptr ? feature->context_->fullscreenProgram(file)
-                                         : feature->context_->library().loadGraphics(post / vertex, post / file);
+                                         : feature->context_->library().loadGraphics(post / vertex, post / file, defines);
         if (!program)
         {
             return std::unexpected(program.error());
@@ -204,6 +206,9 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
     const rhi::Extent2D halfSize = divideUp(size, 2);
     const rhi::Extent2D tileSize = divideUp(halfSize, kTileSize);
     const RgTexture setup = graph.createTexture("post.dof.setup", {.format = kColorFormat, .size = halfSize});
+    const rhi::Extent2D rowsSize{tileSize.width, halfSize.height};
+    const RgTexture rowsHigh = graph.createTexture("post.dof.tiles-x.high", {.format = kColorFormat, .size = rowsSize});
+    const RgTexture rowsLow = graph.createTexture("post.dof.tiles-x.low", {.format = kColorFormat, .size = rowsSize});
     const RgTexture tileHigh = graph.createTexture("post.dof.tiles.high", {.format = kColorFormat, .size = tileSize});
     const RgTexture tileLow = graph.createTexture("post.dof.tiles.low", {.format = kColorFormat, .size = tileSize});
     const RgTexture classes = graph.createTexture("post.dof.dilated", {.format = kColorFormat, .size = tileSize});
@@ -230,10 +235,23 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
         .read(scene)
         .read(depth)
         .writeColor(setup, rhi::LoadOp::kDontCare);
+    // Tuiles en deux temps : huit pixels d'une ligne, puis huit lignes (assez de pixels à la fois pour que les lectures se recouvrent).
     graph
-        .addPass("post.dof.tiles", PassType::kRaster, [this, setup, size](RenderPassContext &ctx)
-                 { return draw(ctx, *tiles_, {kColorFormat, kColorFormat}, {{0, setup}}, constants(size)); })
+        .addPass("post.dof.tiles-x", PassType::kRaster, [this, setup, size](RenderPassContext &ctx)
+                 { return draw(ctx, *tiles_, {kColorFormat, kColorFormat}, {{0, setup}, {1, setup}}, constants(size)); })
         .read(setup)
+        .writeColor(rowsHigh, rhi::LoadOp::kDontCare)
+        .writeColor(rowsLow, rhi::LoadOp::kDontCare);
+    graph
+        .addPass("post.dof.tiles", PassType::kRaster,
+                 [this, rowsHigh, rowsLow, size](RenderPassContext &ctx)
+                 {
+                     Push push = constants(size);
+                     push.params.w = 1.0f;
+                     return draw(ctx, *tiles_, {kColorFormat, kColorFormat}, {{0, rowsHigh}, {1, rowsLow}}, push);
+                 })
+        .read(rowsHigh)
+        .read(rowsLow)
         .writeColor(tileHigh, rhi::LoadOp::kDontCare)
         .writeColor(tileLow, rhi::LoadOp::kDontCare);
     graph

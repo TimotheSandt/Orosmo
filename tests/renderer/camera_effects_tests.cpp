@@ -495,10 +495,12 @@ TEST_SUITE("renderer/camera-effects/gpu")
                                    "aa.taa.resolve",
                                    "aa.taa.copy",
                                    "post.dof.setup",
+                                   "post.dof.tiles-x",
                                    "post.dof.tiles",
                                    "post.dof.dilate",
                                    "post.dof.gather",
                                    "post.dof.composite",
+                                   "post.motion-blur.tiles-x",
                                    "post.motion-blur.tiles",
                                    "post.motion-blur.neighbor",
                                    "post.motion-blur.reconstruct",
@@ -897,10 +899,10 @@ TEST_SUITE("renderer/camera-effects/gpu")
                 }
                 return std::pair{sum, detail};
             };
-            const auto [dofMs, dofDetail] =
-                total({"post.dof.setup", "post.dof.tiles", "post.dof.dilate", "post.dof.gather", "post.dof.composite", "post.dof.copy"});
-            const auto [blurMs, blurDetail] =
-                total({"post.motion-blur.tiles", "post.motion-blur.neighbor", "post.motion-blur.reconstruct", "post.motion-blur.copy"});
+            const auto [dofMs, dofDetail] = total({"post.dof.setup", "post.dof.tiles-x", "post.dof.tiles", "post.dof.dilate",
+                                                   "post.dof.gather", "post.dof.composite", "post.dof.copy"});
+            const auto [blurMs, blurDetail] = total({"post.motion-blur.tiles-x", "post.motion-blur.tiles", "post.motion-blur.neighbor",
+                                                     "post.motion-blur.reconstruct", "post.motion-blur.copy"});
             const double sceneMs = milliseconds(core::Profiler::GetLastTime(prefix + "scene"));
             MESSAGE(name, " 960x540 (shared GPU, indicative): depth of field ", dofMs, " ms (", dofDetail, "), motion blur ", blurMs,
                     " ms (", blurDetail, "), scene pass ", sceneMs, " ms");

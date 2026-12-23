@@ -37,7 +37,8 @@
 // Par objet, reconstruction de McGuire et al. 2012 (« A Reconstruction Filter for Plausible Motion Blur »). Vecteur de flou d'un
 // pixel : son déplacement depuis l'image précédente (AOV `motion`, en pixels) × `shutter` (fraction de l'image pendant laquelle
 // l'obturateur est ouvert), borné à `maxBlurPixels` : c'est la longueur de la traînée. Passes (`post.motion-blur.*`) :
-//   1. `tiles` : demi-vecteur le plus long de chaque tuile de K = ⌈maxBlurPixels / 2⌉ pixels ;
+//   1. `tiles-x` puis `tiles` : demi-vecteur le plus long de chaque tuile de K = ⌈maxBlurPixels / 2⌉ pixels (K pixels d'une ligne,
+//      puis K lignes) ;
 //   2. `neighbor` : le plus long des 3×3 tuiles voisines (couvre tout pixel qu'un voisin peut atteindre) ;
 //   3. `reconstruct` : `sampleCount` échantillons le long du vecteur du voisinage ; chacun prend la couleur de l'échantillon si,
 //      plus proche, il passe sur le pixel pendant l'ouverture, ou si le pixel, en mouvement, le laisse voir derrière lui (profondeur
@@ -210,7 +211,7 @@ class MotionBlurFeature final : public PostEffect
     };
     Push constants(rhi::Extent2D size) const;
     core::Result<> draw(RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format, std::initializer_list<Input> inputs,
-                        rhi::Extent2D size, std::uint32_t vertices = 3);
+                        const Push &push, std::uint32_t vertices = 3);
 
     MotionBlurSettings settings_;
     std::shared_ptr<ShaderProgram> tiles_;

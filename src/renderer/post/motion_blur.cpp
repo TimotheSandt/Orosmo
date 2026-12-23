@@ -182,7 +182,7 @@ MotionBlurFeature::Push MotionBlurFeature::constants(rhi::Extent2D size) const
 }
 
 core::Result<> MotionBlurFeature::draw(RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format,
-                                       std::initializer_list<Input> inputs, rhi::Extent2D size, std::uint32_t vertices)
+                                       std::initializer_list<Input> inputs, const Push &push, std::uint32_t vertices)
 {
     auto pipeline = fullscreenPipeline(program, format);
     if (!pipeline)
@@ -207,7 +207,7 @@ core::Result<> MotionBlurFeature::draw(RenderPassContext &ctx, const ShaderProgr
     ctx.encoder().setBindGroup(1, *group);
     if (&program != neighbor_.get()) // le seul sans constantes
     {
-        ctx.encoder().setPushConstants(asBytes(constants(size)));
+        ctx.encoder().setPushConstants(asBytes(push));
     }
     ctx.encoder().draw(vertices);
     return {};
@@ -227,16 +227,29 @@ core::Result<> MotionBlurFeature::declare(RenderGraphBuilder &builder)
 
     RenderGraph &graph = builder.graph();
     const RgTexture scene = builder.resources().sceneColor;
+    const RgTexture rows = graph.createTexture("post.motion-blur.tiles-x", {.format = kTileFormat, .size = {tileSize.width, size.height}});
     const RgTexture tiles = graph.createTexture("post.motion-blur.tiles", {.format = kTileFormat, .size = tileSize});
     const RgTexture neighbor = graph.createTexture("post.motion-blur.neighbor", {.format = kTileFormat, .size = tileSize});
+    // TileMax séparable : K pixels d'une ligne, puis K lignes. Une seule passe sur K × K pixels est deux fois plus lente (G1444) : trop peu
+    // de pixels à la fois, chacun attend ses lectures.
+    graph
+        .addPass("post.motion-blur.tiles-x", PassType::kRaster,
+                 [this, motion, size](RenderPassContext &ctx) { return draw(ctx, *tiles_, kTileFormat, {{0, motion}}, constants(size)); })
+        .read(motion)
+        .writeColor(rows, rhi::LoadOp::kDontCare);
     graph
         .addPass("post.motion-blur.tiles", PassType::kRaster,
-                 [this, motion, size](RenderPassContext &ctx) { return draw(ctx, *tiles_, kTileFormat, {{0, motion}}, size); })
-        .read(motion)
+                 [this, rows, size](RenderPassContext &ctx)
+                 {
+                     Push push = constants(size);
+                     push.squares.w = 1.0f;
+                     return draw(ctx, *tiles_, kTileFormat, {{0, rows}}, push);
+                 })
+        .read(rows)
         .writeColor(tiles, rhi::LoadOp::kDontCare);
     graph
         .addPass("post.motion-blur.neighbor", PassType::kRaster,
-                 [this, tiles, size](RenderPassContext &ctx) { return draw(ctx, *neighbor_, kTileFormat, {{0, tiles}}, size); })
+                 [this, tiles, size](RenderPassContext &ctx) { return draw(ctx, *neighbor_, kTileFormat, {{0, tiles}}, constants(size)); })
         .read(tiles)
         .writeColor(neighbor, rhi::LoadOp::kDontCare);
 
@@ -259,7 +272,7 @@ core::Result<> MotionBlurFeature::declare(RenderGraphBuilder &builder)
                                           "MotionBlurFeature: the scene depth is not sampled (setDepthAsTextureEnabled)");
                      }
                      return draw(ctx, squares ? *reconstructSquares_ : *reconstruct_, kColorFormat,
-                                 {{0, scene}, {1, motion}, {2, depth}, {3, neighbor}}, size, vertices);
+                                 {{0, scene}, {1, motion}, {2, depth}, {3, neighbor}}, constants(size), vertices);
                  })
         .read(scene)
         .read(motion)
@@ -273,7 +286,7 @@ core::Result<> MotionBlurFeature::declare(RenderGraphBuilder &builder)
     }
     graph
         .addPass("post.motion-blur.copy", PassType::kRaster, [this, scene, out, neighbor, size, vertices](RenderPassContext &ctx)
-                 { return draw(ctx, *apply_, ctx.desc(scene).format, {{0, out}, {3, neighbor}}, size, vertices); })
+                 { return draw(ctx, *apply_, ctx.desc(scene).format, {{0, out}, {3, neighbor}}, constants(size), vertices); })
         .read(out)
         .read(neighbor)
         .writeColor(scene, rhi::LoadOp::kLoad);
