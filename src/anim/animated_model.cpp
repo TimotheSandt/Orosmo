@@ -1004,7 +1004,7 @@ core::Result<> AnimatedModel::evaluateBase()
 {
     // Même calcul que `StateMachine::evaluate` : chaque clip est échantillonné sur la pose de repos, puis mélangé. Sans clip
     // courant (API-39, `stop(seconds)`) : le fondu va vers la pose de repos.
-    Pose &target = previous_ ? target_ : base_; // sans fondu : directement la base (aucune allocation)
+    Pose &target = target_; // gardée d'une image à l'autre : aucune allocation ; la base ne change qu'en cas de succès
     target = rest_;
     if (currentClip_ >= 0)
     {
@@ -1015,6 +1015,7 @@ core::Result<> AnimatedModel::evaluateBase()
     }
     if (!previous_)
     {
+        std::swap(base_, target_);
         return {};
     }
     Pose source = rest_;
