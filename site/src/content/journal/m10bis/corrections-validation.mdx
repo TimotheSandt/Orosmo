@@ -413,7 +413,7 @@ toutes font moins de travail :
 
 | Temps GPU par image | Avant (ms) | Après (ms) |
 | --- | ---: | ---: |
-| TAA, copie comprise | 1,48 | (mesure en cours : resolve) |
+| TAA, copie comprise | 1,48 | 1,05 |
 | SMAA | 0,59 | 0,46 |
 
 </Mesures>
@@ -421,10 +421,10 @@ toutes font moins de travail :
 L'agrandissement TAAU, lui, prend 39 % de temps en moins. Dans la démo, tout effet qui passe en dernier fait gagner 0,2 ms de plus, sans la
 copie finale.
 
-L'image est identique à l'octet pour SMAA, FXAA et FSR 1, à un niveau sur 255 près pour le TAA, et à quelques pixels près pour le TAAU.
+L'image est identique à l'octet pour SMAA, FXAA et FSR 1, et à quelques pixels près pour le TAA et le TAAU.
 
 En option, le TAA peut lire la profondeur de la scène au lieu d'en demander une deuxième (`TaaSettings::sceneDepth`, `--taa-scene-depth on`
-dans la démo) : (mesure en cours : gain_site). Il voit alors les personnages d'une foule à leur vraie place, et leurs pixels changent un peu. C'est éteint par défaut.
+dans la démo) : environ 0,1 ms de moins par image. Il voit alors les personnages d'une foule à leur vraie place, et leurs pixels changent un peu. C'est éteint par défaut.
 
 ## Cent lumières trois fois moins chères
 

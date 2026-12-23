@@ -506,10 +506,10 @@ les deux agrandissements, les témoins tournent sur une image plus petite, donc 
 
 | | Avant | Après |
 | --- | ---: | ---: |
-| TAA : `aa.taa.resolve` | 1,29 ms | **(mesure en cours : resolve) ms** |
+| TAA : `aa.taa.resolve` | 1,29 ms | **1,05 ms** |
 | TAA : `aa.taa.copy` | 0,19 ms | 0 |
-| TAA : total de l'image | (mesure en cours : t0) ms | (mesure en cours : t1) ms |
-| TAA avec `TaaSettings::sceneDepth` (option, G1436) : total | | (mesure en cours : t2) ms |
+| TAA : total de l'image, dont 0,14 ms gagnées par les lampes (G1420) | 2,75 ms | 2,17 ms |
+| TAA avec `TaaSettings::sceneDepth` (option, G1436) : total | | 2,06 (contre 2,16 éteinte, même série) ms |
 | TAAU à 0,67 : passe `upscale` | 1 | **0,61** |
 | TAAU à 0,67 : total de l'image (temps bruts, GPU stable) | 2,84 ms | 1,98 ms |
 | SMAA : ses passes ensemble | 0,59 ms | **0,46 ms** |
@@ -524,11 +524,12 @@ Avec la démo (`--post hdr`, trois tours, temps ramenés à la même passe `scen
 anticrénelage 0,80 → 0,56 ms, FXAA 1,08 → 0,87 ms, SMAA 1,50 → 1,30 ms. SMAA par carrés dans la cour de la démo, pleine de contours : aucun gain.
 
 Image, après le même nombre d'images. SMAA, FXAA et FSR 1 : identiques à l'octet, Vulkan et OpenGL. TAAU : 4 pixels sur 2,4 millions au-delà d'un
-niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA : 1/255 au plus, scène fixe et foule animée, Vulkan et OpenGL.
+niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA : identique à l'octet sur l'image de mesure ; foule animée,
+1 pixel à 2/255 sous Vulkan, 1/255 au plus sous OpenGL.
 
-**Option `TaaSettings::sceneDepth`** (`--taa-scene-depth on`, G1436) : (mesure en cours : gain). Foule animée : (mesure en cours : ecart). Tout vient de la foule, qui n'écrit
+**Option `TaaSettings::sceneDepth`** (`--taa-scene-depth on`, G1436) : environ 0,10 ms par image sur 2,16 (−4 %, six tours : 0,06 dans la passe du TAA, 0,03 dans la scène et sa pré-passe). Foule animée : 73 pixels sur 691 000 au-delà d'un niveau, 36 au-delà de 8, 103/255 au plus. Tout vient de la foule, qui n'écrit
 pas les AOV et que le TAA voit alors à sa vraie profondeur : avec l'AOV, l'écart tombe à 1/255. Face à une image suréchantillonnée 4 × 4, l'erreur
-quadratique des pixels changés baisse ((mesure en cours : ref)).
+quadratique des pixels changés baisse (28,1 → 23,7).
 
 Essais non gardés : TAAU avec encore moins de calculs (622 instructions, passe × 0,55, soit 0,12 ms de moins), car l'historique est sensible aux
 arrondis : 1 641 pixels des contours changeaient dans la foule animée, 45/255 au plus, sans être plus près de la référence (6,867 contre 6,865) ;

@@ -43,8 +43,8 @@ Branche `fix/M10bis-perf3-temporel` (2026-12-23), depuis `dev`. L'état des iden
 - **FSR 1** (G1432) : EASU en SIMD16, mêmes texels.
 - **FXAA et SMAA** (G1433) : derniers effets de l'image, ils écrivent droit dans la sortie ; graphe gardé d'une image à l'autre.
 - **SMAA** (G1434) : poids et mélange seulement dans les carrés qui ont un contour (`smaa_tiles.*`).
-- **Mesuré** (`docs/PERF_BUDGETS.md`) : TAA 1,29 → (mesure en cours : resolve) ms et plus de copie ; passe du TAAU × 0,61 ; SMAA 0,59 → 0,46 ms ; démo avec post-traitement −0,2 ms (plus de copie finale).
-- **Image** : SMAA, FXAA et FSR 1 identiques à l'octet ; TAA à 1/255 près ; TAAU, quelques pixels isolés.
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : TAA 1,29 → 1,05 ms et plus de copie ; passe du TAAU × 0,61 ; SMAA 0,59 → 0,46 ms ; démo avec post-traitement −0,2 ms (plus de copie finale).
+- **Image** : SMAA, FXAA et FSR 1 identiques à l'octet ; TAA identique dans une scène fixe, un pixel à 2/255 dans une foule animée ; TAAU, quelques pixels isolés.
 - **Tests** : « G1430 », « G1433 », « G1434 », « G1436 » (`tests/renderer/antialiasing_tests.cpp`, `camera_effects_tests.cpp`), « G1431 » (`taau_tests.cpp`), OpenGL et Vulkan. Commande :
   `cd apps/demo && ./bin/tests/tests -tc="G143*"`. Démo : `make run ARGS="--post full --aa taa"`.
 
