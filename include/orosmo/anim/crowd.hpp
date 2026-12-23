@@ -136,10 +136,15 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     {
         const renderer::Mesh *mesh = nullptr;
         std::shared_ptr<renderer::ShaderProgram> program;
+        // G1420 : le même sans le calcul des lumières de surface, compilé au premier dessin dans une scène qui n'en a pas.
+        std::shared_ptr<renderer::ShaderProgram> programWithoutAreaLights;
+        std::vector<renderer::Define> defines; // ceux de `program`
         rhi::BindGroupHandle material;
         rhi::CullMode cull = rhi::CullMode::kNone;
         renderer::GpuBuffer influences; // uvec4 os (relatifs à la peau + début de la peau) + vec4 poids par sommet
     };
+    core::Result<std::shared_ptr<renderer::ShaderProgram>> batchProgram(Batch &batch, bool areaLights);
+
     rhi::Device &device_;
     renderer::PipelineCache &pipelines_;
     renderer::ShaderLibrary *library_ = nullptr; // M10 L8c : variante d'ombre, compilée au premier besoin
