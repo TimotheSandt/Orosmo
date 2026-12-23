@@ -1098,8 +1098,9 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("G1380 setAreaLightHalfResolution without enableShadows : an area light asks for a shadow by default, none is drawn : it is "
-              "computed at half resolution")
+    TEST_CASE(
+        "G1380 setAreaLightHalfResolution without enableShadows : an area light that asks for a shadow has none drawn : it is computed "
+        "at half resolution")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -1117,6 +1118,8 @@ TEST_SUITE("app/simple/gpu")
                 s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
             };
             d.start();
+            // Asked for in the component itself : the simple API asks for nothing without enableShadows.
+            d.application->world().get(panel, d.application->components().light)->castShadows = true;
             const auto passes = [&] { return std::ranges::count(d.application->scene().renderGraph().executionOrder(), "area.half"); };
             const auto half = d.picture();
             CHECK(passes() == 1);
@@ -1131,6 +1134,19 @@ TEST_SUITE("app/simple/gpu")
             const auto whole = d.picture();
             CHECK(passes() == 0);
             CHECK(largestDifference(half, whole) <= 8);
+
+            // A shadow plugin added later by the program, not by the settings : the area light has its shadow again (review of #201).
+            CHECK_FALSE(d.application->lights().realtimeShadows());
+            auto shadows = orosmo::renderer::ShadowFeature::create(d.application->renderContext(), {});
+            REQUIRE(shadows.has_value());
+            (*shadows)->setLights(&d.application->lights());
+            REQUIRE(d.application->scene().addFeature(std::move(*shadows)).has_value());
+            d.frames(1);
+            CHECK(d.application->lights().realtimeShadows());
+            CHECK(d.application->lights().areaLightShadows());
+            d.application->scene().removeFeature("shadows");
+            d.frames(1);
+            CHECK_FALSE(d.application->lights().realtimeShadows());
 
             // A second game refused by an application that already runs one leaves its setting alone ; `detach` gives back the
             // application's own.

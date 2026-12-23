@@ -277,6 +277,8 @@ class RenderFeature
     // G1380 : vrai si les matériaux suivent la liste de lumières de leur cluster (OROSMO_FORWARD_PLUS dans `shaderDefines`) ; faux par
     // défaut.
     virtual bool usesLightClusters() const noexcept { return false; }
+    // G1400 : vrai si ce plugin dessine des ombres en temps réel (ShadowFeature) ; faux par défaut.
+    virtual bool drawsRealtimeShadows() const noexcept { return false; }
     // M10 L7c-6 : définitions de plus pour les programmes des seuls dessins qui portent une lightmap (`Mesh::setLightmap` et UV2 :
     // second flux de sommets, emplacement 11), ex. OROSMO_LIGHTMAP de `LightmapFeature`. Réunies par
     // `SceneRenderer::lightmapShaderDefines()` ; aucune par défaut : aucun dessin ne change de programme.
