@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -315,8 +316,9 @@ void stampSourceFingerprints(Model &model) noexcept;
 // `.gltf` (JSON, tampons et images externes ou en data URI) ou `.glb` (binaire). Les images externes ne sont pas lues : leur chemin
 // est rendu absolu. Erreurs : kIo (fichier), kParse (contenu invalide), kUnsupported (extension requise inconnue, Draco…).
 core::Result<Model> loadGltf(const std::filesystem::path &path);
-// Même lecture ; ajoute à `buffers` les fichiers de tampons (`.bin`) que le fichier cite (pour voir s'il a changé, `ModelLoader`).
-core::Result<Model> loadGltf(const std::filesystem::path &path, std::vector<std::filesystem::path> &buffers);
+// Même lecture ; `beforeRead` reçoit le fichier, puis chaque fichier de tampons (`.bin`) qu'il cite, juste avant qu'il soit lu : daté à
+// ce moment, un fichier remplacé pendant sa lecture se voit au contrôle suivant (`ModelLoader::loadShared`).
+core::Result<Model> loadGltf(const std::filesystem::path &path, const std::function<void(const std::filesystem::path &)> &beforeRead);
 // Contenu en mémoire ; `baseDir` résout les URI relatives ; `name` sert aux messages.
 core::Result<Model> parseGltf(std::span<const std::byte> bytes, const std::filesystem::path &baseDir, std::string_view name);
 // Écrit le modèle en `.glb` (un seul fichier, images incluses) ou en `.gltf` (JSON + `<nom>.bin` à côté ; les images incluses

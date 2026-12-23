@@ -405,12 +405,7 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
         {
             return std::unexpected(shared.error());
         }
-        core::Result<renderer::Mesh> mesh = options.shareVertices ? (*shared)->mesh.share(name) : std::move((*shared)->mesh);
-        if (!mesh)
-        {
-            return std::unexpected(mesh.error());
-        }
-        std::shared_ptr<renderer::SkinnedGeometry::Output> output;
+        std::shared_ptr<renderer::SkinnedGeometry::Output> output; // avant le maillage : elle lit ses sommets au repos
         if (skin >= 0)
         {
             const std::size_t joints = model.skins[static_cast<std::size_t>(skin)].joints.size();
@@ -420,6 +415,14 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
                 return std::unexpected(place.error());
             }
             output = std::move(*place);
+        }
+        core::Result<renderer::Mesh> mesh = options.shareVertices ? (*shared)->mesh.share(name) : std::move((*shared)->mesh);
+        if (!mesh)
+        {
+            return std::unexpected(mesh.error());
+        }
+        if (output != nullptr)
+        {
             mesh->setVertexSource(output->vertices(), output->firstVertex(), output);
         }
         const auto &material = prim.material >= 0 ? out.materials_[static_cast<std::size_t>(prim.material)] : out.materials_.back();

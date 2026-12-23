@@ -201,18 +201,24 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(const rendere
 
 core::Result<> CrowdRenderer::agentPalette(const Pose &pose, std::span<core::Mat4> out) const
 {
+    std::vector<core::Mat4> nodes; // à cet appel seul : plusieurs fils peuvent calculer leurs palettes ensemble
+    return agentPalette(pose, out, nodes);
+}
+
+core::Result<> CrowdRenderer::agentPalette(const Pose &pose, std::span<core::Mat4> out, std::vector<core::Mat4> &nodes) const
+{
     if (out.size() != jointCount_)
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::agentPalette: expected " + std::to_string(jointCount_) + " matrices");
     }
-    if (auto r = worldMatrices(parents_, pose, nodes_); !r)
+    if (auto r = worldMatrices(parents_, pose, nodes); !r)
     {
         return r;
     }
     for (std::size_t s = 0; s < skins_.size(); ++s)
     {
         const std::span<core::Mat4> palette = out.subspan(skinOffsets_[s], skins_[s].joints.size());
-        jointPalette(skins_[s], nodes_, -1, palette);
+        jointPalette(skins_[s], nodes, -1, palette);
     }
     return {};
 }
@@ -259,7 +265,7 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
         {
             return r;
         }
-        if (auto r = agentPalette(pose_, std::span(palettes_).subspan(a * jointCount_, jointCount_)); !r)
+        if (auto r = agentPalette(pose_, std::span(palettes_).subspan(a * jointCount_, jointCount_), nodes_); !r)
         {
             return r;
         }
@@ -314,7 +320,7 @@ core::Result<> CrowdRenderer::setPoses(std::span<const core::Mat4> worlds, std::
     palettes_.resize(worlds.size() * jointCount_);
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
-        if (auto r = agentPalette(poses[a], std::span(palettes_).subspan(a * jointCount_, jointCount_)); !r)
+        if (auto r = agentPalette(poses[a], std::span(palettes_).subspan(a * jointCount_, jointCount_), nodes_); !r)
         {
             return r;
         }
