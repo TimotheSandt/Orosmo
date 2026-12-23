@@ -689,6 +689,50 @@ TEST_SUITE("app/simple/gpu")
             (void)on;
         }
     }
+    TEST_CASE("G1451 half-resolution shadows : a lit spot narrower than the step between their samples keeps its shadow")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity lamp{};
+            Entity cover{};
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {60.0f, 1.0f, 60.0f}, .color = Color::white});
+                lamp = p.spotLight({0.0f, 2.5f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, Color::white, 3.0f, 40.0f).setShadow(Shadow::Cast);
+                cover = p.cube({.position = {0.0f, 2.0f, 0.0f}, .size = {0.5f, 0.1f, 0.5f}, .color = Color::black});
+                p.placeCamera({0.0f, 30.0f, 40.0f}, {0.0f, 0.0f, 0.0f}); // about half a metre a pixel : the lit disk is one or two pixels
+            };
+            d.start();
+            int lit = 0;
+            for (int step = 0; step < 6; ++step)
+            {
+                const float x = 0.19f * static_cast<float>(step);
+                CAPTURE(x);
+                lamp.setPosition({x, 2.5f, 0.31f * x});
+                cover.setPosition({x, 2.0f, 0.31f * x});
+                cover.setShadow(Shadow::NoCast);
+                d.game.setShadowHalfResolution(false);
+                const auto open = d.picture();
+                dump(open, "g1451-open-" + std::to_string(step));
+                cover.setShadow(Shadow::Cast |
+                                Shadow::Dedicated); // its own picture reaches past the cone, unlike the ordinary one of the lamp
+                const auto whole = d.picture();
+                d.game.setShadowHalfResolution(true);
+                const auto half = d.picture();
+                lit = std::max(lit, largestDifference(open, whole));
+                CHECK(largestDifference(whole, half) <= 2);
+            }
+            CHECK(lit > 20); // the lamp does light the ground when nothing covers it
+            CHECK(d.game.error().empty());
+            CHECK(d.application->device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("G1312 setShadowHalfResolution : off by default ; on, almost the same picture (soft edges a little different), its pass "
               "before the scene ; five shadowed lights, a shape that receives none, contact shadows ; off, the picture of before")
     {

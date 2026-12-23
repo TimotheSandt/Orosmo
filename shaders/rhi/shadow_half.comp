@@ -23,7 +23,23 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
     mat4 matrix;
 } camera;
 
-const float kConeMargin = 0.01; // cosinus
+// Rayon (m), sur la surface, de ce que ce texel peut agrandir : les pixels à trois pixels de lui au plus. Vue rasante : étiré, dix fois au plus.
+float footprint(vec3 position, vec3 normal)
+{
+    const bool orthographic = frame.proj[2][3] == 0.0;
+    const vec3 toEye = orthographic ? vec3(frame.view[0][2], frame.view[1][2], frame.view[2][2]) : normalize(camera.position - position);
+    const float w = orthographic ? 1.0 : -(frame.view * vec4(position, 1.0)).z;
+    const float pixel = 2.0 * w / (abs(frame.proj[1][1]) * frame.viewport.y);
+    return 3.0 * pixel / max(abs(dot(normal, toEye)), 0.1);
+}
+
+// Vrai si la sphère (centre à `fromLight` du sommet, rayon `radius`) est hors du cône d'axe `axis` et de demi-angle au cosinus `outer`.
+bool outsideCone(vec3 fromLight, float radius, vec3 axis, float outer)
+{
+    const float along = dot(fromLight, axis);
+    const float away = sqrt(max(dot(fromLight, fromLight) - along * along, 0.0));
+    return outer * away - sqrt(max(1.0 - outer * outer, 0.0)) * along > radius;
+}
 
 void main()
 {
@@ -38,6 +54,7 @@ void main()
     vec4 visibility = vec4(1.0);
     if (surface)
     {
+        const float around = footprint(position, normal);
         const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         // Un seul appel à orosmoLightShadow, dans la boucle : le pilote copie la fonction à chaque appel (G1155).
         for (int channel = 0; channel < OROSMO_SHADOW_HALF_LIGHTS; ++channel)
@@ -50,20 +67,21 @@ void main()
             const int type = lights.lights[light].type;
             const vec3 away = type == 2 ? lights.lights[light].direction : lights.lights[light].position - offset - position;
             const float span = length(away);
-            // G1451 : là où la lumière n'apporte rien, son ombre ne se voit pas. Une lumière de surface s'étend autour de son centre.
+            // G1451 : là où la lumière n'apporte rien, son ombre ne se voit pas ; `around` : un pixel que ce texel agrandit peut, lui, être
+            // éclairé. Une lumière de surface s'étend autour de son centre.
             const float reach = type < 5 ? 0.0 : lights.lights[light].boundingRadius;
-            if (type != 2 && span > lights.lights[light].range + reach)
+            if (type != 2 && span > lights.lights[light].range + reach + around)
             {
                 continue;
             }
             const vec3 toLight = away / max(span, 1.0e-6);
-            // Hors du cône : un peu de marge, un voisin éclairé peut agrandir ce texel.
-            if (type == 4 && dot(normalize(lights.lights[light].direction), -toLight) < lights.lights[light].outerCone - kConeMargin)
+            if (type == 4 && outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
             {
                 continue;
             }
-            // Dos à la lumière : à l'ombre d'elle-même. Une lumière de surface dépasse de son centre d'au plus `reach`.
-            if (dot(normal, away) < -0.05 * span - reach)
+            // Dos à la lumière : à l'ombre d'elle-même. Une lumière de surface dépasse de son centre, et le vernis suit une autre normale
+            // que celle-ci : toujours calculée.
+            if (type < 5 && dot(normal, toLight) < -0.05)
             {
                 visibility[channel] = 0.0;
                 continue;
