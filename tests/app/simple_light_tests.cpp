@@ -1157,6 +1157,7 @@ TEST_SUITE("app/simple/gpu")
             };
             d.start();
             orosmo::renderer::SceneRenderer &renderer = d.application->scene();
+            renderer.setHalfAreaMinimum({.alone = 1, .shared = 1}); // the tile from the first light on (G1422)
             const auto defined = [&](const char *name)
             { return std::ranges::any_of(renderer.shaderDefines(), [name](const auto &define) { return define.first == name; }); };
             const auto passes = [&](const char *name) { return std::ranges::count(renderer.renderGraph().executionOrder(), name); };
@@ -1246,7 +1247,8 @@ TEST_SUITE("app/simple/gpu")
                 s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
             };
             d.start();
-            CHECK_FALSE(d.application->lights().realtimeShadows()); // known before the first picture
+            d.application->scene().setHalfAreaMinimum({.alone = 1, .shared = 1}); // the tile from the first light on (G1422)
+            CHECK_FALSE(d.application->lights().realtimeShadows());               // known before the first picture
             // Asked for in the component itself : the simple API asks for nothing without enableShadows.
             d.application->world().get(panel, d.application->components().light)->castShadows = true;
             const auto passes = [&] { return std::ranges::count(d.application->scene().renderGraph().executionOrder(), "area.half"); };

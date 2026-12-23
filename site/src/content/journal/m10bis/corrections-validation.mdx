@@ -422,6 +422,36 @@ Même idée pour les lampes à ombre : le moteur calculait l'ombre d'une lampe j
 s'arrête maintenant à sa portée, et au bord du cône d'un projecteur. Avec quatre lampes ponctuelles, la passe des ombres prend 0,52 ms au
 lieu de 1,11. Une lampe ne dessine plus non plus, dans ses images d'ombre, les objets trop loin pour être éclairés. L'image est la même.
 
+## Cent lumières trois fois moins chères
+
+Dans une scène sans aucun néon ni panneau lumineux, le programme qui colore chaque pixel contenait quand même tout leur calcul. Il ne
+s'exécutait pas, mais il prenait de la place : la carte ne pouvait plus traiter que 8 pixels à la fois au lieu de 16 (*SIMD16*). Le moteur
+compile maintenant ce programme **sans les lampes de surface tant que la scène n'en a pas** : 305 instructions au lieu de 1 554.
+
+La boucle des lumières a changé aussi. Elle lisait toute la fiche d'une lumière (couleur, forme, cône) avant de savoir si elle atteint le
+pixel. Elle ne lit plus que le début, position et portée, et passe à la suivante si le pixel est trop loin.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, tours entrelacés, ramené à une passe témoin du même lancement" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| 10 lumières ponctuelles | 2,8 | 1,3 |
+| 100 lumières ponctuelles | 17,5 | 5,1 |
+| 100 lumières ponctuelles, forward+ | 6,7 | 3,2 |
+| 100 lampes de surface, forward+ | 11,7 | 5,6 |
+| 1 lampe de surface, demi-résolution permise | 1,9 | 1,3 |
+
+</Mesures>
+
+Le *forward+*, qui range les lumières par zones de l'écran, profite des mêmes changements, et ses lampes de surface savent maintenant
+passer à demi-résolution, comme sans lui.
+
+**Un recul corrigé au passage** : la demi-résolution des lampes a un prix fixe, et une seule lampe coûtait plus cher avec elle que sans. Le
+moteur ne s'en sert plus qu'à partir de dix lampes, ou de trois quand l'éclairage global ou les ombres sont déjà à demi-résolution (le
+double en *forward+*, où un pixel ne calcule que les lampes de sa zone).
+
+L'image ne change pas : un niveau sur 255 au plus.
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603

@@ -300,7 +300,7 @@ en cours : plus de retard, et `setDepthAsTextureEnabled` n'est plus nécessaire.
 dépasse sur le chemin de la lumière : un sol nu ne coûte presque rien. Une foule ou des objets pilotés par le GPU, absents de la pré-passe
 de profondeur, ramènent l'ancienne méthode.
 
-**Définitions qui changent pendant le jeu.** `renderer.shaderDefines()` change quand un plugin s'allume ou s'éteint (éclairage
+**Définitions qui changent pendant le jeu.** `renderer.shaderDefines()` change quand la scène reçoit sa première lumière de surface, ou quand un plugin s'allume ou s'éteint (éclairage
 global, ombres de contact, sorties auxiliaires). Un programme imposé par `setProgram` garde les définitions de sa compilation :
 compilé avec `OROSMO_GI`, il lit la liaison 8 du groupe 0, que l'éclairage global éteint ne fournit plus, et le dessin est refusé.
 Avec l'`Application`, `app.followSceneDefines(maillage)` s'en charge : avant chaque image dont les définitions ont changé, le

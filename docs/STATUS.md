@@ -48,6 +48,24 @@ Branche `fix/M10bis-perf3-ombres` (2026-12-23), vers `dev`.
 - **Tests** : « G1450 contact shadows before the scene… » (cinq caméras, dont une orthographique, comparées à l'ancienne marche ; aucun retard ;
   repli), « G1450 …, with a glass and a blended object… » (`simple_light_tests.cpp`) et « G1453 a local light draws only the casters it can light… », OpenGL et Vulkan.
 
+## M10 bis, performances : boucle des lumières, lampes de surface en forward+ (`fix/M10bis-perf3-lampes`, G1420 à G1423)
+
+Branche `fix/M10bis-perf3-lampes` (2026-12-23), sur `dev` (#202).
+- **Programmes sans lumières de surface** (G1420) : tant que la scène n'en a pas, leur calcul n'est plus dans `mesh.frag`, `mesh_pbr.frag` ni
+  le programme des foules (`OROSMO_NO_AREA_LIGHTS`, `LightManager::hadAreaLight`, `SceneRenderer::keepAreaLights`).
+- **Boucle des lumières** (G1421) : portée vérifiée sur les 32 premiers octets d'une lumière (`GpuLight::reach`), Phong en produits scalaires
+  (`lightFalloff`, `phongLobes` dans `shaders/include/orosmo/lights.glsl`).
+- **Seuil de la tuile des lampes** (G1422) : `SceneRenderer::setHalfAreaMinimum`, 10 lampes, 3 avec une autre demi-résolution, le
+  double en forward+.
+- **Forward+** (G1423) : listes des clusters rangées, boucle à part et tuile pour les lampes de surface.
+- **Mesuré** (`docs/PERF_BUDGETS.md`, « Boucle des lumières »), 1430 × 1683, Vulkan : 100 lumières ponctuelles
+  17,5 → 5,1 ms par image (forward+ 6,7 → 3,2) ; 100 lampes de surface en forward+ 11,7 → 5,6 ; une seule lampe 1,9 → 1,3 ; vallée et foule
+  revenues à leur temps d'avant le 2026-12-22.
+- **Image** : 1/255 d'écart au plus dans la scène `lighting` et avec 100 lumières ponctuelles.
+- **Tests** : « G1420 » à « G1423 » (`tests/renderer/area_light_tests.cpp`), `lights.glsl` (`forward_plus_tests.cpp`), foule avec et sans lampe
+  (`tests/anim/crowd_tests.cpp`), Vulkan et OpenGL. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G142*,*lights.glsl*,*one crowd agent*"`.
+  Démo : `make run ARGS="--lights 100"`.
+
 ## M10 bis, performances : lampes, ombres et shader de scène ensemble (`fix/M10bis-perf2-lumiere`, G1380, G1400)
 
 Branche `fix/M10bis-perf2-lumiere` (2026-12-22), sur `fix/M10bis-perf-ombres`.

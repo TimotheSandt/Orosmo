@@ -3,11 +3,17 @@
 //
 // Grille : X × Y cases de l'écran (en NDC, indépendantes de la résolution) × Z tranches de profondeur de vue exponentielles
 // (tranche k ≥ 1 : à partir de near × (far / near)^(k / Z) ; la tranche 0 commence à l'œil, la dernière va à l'infini).
-// Cluster c = x + X × (y + Y × z). Ses lumières : clusterLightIndices[c × budget + i], i < min(clusterCounts[c], budget).
+// Cluster c = x + X × (y + Y × z). Ses lumières : clusterLightIndices[c × budget + i], i < min(clusterCounts[c], budget), dans l'ordre de la
+// chaîne de light_block.glsl : les lumières de surface sont à la fin de la liste, celles qui n'ont pas d'ombre en dernier (G1423). Chaque
+// entrée : rang de la lumière, kClusterAreaBit pour une lumière de surface, kClusterUnshadowedBit en plus si elle n'a pas d'ombre.
 #ifndef OROSMO_CLUSTERS_GLSL
 #define OROSMO_CLUSTERS_GLSL
 
 #include "frame_data.glsl"
+
+const uint kClusterAreaBit = 0x80000000u;       // kClusterAreaBit (forward_plus.hpp)
+const uint kClusterUnshadowedBit = 0x40000000u; // kClusterUnshadowedBit
+const uint kClusterRankMask = 0x3fffffffu;
 
 #ifndef OROSMO_CLUSTER_ACCESS
 #define OROSMO_CLUSTER_ACCESS readonly // le compute qui les remplit définit OROSMO_CLUSTER_ACCESS vide
@@ -60,10 +66,29 @@ uint clusterLightCount(uint cluster)
     return min(clusterCounts[cluster], clusterGrid.w);
 }
 
+// Cluster d'un point et nombre de lumières de sa liste.
+struct LightCluster
+{
+    uint index;
+    uint count;
+};
+
+LightCluster clusterAt(vec3 shaderPosition)
+{
+    const uint index = clusterIndexAt(shaderPosition);
+    return LightCluster(index, clusterLightCount(index));
+}
+
+// i-ème entrée de la liste du cluster : rang de la lumière et bits.
+uint clusterEntry(uint cluster, uint i)
+{
+    return clusterLightIndices[cluster * clusterGrid.w + i];
+}
+
 // i-ème lumière (indice dans le tampon des lumières) du cluster.
 uint clusterLight(uint cluster, uint i)
 {
-    return clusterLightIndices[cluster * clusterGrid.w + i];
+    return clusterEntry(cluster, i) & kClusterRankMask;
 }
 
 // Mode de debug « lumières par cluster » : bleu (0) -> vert -> jaune -> rouge (budget atteint), magenta si le budget déborde.
