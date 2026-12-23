@@ -205,7 +205,8 @@ class SceneRenderer
     // par défaut. Calcul entier aux bords d'objets et là où la tuile change trop entre voisins (pied d'une lampe posée sur une surface),
     // pour celles qui ont une ombre, et pour les matériaux PBR (leur lobe dépend de la rugosité du pixel). Sans effet en forward+ et sans
     // lumière de surface sans ombre (la tuile reste kHalfAreaKeptFrames images après la dernière : une lampe qui clignote ne fait pas
-    // recompiler les programmes). Comme la demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant.
+    // recompiler les programmes). Comme la demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant, et
+    // un seul LightManager par image tant que la tuile existe (`endFrame` refuse sinon, kUnsupported : elle est faite de ses lumières).
     void setHalfAreaLights(bool enabled) noexcept { halfAreaLights_ = enabled; }
     bool halfAreaLights() const noexcept { return halfAreaLights_; }
     static constexpr std::uint32_t kHalfAreaKeptFrames = 120;
@@ -249,6 +250,8 @@ class SceneRenderer
     // définitions de shader et ses liaisons du groupe 0 restent cohérentes avec les dessins déjà enregistrés.
     void removeFeature(const std::string &name);
     std::vector<std::string> featureNames() const;
+    // G1400 : un plugin enregistré dessine des ombres en temps réel (à donner à `LightManager::setRealtimeShadows`).
+    bool drawsRealtimeShadows() const noexcept;
 
     // A61 C : graphe de passes gardé d'une image à l'autre. `endFrame` le reconstruit seulement quand un plugin, un post-traitement,
     // un mode (mise à l'échelle, génération d'images, debug), une cible (format, AOV, profondeur, historique) ou une taille change,

@@ -231,6 +231,11 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     return defines;
 }
 
+bool SceneRenderer::drawsRealtimeShadows() const noexcept
+{
+    return std::ranges::any_of(features_, [](const std::unique_ptr<RenderFeature> &feature) { return feature->drawsRealtimeShadows(); });
+}
+
 bool SceneRenderer::wantsHalfAreaTile() const noexcept
 {
     if (!halfAreaLights_ || (halfAreaKept_ == 0 && !hasUnshadowedAreaLights()))
