@@ -301,6 +301,12 @@ vec4 fillRender()
 #endif
 }
 
+// Rugosité, métal du dessin (Mesh::setSurface : bit 1 de shadowFlags, octets 1 et 2), sinon (0,5 ; 0).
+vec2 surfaceMaterial()
+{
+    return (shadowFlags & 2u) != 0u ? vec2(float((shadowFlags >> 8) & 255u), float((shadowFlags >> 16) & 255u)) / 255.0 : vec2(0.5, 0.0);
+}
+
 void writeAovs()
 {
 #ifdef OROSMO_AOV_MOTION
@@ -310,9 +316,7 @@ void writeAovs()
     aovNormals = octEncode(normalize(normal));
 #endif
 #ifdef OROSMO_AOV_MATERIAL
-    // Rugosité, métal : ceux du dessin (Mesh::setSurface : bit 1 de shadowFlags, octets 1 et 2), sinon (0,5 ; 0) comme avant.
-    aovMaterial =
-        (shadowFlags & 2u) != 0u ? vec2(float((shadowFlags >> 8) & 255u), float((shadowFlags >> 16) & 255u)) / 255.0 : vec2(0.5, 0.0);
+    aovMaterial = surfaceMaterial();
 #endif
 #ifdef OROSMO_AOV_OBJECT_ID
     aovObjectId = objectId;
@@ -325,12 +329,19 @@ void writeAovs()
 #ifdef OROSMO_AOV_EMISSION
     aovEmission = vec4(drawGlow.rgb, 0.0); // API-40 : la lueur du dessin (sans elle : 0, comme avant)
 #endif
-#ifdef OROSMO_AOV_ALBEDO
+#if defined(OROSMO_AOV_ALBEDO) || defined(OROSMO_AOV_REFLECTANCE)
 #ifdef OROSMO_TEXTURED
-    aovAlbedo = vec4(texture(albedo, uv).rgb, 1.0); // variante texturée : la couleur de base est le texel
+    const vec3 baseColor = texture(albedo, uv).rgb; // variante texturée : la couleur de base est le texel
 #else
-    aovAlbedo = vec4(color, 1.0);
+    const vec3 baseColor = color;
 #endif
+#endif
+#ifdef OROSMO_AOV_ALBEDO
+    aovAlbedo = vec4(baseColor, 1.0);
+#endif
+#ifdef OROSMO_AOV_REFLECTANCE
+    const vec2 material = surfaceMaterial();
+    aovReflectance = aovReflectanceOf(baseColor, material.y, material.x);
 #endif
 }
 

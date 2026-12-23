@@ -116,6 +116,10 @@ TEST_SUITE("renderer/aov")
         CHECK((rd::aovResolveRule(rd::Aov::kLinearDepth) == rd::AovResolve::kNearestSample));
         CHECK(rd::aovFromName("object-id") == rd::Aov::kObjectId);
         CHECK_FALSE(rd::aovFromName("nope").has_value());
+        // G1410 : sans géométrie, la réflectance dit « mat » : une réflexion ne la prend pas pour un miroir.
+        CHECK(rd::aovFromName("reflectance") == rd::Aov::kReflectance);
+        CHECK((rd::aovInfo(rd::Aov::kReflectance).format == Format::kRGBA8Unorm));
+        CHECK(rd::aovInfo(rd::Aov::kReflectance).clear == std::array<float, 4>{0.0f, 0.0f, 0.0f, 1.0f});
     }
 
     TEST_CASE("REN-41: a transparent material writes no AOV unless it asks for it")
@@ -394,6 +398,60 @@ TEST_SUITE("renderer/aov")
             triangleMesh->setGlow({0.125f, 0.5f, 2.0f, 0.0f});
             scene.frame(*triangleMesh, camera, out);
             expectSurface(readSurface(), 0.2f, 0.6f, {0.125f, 0.5f, 2.0f});
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1410: the reflectance AOV holds the square root of F0 and the roughness, of a PBR material or of the draw for the default "
+              "program; exactly 0.2 for a dielectric; matte where nothing is drawn")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            AovScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.renderer->declareAov(rd::Aov::kReflectance).has_value());
+            const std::uint32_t index = *rd::AovLayout(scene.renderer->activeAovs()).index(rd::Aov::kReflectance);
+            const auto expectReflectance = [&](std::uint32_t x, std::uint32_t y, const glm::vec4 &expected)
+            {
+                const auto got = rgba(scene.gpu.pixel(scene.renderer->sceneTarget().color(index), x, y));
+                for (int c = 0; c < 4; ++c)
+                {
+                    CAPTURE(c);
+                    CHECK(near(got[static_cast<std::size_t>(c)], static_cast<int>(std::lround(expected[c] * 255.0f)), 1));
+                }
+                return got;
+            };
+            rd::Camera camera;
+            camera.setAspect(8, 8);
+            const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {8, 8}, "out");
+            auto defaults = rd::PbrDefaults::create(*scene.gpu.device);
+            REQUIRE(defaults.has_value());
+            rd::PbrMaterialDesc desc;
+            desc.params.baseColorFactor = {0.25f, 0.5f, 1.0f, 1.0f};
+            desc.params.roughness = 0.3f;
+            desc.params.metallic = 0.5f;
+            auto material = rd::PbrMaterial::create(*scene.gpu.device, desc, *defaults);
+            REQUIRE(material.has_value());
+            auto box = rd::MeshBuilder().addBox({1.0f, 1.0f, 1.0f}).create(*scene.gpu.device);
+            REQUIRE(box.has_value());
+            box->setMaterial(*material);
+            box->setPosition({0.0f, 0.0f, -3.0f});
+            scene.frame(*box, camera, out);
+            const auto root = [](float base, float metallic) { return std::sqrt(0.04f + (base - 0.04f) * metallic); };
+            expectReflectance(4, 4, {root(0.25f, 0.5f), root(0.5f, 0.5f), root(1.0f, 0.5f), 0.3f});
+            expectReflectance(0, 0, {0.0f, 0.0f, 0.0f, 1.0f}); // rien de dessiné
+
+            auto program =
+                scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", scene.renderer->aovShaderDefines());
+            REQUIRE(program.has_value());
+            auto triangleMesh = rd::Mesh::create(*scene.gpu.device, triangle());
+            REQUIRE(triangleMesh.has_value());
+            triangleMesh->setProgram(*program);
+            scene.frame(*triangleMesh, camera, out);
+            CHECK(expectReflectance(4, 4, {0.2f, 0.2f, 0.2f, 0.5f})[0] == 51); // diélectrique : 0,04 au bit près
+            triangleMesh->setSurface(0.2f, 1.0f);
+            scene.frame(*triangleMesh, camera, out);
+            expectReflectance(4, 4, {1.0f, 1.0f, 1.0f, 0.2f}); // métal blanc
             scene.gpu.expectNoValidationErrors();
         }
     }

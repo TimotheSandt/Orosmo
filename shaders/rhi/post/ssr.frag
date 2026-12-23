@@ -5,8 +5,8 @@
 //   couleur + intensité × confiance × S × (touché − E)
 // S : part spéculaire du matériau (table BRDF de l'IBL avec OROSMO_SSR_IBL, approximation analytique sinon) ; E : reflet de
 // l'environnement déjà reçu par le matériau (0 sans IBL). Confiance nulle (rayon perdu, hors de l'écran) : le pixel ne change pas.
-// Groupe 0 : image (FrameData 2 ; IBL 5 à 7). Groupe 1 : scène (0), AOV normales (1), matériau (2), profondeur linéaire (3),
-// albédo (4), pyramide de la profondeur la plus proche et la plus lointaine (5, OROSMO_SSR_HIZ). Mêmes parcours que
+// Groupe 0 : image (FrameData 2 ; IBL 5 à 7). Groupe 1 : scène (0), AOV normales (1) et réflectance (2), profondeur de la scène (3),
+// pyramide de la profondeur la plus proche et la plus lointaine (5, OROSMO_SSR_HIZ). Mêmes parcours que
 // ssrTraceLinear / ssrTraceHiZ (ssr.cpp). La confiance comprend ssrThicknessFade et ssrTowardCameraFade ; la couleur touchée est
 // lue en bilinéaire sur le cône du reflet (ssrConeRadius, neuf lectures fixes).
 // Rayons guides : avec OROSMO_SSR_GUIDE, le programme n'écrit que l'uv touchée, pour un pixel sur `target.z` dans chaque sens (−1 :
@@ -14,7 +14,6 @@
 // eux, son rayon part juste avant leurs points touchés ; sinon il part du pixel. Le point touché est toujours celui de son propre rayon.
 
 #include "../../include/orosmo/math.glsl"
-#include "../../include/orosmo/pbr.glsl"
 #include "../../include/orosmo/coords.glsl"
 #include "../frame_data.glsl"
 #ifdef OROSMO_SSR_IBL
@@ -33,10 +32,9 @@ layout(location = 0) out vec4 outColor;
 #endif
 
 layout(set = 1, binding = 0) uniform sampler2D sceneColor;
-layout(set = 1, binding = 1) uniform sampler2D aovNormals;  // octaédrique dans [0, 1] ; < 0 : pas de géométrie
-layout(set = 1, binding = 2) uniform sampler2D aovMaterial; // rugosité, métal
-layout(set = 1, binding = 3) uniform sampler2D aovDepth;    // profondeur linéaire ; 0 : pas de géométrie
-layout(set = 1, binding = 4) uniform sampler2D aovAlbedo;
+layout(set = 1, binding = 1) uniform sampler2D aovNormals;     // octaédrique dans [0, 1] ; < 0 : pas de géométrie
+layout(set = 1, binding = 2) uniform sampler2D aovReflectance; // rgb : racine carrée de F0, a : rugosité
+layout(set = 1, binding = 3) uniform sampler2D sceneDepth;     // z inversé ; 0 : pas de géométrie
 #ifdef OROSMO_SSR_HIZ
 layout(set = 1, binding = 5) uniform sampler2D hiz; // ssr_hiz.comp : x la plus proche, y la plus lointaine et l'épaisseur (ssrScreenDepth), à partir du niveau 1
 #endif
@@ -67,7 +65,12 @@ struct Hit
 };
 const Hit kMiss = Hit(-1.0, vec2(0.0), 0.0, 0.0);
 
-float sceneDepthAt(vec2 p, ivec2 size) { return texelFetch(aovDepth, texelOf(p, size), 0).r; }
+bool orthographicView() { return frame.proj[3][3] == 1.0; }
+
+// Profondeur linéaire ; 0 : pas de géométrie.
+float linearDepthOf(float depth) { return ssrLinearDepth(depth, ssrDepthTerms(frame.proj), orthographicView()); }
+
+float sceneDepthAt(vec2 p, ivec2 size) { return linearDepthOf(texelFetch(sceneDepth, texelOf(p, size), 0).r); }
 
 float pixelLength(SsrRay ray, ivec2 size)
 {
@@ -128,7 +131,8 @@ Hit trace(SsrRay ray, int steps, float thickness)
 // opération y compte. Les profondeurs y sont des ssrScreenDepth : s.x + s.y t le long du rayon, plus grand quand il est plus près.
 Hit trace(SsrRay ray, int steps, float thickness)
 {
-    bool orthographic = frame.proj[3][3] == 1.0;
+    bool orthographic = orthographicView();
+    vec2 terms = ssrDepthTerms(frame.proj);
     precise vec2 p0 = ray.s0 * pc.size.xy; // `precise` : gardés tels quels, le compilateur les recalculerait à chaque itération
     precise vec2 d = (ray.s1 - ray.s0) * pc.size.xy;
     d = mix(d, vec2(1e-6), lessThan(abs(d), vec2(1e-6)));
@@ -171,7 +175,7 @@ Hit trace(SsrRay ray, int steps, float thickness)
         vec2 range; // la plus proche, la plus lointaine avec l'épaisseur
         if (level == 0)
         {
-            range = ssrScreenRange(texelFetch(aovDepth, min(cell, ivec2(pc.size.xy) - 1), 0).r, thickness, orthographic);
+            range = ssrScreenRange(texelFetch(sceneDepth, min(cell, ivec2(pc.size.xy) - 1), 0).r, terms, thickness, orthographic);
         }
         else
         {
@@ -226,7 +230,7 @@ Mirror mirrorAt(vec2 p, float linearDepth, vec2 encodedNormal)
 {
     Mirror m;
     m.position = viewPositionAt(p, linearDepth);
-    m.view = frame.proj[3][3] == 1.0 ? vec3(0.0, 0.0, -1.0) : normalize(m.position); // 1 : orthographique
+    m.view = orthographicView() ? vec3(0.0, 0.0, -1.0) : normalize(m.position);
     m.normal = mat3(frame.view) * octDecode(encodedNormal); // unitaire : `view` est une rotation et un déplacement
     m.reflected = reflect(m.view, m.normal);
     return m;
@@ -237,11 +241,11 @@ bool reflective(ivec2 texel, out float depth, out vec2 encodedNormal)
 {
     depth = 0.0;
     encodedNormal = vec2(-1.0);
-    if (pc.fades.w <= 0.0 || ssrRoughnessFade(texelFetch(aovMaterial, texel, 0).r, pc.fades.x, pc.fades.y) <= 0.0)
+    if (pc.fades.w <= 0.0 || ssrRoughnessFade(texelFetch(aovReflectance, texel, 0).a, pc.fades.x, pc.fades.y) <= 0.0)
     {
         return false;
     }
-    depth = texelFetch(aovDepth, texel, 0).r;
+    depth = linearDepthOf(texelFetch(sceneDepth, texel, 0).r);
     encodedNormal = texelFetch(aovNormals, texel, 0).rg;
     return depth > 0.0 && encodedNormal.x >= 0.0;
 }
@@ -298,10 +302,11 @@ void main()
     }
 
     // Relu et recalculé depuis `uv`, au lieu de garder ces valeurs en registres pendant la marche.
-    vec2 roughMetal = textureLod(aovMaterial, uv, 0.0).rg;
-    Mirror mirror = mirrorAt(uv, textureLod(aovDepth, uv, 0.0).r, textureLod(aovNormals, uv, 0.0).rg);
+    vec4 reflectance = textureLod(aovReflectance, uv, 0.0);
+    float roughness = reflectance.a;
+    Mirror mirror = mirrorAt(uv, linearDepthOf(textureLod(sceneDepth, uv, 0.0).r), textureLod(aovNormals, uv, 0.0).rg);
     vec3 r = mirror.reflected;
-    float confidence = ssrRoughnessFade(roughMetal.x, pc.fades.x, pc.fades.y) * ssrEdgeFade(hit.uv, pc.fades.z) *
+    float confidence = ssrRoughnessFade(roughness, pc.fades.x, pc.fades.y) * ssrEdgeFade(hit.uv, pc.fades.z) *
                        ssrDistanceFade(hit.t) * ssrThicknessFade(hit.penetration, pc.ray.y) * ssrTowardCameraFade(r.z);
     vec2 hitNormalEncoded = textureLod(aovNormals, hit.uv, 0.0).rg;
     if (hitNormalEncoded.x >= 0.0)
@@ -316,27 +321,27 @@ void main()
 
     // Part spéculaire du matériau, et reflet de l'environnement qu'il a déjà reçu : seulement pour un rayon qui a touché.
     float nDotV = max(dot(mirror.normal, -mirror.view), 1e-4);
-    vec3 f0 = baseReflectance(textureLod(aovAlbedo, uv, 0.0).rgb, roughMetal.y);
+    vec3 f0 = reflectance.rgb * reflectance.rgb;
 #ifdef OROSMO_SSR_IBL
-    vec2 ab = textureLod(iblBrdfLut, vec2(nDotV, roughMetal.x), 0.0).rg;
+    vec2 ab = textureLod(iblBrdfLut, vec2(nDotV, roughness), 0.0).rg;
     vec3 specular = f0 * ab.x + ab.y;
     vec3 worldReflection = mat3(frame.invView) * r;
-    vec3 environment = textureLod(iblEnvironment, worldReflection, roughMetal.x * ibl.params.z).rgb * ibl.params.y;
+    vec3 environment = textureLod(iblEnvironment, worldReflection, roughness * ibl.params.z).rgb * ibl.params.y;
 #else
-    vec3 specular = ssrEnvBrdfApprox(f0, roughMetal.x, nDotV);
+    vec3 specular = ssrEnvBrdfApprox(f0, roughness, nDotV);
     vec3 environment = vec3(0.0);
 #endif
 #ifdef OROSMO_GI
     {
         float cover;
-        vec3 probe = giReflection((frame.invView * vec4(mirror.position, 1.0)).xyz, mat3(frame.invView) * r, roughMetal.x, cover);
+        vec3 probe = giReflection((frame.invView * vec4(mirror.position, 1.0)).xyz, mat3(frame.invView) * r, roughness, cover);
         environment = mix(environment, probe, cover);
     }
 #endif
 
     // Couleur touchée : bilinéaire, moyennée sur le cône du reflet (centre, quatre lectures à mi-rayon, quatre au rayon, tournées
     // de 45 degrés ; motif fixe, sans bruit d'une image à l'autre).
-    float radius = ssrConeRadius(roughMetal.x, hit.pixels);
+    float radius = ssrConeRadius(roughness, hit.pixels);
     vec3 hitColor = textureLod(sceneColor, hit.uv, 0.0).rgb;
     if (radius >= 0.5)
     {

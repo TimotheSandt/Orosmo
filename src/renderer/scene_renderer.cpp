@@ -675,7 +675,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
             halfFeatures_.push_back(feature.get());
         }
     }
-    info.depthSampled = depthAsTextureEnabled_ || halfTiles_ != 0;
+    info.depthSampled = depthAsTextureEnabled_ || halfTiles_ != 0 ||
+                        std::ranges::any_of(features_, [](const auto &feature) { return feature->samplesSceneDepth(); });
     info.debugName = "scene";
     if (!sceneTarget_.valid())
     {

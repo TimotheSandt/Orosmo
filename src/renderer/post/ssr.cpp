@@ -65,8 +65,9 @@ struct PyramidPush
 {
     glm::ivec4 source; // xy : taille utile de la source
     glm::vec4 depth;   // x : épaisseur, y : 1 en projection orthographique, z : rugosité à partir de laquelle rien ne reflète
+    glm::vec4 terms;   // xy : ssrDepthTerms (ssr_common.glsl)
 };
-static_assert(sizeof(PyramidPush) == 32);
+static_assert(sizeof(PyramidPush) == 48);
 } // namespace
 
 // ── Références CPU ──────────────────────────────────────────────────────────────────────────────────────────────────
@@ -134,6 +135,24 @@ float ssrThicknessFade(float penetration, float thickness) noexcept
     }
     const float half = 0.5f * thickness;
     return 1.0f - smoothstep01((penetration - half) / half);
+}
+
+bool ssrOrthographic(const glm::mat4 &projection) noexcept { return projection[3][3] == 1.0f; }
+
+glm::vec2 ssrDepthTerms(const glm::mat4 &projection) noexcept
+{
+    return ssrOrthographic(projection) ? glm::vec2(-projection[3][2], 1.0f) / projection[2][2]
+                                       : glm::vec2(projection[2][2], 1.0f) / projection[3][2];
+}
+
+float ssrLinearDepth(float sceneDepth, const glm::vec2 &terms, bool orthographic) noexcept
+{
+    if (!(sceneDepth > 0.0f))
+    {
+        return 0.0f;
+    }
+    const float screen = terms.x + terms.y * sceneDepth;
+    return orthographic ? -screen : 1.0f / screen;
 }
 
 float ssrTowardCameraFade(float directionZ) noexcept { return 1.0f - smoothstep01((directionZ - 0.25f) / 0.5f); }
@@ -525,11 +544,12 @@ core::Result<std::unique_ptr<SsrFeature>> SsrFeature::create(std::shared_ptr<Pos
     return feature;
 }
 
-AovSet SsrFeature::requiredAovs() const { return {Aov::kNormals, Aov::kMaterial, Aov::kLinearDepth, Aov::kAlbedo}; }
+AovSet SsrFeature::requiredAovs() const { return {Aov::kNormals, Aov::kReflectance}; }
 
 core::Result<> SsrFeature::prepare(const FrameData &frame)
 {
-    orthographic_ = frame.proj[3][3] == 1.0f;
+    orthographic_ = ssrOrthographic(frame.proj);
+    depthTerms_ = ssrDepthTerms(frame.proj);
     return {};
 }
 
@@ -578,9 +598,9 @@ core::Result<std::shared_ptr<ShaderProgram>> SsrFeature::traceProgram(March marc
     return slot;
 }
 
-SsrFeature::HiZTextures SsrFeature::declareHiZ(RenderGraph &graph, RgTexture depth, RgTexture material, rhi::Extent2D size)
+SsrFeature::HiZTextures SsrFeature::declareHiZ(RenderGraph &graph, RgTexture depth, RgTexture reflectance, rhi::Extent2D size)
 {
-    // Le niveau 0 serait une copie de la profondeur de l'AOV : la marche la lit elle-même, la pyramide commence au niveau 1 (G1310).
+    // Le niveau 0 serait une copie de la profondeur de la scène : la marche la lit elle-même, la pyramide commence au niveau 1 (G1310).
     const RgTexture pyramid = graph.createTexture(kPyramidTexture, {.format = rhi::Format::kRG32Float,
                                                                     .size = {pyramidExtent(size.width), pyramidExtent(size.height)},
                                                                     .mipLevels = kPyramidLevels,
@@ -590,7 +610,7 @@ SsrFeature::HiZTextures SsrFeature::declareHiZ(RenderGraph &graph, RgTexture dep
                                                                 .usage = rhi::TextureUsage::kStorage | rhi::TextureUsage::kSampled});
     const float thickness = std::max(settings_.thickness, 0.0f);
     const float maxRoughness = settings_.intensity > 0.0f ? settings_.maxRoughness : 0.0f; // 0 : rien ne reflète, aucun carré
-    const auto execute = [this, depth, material, pyramid, tiles, size, thickness, maxRoughness](RenderPassContext &ctx) -> core::Result<>
+    const auto execute = [this, depth, reflectance, pyramid, tiles, size, thickness, maxRoughness](RenderPassContext &ctx) -> core::Result<>
     {
         const rhi::TextureHandle texture = ctx.texture(pyramid);
         rhi::CommandEncoder &e = ctx.encoder();
@@ -615,7 +635,7 @@ SsrFeature::HiZTextures SsrFeature::declareHiZ(RenderGraph &graph, RgTexture dep
                 image(5, ctx.texture(tiles), 0);
                 desc.entries.push_back({.binding = 6,
                                         .type = rhi::BindingType::kSampledTexture,
-                                        .texture = ctx.texture(material),
+                                        .texture = ctx.texture(reflectance),
                                         .sampler = context_->nearestSampler()});
             }
             else
@@ -632,7 +652,8 @@ SsrFeature::HiZTextures SsrFeature::declareHiZ(RenderGraph &graph, RgTexture dep
                 return std::unexpected(group.error());
             }
             const PyramidPush push{{static_cast<int>(source.width), static_cast<int>(source.height), 0, 0},
-                                   {thickness, orthographic_ ? 1.0f : 0.0f, maxRoughness, 0.0f}};
+                                   {thickness, orthographic_ ? 1.0f : 0.0f, maxRoughness, 0.0f},
+                                   {depthTerms_, 0.0f, 0.0f}};
             e.bindComputePipeline(*pipeline);
             e.setBindGroup(0, *group);
             e.setPushConstants(asBytes(push));
@@ -642,7 +663,7 @@ SsrFeature::HiZTextures SsrFeature::declareHiZ(RenderGraph &graph, RgTexture dep
         }
         return {};
     };
-    graph.addPass("post.ssr.hiz", PassType::kGeneric, execute).read(depth).read(material).write(pyramid).write(tiles);
+    graph.addPass("post.ssr.hiz", PassType::kGeneric, execute).read(depth).read(reflectance).write(pyramid).write(tiles);
     return {.pyramid = pyramid, .tiles = tiles};
 }
 
@@ -661,12 +682,12 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
     RenderGraph &graph = builder.graph();
     const RgTexture scene = builder.resources().sceneColor;
     const RgTexture normals = builder.aov(Aov::kNormals);
-    const RgTexture material = builder.aov(Aov::kMaterial);
-    const RgTexture depth = builder.aov(Aov::kLinearDepth);
-    const RgTexture albedo = builder.aov(Aov::kAlbedo);
-    if (!normals.valid() || !material.valid() || !depth.valid() || !albedo.valid())
+    const RgTexture reflectance = builder.aov(Aov::kReflectance);
+    const RgTexture depth = builder.resources().sceneDepth;
+    if (!normals.valid() || !reflectance.valid() || !depth.valid())
     {
-        return makeError(ErrorCode::kInvalidArgument, "SsrFeature: the normals, material, linear-depth and albedo AOVs are not active");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "SsrFeature: the normals and reflectance AOVs are not active, or the scene has no depth");
     }
     const rhi::Extent2D size = builder.resources().renderSize;
     const SsrTrace trace = pyramidReduce_ != nullptr ? ssrTraceFor(builder.capabilities(), settings_) : SsrTrace::kLinear;
@@ -689,7 +710,7 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
     HiZTextures hiZ;
     if (trace == SsrTrace::kHiZ)
     {
-        hiZ = declareHiZ(graph, depth, material, size);
+        hiZ = declareHiZ(graph, depth, reflectance, size);
     }
     // Hi-Z : seulement les carrés qui peuvent refléter (six sommets par carré, ssr_tiles.vert) ; sinon un triangle plein écran.
     const rhi::Extent2D drawn = tileCount(size, kPyramidGroupTexels * kDrawnTileMarks);
@@ -703,8 +724,8 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
                          {pixels, 1.0f / pixels},
                          {1.0f / pixels, static_cast<float>(spacing), 0.0f}};
     // Une passe de ssr.frag : les rayons guides (`guides` nul, cible à taille réduite) ou les reflets.
-    const auto march = [this, scene, normals, material, depth, albedo, hiZ,
-                        vertices](std::shared_ptr<ShaderProgram> shader, TracePush constants, rhi::Format format, RgTexture guides)
+    const auto march = [this, scene, normals, reflectance, depth, hiZ, vertices](std::shared_ptr<ShaderProgram> shader, TracePush constants,
+                                                                                 rhi::Format format, RgTexture guides)
     {
         return [=, this](RenderPassContext &ctx) -> core::Result<>
         {
@@ -731,9 +752,8 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
             };
             sampled(0, scene, context_->linearSampler());
             sampled(1, normals, context_->nearestSampler());
-            sampled(2, material, context_->nearestSampler());
+            sampled(2, reflectance, context_->nearestSampler());
             sampled(3, depth, context_->nearestSampler());
-            sampled(4, albedo, context_->nearestSampler());
             sampled(5, hiZ.pyramid, context_->nearestSampler());
             sampled(6, hiZ.tiles, context_->nearestSampler());
             sampled(7, guides, context_->nearestSampler());
@@ -767,17 +787,19 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
         graph.addPass("post.ssr.guide", PassType::kRaster, march(*guide, constants, rhi::Format::kRG32Float, {}))
             .read(scene)
             .read(normals)
-            .read(material)
+            .read(reflectance)
             .read(depth)
-            .read(albedo)
             .read(hiZ.pyramid)
             .read(hiZ.tiles)
             .writeColor(guides, rhi::LoadOp::kClear, {-2.0f, -2.0f, 0.0f, 0.0f}); // −2 : ne reflète pas
     }
     const RgTexture out = graph.createTexture("post.ssr.out", {.format = rhi::Format::kRGBA16Float, .size = size});
     auto pass = graph.addPass("post.ssr.trace", PassType::kRaster, march(*program, push, rhi::Format::kRGBA16Float, guides));
-    pass.read(scene).read(normals).read(material).read(depth).read(albedo).writeColor(
-        out, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f}); // alpha 0 : pas de reflet à ce pixel
+    pass.read(scene)
+        .read(normals)
+        .read(reflectance)
+        .read(depth)
+        .writeColor(out, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f}); // alpha 0 : pas de reflet à ce pixel
     if (hiZ.pyramid.valid())
     {
         pass.read(hiZ.pyramid).read(hiZ.tiles);

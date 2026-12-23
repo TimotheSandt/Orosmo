@@ -1,11 +1,11 @@
 #version 450
 // REN-15 (M10 L3) : pyramide de la profondeur la plus PROCHE (x) et la plus LOINTAINE (y) pour la marche Hi-Z des réflexions écran
-// (SsrFeature, passe « post.ssr.hiz »). Le niveau 0 est la profondeur linéaire de l'AOV elle-même, lue sur place : la texture commence
+// (SsrFeature, passe « post.ssr.hiz »). Le niveau 0 est la profondeur de la scène elle-même, lue sur place : la texture commence
 // au niveau 1. Elle porte ssrScreenDepth (ssr_common.glsl) de ces profondeurs, linéaire le long d'un rayon à l'écran, et l'épaisseur
 // est déjà ajoutée à la plus lointaine : la marche compare sans calcul. Cette grandeur décroît quand la profondeur croît : la plus
 // proche est le maximum, la plus lointaine le minimum.
 // Un groupe fait quatre niveaux d'un coup (un carré de 16 × 16 texels de la source) : deux dispatchs, une seule attente, pour les
-// huit niveaux. Le premier lit l'AOV (OROSMO_SSR_FROM_DEPTH), le second le quatrième niveau. La texture est agrandie au multiple de
+// huit niveaux. Le premier lit la profondeur de la scène (OROSMO_SSR_FROM_DEPTH), le second le quatrième niveau. La texture est agrandie au multiple de
 // 2^8 au-dessus de l'image : la case (x, y) du niveau i couvre exactement les pixels de x << i à (x + 1) << i, sans reste au bord.
 // Mêmes profondeurs que ssrBuildPyramid et ssrBuildFarthestPyramid (ssr.cpp).
 // Le premier dispatch marque aussi, dans `reflectiveTiles`, les carrés de 16 × 16 pixels où un pixel au moins peut refléter : les passes
@@ -16,9 +16,9 @@
 layout(local_size_x = 8, local_size_y = 8) in;
 
 #ifdef OROSMO_SSR_FROM_DEPTH
-layout(set = 0, binding = 0) uniform sampler2D linearDepth;
+layout(set = 0, binding = 0) uniform sampler2D sceneDepth; // z inversé : 0 sans géométrie
 layout(set = 0, binding = 5, r32ui) uniform writeonly uimage2D reflectiveTiles; // un texel par groupe : 1 si un pixel y reflète
-layout(set = 0, binding = 6) uniform sampler2D material;                        // rugosité, métal
+layout(set = 0, binding = 6) uniform sampler2D reflectance;                     // a : rugosité (1 sans géométrie)
 #else
 layout(set = 0, binding = 0, rg32f) uniform readonly image2D source;
 #endif
@@ -31,6 +31,7 @@ layout(push_constant) uniform Push
 {
     ivec4 source; // xy : taille utile de la source (au-delà, la dernière ligne ou colonne est répétée)
     vec4 depth;   // x : épaisseur, y : 1 en projection orthographique, z : rugosité à partir de laquelle rien ne reflète
+    vec4 terms;   // xy : ssrDepthTerms
 } pc;
 
 shared vec2 cells[8][8]; // les cases du niveau courant du groupe
@@ -45,13 +46,15 @@ vec2 readSource(ivec2 texel, out bool mirror)
 {
 #ifdef OROSMO_SSR_FROM_DEPTH
     vec2 corner = vec2(texel * 2 + 1) / vec2(pc.source.xy); // entre les quatre texels ; au-delà du bord, l'échantillonneur le répète
-    vec4 depth = textureGather(linearDepth, corner);
-    vec4 roughness = textureGather(material, corner); // dans le même ordre que `depth`
-    mirror = any(lessThan(mix(vec4(kSsrFar), roughness, greaterThan(depth, vec4(0.0))), vec4(pc.depth.z)));
-    vec4 surface = mix(vec4(kSsrFar), depth, greaterThan(depth, vec4(0.0))); // 0 : pas de géométrie
-    float closest = min(min(surface.x, surface.y), min(surface.z, surface.w));
-    float farthest = max(max(depth.x, depth.y), max(depth.z, depth.w));
-    return ssrScreenDepth(vec2(closest, farthest + pc.depth.x), pc.depth.y != 0.0);
+    vec4 depth = textureGather(sceneDepth, corner);
+    vec4 roughness = textureGather(reflectance, corner, 3);
+    mirror = any(lessThan(roughness, vec4(pc.depth.z)));
+    vec4 surface = mix(vec4(2.0), depth, greaterThan(depth, vec4(0.0))); // 2 : plus près que tout, pas de géométrie
+    float closest = max(max(depth.x, depth.y), max(depth.z, depth.w));   // z inversé
+    float farthest = min(min(surface.x, surface.y), min(surface.z, surface.w));
+    bool orthographic = pc.depth.y != 0.0;
+    return vec2(ssrScreenRange(closest, pc.terms.xy, pc.depth.x, orthographic).x,
+                ssrScreenRange(closest > 0.0 ? farthest : 0.0, pc.terms.xy, pc.depth.x, orthographic).y);
 #else
     mirror = false;
     ivec2 last = pc.source.xy - 1;

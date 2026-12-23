@@ -256,6 +256,9 @@ class RenderFeature
     // REN-21 : AOV que ce plugin lit. Ils sont ajoutés à la passe de scène (cibles supplémentaires) tant que le plugin est
     // enregistré ; sans plugin ni demande, aucune cible de plus n'existe.
     virtual AovSet requiredAovs() const { return {}; }
+    // G1411 : vrai si ce plugin lit la profondeur de la scène (`resources().sceneDepth`) dans un shader : elle est créée échantillonnable
+    // tant qu'il est enregistré, comme avec `SceneRenderer::setDepthAsTextureEnabled(true)`. Lu à `beginFrame` ; faux par défaut.
+    virtual bool samplesSceneDepth() const noexcept { return false; }
     // REN-19 : vrai si ce plugin veut une caméra décalée d'un sous-pixel à chaque image (suite de Halton du renderer, en mode
     // `JitterMode::kAuto`), comme un mode de mise à l'échelle temporel. Lu à `beginFrame` ; faux par défaut (aucun décalage).
     virtual bool wantsJitter() const noexcept { return false; }

@@ -785,4 +785,7 @@ void main()
 #ifdef OROSMO_AOV_ALBEDO
     aovAlbedo = vec4(base.rgb, 1.0);
 #endif
+#ifdef OROSMO_AOV_REFLECTANCE
+    aovReflectance = aovReflectanceOf(base.rgb, metallic, roughness);
+#endif
 }
