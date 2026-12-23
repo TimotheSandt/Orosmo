@@ -268,6 +268,11 @@ En option, les **rayons guides** (`SsrSettings::guideSpacing`) : un rayon comple
 point que leurs voisins ont touché. Encore 11 % de moins sur les réflexions, au risque de perdre un objet très fin dans un reflet. Éteints
 par défaut.
 
+**Moins de reflets manquants.** Un rayon a droit à 64 étapes. Le long d'une arête verticale, comme le socle de la boule de verre, 7 % des rayons les
+épuisaient sans rien toucher, et le reflet avait des colonnes vides. Le rayon avance maintenant tout droit jusqu'au premier endroit où quelque
+chose peut l'arrêter, et n'essaie plus deux fois la même case. Pour le même temps, trois fois moins de pixels s'écartent d'une image calculée avec
+huit fois plus d'étapes.
+
 ## Un verre qui ne calcule que ce qui se voit
 
 La boule de verre couvre un cinquantième de l'image et coûtait un vingtième du temps du GPU. Un verre laisse passer la lumière, il ne la
@@ -389,9 +394,8 @@ objets et au pied d'une lampe posée sur un meuble, où la lumière tourne trop 
 Les passes et les images par seconde viennent de deux séries prises à deux moments : le portable ne laissait pas la même fréquence au GPU,
 chaque ligne se compare de gauche à droite seulement.
 
-Dix pixels sur 2,4 millions changent de plus d'un niveau sur 255, deux au plus. C'est éteint par défaut dans le
-moteur (`game.setAreaLightHalfResolution(true)` pour l'allumer), et allumé dans cette scène, comme les deux autres demi-résolutions
-(`--half-area-lights off` pour comparer).
+Dix pixels sur 2,4 millions changent de plus d'un niveau sur 255, deux au plus. C'est allumé par défaut
+(`game.setAreaLightHalfResolution(false)` pour l'éteindre ; `--half-area-lights off` pour comparer dans cette scène).
 
 Une lampe qui projette une ombre reste calculée pour chaque pixel, mais elle ne ralentit plus les autres : avant, une seule lampe ombrée
 ramenait toutes les lampes dans la boucle la plus lente du shader.
@@ -424,8 +428,8 @@ copie finale.
 
 L'image est identique à l'octet pour SMAA, FXAA et FSR 1, et à quelques pixels près pour le TAA et le TAAU.
 
-En option, le TAA peut lire la profondeur de la scène au lieu d'en demander une deuxième (`TaaSettings::sceneDepth`, `--taa-scene-depth on`
-dans la démo) : environ 0,1 ms de moins par image. Il voit alors les personnages d'une foule à leur vraie place, et leurs pixels changent un peu. C'est éteint par défaut.
+Le TAA lit aussi la profondeur de la scène au lieu d'en demander une deuxième (`TaaSettings::sceneDepth`) : environ 0,1 ms de moins par image. Il
+voit maintenant les personnages d'une foule à leur vraie place, et des pixels faux disparaissent autour d'eux.
 
 ## Des effets d'image qui se passent le relais
 
@@ -434,7 +438,7 @@ allégé ; restait ce qui se perd entre deux.
 
 - **FSR 1** : pour agrandir l'image, il lit douze pixels et cherche la direction du contour. Sur un mur uni ou un dégradé doux, il n'y a pas de
   contour. Son résultat ne peut de toute façon pas sortir des quatre pixels les plus proches : s'ils sont presque égaux, le programme s'arrête là.
-- **SMAA**, en option (`onOutput`) : il réécrivait tout l'écran pour ne changer que les bords. L'effet d'avant écrit alors l'image affichée, et le
+- **SMAA** : il réécrivait tout l'écran pour ne changer que les bords. L'effet d'avant écrit maintenant l'image affichée, et le
   SMAA y corrige les seuls carrés qui ont un bord.
 - **TAA** : le moteur garde son plan de travail (*render graph*) d'une image à l'autre, sauf si un effet l'en empêche. Le TAA, avec ses deux
   images gardées qui alternent, l'en empêchait. Tous les effets allumés, le processeur exécute 14 % d'instructions en moins par image.
@@ -444,13 +448,12 @@ allégé ; restait ce qui se perd entre deux.
 | Temps GPU par image | Avant (ms) | Après (ms) |
 | --- | ---: | ---: |
 | FSR 1, agrandissement à 67 % | 0,99 | 0,49 |
-| SMAA avec l'option, ses passes (GPU ralenti) | 0,96 | 0,74 |
+| SMAA, ses passes (GPU ralenti) | 0,96 | 0,74 |
 
 </Mesures>
 
 Le gain de FSR 1 dépend de l'image : moitié dans la cour de la démo, un quart dans la vallée, et une perte de 11 % si rien n'est uni.
-L'image ne change pas de plus d'un niveau sur 255. Avec l'option du SMAA, un bord dont le contraste tombe juste au seuil peut être lissé ou non :
-elle est donc éteinte par défaut.
+L'image ne change pas de plus d'un niveau sur 255. Avec le SMAA, un bord dont le contraste tombe juste au seuil peut être lissé ou non.
 
 **Un défaut ancien, trouvé en route.** Le TAA et le TAAU comparent l'image gardée aux neuf pixels voisins de l'image en cours, et la ramènent entre
 leurs couleurs si elle en sort. Près d'un bord gris, la teinte ne varie pas du tout : le simple arrondi de l'image gardée suffisait à la faire
@@ -461,11 +464,10 @@ finement, et l'effet coûte moins cher : 7 à 17 % de moins pour le TAA, 11 à 2
   src={taauStable}
   alt="Trois vues agrandies du même toit et du même sapin de la vallée. À gauche, le bord droit du sapin est coupé de points clairs ; au milieu, il est continu ; à droite, la référence, continue aussi."
 >
-  Vallée de la démo, TAAU à 67 %, agrandie six fois : réglage par défaut, `stableClip`, référence calculée seize fois plus finement.
+  Vallée de la démo, TAAU à 67 %, agrandie six fois : avant, avec `stableClip`, référence calculée seize fois plus finement.
 </Figure>
 
-Comme des pixels de bord changent, c'est une option, éteinte par défaut : `TaaSettings::stableClip`, `TaauSettings::stableClip`,
-`--taa-stable-clip on` dans la démo.
+C'est maintenant le réglage par défaut (`TaaSettings::stableClip`, `TaauSettings::stableClip`). `--taa-stable-clip off` montre l'ancien dans la démo.
 
 ## Des ombres de contact qui ne cherchent que là où il y a un contact
 
@@ -532,8 +534,7 @@ payait le double**.
 
 **Les lumières ponctuelles passent à demi-résolution.** Elles rejoignent les lampes de surface : calculées pour un pixel sur quatre, puis
 agrandies en suivant les surfaces. Le moteur repère lui-même les endroits où cela se verrait (une lampe collée au sol, un reflet
-étroit, une petite boule brillante) et y refait le calcul entier. Même réglage qu'avant, `game.setAreaLightHalfResolution(true)`, éteint par
-défaut.
+étroit, une petite boule brillante) et y refait le calcul entier. C'est allumé par défaut ; `game.setAreaLightHalfResolution(false)` l'éteint.
 
 **Un gaspillage trouvé au bord des objets.** Une carte graphique calcule toujours les pixels par carrés de 2 × 2, même si le triangle n'en
 touche qu'un. Les autres (*helper pixels*) sont jetés. Au contour d'un objet, ces pixels-là faisaient le calcul complet de toutes les lampes, pour rien. Ils

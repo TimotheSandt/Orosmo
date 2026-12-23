@@ -49,6 +49,7 @@ machine renvoie `ErrorCode::kUnsupported` avec la raison.
 | `surface.size` | `Extent2D` | `{1, 1}` | taille du backbuffer hors écran ; ignoré avec une fenêtre |
 | `validation` | `bool` | `true` | `GL_KHR_debug` ou couches de validation Vulkan ; les erreurs sont comptées |
 | `syncValidation` | `bool` | `true` | avec `validation`, sous Vulkan : validation de synchronisation en plus (barrières) ; chère en temps CPU |
+| `threadValidation` | `bool` | `true` | avec `validation`, sous Vulkan : contrôle des objets utilisés par deux fils à la fois ; chère en temps CPU, coupée par l'application en fenêtre |
 | `vsync` | `bool` | `false` | synchronisation verticale au départ ; réglable ensuite par `setVSync` |
 | `directPresentation` | `bool` | `true` | Vulkan : dessin direct dans l'image de la fenêtre au lieu d'une copie ; sans effet sur OpenGL et hors écran |
 | `appName` | `std::string` | `"engine"` | nom de l'application transmis au backend |
