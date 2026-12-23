@@ -17,6 +17,7 @@
 #include "../../include/orosmo/coords.glsl"
 #include "../frame_data.glsl"
 #ifdef OROSMO_SSR_IBL
+#include "../../include/orosmo/pbr.glsl" // baseReflectance, lue par ibl.glsl
 #include "../ibl.glsl"
 #endif
 #ifdef OROSMO_GI
