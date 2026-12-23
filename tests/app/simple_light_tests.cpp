@@ -1131,6 +1131,21 @@ TEST_SUITE("app/simple/gpu")
             const auto whole = d.picture();
             CHECK(passes() == 0);
             CHECK(largestDifference(half, whole) <= 8);
+
+            // A second game refused by an application that already runs one leaves its setting alone ; `detach` gives back the
+            // application's own.
+            Game second(settings40(backend, &d.clock, false));
+            second.addScene<Probe40>("probe");
+            second.setAreaLightHalfResolution(true);
+            CHECK_FALSE(second.attach(*d.application, "probe").has_value());
+            CHECK_FALSE(d.application->scene().halfAreaLights());
+            d.game.detach();
+            d.application->scene().setHalfAreaLights(true); // the application's own
+            d.game.setAreaLightHalfResolution(false);
+            REQUIRE(d.game.attach(*d.application, "probe").has_value());
+            CHECK_FALSE(d.application->scene().halfAreaLights());
+            d.game.detach();
+            CHECK(d.application->scene().halfAreaLights());
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

@@ -120,6 +120,7 @@ class ForwardPlusLighting final : public RenderFeature
     std::optional<std::uint64_t> passSignature() const override;
     // A75.3 : variante OROSMO_FORWARD_PLUS des maillages (`forwardPlusDefines()`), lue par `SceneRenderer::shaderDefines()`.
     std::vector<Define> shaderDefines() const override;
+    bool usesLightClusters() const noexcept override { return true; }
 
     // Nouveaux réglages (tampons recréés à la prochaine image) ; refusés (kInvalidArgument) s'ils ne sont pas valides.
     core::Result<> setSettings(const ForwardPlusSettings &settings);

@@ -231,16 +231,14 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     return defines;
 }
 
-bool SceneRenderer::wantsHalfAreaTile() const
+bool SceneRenderer::wantsHalfAreaTile() const noexcept
 {
     if (!halfAreaLights_ || (halfAreaKept_ == 0 && !hasUnshadowedAreaLights()))
     {
         return false;
     }
     // En forward+, un pixel suit la liste de son cluster : aucun programme ne lirait la tuile.
-    return std::ranges::none_of(
-        features_, [](const std::unique_ptr<RenderFeature> &feature)
-        { return std::ranges::any_of(feature->shaderDefines(), [](const Define &d) { return d.first == "OROSMO_FORWARD_PLUS"; }); });
+    return std::ranges::none_of(features_, [](const std::unique_ptr<RenderFeature> &feature) { return feature->usesLightClusters(); });
 }
 
 std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
@@ -677,6 +675,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
 
     RenderTargetInfo info;
     info.size = {static_cast<std::uint32_t>(frameWidth_), static_cast<std::uint32_t>(frameHeight_)};
+    // Avant les AOV : la tuile décide des normales, donc de la place des autres cibles, la même pour les définitions de shader (G1380).
+    halfAreaKept_ = !halfAreaLights_ ? 0 : hasUnshadowedAreaLights() ? kHalfAreaKeptFrames : halfAreaKept_ - std::min(halfAreaKept_, 1u);
     aovActive_ = activeAovs();
     if (aovActive_.count() + 1 > device_.capabilities().maxColorAttachments)
     {
@@ -686,7 +686,6 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     aovLayout_ = AovLayout(aovActive_);
     info.colorFormats = aovLayout_.colorFormats(sceneColorFormat_); // sans AOV : la couleur seule, comme avant
     info.depth = true;
-    halfAreaKept_ = !halfAreaLights_ ? 0 : hasUnshadowedAreaLights() ? kHalfAreaKeptFrames : halfAreaKept_ - std::min(halfAreaKept_, 1u);
     halfTiles_ = halfLightingTiles();
     halfFeatures_.clear();
     for (const auto &feature : features_)
