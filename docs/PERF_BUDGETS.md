@@ -509,7 +509,7 @@ les deux agrandissements, les témoins tournent sur une image plus petite, donc 
 | TAA : `aa.taa.resolve` | 1,29 ms | **1,05 ms** |
 | TAA : `aa.taa.copy` | 0,19 ms | 0 |
 | TAA : total de l'image, dont 0,14 ms gagnées par les lampes (G1420) | 2,75 ms | 2,17 ms |
-| TAA avec `TaaSettings::sceneDepth` (option, G1436) : total | | 2,06 (contre 2,16 éteinte, même série) ms |
+| TAA avec `TaaSettings::sceneDepth` (option, G1436) : total | | 2,06 ms (contre 2,16 éteinte, même série) |
 | TAAU à 0,67 : passe `upscale` | 1 | **0,61** |
 | TAAU à 0,67 : total de l'image (temps bruts, GPU stable) | 2,84 ms | 1,98 ms |
 | SMAA : ses passes ensemble | 0,59 ms | **0,46 ms** |
