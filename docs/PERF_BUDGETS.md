@@ -459,6 +459,36 @@ Essais non gardés : deux boucles à part, les lampes ombrées après les ombres
 d'avance (58,2 contre 57,9) ; repli de la tuile à 25 ou 12 % d'écart entre voisins au lieu de 6 (38,3 partout, plus de pixels changés) ;
 passe `area.half` en deux temps, de loin puis de près (le compilateur reste en SIMD8).
 
+### Anticrénelage et mise à l'échelle (2026-12-23, G1430 à G1434)
+
+Banc de comparaison hors du dépôt (une pièce fixe, bloom et tonemapping), release, 1430 × 1683, Vulkan, 10e centile de 80 images, médiane de trois ou
+quatre tours en ordre alterné. La machine était partagée et la fréquence du GPU changeait d'un lancement à l'autre : chaque lancement est
+ramené à la même durée de deux passes témoins (`post.tonemap` + `post.bloom.down0`, 0,39 ms). À comparer entre colonnes seulement ; pour
+les deux agrandissements, les témoins tournent sur une image plus petite, donc seul le rapport compte.
+
+| | Avant | Après |
+| --- | ---: | ---: |
+| TAA : `aa.taa.resolve` | 1,29 ms | **0,91 ms** |
+| TAA : `aa.taa.copy` | 0,19 ms | 0 |
+| TAA : total de l'image | 2,75 ms | 2,17 ms |
+| TAAU à 0,67 : passe `upscale` | 1 | **0,55** |
+| TAAU à 0,67 : total de l'image | 1 | 0,65 |
+| SMAA : ses passes ensemble | 0,59 ms | **0,46 ms** |
+| SMAA : dont marquage des carrés, poids, mélange et retour | 0 ; 0,19 ; 0,23 ms | 0,05 ; 0,13 ; 0,10 ms |
+| SMAA : total de l'image | 1,64 ms | 1,53 ms |
+| FSR 1 à 0,67 : passe `upscale` | 1 | 0,97 |
+
+Compilateur Intel (Mesa 26.1.6) : `taa_resolve.frag` 675 instructions et 34 lectures ou écritures → 561 et 24, en SIMD16 ; `taau_resolve.frag`
+735 et 29 en SIMD8 → 622 et 23 en SIMD16 ; EASU 442 et 14 en SIMD8 → 443 et 13 en SIMD16.
+
+Image, après le même nombre d'images : SMAA, FXAA et FSR 1 identiques à l'octet, Vulkan et OpenGL. TAA et TAAU : des pixels isolés changent (arrondis). Image de mesure
+(2,4 millions de pixels) : TAA 4 pixels au-delà d'un niveau, 2/255 au plus ; TAAU 41 pixels, 10/255 au plus. Seconde image, plus chargée
+(605 000 pixels) : TAA 20 pixels sous Vulkan et 70 sous OpenGL, 6/255 au plus ; TAAU 71 et 74 pixels, 24/255 au plus.
+
+Essais non gardés : couleurs du TAA en demi-flottants (`float16_t` : 602 instructions au lieu de 561, non mesuré en temps) ; marquage du SMAA par
+carrés de 32 pixels, 289 lectures chacun (0,15 ms : trop peu de fils, qui attendent leurs lectures ; 0,09 ms avec 25 lectures par carré de 8, 0,05
+avec 16).
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

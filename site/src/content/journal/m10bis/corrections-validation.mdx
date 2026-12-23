@@ -363,6 +363,32 @@ moteur (`game.setAreaLightHalfResolution(true)` pour l'allumer), et allumé dans
 Une lampe qui projette une ombre reste calculée pour chaque pixel, mais elle ne ralentit plus les autres : avant, une seule lampe ombrée
 ramenait toutes les lampes dans la boucle la plus lente du shader.
 
+## Un anticrénelage moins cher
+
+Quatre techniques lissent les bords en escalier (*anti-aliasing*) ou agrandissent une image rendue plus petite. Aucune ne change de recette,
+toutes font moins de travail :
+
+- **TAA** : il mélange l'image avec les précédentes, qu'il doit donc garder. Il écrivait son résultat, puis le recopiait pour les effets
+  suivants. Ils lisent maintenant directement l'image gardée. Il réutilise aussi la profondeur de la scène au lieu d'en demander une deuxième.
+- **TAAU** : le même principe, à la taille de l'écran. Son programme gardait trop de valeurs à la fois pour que la carte Intel traite seize
+  pixels ensemble (*SIMD16*) ; elle n'en traitait que huit. Relire neuf pixels dans un cas rare, au lieu de les garder tout le temps,
+  suffit à débloquer les seize.
+- **SMAA** : après avoir cherché les bords, il parcourait et réécrivait l'image entière. Il ne touche plus qu'aux carrés de 32 pixels qui
+  ont un bord : un sur dix dans la scène de mesure.
+- **FXAA et SMAA**, quand ils passent en dernier, écrivent droit dans l'image affichée : une copie plein écran de moins.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre ; 10e centile de 80 images, médiane de trois ou quatre tours en ordre alterné, temps ramenés à la même fréquence du GPU par deux passes témoins" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| TAA, copie comprise | 1,48 | 0,91 |
+| SMAA | 0,59 | 0,46 |
+
+</Mesures>
+
+L'agrandissement TAAU, lui, prend 45 % de temps en moins. L'image reste la même : identique à l'octet pour SMAA, FXAA et FSR 1 ;
+quelques dizaines de pixels isolés, sur plus d'un demi-million, bougent un peu pour le TAA et le TAAU.
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603
