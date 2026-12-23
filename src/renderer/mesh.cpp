@@ -287,7 +287,8 @@ void Mesh::setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t fi
 {
     vertexBuffer_ = std::move(vertices);
     firstVertex_ = firstVertex;
-    vertexOwner_ = std::move(owner);
+    // Tenue par une poignée à ce maillage et à ses copies (`share`) : son nombre dit si la place est partagée entre maillages.
+    vertexOwner_ = owner != nullptr ? std::make_shared<const std::shared_ptr<const void>>(std::move(owner)) : nullptr;
     staticVertices_ = false;
     ++vertexRevision_;
 }
@@ -503,23 +504,29 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
     {
         return makeError(ErrorCode::kOutOfRange, "Mesh::updateVertices: offset beyond the vertex buffer");
     }
-    if (vertexOwner_ == nullptr && vertexBuffer_.use_count() > 1)
+    const std::uint64_t stride = layouts_->buffers.front().stride;
+    if (vertexOwner_ != nullptr ? vertexOwner_.use_count() > 1 : vertexBuffer_.use_count() > 1)
     {
-        // Sommets partagés (`share`) : ce maillage reçoit d'abord les siens, les autres gardent les leurs.
-        auto bytes = vertexBuffer_->read(0, vertexBytes_);
+        // Sommets partagés (`share`), tampon entier ou place dans un tampon commun : ce maillage reçoit d'abord les siens, les autres
+        // gardent les leurs.
+        auto bytes = vertexBuffer_->read(std::uint64_t{firstVertex_} * stride, vertexBytes_);
         if (!bytes)
         {
             return std::unexpected(bytes.error());
         }
-        auto own = GpuBuffer::create(*device_, vertexBuffer_->desc(), *bytes);
+        rhi::BufferDesc desc = vertexBuffer_->desc();
+        desc.size = vertexBytes_;
+        auto own = GpuBuffer::create(*device_, desc, *bytes);
         if (!own)
         {
             return std::unexpected(own.error());
         }
         vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*own));
+        firstVertex_ = 0;
+        vertexOwner_.reset(); // la place reste à l'autre maillage
     }
     staticVertices_ = false;
-    const std::uint64_t first = std::uint64_t{firstVertex_} * layouts_->buffers.front().stride;
+    const std::uint64_t first = std::uint64_t{firstVertex_} * stride;
     auto written = vertexBuffer_->update(first + offsetFloats * sizeof(float), std::as_bytes(data));
     vertexRevision_ += written ? 1u : 0u;
     return written;

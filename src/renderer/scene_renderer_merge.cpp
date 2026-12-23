@@ -92,7 +92,7 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
         const SceneDraw &y = draws_[b];
         return x.pipeline == y.pipeline && x.prepassPipeline == y.prepassPipeline && x.textureGroup == y.textureGroup &&
                x.vertexBuffer == y.vertexBuffer && x.indexBuffer == y.indexBuffer && x.lightmapUvBuffer == y.lightmapUvBuffer &&
-               x.count == y.count && x.lights == y.lights && x.pushSize == y.pushSize &&
+               x.vertexOffset == y.vertexOffset && x.count == y.count && x.lights == y.lights && x.pushSize == y.pushSize &&
                std::ranges::equal(std::span(pushBytes_).subspan(x.pushOffset, x.pushSize),
                                   std::span(pushBytes_).subspan(y.pushOffset, y.pushSize));
     };
@@ -266,7 +266,7 @@ void SceneRenderer::playMerged(rhi::CommandEncoder &e, const MergedDraws &merged
     }
     e.setBindGroup(2, modelTableGroup_);
     pushDrawConstants(e, draw, prepass);
-    e.setVertexBuffer(0, draw.vertexBuffer);
+    e.setVertexBuffer(0, draw.vertexBuffer, draw.vertexOffset);
     if (!draw.lightmapUvBuffer.isNull())
     {
         e.setVertexBuffer(Mesh::kLightmapUvBinding, draw.lightmapUvBuffer);
