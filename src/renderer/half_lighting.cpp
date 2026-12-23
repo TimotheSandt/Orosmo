@@ -1,5 +1,7 @@
 #include "orosmo/renderer/half_lighting.hpp"
 
+#include "orosmo/renderer/forward_plus.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <span>
@@ -36,7 +38,7 @@ HalfLighting::~HalfLighting()
 void HalfLighting::frameEnded() noexcept { groups_.frameEnded(); }
 
 core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library, const std::filesystem::path &shaderDirectory,
-                                    rhi::Extent2D renderSize, std::uint32_t tiles)
+                                    rhi::Extent2D renderSize, std::uint32_t tiles, bool clustered)
 {
     device_ = &device;
     if (guide_ == nullptr)
@@ -48,14 +50,15 @@ core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library,
         }
         guide_ = *program;
     }
-    if (area_ == nullptr && (tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380
+    if ((area_ == nullptr || areaClustered_ != clustered) && (tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380, G1423
     {
-        auto program = library.loadCompute(shaderDirectory / "area_half.comp");
+        auto program = library.loadCompute(shaderDirectory / "area_half.comp", clustered ? forwardPlusDefines() : std::vector<Define>{});
         if (!program)
         {
             return std::unexpected(program.error());
         }
         area_ = *program;
+        areaClustered_ = clustered;
     }
     if (sampler_.isNull())
     {
@@ -121,7 +124,7 @@ core::Result<> HalfLighting::declareArea(RenderGraph &graph, PipelineCache &pipe
     {
         return makeError(ErrorCode::kInvalidArgument, "HalfLighting: the area light tile was not asked for (ensure)");
     }
-    declareTile(graph, pipelines, targets, "area.half", *area_, kHalfAreaTile);
+    declareTile(graph, pipelines, targets, kHalfAreaPass, *area_, kHalfAreaTile);
     return {};
 }
 

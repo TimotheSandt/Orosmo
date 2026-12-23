@@ -185,6 +185,7 @@ GpuLight gpuLight(const Light &l) noexcept
     g.halfHeight = l.halfHeight;
     g.twoSided = l.twoSided ? 1.0f : 0.0f;
     g.boundingRadius = isAreaLight(l.type) ? areaLightBoundingRadius(l) : 0.0f;
+    g.reach = ranged ? g.range + g.boundingRadius : kGpuEndlessReach;
     if (l.type == LightType::kRect)
     {
         if (l.halfHeight > l.halfWidth) // largeur : le plus grand côté, coupé en morceaux d'un allongement de 1,5 au plus, trois au plus
@@ -253,6 +254,7 @@ bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept
     out.halfHeight = first.halfHeight;
     out.halfDepth = faces[2].halfHeight;
     out.boundingRadius = glm::length(glm::vec3(out.halfWidth, out.halfHeight, out.halfDepth));
+    out.reach = out.range + out.boundingRadius;
     store(out.position, center);
     out.twoSided = 1.0f; // les faces cachées sont écartées avant l'intégrale : ni demi-espace à tester, ni signe à garder
     return true;
@@ -330,28 +332,36 @@ core::Result<LightManager> LightManager::create(rhi::Device &device, std::uint32
     return out;
 }
 
+void LightManager::changed() noexcept
+{
+    dirty_ = true;
+    unshadowedAreas_.reset();
+}
+
 void LightManager::setAmbientLight(const glm::vec3 &color, float strength)
 {
     ambient_ = ambientLight(color, strength);
-    dirty_ = true;
+    changed();
 }
 
 void LightManager::resetAmbientLight()
 {
     ambient_ = ambientLight(glm::vec3(1.0f), 0.0f);
-    dirty_ = true;
+    changed();
 }
 
 void LightManager::addLight(const Light &light)
 {
     lights_.push_back(light);
-    dirty_ = true;
+    hadAreaLight_ = hadAreaLight_ || isAreaLight(lights_.back().type); // `light` a pu être une lumière de ce tableau, déplacé depuis
+    changed();
 }
 
 void LightManager::addLights(const std::vector<Light> &lights)
 {
     lights_.insert(lights_.end(), lights.begin(), lights.end());
-    dirty_ = true;
+    hadAreaLight_ = hadAreaLight_ || std::ranges::any_of(lights, [](const Light &l) { return isAreaLight(l.type); });
+    changed();
 }
 
 core::Result<> LightManager::setLight(std::size_t index, const Light &light)
@@ -362,7 +372,8 @@ core::Result<> LightManager::setLight(std::size_t index, const Light &light)
                                                                  " >= " + std::to_string(lights_.size()) + " lights");
     }
     lights_[index] = light;
-    dirty_ = true;
+    hadAreaLight_ = hadAreaLight_ || isAreaLight(light.type);
+    changed();
     return {};
 }
 
@@ -371,7 +382,7 @@ void LightManager::removeLight(std::size_t index)
     if (index < lights_.size())
     {
         lights_.erase(lights_.begin() + static_cast<std::ptrdiff_t>(index));
-        dirty_ = true;
+        changed();
     }
 }
 
@@ -380,7 +391,7 @@ void LightManager::removeLight(const Light &light)
     if (auto it = std::ranges::find(lights_, light); it != lights_.end())
     {
         lights_.erase(it);
-        dirty_ = true;
+        changed();
     }
 }
 
@@ -389,7 +400,7 @@ void LightManager::setBakedLighting(BakedLightingState state) noexcept
     if (state != baked_)
     {
         baked_ = state;
-        dirty_ = true;
+        changed();
     }
 }
 
@@ -398,7 +409,7 @@ void LightManager::setRealtimeShadows(bool drawn) noexcept
     if (drawn != realtimeShadows_)
     {
         realtimeShadows_ = drawn;
-        dirty_ = true;
+        changed();
     }
 }
 
@@ -409,19 +420,39 @@ bool LightManager::areaLightShadows() const noexcept
                                { return isAreaLight(l.type) && resolveShadowBehavior(l.mobility, l.shadowMode, baked_).realtime; });
 }
 
-bool LightManager::unshadowedAreaLights() const noexcept
+std::uint32_t LightManager::unshadowedAreaLightCount() const noexcept
 {
-    return std::ranges::any_of(lights_,
-                               [this](const Light &l)
-                               {
-                                   if (!isAreaLight(l.type))
-                                   {
-                                       return false;
-                                   }
-                                   const ShadowBehavior behavior = resolveShadowBehavior(l.mobility, l.shadowMode, baked_);
-                                   return behavior.lights && !(realtimeShadows_ && behavior.realtime) &&
-                                          lightRange(l) > 0.0f; // sinon éteinte
-                               });
+    if (unshadowedAreas_)
+    {
+        return *unshadowedAreas_;
+    }
+    const auto counts = [this](const Light &l)
+    {
+        if (!isAreaLight(l.type))
+        {
+            return false;
+        }
+        const ShadowBehavior behavior = resolveShadowBehavior(l.mobility, l.shadowMode, baked_);
+        return behavior.lights && !(realtimeShadows_ && behavior.realtime) && lightRange(l) > 0.0f; // sinon éteinte
+    };
+    constexpr std::size_t kFaces = 6;
+    std::uint32_t count = 0;
+    for (std::size_t i = 0; i < lights_.size(); ++i)
+    {
+        if (!counts(lights_[i]))
+        {
+            continue;
+        }
+        ++count;
+        GpuLight box;
+        const std::span<const Light> rest = std::span(lights_).subspan(i);
+        if (rest.size() >= kFaces && std::ranges::all_of(rest.first(kFaces), counts) && boxLightFromFaces(rest.first(kFaces), box))
+        {
+            i += kFaces - 1; // un pavé (packLights)
+        }
+    }
+    unshadowedAreas_ = count;
+    return count;
 }
 
 core::Result<> LightManager::upload()

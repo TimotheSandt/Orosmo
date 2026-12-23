@@ -7,7 +7,8 @@
 // addFrameBinding). Le forward et le forward+ utilisent la même fonction d'éclairage dans le même ordre : même image (une lumière
 // écartée d'un cluster n'apporte exactement rien, lights.glsl).
 //
-// Budgets réglables : `maxLights` (lumières examinées, dans l'ordre du tampon ; les suivantes sont ignorées) et
+// Budgets réglables : `maxLights` (lumières examinées parmi celles qui éclairent, dans l'ordre du tampon, celles de surface
+// en dernier ; les suivantes sont ignorées) et
 // `maxLightsPerCluster` (lumières listées par cluster ; au-delà, le cluster est « en débordement » et les suivantes sont ignorées).
 // Capacités (règle 11) : compute et cinq emplacements de tampons de stockage au moins ; sinon `supports` est faux et
 // `enableForwardPlus` refuse (kUnsupported) : l'application garde le forward.
@@ -65,6 +66,12 @@ struct ForwardPlusSettings
 
     std::uint32_t clusterCount() const noexcept { return gridX * gridY * gridZ; }
 };
+
+// Entrée de la liste d'un cluster (clusters.glsl) : rang de la lumière, et ces bits (G1423). Les lumières de surface sont à la fin de la
+// liste, celles qui n'ont pas d'ombre en dernier.
+inline constexpr std::uint32_t kClusterAreaBit = 0x80000000u;       // lumière de surface
+inline constexpr std::uint32_t kClusterUnshadowedBit = 0x40000000u; // et sans ombre en temps réel
+inline constexpr std::uint32_t kClusterRankMask = 0x3fffffffu;
 
 // En-tête du tampon de la grille (std430), suivi d'un `uint` par cluster. Même disposition que `ClusterGrid` (clusters.glsl).
 struct GpuClusterHeader

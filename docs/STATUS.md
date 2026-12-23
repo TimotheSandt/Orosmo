@@ -33,6 +33,24 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, performances : boucle des lumières, lampes de surface en forward+ (`fix/M10bis-perf3-lampes`, G1420 à G1423)
+
+Branche `fix/M10bis-perf3-lampes` (2026-12-23), sur `dev` (#202).
+- **Programmes sans lumières de surface** (G1420) : tant que la scène n'en a pas, leur calcul n'est plus dans `mesh.frag`, `mesh_pbr.frag` ni
+  le programme des foules (`OROSMO_NO_AREA_LIGHTS`, `LightManager::hadAreaLight`, `SceneRenderer::keepAreaLights`).
+- **Boucle des lumières** (G1421) : portée vérifiée sur les 32 premiers octets d'une lumière (`GpuLight::reach`), Phong en produits scalaires
+  (`lightFalloff`, `phongLobes` dans `shaders/include/orosmo/lights.glsl`).
+- **Seuil de la tuile des lampes** (G1422) : `SceneRenderer::setHalfAreaMinimum`, 10 lampes, 3 avec une autre demi-résolution, le
+  double en forward+.
+- **Forward+** (G1423) : listes des clusters rangées, boucle à part et tuile pour les lampes de surface.
+- **Mesuré** (`docs/PERF_BUDGETS.md`, « Boucle des lumières »), 1430 × 1683, Vulkan : 100 lumières ponctuelles
+  17,5 → 5,1 ms par image (forward+ 6,7 → 3,2) ; 100 lampes de surface en forward+ 11,7 → 5,6 ; une seule lampe 1,9 → 1,3 ; vallée et foule
+  revenues à leur temps d'avant le 2026-12-22.
+- **Image** : 1/255 d'écart au plus dans la scène `lighting` et avec 100 lumières ponctuelles.
+- **Tests** : « G1420 » à « G1423 » (`tests/renderer/area_light_tests.cpp`), `lights.glsl` (`forward_plus_tests.cpp`), foule avec et sans lampe
+  (`tests/anim/crowd_tests.cpp`), Vulkan et OpenGL. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G142*,*lights.glsl*,*one crowd agent*"`.
+  Démo : `make run ARGS="--lights 100"`.
+
 ## M10 bis, performances : lampes, ombres et shader de scène ensemble (`fix/M10bis-perf2-lumiere`, G1380, G1400)
 
 Branche `fix/M10bis-perf2-lumiere` (2026-12-22), sur `fix/M10bis-perf-ombres`.

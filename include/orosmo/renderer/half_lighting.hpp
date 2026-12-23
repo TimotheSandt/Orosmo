@@ -37,6 +37,8 @@ inline constexpr std::uint32_t kHalfShadowTile = 2;
 inline constexpr std::uint32_t kHalfAreaTile = 3;     // G1380 (OROSMO_HALF_AREA_TILE)
 inline constexpr std::uint32_t kHalfShadowLights = 4; // voies de la tuile des ombres (OROSMO_SHADOW_HALF_LIGHTS)
 
+inline constexpr const char *kHalfAreaPass = "area.half"; // passe qui remplit kHalfAreaTile
+
 // G1315 : pixels sans assez de voisins sur leur surface (`SceneRenderer::setHalfLightingEdges`).
 enum class HalfLightingEdges : std::uint8_t
 {
@@ -81,9 +83,10 @@ class HalfLighting
     HalfLighting(const HalfLighting &) = delete;
     HalfLighting &operator=(const HalfLighting &) = delete;
 
-    // Texture à la bonne taille pour ces tuiles, programme du repère : rien si déjà faits.
+    // Texture à la bonne taille pour ces tuiles, programme du repère : rien si déjà faits. `clustered` : la tuile des lumières de surface
+    // suit la liste du cluster de chaque pixel (forward+, G1423) au lieu de toutes les parcourir.
     core::Result<> ensure(rhi::Device &device, ShaderLibrary &library, const std::filesystem::path &shaderDirectory,
-                          rhi::Extent2D renderSize, std::uint32_t tiles);
+                          rhi::Extent2D renderSize, std::uint32_t tiles, bool clustered = false);
     // Importe la texture et déclare la passe « half.guide » (elle lit le groupe 0 de l'image : FrameData).
     core::Result<HalfLightingTargets> declareGuide(RenderGraph &graph, PipelineCache &pipelines, RgTexture depth, RgTexture normals);
     // G1380 : passe « area.half », qui remplit kHalfAreaTile (elle lit le groupe 0 de l'image : caméra, lumières, FrameData) ; `ensure` a
@@ -109,6 +112,7 @@ class HalfLighting
     std::uint32_t tileCount_ = 0;
     std::shared_ptr<ShaderProgram> guide_;
     std::shared_ptr<ShaderProgram> area_; // G1380 : chargé à la première demande de sa tuile
+    bool areaClustered_ = false;          // `area_` est la variante du forward+
     BindGroupCache groups_;
 };
 

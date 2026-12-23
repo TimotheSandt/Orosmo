@@ -281,8 +281,13 @@ TEST_SUITE("renderer/render-api")
             ApiScene scene(backend);
             REQUIRE(scene.gpu.device);
             rd::SceneRenderer &r = *scene.renderer;
+            // G1420 : sans lumière de surface, une seule définition, qui retire leur calcul ; gardé, aucune.
+            CHECK(r.shaderDefines() == std::vector<rd::Define>{{rd::kNoAreaLightsDefine, "1"}});
+            const std::uint64_t bare = r.revision();
+            r.keepAreaLights();
             CHECK(r.shaderDefines().empty());
             const std::uint64_t first = r.revision();
+            CHECK(first > bare);
             CHECK(r.revision() == first);
 
             REQUIRE(r.addFeature(std::make_unique<DefineFeature>("OROSMO_TEST_A")).has_value());
