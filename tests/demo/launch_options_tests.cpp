@@ -289,6 +289,13 @@ TEST_SUITE("Demo launch options")
         CHECK(withOutput->smaaOnOutput);
         const char *outputAlone[] = {"Orosmo", "--smaa-on-output", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(3, outputAlone).has_value());
+        // Le TAAU remplace `--aa` : `stableClip` vaut alors pour lui ; le SMAA, lui, n'est plus là.
+        const char *clipReplaced[] = {"Orosmo", "--aa", "taa", "--upscale", "taau", "--taa-stable-clip", "on"};
+        const auto clipForTaau = demo::parseLaunchOptions(7, clipReplaced);
+        REQUIRE(clipForTaau.has_value());
+        CHECK(clipForTaau->taaStableClip);
+        const char *outputReplaced[] = {"Orosmo", "--aa", "smaa", "--upscale", "taau", "--smaa-on-output", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(7, outputReplaced).has_value());
     }
 
     TEST_CASE("launch options parse --instances; none by default (REN-28)")
