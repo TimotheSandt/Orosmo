@@ -1,16 +1,19 @@
-// G1464 : maillages de même topologie dans les mêmes tampons (`MeshPool`), dessinés en un seul appel (G1462) avec la même image qu'un par
+// G1464 : maillages de même topologie dans les mêmes tampons (`MeshPool`), dessinés ensemble (G1462) avec la même image qu'un par
 // un ; places rendues et reprises ; ce qui ne peut pas être partagé garde ses tampons.
 #include <doctest/doctest.h>
 
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/light.hpp>
+#include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/mesh_pool.hpp>
 #include <orosmo/renderer/render_context.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <memory>
 #include <optional>
@@ -109,7 +112,7 @@ TEST_SUITE("renderer/mesh-pool")
         }
     }
 
-    TEST_CASE("G1462 boxes of a pool are drawn in one call: same picture as one by one")
+    TEST_CASE("G1462 boxes of a pool are drawn together: same picture as one by one")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -175,6 +178,142 @@ TEST_SUITE("renderer/mesh-pool")
             REQUIRE((*renderer)->setDebugView(rd::DebugView::kAlbedo).has_value());
             (void)picture(true);
             CHECK((*renderer)->mergedDrawCount() == 0);
+            CHECK(gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE(
+        "G1462 merged draws follow the scene's programs when the first area light arrives, between two images or in the middle of one")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr Extent2D kSize{64, 64};
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            auto context = rd::RenderContext::create(*gpu.device, tests::repoRoot(__FILE__) / "shaders" / "rhi");
+            auto defaults = rd::PbrDefaults::create(*gpu.device);
+            REQUIRE(defaults.has_value());
+            rd::PbrMaterialDesc desc;
+            desc.params.baseColorFactor = {0.9f, 0.6f, 0.3f, 1.0f};
+            auto material = rd::PbrMaterial::create(*gpu.device, desc, *defaults);
+            REQUIRE(material.has_value());
+            rd::MeshPool pool;
+            std::vector<rd::Mesh> meshes; // sans programme imposé : ceux de la scène, un par sorte (couleurs, PBR)
+            for (int i = 0; i < 48; ++i)
+            {
+                const float t = static_cast<float>(i) / 48.0f;
+                const bool pbr = i % 2 == 1;
+                auto data = rd::MeshBuilder(pbr ? rd::MeshLayout::kPbr : rd::MeshLayout::kColored)
+                                .addBox(glm::vec3(0.12f + 0.15f * t), {t, 1.0f - t, 0.5f, 1.0f})
+                                .build();
+                REQUIRE(data.has_value());
+                auto mesh = pool.create(*gpu.device, *data);
+                REQUIRE(mesh.has_value());
+                mesh->setPosition({static_cast<float>(i % 8) * 0.7f - 2.5f, static_cast<float>(i / 8) * 0.7f - 1.8f, 0.4f * t});
+                mesh->setRotation({20.0f * t, 50.0f * t, 0.0f});
+                if (pbr)
+                {
+                    mesh->setMaterial(*material);
+                }
+                meshes.push_back(std::move(*mesh));
+            }
+            rd::Camera camera;
+            camera.setAspect(kSize.width, kSize.height);
+            camera.setPosition({0.0f, 0.0f, 6.0f});
+            camera.setOrientation({0.0f, 0.0f, -1.0f});
+            const TextureHandle out = gpu.target(Format::kRGBA8Unorm, kSize, "output");
+
+            // La première lampe de surface arrive avant le dessin `at` de la deuxième image. Une scène neuve par essai : elle garde ensuite
+            // les programmes complets (SceneRenderer::keepAreaLights).
+            struct Run
+            {
+                std::vector<std::vector<std::byte>> pictures;
+                std::vector<std::uint32_t> merged;
+            };
+            const auto run = [&](bool merging, int at)
+            {
+                Run result;
+                auto renderer = rd::SceneRenderer::create(*context);
+                REQUIRE(renderer.has_value());
+                auto lights = rd::LightManager::create(*gpu.device);
+                REQUIRE(lights.has_value());
+                lights->setAmbientLight(glm::vec3(1.0f), 0.2f);
+                REQUIRE(lights->upload().has_value());
+                (*renderer)->setLights(&*lights);
+                (*renderer)->setOutputResolution(static_cast<int>(kSize.width), static_cast<int>(kSize.height));
+                (*renderer)->setDrawMerging(merging);
+                const auto bare = [&]
+                {
+                    return std::ranges::any_of((*renderer)->shaderDefines(),
+                                               [](const rd::Define &define) { return define.first == rd::kNoAreaLightsDefine; });
+                };
+                for (int image = 0; image < 3; ++image)
+                {
+                    gpu.run(
+                        [&](CommandEncoder &e)
+                        {
+                            const auto light = [&]
+                            {
+                                lights->addLight(rd::rectLight({.position = {0.0f, 2.5f, 2.0f},
+                                                                .direction = {0.0f, -1.0f, -0.6f},
+                                                                .width = 3.0f,
+                                                                .height = 1.0f,
+                                                                .intensity = 6.0f,
+                                                                .range = 12.0f}));
+                                REQUIRE(lights->upload().has_value());
+                            };
+                            CHECK(bare() == (image < 2)); // les programmes de la scène n'ont le calcul qu'après l'arrivée de la lampe
+                            if (image == 1 && at < 0)
+                            {
+                                light();
+                            }
+                            REQUIRE((*renderer)->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                            REQUIRE((*renderer)->setCamera(camera).has_value());
+                            for (std::size_t i = 0; i < meshes.size(); ++i)
+                            {
+                                if (image == 1 && static_cast<int>(i) == at)
+                                {
+                                    light();
+                                }
+                                REQUIRE((*renderer)->drawMesh(meshes[i]).has_value());
+                            }
+                            REQUIRE((*renderer)->endFrame({out, Format::kRGBA8Unorm, kSize}).has_value());
+                        });
+                    TextureCopy copy;
+                    copy.size = {kSize.width, kSize.height, 1};
+                    auto bytes = gpu.device->readTexture(out, copy);
+                    REQUIRE(bytes.has_value());
+                    result.pictures.push_back(std::move(*bytes));
+                    result.merged.push_back((*renderer)->mergedDrawCount());
+                }
+                if (merging && !(*renderer)->drawMerging())
+                {
+                    result.merged.clear(); // pas de regroupement sur ce pilote
+                }
+                return result;
+            };
+            for (const int at : {-1, 0, 20}) // avant l'image ; après beginFrame ; entre deux dessins d'un même groupe
+            {
+                CAPTURE(at);
+                const Run one = run(false, at);
+                const Run merged = run(true, at);
+                REQUIRE(one.pictures.size() == merged.pictures.size());
+                for (std::size_t image = 0; image < one.pictures.size(); ++image)
+                {
+                    CAPTURE(image);
+                    CHECK(one.merged[image] == 0);
+                    CHECK(one.pictures[image] == merged.pictures[image]);
+                    if (!merged.merged.empty())
+                    {
+                        // Par sorte, 24 maillages : blocs de 1, 1, 2, 4, 8 et 16 places (dont 8 prises), donc deux groupes de 8. La lampe
+                        // au vingtième dessin sépare le bloc de 8 (2 avant, 6 après) : il n'est pas regroupé dans cette image.
+                        CHECK(merged.merged[image] == (at == 20 && image == 1 ? 16 : 32));
+                    }
+                }
+                CHECK(one.pictures[0] != one.pictures[1]); // la lampe éclaire, dès l'image où elle arrive
+                // Et comme à la suivante, sauf si des dessins étaient déjà enregistrés sans elle (G1420 : ils la voient à l'image d'après).
+                CHECK((one.pictures[1] == one.pictures[2]) == (at <= 0));
+            }
             CHECK(gpu.device->validationErrorCount() == 0);
         }
     }

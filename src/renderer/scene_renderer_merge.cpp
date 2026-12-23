@@ -1,5 +1,6 @@
 // Dessins regroupés (G1462) : juste avant l'envoi de l'image, les dessins enregistrés qui ne diffèrent que par leur bloc du modèle et
-// leur premier sommet (copies d'un modèle, personnages d'un même fichier, maillage dessiné plusieurs fois) deviennent un seul appel.
+// leur premier sommet (copies d'un modèle, personnages d'un même fichier, maillage dessiné plusieurs fois) se suivent sans rien relier :
+// un seul appel à instances s'ils ont les mêmes sommets, sinon un appel chacun.
 // Leurs blocs sont déjà à la suite dans l'anneau de l'image : le vertex shader les lit dans la même mémoire, en table
 // (OROSMO_DRAW_TABLE), chaque instance donnant le numéro de sa ligne.
 #include "orosmo/renderer/scene_renderer.hpp"

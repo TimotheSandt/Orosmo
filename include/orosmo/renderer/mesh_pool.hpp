@@ -1,6 +1,6 @@
 // Maillages de même topologie dans les mêmes tampons (G1464) : mille cubes de tailles et de couleurs différentes ont les mêmes index et
 // le même nombre de sommets. Ils partagent un tampon d'index, et chacun a sa place dans un tampon de sommets commun
-// (`Mesh::vertexOffset`) : le renderer les dessine alors en un seul appel (`SceneRenderer::setDrawMerging`), et les ombres et les
+// (`Mesh::vertexOffset`) : le renderer les dessine alors à la suite sans rien relier (`SceneRenderer::setDrawMerging`) ; les ombres et les
 // captures de sondes ne relient plus de tampons entre deux objets.
 //
 // Une famille (disposition, nombre de sommets, index) a des blocs dont la taille double (1, 1, 2, 4… places, au plus 4 Mio) : un

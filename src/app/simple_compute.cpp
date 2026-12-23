@@ -1140,7 +1140,7 @@ std::shared_ptr<rd::ShaderProgram> ComputeHub::planeProgram(bool areaLights)
     if (program || planeFailed_)
         return program;
     const std::vector<rd::Define> defines =
-        areaLights ? std::vector<rd::Define>{} : std::vector<rd::Define>{{"OROSMO_NO_AREA_LIGHTS", "1"}};
+        areaLights ? std::vector<rd::Define>{} : std::vector<rd::Define>{{rd::kNoAreaLightsDefine, "1"}};
     const fs::path dir = app_.renderContext().shaderDirectory();
     auto loaded = app_.renderContext().library().loadGraphics(dir / "simple_height.vert", dir / "simple_height.frag", defines);
     if (!loaded)
