@@ -380,6 +380,22 @@ struct SceneRenderSystem::Impl
     };
     std::unordered_map<std::uint64_t, MemberLevel> memberLevels;
     std::uint64_t drawFrame = 0;
+    // Emplacements d'historique (vecteurs de mouvement) déjà pris dans l'image, par emplacement de la réserve de maillages.
+    struct MeshDraws
+    {
+        std::uint64_t frame = 0;
+        std::uint32_t count = 0;
+    };
+    std::vector<MeshDraws> meshDraws;
+    std::uint32_t nextHistorySlot(core::Handle<renderer::Mesh> mesh)
+    {
+        if (mesh.index >= meshDraws.size())
+            meshDraws.resize(std::size_t{mesh.index} + 1);
+        MeshDraws &draws = meshDraws[mesh.index];
+        if (std::exchange(draws.frame, drawFrame) != drawFrame)
+            draws.count = 0;
+        return draws.count++;
+    }
 
     void dropCrowdShadow(Crowd &crowd)
     {
@@ -1033,7 +1049,6 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     s.prepareQueued(scene);
 
     core::Result<> failure;
-    std::unordered_map<const renderer::Mesh *, std::uint32_t> drawsOfMesh; // emplacements d'historique (vecteurs de mouvement)
     s.batches.clear();
     const renderer::TransformHistory motion = scene.motionHistory(); // M10 bis L10 : suivi des entités instanciées
 
@@ -1132,7 +1147,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                           s.lightmaps->assign(*mesh, c.lightmapIndex)))
                         mesh->clearLightmap();
                 }
-                mesh->setHistorySlot(drawsOfMesh[mesh]++);
+                mesh->setHistorySlot(s.nextHistorySlot(c.mesh));
                 mesh->setModelMatrix(model);
                 mesh->setReceivesShadows(c.receiveShadows); // par dessin : le maillage peut être partagé
                 mesh->setGlow(c.glow);                      // API-40 : de même
