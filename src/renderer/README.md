@@ -169,8 +169,9 @@ plugins d'avant M8), une image en échec, `setRenderGraphCaching(false)` (`Scene
 reconstruit. `prepare` de chaque plugin est appelé à chaque image, tous avant les `declarePasses` d'une reconstruction. Plugins du
 moteur avec signature : ombres, forward+, IBL, éclairage global, couche 2D, transparents, vue de debug des AOV, bloom, tonemap,
 étalonnage, vignettage, réflexions écran (`PostEffect::declareSignature` : tout ce que `declare` copie dans ses passes), et tout effet
-éteint ; aussi FXAA et SMAA (G1433), exposition automatique, profondeur de champ et flou de mouvement (G1440, G1441, G1444) ; sans
-(reconstruit à chaque image tant qu'il est allumé, G340) : TAA, GPU-driven, vues. Compteurs : `graphBuildCount()`, `graphReused()`, `RenderGraph::compileCount()`.
+éteint ; aussi FXAA et SMAA (G1433), exposition automatique, profondeur de champ et flou de mouvement (G1440, G1441, G1444), TAA (G1490 :
+`RenderFeature::refreshPasses` remet les textures de son historique, qui alternent) ; sans (reconstruit à chaque image tant qu'il est
+allumé, G340) : GPU-driven, vues. Compteurs : `graphBuildCount()`, `graphReused()`, `RenderGraph::compileCount()`.
 Tests : `tests/renderer/graph_cache_tests.cpp` (suites `renderer/graph-cache`, `renderer/frames-in-flight`) et le cas A61 C de
 `render_graph_tests.cpp`.
 
@@ -669,7 +670,8 @@ fragments au lieu du compute, constantes en flottants par push constants, lectur
 limiteurs de RCAS écartés de 0 (un `max` avec NaN n'est pas défini en GLSL).
 
 **Deux passes** dans la passe `upscale` du graphe : EASU (Edge Adaptive Spatial Upsampling : lanczos 2 approché, orienté et étiré
-le long des contours, 12 texels lus par 4 `textureGather`, borné au min et max des 4 texels voisins) de la résolution de rendu vers
+le long des contours, 12 texels, borné au min et max des 4 texels voisins ; égaux à 1/1024 près, leur moyenne suffit et les huit
+autres ne sont pas lus, G1494) de la résolution de rendu vers
 une texture intermédiaire à la taille de sortie (RGBA8, RGBA16F si la source ou la sortie est en flottants), puis RCAS (Robust
 Contrast Adaptive Sharpening : croix de 5 texels, lobe négatif le plus fort qui ne sort pas de [0, 1]) vers la destination.
 `Fsr1Settings::sharpness` est en stops comme `FsrRcasCon` (0 = maximum, chaque stop divise la netteté par 2 ; défaut 0,2) ;
@@ -1062,9 +1064,9 @@ désactivés). `AntiAliasing::select(mode)` active l'un et désactive les autres
 
 | Plugin | Passes | Entrées → sorties |
 | --- | --- | --- |
-| `TaaFeature` (`aa.taa`) | `aa.taa.resolve` (raster, deux ou trois sorties) | scène + AOV `motion` et `linear-depth` (`requiredAovs`), ou profondeur de la scène au lieu du second (`TaaSettings::sceneDepth`, G1436) + historique importé `aa.taa.history` / `aa.taa.info` (image précédente) → historique suivant (RGBA16F : couleur ; RGBA16F : profondeur gardée, mouvement, images accumulées), qui devient la couleur de scène (G1430) |
+| `TaaFeature` (`aa.taa`) | `aa.taa.resolve` (raster, deux ou trois sorties) | scène + AOV `motion` et `linear-depth` (`requiredAovs`), ou profondeur de la scène au lieu du second (`TaaSettings::sceneDepth`, G1436) + historique importé `aa.taa.history` / `aa.taa.info` (image précédente) → historique suivant (RGBA16F : couleur ; RGBA16F : profondeur gardée, mouvement, images accumulées), qui devient la couleur de scène (G1430). Dernier effet, sous Vulkan : `aa.taa` écrit aussi la sortie (G1492) |
 | `FxaaFeature` (`aa.fxaa`) | `aa.fxaa` | scène (échantillonnage linéaire) → scène remplacée, ou sortie (G1433) |
-| `SmaaFeature` (`aa.smaa`) | `aa.smaa.edges`, `aa.smaa.tiles`, `aa.smaa.weights`, `aa.smaa.blend`, `aa.smaa.copy` | scène → `aa.smaa.edges` (RG8) → `aa.smaa.tiles` (R8, un texel par carré de 8 pixels) → `aa.smaa.weights` (RGBA8) → `aa.smaa.blended` → scène ; à partir des poids, seulement les carrés qui ont un contour (G1434). Dernier effet : contours, poids, puis `aa.smaa` écrit toute la sortie ; pas de carrés (G1433) |
+| `SmaaFeature` (`aa.smaa`) | `aa.smaa.edges`, `aa.smaa.tiles`, `aa.smaa.weights`, `aa.smaa.blend`, `aa.smaa.copy` | scène → `aa.smaa.edges` (RG8) → `aa.smaa.tiles` (R8, un texel par carré de 8 pixels) → `aa.smaa.weights` (RGBA8) → `aa.smaa.blended` → scène ; à partir des poids, seulement les carrés qui ont un contour (G1434). Dernier effet : la « scène » est la sortie, écrite par l'effet d'avant (G1491) ; si aucun ne le peut, contours, poids, puis `aa.smaa` écrit toute la sortie, sans carrés (G1433) |
 
 **La couleur de scène passe d'un effet à l'autre sans copie** (G1341, G1430). `RenderFeature::sceneColorUse` dit ce qu'un plugin en fait :
 rien, la lire, la remplacer (`nextSceneColor`), ou l'écrire sur place (défaut, prudent). Le TAA garde son résultat pour l'image
@@ -1099,7 +1101,7 @@ aa.select(AntiAliasingMode::kTaa);                               // ou kSmaa, kF
 YCoCg (couleurs compressées), mouvement du texel le plus proche (dilatation), reprojection `uv - mouvement`, rejet si aucune
 profondeur de l'historique (3×3 autour du point reprojeté) n'est à moins de `depthTolerance` (10 %) de celle du pixel
 (désocclusion, coupure de scène) ou si le mouvement diffère de plus de `motionTolerancePixels` (rejet progressif), écrêtage
-par la variance (`clipGamma`, ∩ min/max), poids de l'image courante `1 / n` (n ≤ `maxAccumulatedFrames` = 12, remis à 1 au
+par la variance (`clipGamma`, ∩ min/max ; `stableClip`, éteint : marge d'un pas de demi-flottant, G1495), poids de l'image courante `1 / n` (n ≤ `maxAccumulatedFrames` = 12, remis à 1 au
 rejet). Historique propre au plugin (RGBA16F, double tampon) ; il est ignoré à la première image, après `resetHistory()`, un
 changement de taille ou une image sautée (plugin désactivé). Celui de `SceneRenderer` (RGBA8, après les post-traitements, pour
 les modes de mise à l'échelle) n'est pas utilisé : il ne convient pas à une accumulation HDR.

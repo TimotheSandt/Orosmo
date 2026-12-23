@@ -521,6 +521,53 @@ Essais non gardés : deux boucles à part, les lampes ombrées après les ombres
 d'avance (58,2 contre 57,9) ; repli de la tuile à 25 ou 12 % d'écart entre voisins au lieu de 6 (38,3 partout, plus de pixels changés) ;
 passe `area.half` en deux temps, de loin puis de près (le compilateur reste en SIMD8).
 
+### Effets d'image ensemble (2026-12-23, G1490 à G1496)
+
+Même banc que ci-dessous, release, 1430 × 1683, Vulkan, 10e centile, médiane de deux ou trois tours en ordre alterné, machine partagée. Le GPU
+tournait entre 100 et 750 MHz (2 250 au plus) : chaque lancement est ramené à la même durée de `depth-prepass` + `scene`. **Lire de gauche
+à droite seulement** ; les temps absolus sont deux à quatre fois ceux d'une machine au calme, sauf la ligne marquée.
+
+| | Avant | Après |
+| --- | ---: | ---: |
+| FSR 1 à 0,67 : passe `upscale`, machine au calme (G1494) | 0,99 ms | **0,49 ms** |
+| — total de l'image | 1,52 ms | **1,02 ms** |
+| — cour de la démo, `upscale` | 4,07 ms | 1,92 ms |
+| — vallée de la démo, `upscale` | 4,02 ms | 2,96 ms |
+| — pire cas forcé, aucun pixel uni, `upscale` | 0,99 ms | 1,09 ms |
+| SMAA après le tonemapping (G1491) : ses passes ensemble | 0,96 ms | **0,74 ms** |
+| — total de l'image (trois séries) | 1 | 0,89 à 0,92 |
+| TAA en dernier (G1492) : sa passe + `upscale` | 1,90 ms | **1,65 ms** |
+| — total de l'image | 1 | 0,92 |
+| Option `stableClip` (G1495), TAA : `aa.taa.resolve` ; total | 1,67 ; 3,52 ms | 1,38 ; 3,22 ms |
+| — vallée de la démo, `aa.taa.resolve` ; total | 1,06 ; 2,32 ms | 0,99 ; 2,24 ms |
+| Option `stableClip` (G1495), TAAU à 0,67 : `upscale` ; total | 2,55 ; 3,52 ms | 1,97 ; 2,91 ms |
+| — vallée de la démo, `upscale` ; total | 3,99 ; 5,65 ms | 3,56 ; 5,22 ms |
+
+Processeur (G1490), instructions par image de tous les fils, shaders déjà en cache, sans dépendre de la fréquence : TAA seul 742 000 → 627 000
+(−15 %) ; tous les effets et l'éclairage global 4,53 → 3,91 millions (−14 %). Avant, le TAA faisait refaire le graphe entier à chaque image.
+
+Image, après le même nombre d'images : TAA et TAAU par défaut identiques à l'octet ; FSR 1, 1/255 au plus partout ; TAA en dernier, 1/255 au
+plus ; SMAA, 72 pixels sur 2,4 millions au-delà d'un niveau, 15/255 au plus, tous sur un même contour dont le contraste est au seuil ; tous les
+effets ensemble dans l'ordre conseillé, identique (TAA après le tonemapping : 1/255). Scène `lighting`, trois tours : total × 0,996.
+
+**Option `stableClip`** (`--taa-stable-clip on`), 960 × 720, 40 images, écart quadratique à un rendu 4 × 4 fois plus fin :
+
+| Vallée | Image entière | Pixels changés | Sur ces pixels |
+| --- | ---: | ---: | ---: |
+| TAA | 4,03 → 3,95 | 6 049 | 18,9 → 17,3 |
+| TAAU à 0,67 | 5,11 → 4,93 | 20 532 | 14,3 → 12,4 |
+
+**Essayé sans gain** :
+
+| Essai | Résultat |
+| --- | --- |
+| Image tonemappée en RGBA8 au lieu de RGBA16F avant FSR 1 et TAAU | `upscale` 3,73 → 3,74 ms et 3,40 → 3,60 : ces passes sont limitées par les calculs |
+| Tonemapping écrit en RGBA8, contours du SMAA lus en RGBA8 | 0,315 → 0,311 et 0,280 → 0,277 ms : le gain de G1491 vient des carrés, pas du format |
+| Profondeur de champ composée hors de l'historique du TAA (G1493) | total +1,7 et +2,1 % |
+| TAA : couleurs partagées par quatre pixels (`subgroupQuadSwap*`), ordre des sommes gardé | image identique, `aa.taa.resolve` 0,98 → 0,97 ms ; ordre libre : 0,87, mais 182 pixels changent |
+| Raccourci des zones unies dans le TAA et le TAAU sans `stableClip` | 582 et 2 576 pixels changés dans la vallée, 47/255 au plus |
+| RCAS arrêté dans une zone unie | `upscale` −0,02 ms |
+
 ### Anticrénelage et mise à l'échelle (2026-12-23, G1430 à G1436)
 
 Banc de comparaison hors du dépôt (une pièce fixe, bloom et tonemapping), release, 1430 × 1683, Vulkan, 10e centile de 80 images, médiane de trois ou
