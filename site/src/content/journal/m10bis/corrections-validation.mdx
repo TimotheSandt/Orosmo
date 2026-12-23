@@ -524,6 +524,40 @@ double en *forward+*, où un pixel ne calcule que les lampes de sa zone).
 
 L'image ne change pas : un niveau sur 255 au plus.
 
+## Cent lumières, et tout le reste allumé
+
+Cent lumières seules étaient devenues bon marché. Avec l'éclairage global et les ombres en plus, elles coûtaient encore beaucoup plus que la
+somme des trois. Le programme qui colore les pixels devenait trop gros, la carte n'en traitait plus que 8 à la fois, et **chaque lumière
+payait le double**.
+
+**Les lumières ponctuelles passent à demi-résolution.** Elles rejoignent les lampes de surface : calculées pour un pixel sur quatre, puis
+agrandies en suivant les surfaces. Le moteur repère lui-même les endroits où cela se verrait (une lampe collée au sol, un reflet
+étroit, une petite boule brillante) et y refait le calcul entier. Même réglage qu'avant, `game.setAreaLightHalfResolution(true)`, éteint par
+défaut.
+
+**Un gaspillage trouvé au bord des objets.** Une carte graphique calcule toujours les pixels par carrés de 2 × 2, même si le triangle n'en
+touche qu'un. Les autres (*helper pixels*) sont jetés. Au contour d'un objet, ces pixels-là faisaient le calcul complet de toutes les lampes, pour rien. Ils
+ne le font plus.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, le plus rapide de deux lancements entrelacés ou plus, ramené à une passe témoin du même lancement" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image, demi-résolutions permises | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| 100 ponctuelles, éclairage global et ombres | 11,8 | 4,3 |
+| Les mêmes en forward+ | 8,0 | 4,1 |
+| 100 objets lumineux, 100 cubes, éclairage global et ombres | 8,2 | 5,5 |
+| 100 lampes de surface et 100 miroirs | 10,0 | 7,3 |
+| 100 verres et 100 ponctuelles | 8,3 | 5,2 |
+| 100 ponctuelles seules | 4,6 | 2,4 |
+
+</Mesures>
+
+**L'image** : un niveau sur 255 au plus avec 100 ponctuelles. Le cas le plus difficile, 100 objets lumineux devant 100 petites boules miroirs,
+a 21 pixels sur 2,4 millions à plus d'un niveau (3 au plus).
+
+**Ce qui coûte encore** : le verre calcule toujours chaque lumière pour chaque pixel, et 100 lampes de surface dans une pièce presque vide
+coûtent 0,2 ms de plus qu'avant.
+
 ## Mille personnages au lieu de cent
 
 Un même fichier affiché mille fois était traité comme mille fichiers différents. Chaque copie relisait le glTF, renvoyait ses sommets, recréait

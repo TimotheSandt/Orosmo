@@ -424,6 +424,7 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
         if (output != nullptr)
         {
             mesh->setVertexSource(output->vertices(), output->firstVertex(), output);
+            mesh->setDeformedBounds(output->bounds()); // au repos
         }
         const auto &material = prim.material >= 0 ? out.materials_[static_cast<std::size_t>(prim.material)] : out.materials_.back();
         auto program = shaders.program(material->features(), options.extraDefines);
@@ -698,10 +699,15 @@ core::Result<> RenderModel::setLightmapDefines(renderer::PbrShaderCache &shaders
 
 void RenderModel::followMaterial(std::size_t mesh)
 {
-    // Un groupe posé à la main sur le maillage reste : seul un nouveau groupe du matériau le remplace.
     if (const rhi::BindGroupHandle group = materials_[meshMaterials_[mesh]]->group(); group != materialGroups_[mesh])
     {
-        meshes_[mesh]->setMaterialGroup(group);
+        renderer::Mesh &target = *meshes_[mesh];
+        // Un groupe posé à la main sur le maillage reste ; reposer celui du matériau (`setMaterialGroup(material->group())`) reprend le
+        // suivi.
+        if (target.material() != nullptr || target.textureGroup() == materialGroups_[mesh])
+        {
+            target.setMaterialGroup(group);
+        }
         materialGroups_[mesh] = group;
     }
 }

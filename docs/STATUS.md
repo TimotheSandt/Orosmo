@@ -33,6 +33,20 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, performances : beaucoup de lumières avec d'autres effets (`fix/M10bis-perf4-eclairage`, G1470 à G1473)
+
+Branche `fix/M10bis-perf4-eclairage` (2026-12-23), sur `fix/M10bis-perf4-base`. L'état des identifiants de `docs/02` ne change pas.
+- **Ponctuelles et projecteurs sans ombre à demi-résolution** (G1470) : même réglage que les lampes de surface (`SceneRenderer::setHalfAreaLights`,
+  `Game::setAreaLightHalfResolution`, éteint par défaut) ; passe « area.half ».
+- **Bords des objets** (G1471) : les pixels auxiliaires des triangles ne font plus le calcul entier (`orosmoHalfHelper`) ; à partir de 32 lampes
+  de surface, passe « area.edges » (`area_edges.comp`).
+- **Verre** (G1472) et **lumières testées par quatre** (G1473, `GpuLightGroup`).
+- **Mesuré** : `docs/PERF_BUDGETS.md`, « Beaucoup de lumières avec d'autres effets ».
+- **Image** : dans le banc, 21 pixels sur 2,4 millions à plus de 1/255 au pire, 3 au plus (100 objets lumineux et 100 miroirs) ; un pixel à 5/255 avec
+  100 lampes et 100 miroirs ; 1/255 au plus avec 100 ponctuelles.
+- **Tests** : « G1470 packLights… », « G1470 half resolution also holds… » (`tests/renderer/area_light_tests.cpp`), `half_lighting_tests.cpp`,
+  OpenGL et Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G1470*"`. Démo : `make run ARGS="--scene lighting"`.
+
 ## M10 bis, performances : effets d'image ensemble (`fix/M10bis-perf4-image`, G1490 à G1496)
 
 Branche `fix/M10bis-perf4-image` (2026-12-23), depuis `fix/M10bis-perf4-base`. L'état des identifiants de `docs/02` ne change pas.

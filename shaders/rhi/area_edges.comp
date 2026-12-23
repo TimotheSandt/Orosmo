@@ -1,0 +1,140 @@
+#version 450
+// G1471 : bords de la tuile des lumières locales (HalfLighting, passe « area.edges », après « area.half ») : les pixels que la tuile ne sait
+// pas agrandir (pas assez de voisins sur leur surface, ou apport qui change trop entre eux) sont calculés ici, une seule fois et regroupés,
+// au lieu de l'être dans mesh.frag : là, un petit objet rond, aux triangles plus petits que 2 × 2 pixels, recalculait chaque pixel plusieurs
+// fois, et toutes les lumières à chaque fois.
+// Un fil par bloc de 2 × 2 pixels ; le pixel (2x, 2y) est dans la tuile. Les trois autres, s'il le faut, vont dans la seconde rangée de la
+// texture, tuiles 0 à 2 : lumière (rgb) et profondeur linéaire (a), qui dit à mesh.frag que c'est bien sa surface. Les bits de poids faible de
+// l'alpha de la tuile 0, écrite pour chaque bloc, disent lesquels (halfEdgeCode).
+// Groupe 0 : image (caméra 0, lumières 1, FrameData 2). Groupe 1 : half_common.glsl (0 à 2 ; la texture des tuiles est aussi lue).
+#define OROSMO_HALF_TARGET_ACCESS
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/coords.glsl"
+#include "half_lights.glsl"
+#include "half_common.glsl"
+#include "half_match.glsl"
+
+// Pixels à calculer du groupe : bloc (6 bits), pixel du bloc (2 bits), pixels demandés dans ce bloc (3 bits).
+shared uint edgeCount;
+shared uint edgePixels[3 * 64];
+
+ivec2 edgeTexel(ivec2 block, int which) { return block + ivec2((which - 1) * int(halfPush.tileWidth), int(halfPush.tileHeight)); }
+
+// Profondeur linéaire (distance le long de l'axe de la vue) d'un point de profondeur `depth` (reverse-Z).
+float linearDepth(float depth) { return -(frame.proj[3][2] - depth * frame.proj[3][3]) / (depth * frame.proj[2][3] - frame.proj[2][2]); }
+
+vec2 pixelNdc(vec2 pixel, vec2 size)
+{
+    const vec2 uv = (pixel + 0.5) / size;
+    return vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+}
+
+// Droite de vue du pixel, en espace de vue, d'après z : a + b z.
+void viewLine(vec2 ndc, out vec3 a, out vec3 b)
+{
+    const vec2 scale = vec2(frame.proj[0][0], frame.proj[1][1]);
+    a = vec3((ndc * frame.proj[3][3] - vec2(frame.proj[3][0], frame.proj[3][1])) / scale, 0.0);
+    b = vec3((ndc * frame.proj[2][3] - vec2(frame.proj[2][0], frame.proj[2][1])) / scale, 1.0);
+}
+
+vec4 areaValue(ivec2 texel, ivec2 tile) { return imageLoad(halfTarget, texel + ivec2(3 * tile.x, 0)); } // kHalfAreaTile
+
+// Vrai si le texel de repère `guide`, vu en `there` (NDC), est sur la surface du pixel : même plan (la profondeur qu'il y aurait), même normale.
+bool onPlane(vec3 guide, vec2 there, ivec2 pixel, vec2 size, float own, vec2 encoded)
+{
+    const vec3 n = mat3(frame.view) * octDecode(encoded);
+    vec3 a;
+    vec3 b;
+    viewLine(pixelNdc(vec2(pixel), size), a, b);
+    const float plane = dot(n, a - b * own);
+    viewLine(there, a, b);
+    return halfSameSurface(vec4(guide, 1.0), -(plane - dot(n, a)) / dot(n, b), encoded);
+}
+
+void main()
+{
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        edgeCount = 0u;
+    }
+    memoryBarrierShared();
+    barrier();
+
+    const ivec2 block = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 tile = ivec2(int(halfPush.tileWidth), int(halfPush.tileHeight));
+    const ivec2 size = textureSize(halfDepth, 0);
+    if (block.x < tile.x && block.y < tile.y)
+    {
+        // Pixels dont l'agrandissement mêlerait des valeurs trop différentes, d'abord : rien de ceci ne reste en registre ensuite. Voisins comptés
+        // même s'ils sont sur une autre surface : un pixel de plus est calculé, la valeur est la même.
+        uint wanted = 0u;
+        {
+            const vec4 v0 = areaValue(block, tile);
+            const vec4 v1 = areaValue(min(block + ivec2(1, 0), tile - 1), tile);
+            const vec4 v2 = areaValue(min(block + ivec2(0, 1), tile - 1), tile);
+            const vec4 v3 = areaValue(min(block + ivec2(1, 1), tile - 1), tile);
+            wanted |= v0.a * v1.a == 0.0 || halfLightEdge(min(v0.rgb, v1.rgb), max(v0.rgb, v1.rgb)) ? 1u : 0u;
+            wanted |= v0.a * v2.a == 0.0 || halfLightEdge(min(v0.rgb, v2.rgb), max(v0.rgb, v2.rgb)) ? 2u : 0u;
+            const vec3 lowest = min(min(v0.rgb, v1.rgb), min(v2.rgb, v3.rgb));
+            const vec3 highest = max(max(v0.rgb, v1.rgb), max(v2.rgb, v3.rgb));
+            wanted |= v0.a * v1.a * v2.a * v3.a == 0.0 || halfLightEdge(lowest, highest) ? 4u : 0u;
+        }
+        // Ordre de textureGather : (0, 1), (1, 1), (1, 0), (0, 0).
+        const vec2 at = vec2(2 * block + 1) / vec2(size);
+        const vec4 depths = textureGather(halfDepth, at);
+        const vec4 normalsX = textureGather(halfNormals, at, 0);
+        const vec4 normalsY = textureGather(halfNormals, at, 1);
+        // Chaque pixel compte les voisins sur sa surface : deux pour (1, 0) et (0, 1), trois sur quatre pour (1, 1) (kHalfMinWeight).
+        uvec3 same = uvec3(0u);
+        const vec4 own = -(vec4(frame.proj[3][2]) - depths * frame.proj[3][3]) / (depths * frame.proj[2][3] - vec4(frame.proj[2][2]));
+        for (int k = 0; k < 4; ++k)
+        {
+            const ivec2 corner = ivec2(k & 1, k >> 1);
+            const ivec2 texel = min(block + corner, tile - 1);
+            const vec3 guide = imageLoad(halfTarget, texel).xyz;
+            const vec2 there = pixelNdc(vec2(min(2 * texel, size - 1)), vec2(size));
+            if (k < 2)
+            {
+                same.x += onPlane(guide, there, 2 * block + ivec2(1, 0), vec2(size), own.z, vec2(normalsX.z, normalsY.z)) ? 1u : 0u;
+            }
+            if (k != 1 && k != 3)
+            {
+                same.y += onPlane(guide, there, 2 * block + ivec2(0, 1), vec2(size), own.x, vec2(normalsX.x, normalsY.x)) ? 1u : 0u;
+            }
+            same.z += onPlane(guide, there, 2 * block + ivec2(1, 1), vec2(size), own.y, vec2(normalsX.y, normalsY.y)) ? 1u : 0u;
+        }
+        wanted |= (same.x < 2u ? 1u : 0u) | (same.y < 2u ? 2u : 0u) | (same.z < 3u ? 4u : 0u);
+        // Pas de surface, ou hors de l'image (taille impaire) : rien à calculer.
+        const bvec4 empty = bvec4(uvec4(lessThanEqual(depths, vec4(0.0))) | uvec4(lessThan(normalsX, vec4(0.0))));
+        const bvec2 outside = greaterThanEqual(2 * block + 1, size);
+        wanted &= ~((empty.z || outside.x ? 1u : 0u) | (empty.x || outside.y ? 2u : 0u) | (empty.y || outside.x || outside.y ? 4u : 0u));
+        for (uint which = 1u; which < 4u; ++which)
+        {
+            if ((wanted & (1u << (which - 1u))) != 0u)
+            {
+                edgePixels[atomicAdd(edgeCount, 1u)] = gl_LocalInvocationIndex | (which << 6) | (wanted << 8);
+            }
+        }
+        if ((wanted & 1u) == 0u)
+        {
+            imageStore(halfTarget, edgeTexel(block, 1), vec4(0.0, 0.0, 0.0, halfEdgeCode(own.z, wanted)));
+        }
+    }
+    memoryBarrierShared();
+    barrier();
+
+    // Regroupés : les fils du groupe se partagent la liste, sans fil inactif au milieu.
+    const ivec2 corner = ivec2(gl_WorkGroupID.xy * gl_WorkGroupSize.xy);
+    for (uint k = gl_LocalInvocationIndex; k < edgeCount; k += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+    {
+        const uint entry = edgePixels[k];
+        const ivec2 owner = corner + ivec2(int(entry & 7u), int((entry >> 3) & 7u));
+        const int which = int((entry >> 6) & 3u);
+        const ivec2 pixel = 2 * owner + ivec2(which & 1, which >> 1);
+        const float depth = texelFetch(halfDepth, pixel, 0).r;
+        const vec4 p = frame.invViewProj * vec4(pixelNdc(vec2(pixel), vec2(size)), depth, 1.0);
+        const vec3 light = unshadowedLightsAt(p.xyz / p.w, octDecode(texelFetch(halfNormals, pixel, 0).rg));
+        const float own = linearDepth(depth);
+        imageStore(halfTarget, edgeTexel(owner, which), vec4(light, which == 1 ? halfEdgeCode(own, entry >> 8) : own));
+    }
+}

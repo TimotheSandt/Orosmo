@@ -226,6 +226,10 @@ std::vector<Define> SceneRenderer::shaderDefines() const
         {
             defines.emplace_back("OROSMO_AREA_HALF", "1");
         }
+        if ((tiles & halfTileBit(kHalfEdgeTiles)) != 0) // G1471
+        {
+            defines.emplace_back("OROSMO_AREA_EDGES", "1");
+        }
         if (halfEdges_ == HalfLightingEdges::kFast)
         {
             defines.emplace_back("OROSMO_HALF_FAST_EDGES", "1");
@@ -267,20 +271,33 @@ std::uint32_t SceneRenderer::featureHalfTiles() const noexcept
 
 bool SceneRenderer::halfAreaPays() const noexcept
 {
-    const std::uint64_t asked = std::max(featureHalfTiles() != 0 ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
-    const std::uint64_t minimum = usesLightClusters() ? 2 * asked : asked; // 64 bits : un seuil énorme (« jamais ») ne revient pas à zéro
-    // Déjà faite : elle reste jusqu'à un quart sous le seuil, un nombre qui va et vient autour de lui ne change rien.
-    return activeLights().unshadowedAreaLightCount() >= (halfAreaKept_ != 0 ? minimum - minimum / 4 : minimum);
+    const bool shared = featureHalfTiles() != 0;
+    const double areas = std::max(shared ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
+    const double locals = std::max(shared ? halfAreaMinimum_.localsShared : halfAreaMinimum_.localsAlone, 1u);
+    // Part du seuil atteinte : les deux sortes de lumières s'additionnent (G1470). Déjà faite, la tuile reste jusqu'à un quart sous le
+    // seuil : un nombre qui va et vient autour de lui ne change rien.
+    const LightManager &lights = activeLights();
+    const double share = lights.unshadowedAreaLightCount() / areas + lights.unshadowedLocalLightCount() / locals;
+    const double wanted = usesLightClusters() ? 2.0 : 1.0;
+    return share >= (halfAreaKept_ != 0 ? 0.75 * wanted : wanted);
 }
 
 bool SceneRenderer::wantsHalfAreaTile() const noexcept { return halfAreaLights_ && (halfAreaKept_ != 0 || halfAreaPays()); }
+
+bool SceneRenderer::halfAreaEdgesPay() const noexcept
+{
+    const std::uint64_t minimum = std::max(usesLightClusters() ? halfAreaMinimum_.edgesClustered : halfAreaMinimum_.edges, 1u);
+    return activeLights().unshadowedAreaLightCount() >= (halfEdgesKept_ != 0 ? minimum - minimum / 4 : minimum);
+}
+
+bool SceneRenderer::wantsHalfAreaEdges() const noexcept { return halfEdgesKept_ != 0 || halfAreaEdgesPay(); }
 
 std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
 {
     std::uint32_t tiles = featureHalfTiles();
     if (wantsHalfAreaTile())
     {
-        tiles |= halfTileBit(kHalfAreaTile);
+        tiles |= halfTileBit(kHalfAreaTile) | (wantsHalfAreaEdges() ? halfTileBit(kHalfEdgeTiles) : 0u);
     }
     if (tiles == 0 || !device_.capabilities().compute)
     {
@@ -711,6 +728,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         keepAreaLights(); // avant revision(), plus bas
     }
     halfAreaKept_ = !halfAreaLights_ ? 0 : halfAreaPays() ? kHalfAreaKeptFrames : halfAreaKept_ - std::min(halfAreaKept_, 1u);
+    halfEdgesKept_ = halfAreaKept_ == 0 ? 0 : halfAreaEdgesPay() ? kHalfAreaKeptFrames : halfEdgesKept_ - std::min(halfEdgesKept_, 1u);
     aovActive_ = activeAovs();
     if (aovActive_.count() + 1 > device_.capabilities().maxColorAttachments)
     {
@@ -1868,7 +1886,9 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.transmission = transmissionThisFrame_;
     if (halfTiles_ != 0)
     {
-        if (auto r = half_.ensure(device_, library_, shaderDirectory_, renderSize, halfTiles_, usesLightClusters()); !r)
+        const HalfLighting::LightTile lights{.clustered = usesLightClusters(),
+                                             .areaLights = areaLightPrograms_ || activeLights().hadAreaLight()};
+        if (auto r = half_.ensure(device_, library_, shaderDirectory_, renderSize, halfTiles_, lights); !r)
         {
             return r;
         }

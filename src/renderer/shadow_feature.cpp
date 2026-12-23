@@ -552,7 +552,7 @@ core::Result<> ShadowFeature::prepareCasterPipelines(const Mesh &mesh)
     {
         return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::prepareCasterPipelines: empty mesh");
     }
-    for (const CasterKind kind : {CasterKind::kMerged, CasterKind::kInstanced})
+    for (const CasterKind kind : {CasterKind::kMerged, CasterKind::kInstanced, CasterKind::kSingle}) // seul : objet d'un ObjectSet
     {
         if (auto pipeline = casterPipeline(mesh, kind); !pipeline)
         {
@@ -1216,7 +1216,7 @@ void ShadowFeature::collectFrameMeshes()
             hash.value(c.transparency.cutoff);
         }
         m.digest = hash.digest();
-        m.state = frameStates_.add({mesh.vertexBuffer(), mesh.indexBuffer(), alphaTest});
+        m.state = frameStates_.add({mesh.vertexBuffer(), mesh.indexBuffer(), mesh.layouts().get(), alphaTest});
     }
     frameStates_.arrange(unsortedMeshes_, frameMeshes_);
     framePipelines_.assign(frameStates_.size(), {});

@@ -225,17 +225,24 @@ core::Result<SceneRenderer::MergedDraws> SceneRenderer::mergePipelines(const Sce
         }
         return merged;
     }
+    // Programme rechargé qui ne se lie plus : le dessin a gardé son dernier pipeline valable, la variante à table n'en a pas. Un par un.
+    const auto refuse = [&source](const core::Error &error)
+    {
+        source.refused = true;
+        LOG_WARNING("SceneRenderer: draws of '", source.program->name(), "' are not merged: ", error.message);
+        return MergedDraws{};
+    };
     auto pipeline = pipelines_.graphics(**program, source.state);
     if (!pipeline)
     {
-        return std::unexpected(pipeline.error());
+        return refuse(pipeline.error());
     }
     if (!lead.prepassPipeline.isNull())
     {
         auto prepass = pipelines_.graphics(**program, source.prepassState);
         if (!prepass)
         {
-            return std::unexpected(prepass.error());
+            return refuse(prepass.error());
         }
         merged.prepassPipeline = *prepass;
     }

@@ -1,5 +1,7 @@
 #include "orosmo/renderer/skinned_geometry.hpp"
 
+#include "orosmo/renderer/material.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -81,8 +83,8 @@ core::Result<std::shared_ptr<SkinnedGeometry>> SkinnedGeometry::create(rhi::Devi
                                                                        std::span<const SkinInfluence> influences, std::uint32_t jointCount,
                                                                        std::string name)
 {
-    if (rest == nullptr || !rest->valid() || influences.empty() || jointCount == 0 || rest->size() % influences.size() != 0 ||
-        restVertices.size() != rest->size() || rest->size() / influences.size() < sizeof(glm::vec3))
+    if (rest == nullptr || !rest->valid() || influences.empty() || jointCount == 0 || restVertices.size() != rest->size() ||
+        rest->size() != influences.size() * kPbrVertexFloats * sizeof(float)) // disposition que lit skin.comp
     {
         return makeError(ErrorCode::kInvalidArgument, "SkinnedGeometry: rest vertices, influences and joints do not match (" + name + ")");
     }

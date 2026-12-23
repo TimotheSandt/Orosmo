@@ -274,6 +274,32 @@ TEST_SUITE("renderer/uniform-areas")
             check("taa_resolve.frag", 0.5f, taa);
             const TaauPush taau;
             check("taau_resolve.frag", 4.0f, taau);
+
+            // Échelle de rendu 0,25 : certains pixels sont si loin de tout échantillon que leur poids ne dit plus rien. Le gris reste gris.
+            {
+                const glm::vec4 value(0.5f, 0.5f, 0.5f, 1.0f);
+                const auto gray = [&](std::uint32_t size) { return s.texture(size, [&](std::uint32_t, std::uint32_t) { return value; }); };
+                const TextureHandle scene = gray(kSize / 4);
+                const TextureHandle history = gray(kSize);
+                const TextureHandle still = s.texture(kSize / 4, [](std::uint32_t, std::uint32_t) { return glm::vec4(0.0f); });
+                const TextureHandle info = uniform({4.0f, 0.0f, 0.0f, 0.0f});
+                for (const bool first : {false, true})
+                {
+                    CAPTURE(first);
+                    TaauPush push;
+                    push.sample = {0.12f, 0.12f, 9.0f, 0.0f};
+                    push.flags.x = first ? 1.0f : 0.0f; // sans historique
+                    const auto image = s.draw("taau_resolve.frag", {{"OROSMO_STABLE_CLIP", "1"}},
+                                              {{scene, false}, {still, false}, {still, false}, {history, true}, {info, false}},
+                                              std::as_bytes(std::span(&push, 1)), kSize, 2)
+                                           .front();
+                    CHECK(compare(image, std::vector<glm::vec4>(image.size(), value)).worst <= 0.5f);
+                }
+                for (const TextureHandle texture : {scene, history, still, info})
+                {
+                    s.gpu->destroy(texture);
+                }
+            }
             s.gpu->destroy(motion);
             s.gpu->destroy(depth);
             s.gpu.expectNoValidationErrors();

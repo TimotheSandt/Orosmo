@@ -71,7 +71,8 @@ struct ForwardPlusSettings
 // liste, celles qui n'ont pas d'ombre en dernier.
 inline constexpr std::uint32_t kClusterAreaBit = 0x80000000u;       // lumière de surface
 inline constexpr std::uint32_t kClusterUnshadowedBit = 0x40000000u; // et sans ombre en temps réel
-inline constexpr std::uint32_t kClusterRankMask = 0x3fffffffu;
+inline constexpr std::uint32_t kClusterLocalBit = 0x20000000u;      // ponctuelle ou projecteur sans ombre en temps réel (G1470)
+inline constexpr std::uint32_t kClusterRankMask = 0x1fffffffu;
 
 // En-tête du tampon de la grille (std430), suivi d'un `uint` par cluster. Même disposition que `ClusterGrid` (clusters.glsl).
 struct GpuClusterHeader

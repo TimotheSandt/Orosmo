@@ -7,20 +7,19 @@
 #define OROSMO_HALF_LIGHTING_GLSL
 
 #include "../include/orosmo/coords.glsl"
+#include "half_match.glsl"
 
 layout(set = 0, binding = 13) uniform sampler2D orosmoHalfLighting; // kHalfLightingBinding
 
 #define OROSMO_HALF_GI_TILE 1     // kHalfGiTile
 #define OROSMO_HALF_SHADOW_TILE 2 // kHalfShadowTile
 #define OROSMO_HALF_AREA_TILE 3   // kHalfAreaTile (définition OROSMO_AREA_HALF)
-const float kHalfPlaneTolerance = 0.005; // écart de profondeur accepté, en part de la distance
-// Écart accepté entre les normales encodées (carré octaédrique [0, 1]²) : 0,1, soit 10 à 25 degrés selon la direction. Comparées
-// encodées : pas de décodage par voisin ; sur la couture du carré, deux normales proches paraissent loin (calcul entier).
-const float kHalfNormalDistance2 = 0.01;
-// Part du filtre à garder au moins. Le long d'un angle entre deux surfaces, il ne reste que les voisins du côté opposé à l'angle : leur
-// valeur, prise plus loin, serait décalée (l'angle paraîtrait trop clair). Sous trois quarts, calcul entier.
-const float kHalfMinWeight = 0.75;
-
+// Rangées de tuiles : la seconde porte les bords de la tuile des lumières locales (G1471, area_edges.comp, définition OROSMO_AREA_EDGES).
+#ifdef OROSMO_AREA_EDGES
+#define OROSMO_HALF_ROWS 2
+#else
+#define OROSMO_HALF_ROWS 1
+#endif
 // Bords rapides (HalfLightingEdges::kFast, définition OROSMO_HALF_FAST_EDGES) : aucun calcul entier dans le programme, un pixel sans voisin
 // sur sa surface prend le plus ressemblant. Seulement pour ce qui est dans la pré-passe : un objet transparent, ou dessiné hors d'elle
 // (OROSMO_OUTSIDE_PREPASS : foules, objets pilotés par le GPU), lirait la lumière de ce qui est derrière lui.
@@ -32,6 +31,10 @@ const float kHalfMinWeight = 0.75;
 bool orosmoHalfUsable = false;
 bool orosmoHalfSameSurface = false; // assez de voisins sur la surface du pixel ; en bords rapides, orosmoHalfUsable est vrai même sans eux
 ivec2 orosmoHalfTile;
+float orosmoHalfDepth = 0.0; // profondeur linéaire du pixel
+// G1471 : pixel que le triangle ne couvre pas, calculé par le GPU pour les dérivées des trois autres de son carré de 2 × 2 : son résultat est
+// jeté. Au bord d'un objet, ce qu'il verrait est derrière : sans ce test, il ferait tout le calcul entier, et ses voisins l'attendraient.
+bool orosmoHalfHelper() { return gl_SampleMaskIn[0] == 0; }
 ivec2 orosmoHalfTexels[4];
 vec4 orosmoHalfWeights;
 
@@ -45,7 +48,8 @@ void orosmoHalfPrepare(vec3 position, vec3 n)
     const vec2 encoded = octEncode(n);
     const vec2 slope = vec2(dFdx(inverseDepth), dFdy(inverseDepth));
     const ivec2 size = textureSize(orosmoHalfLighting, 0);
-    orosmoHalfTile = ivec2(size.x / OROSMO_HALF_LIGHTING, size.y);
+    orosmoHalfTile = ivec2(size.x / OROSMO_HALF_LIGHTING, size.y / OROSMO_HALF_ROWS);
+    orosmoHalfDepth = 1.0 / inverseDepth;
     const vec2 at = (gl_FragCoord.xy - 0.5) * 0.5; // le texel (x, y) vaut pour le pixel (2x, 2y)
     const vec2 base = floor(at);
     const vec2 f = at - base;
@@ -63,15 +67,17 @@ void orosmoHalfPrepare(vec3 position, vec3 n)
         const vec2 offset = vec2(texel) * 2.0 + 0.5 - gl_FragCoord.xy;
         const float expected = 1.0 / (inverseDepth + dot(slope, offset));
         const vec2 w = mix(vec2(1.0) - f, f, corner);
-        const vec2 turned = guide.xy - encoded;
-        // guide.z vaut 0 sans surface : l'écart n'est alors jamais sous la tolérance.
-        const bool same = abs(guide.z - expected) < kHalfPlaneTolerance * guide.z && dot(turned, turned) < kHalfNormalDistance2;
-        weights[k] = same ? w.x * w.y : 0.0;
+        weights[k] = halfSameSurface(guide, expected, encoded) ? w.x * w.y : 0.0;
 #ifdef OROSMO_HALF_ONLY
+        const vec2 turned = guide.xy - encoded;
         const float gap = abs(guide.z - expected) / max(guide.z, 1.0e-3) + dot(turned, turned);
         nearest = gap < closest ? k : nearest;
         closest = min(gap, closest);
 #endif
+    }
+    if (orosmoHalfHelper())
+    {
+        weights = vec4(1.0, 0.0, 0.0, 0.0); // n'importe quelle valeur, pourvu qu'elle soit lue et non calculée
     }
     const float total = weights.x + weights.y + weights.z + weights.w;
     orosmoHalfSameSurface = total >= kHalfMinWeight;

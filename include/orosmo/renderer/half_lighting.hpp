@@ -8,9 +8,13 @@
 //   kHalfGuideTile  : repère, écrit par le renderer : normale (octaédrique, xy), profondeur linéaire (z), 1 où il y a une surface (w) ;
 //   kHalfGiTile     : irradiance / π des sondes × poids (rgb), poids (a) (GiFeature) ;
 //   kHalfShadowTile : visibilité de quatre lumières au plus (ShadowFeature) ;
-//   kHalfAreaTile   : apport des lumières de surface sans ombre (rgb), écrit par le renderer (G1380, `SceneRenderer::setHalfAreaLights`,
-//                     éteint par défaut ; passe « area.half », shaders/rhi/area_half.comp).
+//   kHalfAreaTile   : apport des lumières locales sans ombre (rgb : lumières de surface, G1380 ; ponctuelles et projecteurs, G1470), écrit
+//                     par le renderer (`SceneRenderer::setHalfAreaLights`, éteint par défaut ; passe « area.half », area_half.comp).
 // Le texel (x, y) d'une tuile vaut pour le pixel (2x, 2y) de la scène. Lecture : shaders/rhi/half_lighting.glsl.
+//
+// Avec kHalfEdgeTiles, une seconde rangée de tuiles (G1471, à partir d'assez de lumières de surface) : les trois autres pixels de chaque
+// bloc de 2 × 2, là où la tuile ne sait pas agrandir (bords d'objets, apport qui change vite), calculés une fois pour toutes par la passe «
+// area.edges » (area_edges.comp).
 //
 // La pré-passe de profondeur tourne alors toujours, écrit aussi l'AOV des normales, et la profondeur est échantillonnable.
 #pragma once
@@ -34,10 +38,12 @@ inline constexpr std::uint32_t kHalfLightingBinding = 13; // groupe 0
 inline constexpr std::uint32_t kHalfGuideTile = 0;
 inline constexpr std::uint32_t kHalfGiTile = 1;
 inline constexpr std::uint32_t kHalfShadowTile = 2;
-inline constexpr std::uint32_t kHalfAreaTile = 3;     // G1380 (OROSMO_HALF_AREA_TILE)
+inline constexpr std::uint32_t kHalfAreaTile = 3;  // G1380 (OROSMO_HALF_AREA_TILE)
+inline constexpr std::uint32_t kHalfEdgeTiles = 4; // G1471 : pas une tuile de la première rangée, mais la seconde (bords de kHalfAreaTile)
 inline constexpr std::uint32_t kHalfShadowLights = 4; // voies de la tuile des ombres (OROSMO_SHADOW_HALF_LIGHTS)
 
-inline constexpr const char *kHalfAreaPass = "area.half"; // passe qui remplit kHalfAreaTile
+inline constexpr const char *kHalfAreaPass = "area.half";   // passe qui remplit kHalfAreaTile
+inline constexpr const char *kHalfEdgesPass = "area.edges"; // G1471 : celle qui calcule ses bords
 
 // G1315 : pixels sans assez de voisins sur leur surface (`SceneRenderer::setHalfLightingEdges`).
 enum class HalfLightingEdges : std::uint8_t
@@ -50,8 +56,10 @@ constexpr std::uint32_t halfTileBit(std::uint32_t tile) noexcept { return 1u << 
 
 // Côté d'une tuile pour une scène de `size` pixels.
 rhi::Extent2D halfTileSize(rhi::Extent2D size) noexcept;
-// Tuiles à réserver pour ce masque (repère compris) : la plus haute + 1 ; 0 si le masque est vide.
+// Tuiles de la première rangée à réserver pour ce masque (repère compris) : la plus haute + 1 ; 0 si le masque est vide.
 std::uint32_t halfTileCount(std::uint32_t tiles) noexcept;
+// Rangées de tuiles : deux avec kHalfEdgeTiles, une sinon ; 0 si le masque est vide.
+std::uint32_t halfTileRows(std::uint32_t tiles) noexcept;
 
 // Donné aux plugins par `RenderFeature::declareHalfLighting`, après la pré-passe et avant la scène.
 struct HalfLightingTargets
@@ -83,14 +91,21 @@ class HalfLighting
     HalfLighting(const HalfLighting &) = delete;
     HalfLighting &operator=(const HalfLighting &) = delete;
 
-    // Texture à la bonne taille pour ces tuiles, programme du repère : rien si déjà faits. `clustered` : la tuile des lumières de surface
-    // suit la liste du cluster de chaque pixel (forward+, G1423) au lieu de toutes les parcourir.
+    // Programme de la tuile des lumières locales.
+    struct LightTile
+    {
+        bool clustered = false; // elle suit la liste du cluster de chaque pixel (forward+, G1423) au lieu de toutes les parcourir
+        bool areaLights = true; // faux : ponctuelles et projecteurs seuls, sans le calcul des lumières de surface (G1470)
+        bool operator==(const LightTile &) const = default;
+    };
+    // Texture à la bonne taille pour ces tuiles, programme du repère, et celui des lumières locales si leur tuile est demandée : rien si
+    // déjà faits.
     core::Result<> ensure(rhi::Device &device, ShaderLibrary &library, const std::filesystem::path &shaderDirectory,
-                          rhi::Extent2D renderSize, std::uint32_t tiles, bool clustered = false);
+                          rhi::Extent2D renderSize, std::uint32_t tiles, const LightTile &lights);
     // Importe la texture et déclare la passe « half.guide » (elle lit le groupe 0 de l'image : FrameData).
     core::Result<HalfLightingTargets> declareGuide(RenderGraph &graph, PipelineCache &pipelines, RgTexture depth, RgTexture normals);
-    // G1380 : passe « area.half », qui remplit kHalfAreaTile (elle lit le groupe 0 de l'image : caméra, lumières, FrameData) ; `ensure` a
-    // reçu le bit de cette tuile.
+    // G1380, G1471 : passes « area.half », qui remplit kHalfAreaTile, et « area.edges », ses bords s'ils sont demandés (elles lisent le
+    // groupe 0 de l'image : caméra, lumières, FrameData) ; `ensure` a reçu le bit de cette tuile.
     core::Result<> declareArea(RenderGraph &graph, PipelineCache &pipelines, const HalfLightingTargets &targets);
 
     rhi::TextureHandle texture() const noexcept { return texture_; }
@@ -110,9 +125,12 @@ class HalfLighting
     rhi::SamplerHandle sampler_; // au plus proche
     rhi::Extent2D tileSize_{};
     std::uint32_t tileCount_ = 0;
+    std::uint32_t tileRows_ = 0;
     std::shared_ptr<ShaderProgram> guide_;
-    std::shared_ptr<ShaderProgram> area_; // G1380 : chargé à la première demande de sa tuile
-    bool areaClustered_ = false;          // `area_` est la variante du forward+
+    std::shared_ptr<ShaderProgram> area_;  // G1380 : chargé à la première demande de sa tuile
+    std::shared_ptr<ShaderProgram> edges_; // G1471 : à la première demande de kHalfEdgeTiles
+    LightTile edgesVariant_;
+    LightTile areaVariant_; // celle de `area_`
     BindGroupCache groups_;
 };
 

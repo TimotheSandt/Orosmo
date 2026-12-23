@@ -1,6 +1,7 @@
 #include "orosmo/renderer/half_lighting.hpp"
 
 #include "orosmo/renderer/forward_plus.hpp"
+#include "orosmo/renderer/light.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -18,7 +19,12 @@ rhi::Extent2D halfTileSize(rhi::Extent2D size) noexcept
     return {std::max((size.width + 1) / 2, 1u), std::max((size.height + 1) / 2, 1u)};
 }
 
-std::uint32_t halfTileCount(std::uint32_t tiles) noexcept { return static_cast<std::uint32_t>(std::bit_width(tiles)); }
+std::uint32_t halfTileCount(std::uint32_t tiles) noexcept
+{
+    return static_cast<std::uint32_t>(std::bit_width(tiles & (halfTileBit(kHalfEdgeTiles) - 1)));
+}
+
+std::uint32_t halfTileRows(std::uint32_t tiles) noexcept { return tiles == 0 ? 0 : (tiles & halfTileBit(kHalfEdgeTiles)) != 0 ? 2 : 1; }
 
 HalfLightingPush halfLightingPush(rhi::Extent2D tileSize, std::uint32_t tile) noexcept
 {
@@ -38,7 +44,7 @@ HalfLighting::~HalfLighting()
 void HalfLighting::frameEnded() noexcept { groups_.frameEnded(); }
 
 core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library, const std::filesystem::path &shaderDirectory,
-                                    rhi::Extent2D renderSize, std::uint32_t tiles, bool clustered)
+                                    rhi::Extent2D renderSize, std::uint32_t tiles, const LightTile &lights)
 {
     device_ = &device;
     if (guide_ == nullptr)
@@ -50,15 +56,34 @@ core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library,
         }
         guide_ = *program;
     }
-    if ((area_ == nullptr || areaClustered_ != clustered) && (tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380, G1423
+    std::vector<Define> defines = lights.clustered ? forwardPlusDefines() : std::vector<Define>{};
+    if (!lights.areaLights)
     {
-        auto program = library.loadCompute(shaderDirectory / "area_half.comp", clustered ? forwardPlusDefines() : std::vector<Define>{});
-        if (!program)
+        defines.emplace_back(kNoAreaLightsDefine, "1");
+    }
+    const auto load = [&](std::uint32_t bit, const char *file, std::shared_ptr<ShaderProgram> &program,
+                          LightTile &variant) -> core::Result<>
+    {
+        if ((tiles & halfTileBit(bit)) == 0 || (program != nullptr && variant == lights))
         {
-            return std::unexpected(program.error());
+            return {};
         }
-        area_ = *program;
-        areaClustered_ = clustered;
+        auto loaded = library.loadCompute(shaderDirectory / file, defines);
+        if (!loaded)
+        {
+            return std::unexpected(loaded.error());
+        }
+        program = *loaded;
+        variant = lights;
+        return {};
+    };
+    if (auto r = load(kHalfAreaTile, "area_half.comp", area_, areaVariant_); !r) // G1380, G1423, G1470
+    {
+        return r;
+    }
+    if (auto r = load(kHalfEdgeTiles, "area_edges.comp", edges_, edgesVariant_); !r) // G1471
+    {
+        return r;
     }
     if (sampler_.isNull())
     {
@@ -78,13 +103,14 @@ core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library,
     }
     const rhi::Extent2D tile = halfTileSize(renderSize);
     const std::uint32_t count = halfTileCount(tiles);
-    if (!texture_.isNull() && tile.width == tileSize_.width && tile.height == tileSize_.height && count == tileCount_)
+    const std::uint32_t rows = halfTileRows(tiles);
+    if (!texture_.isNull() && tile.width == tileSize_.width && tile.height == tileSize_.height && count == tileCount_ && rows == tileRows_)
     {
         return {};
     }
     rhi::TextureDesc desc;
     desc.format = rhi::Format::kRGBA16Float;
-    desc.size = {tile.width * count, tile.height, 1};
+    desc.size = {tile.width * count, tile.height * rows, 1};
     desc.usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage;
     desc.debugName = "scene.half";
     auto texture = device.createTexture(desc);
@@ -96,6 +122,7 @@ core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library,
     texture_ = *texture;
     tileSize_ = tile;
     tileCount_ = count;
+    tileRows_ = rows;
     return {};
 }
 
@@ -108,7 +135,7 @@ core::Result<HalfLightingTargets> HalfLighting::declareGuide(RenderGraph &graph,
     }
     HalfLightingTargets targets{.target = graph.importTexture("scene.half", texture_,
                                                               {.format = rhi::Format::kRGBA16Float,
-                                                               .size = {tileSize_.width * tileCount_, tileSize_.height},
+                                                               .size = {tileSize_.width * tileCount_, tileSize_.height * tileRows_},
                                                                .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage}),
                                 .depth = depth,
                                 .normals = normals,
@@ -120,11 +147,15 @@ core::Result<HalfLightingTargets> HalfLighting::declareGuide(RenderGraph &graph,
 
 core::Result<> HalfLighting::declareArea(RenderGraph &graph, PipelineCache &pipelines, const HalfLightingTargets &targets)
 {
-    if (area_ == nullptr || !targets.target.valid())
+    if (area_ == nullptr || (tileRows_ > 1 && edges_ == nullptr) || !targets.target.valid())
     {
         return makeError(ErrorCode::kInvalidArgument, "HalfLighting: the area light tile was not asked for (ensure)");
     }
     declareTile(graph, pipelines, targets, kHalfAreaPass, *area_, kHalfAreaTile);
+    if (tileRows_ > 1)
+    {
+        declareTile(graph, pipelines, targets, kHalfEdgesPass, *edges_, kHalfAreaTile);
+    }
     return {};
 }
 

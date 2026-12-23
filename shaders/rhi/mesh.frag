@@ -16,6 +16,13 @@
 #ifdef OROSMO_FORWARD_PLUS
 #include "clusters.glsl"
 #endif
+#include "local_lights.glsl"
+// Ponctuelles et projecteurs sans ombre dans leur propre boucle (unshadowedLocalLights) : dès que la tuile les porte (G1470), et dans un programme
+// sans éclairage global ni ombres. Avec eux et sans tuile, donc peu de lumières ou demi-résolution refusée, elles restent dans la boucle
+// commune : 300 instructions de moins dans un programme déjà trop gros pour le SIMD16 (environ 0,1 ms par image, même avec une seule lumière).
+#if (defined(OROSMO_AREA_HALF) || (!defined(OROSMO_GI) && !defined(OROSMO_SHADOWS))) && !defined(OROSMO_CASCADE_DEBUG)
+#define OROSMO_LOCAL_LIGHTS_APART 1
+#endif
 // REN-21 : sorties auxiliaires (macros OROSMO_AOV_* : aovShaderDefines) ; sans elles, rien de plus que la couleur.
 #include "aov.glsl"
 #ifdef OROSMO_GI
@@ -109,13 +116,10 @@ LightCluster cluster; // celui du pixel, posé au début de fillRender
 #endif
 
 #ifdef OROSMO_AREA_LIGHTS_APART
-vec3 areaLights()
+// `inTile` : celles qui n'ont pas d'ombre sont déjà dans la tuile (G1380).
+vec3 areaLights(bool inTile)
 {
     vec3 sum = vec3(0.0f);
-    bool inTile = false; // celles qui n'ont pas d'ombre sont dans la tuile
-#ifdef OROSMO_AREA_HALF
-    inTile = orosmoHalfAreaLights(sum);
-#endif
 #ifdef OROSMO_FORWARD_PLUS
     if (cluster.count == 0u || (clusterEntry(cluster.index, cluster.count - 1u) & OROSMO_CLUSTER_APART) == 0u)
     {
@@ -166,22 +170,6 @@ vec3 areaLights()
 }
 #endif
 
-// Ce que la boucle des lumières lit du pixel, calculé une fois avant elle (G1421).
-struct LitPixel
-{
-    vec3 n;     // normale unitaire
-    vec3 toEye; // vers la caméra, unitaire
-    float nDotEye;
-    vec3 offset; // des coordonnées monde des lumières au repère des shaders (rendu relatif à la caméra, REN-02)
-};
-
-LitPixel litPixel()
-{
-    const vec3 n = normalize(normal);
-    const vec3 toEye = normalize(camera.position - crntPos);
-    return LitPixel(n, toEye, dot(n, toEye), (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz);
-}
-
 // Apport de la lumière i, dont la boucle a déjà lu le début (type, position) et vérifié la portée (même fonction en forward et en forward+ :
 // même image). Un seul appel à orosmoLightShadow, à la fin : le compilateur du pilote copie la fonction (grande avec les ombres douces,
 // ponctuelles et dédiées) à chaque appel, et un programme récepteur se compilait trois fois plus longtemps (G1155).
@@ -201,25 +189,14 @@ vec3 lightContribution(int i, int type, vec3 toLight, float distance2, LitPixel 
     }
     else
 #endif
+    if (type == 2)
     {
-        vec3 l;
-        bool spot = false;
-        if (type == 2)
-        {
-            l = normalize(lights.lights[i].direction);
-            toSun = l;
-        }
-        else
-        {
-            spot = type == 4;
-            l = directionToLight(toLight, distance2);
-            radiance *= lightFalloff(distance2, lights.lights[i].a, lights.lights[i].b, lights.lights[i].range);
-            if (spot)
-            {
-                radiance *= spotCone(lights.lights[i].direction, l, lights.lights[i].outerCone, lights.lights[i].innerCone);
-            }
-        }
-        radiance *= phongLobes(dot(pixel.n, l), dot(pixel.toEye, l), pixel.nDotEye, spot);
+        toSun = normalize(lights.lights[i].direction);
+        radiance *= phongLobes(dot(pixel.n, toSun), dot(pixel.toEye, toSun), pixel.nDotEye, false);
+    }
+    else
+    {
+        radiance = localLightPhong(i, toLight, distance2, pixel);
     }
 #ifndef OROSMO_CASCADE_DEBUG // la vue « cascades » lit la cascade trouvée par orosmoLightShadow : toujours appelée
     if (radiance == vec3(0.0f))
@@ -257,20 +234,35 @@ vec4 fillRender()
     return vec4(clusterHeatColor(cluster.index), 1.0f);
 #endif
 #endif
+    // Les lumières sans ombre d'abord : leurs boucles ne partagent les registres ni avec l'éclairage global, ni avec les ombres (G1364, G1470).
+    const LitPixel pixel = litPixelAt(crntPos, normalize(normal), camera.position);
+    vec3 unshadowed = vec3(0.0f);
+    bool inTile = false; // elles sont toutes dans la tuile (G1380, G1470)
 #ifdef OROSMO_AREA_HALF
-    orosmoHalfPrepare(crntPos, normalize(normal));
+    orosmoHalfPrepare(crntPos, pixel.n);
+#ifndef OROSMO_CASCADE_DEBUG // cette vue parcourt toutes les lumières de surface dans la boucle commune
+    inTile = orosmoHalfAreaLights(unshadowed);
 #endif
-#if !defined(OROSMO_AREA_LIGHTS_APART)
-    const vec3 area = vec3(0.0f);
-#elif !defined(OROSMO_AREA_SHADOWS_READY)
-    const vec3 area = areaLights();
+#endif
+#ifdef OROSMO_LOCAL_LIGHTS_APART
+    if (!inTile)
+    {
+#ifdef OROSMO_FORWARD_PLUS
+        unshadowed = unshadowedLocalLights(pixel, cluster);
+#else
+        unshadowed = unshadowedLocalLights(pixel);
+#endif
+    }
+#endif
+#if defined(OROSMO_AREA_LIGHTS_APART) && !defined(OROSMO_AREA_SHADOWS_READY)
+    unshadowed += areaLights(inTile);
 #endif
 #if defined(OROSMO_HALF_LIGHTING) && !defined(OROSMO_AREA_HALF)
     orosmoHalfPrepare(crntPos, normalize(normal));
 #endif
     orosmoHalfShadowPrepare(crntPos, normalize(normal), camera.position);
 #ifdef OROSMO_AREA_SHADOWS_READY
-    const vec3 area = areaLights();
+    unshadowed += areaLights(inTile); // ombres comprises
 #endif
 #ifdef OROSMO_GI
     // Dans la grille, l'ambiante est remplacée par la lumière indirecte captée par les sondes (fondu vers l'ambiante au bord).
@@ -306,7 +298,7 @@ vec4 fillRender()
     }
 #endif
 #endif
-    const LitPixel pixel = litPixel();
+    // Le reste : directionnelles, lumières qui ont une ombre.
 #ifdef OROSMO_FORWARD_PLUS
     for (uint k = 0u; k < cluster.count; k++)
     {
@@ -315,11 +307,36 @@ vec4 fillRender()
         {
             break; // la fin de la liste : areaLights
         }
+#ifdef OROSMO_LOCAL_LIGHTS_APART
+        if ((entry & kClusterLocalBit) != 0u)
+        {
+#ifdef OROSMO_AREA_LIGHTS_COMMON
+            continue; // unshadowedLocalLights ; il reste les lumières de surface ombrées
+#else
+            break; // unshadowedLocalLights, puis areaLights
+#endif
+        }
+#endif
         const int i = int(entry & kClusterRankMask);
 #else
+#if !defined(OROSMO_LOCAL_LIGHTS_APART)
     const int end = OROSMO_LIGHTS_END; // lue une fois : dans la condition, elle l'était à chaque tour
     for (int next = lights.first; next != end;)
     {
+#elif defined(OROSMO_AREA_LIGHTS_COMMON)
+    const int end = OROSMO_LIGHTS_END;
+    for (int next = lights.first;;)
+    {
+        next = next == lights.firstLocal ? lights.firstArea : next; // unshadowedLocalLights
+        if (next == end)
+        {
+            break;
+        }
+#else
+    const int end = lights.firstLocal;
+    for (int next = lights.first; next != end;)
+    {
+#endif
         const int i = next;
         next = lights.lights[i].next;
 #endif
@@ -333,7 +350,7 @@ vec4 fillRender()
         }
     }
 
-    l.rgb += area;
+    l.rgb += unshadowed;
 
 #ifdef OROSMO_TEXTURED
     vec3 base = texture(albedo, uv).rgb;

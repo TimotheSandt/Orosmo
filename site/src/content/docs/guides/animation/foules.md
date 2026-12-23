@@ -151,6 +151,9 @@ crowd->setDepthPrepass(true);          // une foule à vous
 system.setCrowdDepthPrepass(true);     // toutes celles de SceneRenderSystem
 ```
 
+Appelez l'une ou l'autre avant la première image où la foule est dessinée. Plus tard, redonnez aussi leurs réglages aux ombres, même identiques
+(`shadows.setSettings(shadows.settings())`) : sinon, elles gardent l'ancienne méthode.
+
 C'est éteint par défaut, parce que la foule est alors dessinée une fois de plus. Mesuré sur un Intel Arc intégré, en 1430 × 1683 : avec les
 ombres de contact, l'image passe de 4,75 à 4,05 ms pour 100 membres et de 5,71 à 5,53 ms pour 1000. **Sans ombres de contact, vous y perdez**
 environ 0,4 ms. L'image change un peu autour des membres.

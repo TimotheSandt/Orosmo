@@ -10,10 +10,10 @@ vec3 giIrradianceUpsampled(vec3 pos, vec3 n, vec3 toEye, out float weight)
     if (orosmoHalfUsable)
     {
         const vec4 light = orosmoHalfRead(OROSMO_HALF_GI_TILE); // déjà multipliée par son poids
-        if (light.a > 0.0)
+        if (light.a > 0.0 || orosmoHalfHelper())
         {
             weight = light.a;
-            return light.rgb / light.a;
+            return light.rgb / max(light.a, 1.0e-6);
         }
         // Aucun voisin dans une grille : le pixel peut être dans un volume plus étroit que leur écart. Hors de tout volume, le calcul
         // entier s'arrête au test des boîtes.

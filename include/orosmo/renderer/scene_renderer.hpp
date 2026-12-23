@@ -31,6 +31,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -209,12 +210,14 @@ class SceneRenderer
     // OROSMO_OUTSIDE_PREPASS (calcul entier), comme les foules et `GpuScene`.
     void setHalfLightingEdges(HalfLightingEdges edges) noexcept { halfEdges_ = edges; }
     HalfLightingEdges halfLightingEdges() const noexcept { return halfEdges_; }
-    // G1380 : lumières de surface sans ombre calculées à demi-résolution (tuile `kHalfAreaTile`, passe « area.half ») pour mesh.frag ; faux
-    // par défaut. Calcul entier aux bords d'objets et là où la tuile change trop entre voisins (pied d'une lampe posée sur une surface),
-    // pour celles qui ont une ombre, et pour les matériaux PBR (leur lobe dépend de la rugosité du pixel). Sans effet en forward+ et sans
-    // lumière de surface sans ombre (la tuile reste kHalfAreaKeptFrames images après la dernière : une lampe qui clignote ne fait pas
-    // recompiler les programmes). Comme la demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant, et
-    // un seul LightManager par image tant que la tuile existe (`endFrame` refuse sinon, kUnsupported : elle est faite de ses lumières).
+    // G1380, G1470 : lumières locales sans ombre (lumières de surface, ponctuelles, projecteurs) calculées à demi-résolution (tuile
+    // `kHalfAreaTile`, passe « area.half ») pour mesh.frag ; faux par défaut. Calcul entier aux bords d'objets et là où leur somme change
+    // trop vite pour être agrandie (pied d'une lampe posée sur une surface, reflet étroit), pour celles qui ont une ombre, et pour les
+    // matériaux PBR (leur lobe dépend de la rugosité du pixel). Sans effet tant qu'il n'y en a pas assez (`setHalfAreaMinimum` ; la tuile
+    // reste kHalfAreaKeptFrames images après la dernière : une lampe qui clignote ne fait pas recompiler les programmes). Comme la
+    // demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant, et un seul LightManager par image tant
+    // que la tuile existe
+    // (`endFrame` refuse sinon, kUnsupported : elle est faite de ses lumières).
     void setHalfAreaLights(bool enabled) noexcept { halfAreaLights_ = enabled; }
     bool halfAreaLights() const noexcept { return halfAreaLights_; }
     static constexpr std::uint32_t kHalfAreaKeptFrames = 120;
@@ -226,6 +229,16 @@ class SceneRenderer
     {
         std::uint32_t alone = 10;
         std::uint32_t shared = 3;
+        // G1470 : la même chose pour les ponctuelles et projecteurs sans ombre, moins chers à calculer. Les deux sortes s'additionnent :
+        // 5 lumières de surface sur 10 et 16 ponctuelles sur 32 suffisent.
+        std::uint32_t localsAlone = 32;
+        std::uint32_t localsShared = 6;
+        // G1471 : lumières de surface à partir desquelles les pixels que la tuile ne sait pas agrandir sont calculés à part, une fois pour
+        // toutes (passe « area.edges ») : en dessous, elle coûte plus que le calcul entier dans la scène.
+        std::uint32_t edges = 32;
+        // En forward+ : jamais. Un pixel de bord n'y calcule que les lumières de son cluster : la passe fait gagner peu avec beaucoup
+        // d'objets, et perd autant avec peu d'objets.
+        std::uint32_t edgesClustered = std::numeric_limits<std::uint32_t>::max();
     };
     void setHalfAreaMinimum(const HalfAreaMinimum &minimum) noexcept { halfAreaMinimum_ = minimum; }
     const HalfAreaMinimum &halfAreaMinimum() const noexcept { return halfAreaMinimum_; }
@@ -540,7 +553,9 @@ class SceneRenderer
     const LightManager &activeLights() const noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     bool usesLightClusters() const noexcept;         // forward+
     std::uint32_t featureHalfTiles() const noexcept; // tuiles demandées par les plugins
-    bool halfAreaPays() const noexcept;              // G1422 : assez de lumières de surface pour leur tuile
+    bool halfAreaPays() const noexcept;              // G1422 : assez de lumières locales pour leur tuile
+    bool halfAreaEdgesPay() const noexcept;          // G1471 : et pour calculer ses bords à part
+    bool wantsHalfAreaEdges() const noexcept;
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
     bool outputRefinable(const UpscaleTarget &output) const; // G1491 : un effet peut la relire et la corriger sur place
@@ -792,6 +807,7 @@ class SceneRenderer
     HalfLightingEdges halfEdges_ = HalfLightingEdges::kExact;
     bool halfAreaLights_ = false;     // G1380
     HalfAreaMinimum halfAreaMinimum_; // G1422
+    std::uint32_t halfEdgesKept_ = 0; // la même chose pour ses bords (G1471)
     std::uint32_t halfAreaKept_ = 0;  // images pendant lesquelles la tuile est encore gardée sans lumière à y mettre
     bool cameraRelative_ = false;
     glm::vec3 cameraOrigin_{0.0f};

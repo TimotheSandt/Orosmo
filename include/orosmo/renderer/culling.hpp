@@ -38,7 +38,7 @@ struct Aabb
     Aabb around(const glm::mat4 &transform) const noexcept
     {
         const glm::vec3 c = center();
-        const glm::vec3 e = max - c;
+        const glm::vec3 e = glm::max(c - min, max - c); // centre arrondi : la plus grande des deux moitiés
         const float *m = &transform[0][0];
         std::array<float, 4> lo; // quatre lignes : les colonnes entières se calculent ensemble
         std::array<float, 4> hi;

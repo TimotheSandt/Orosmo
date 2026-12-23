@@ -7,6 +7,8 @@
 #include <glm/trigonometric.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -282,21 +284,28 @@ void packLights(std::span<const Light> lights, BakedLightingState baked, bool sh
         out[i] = gpuLight(lights[i]);
     }
     header.size = static_cast<std::int32_t>(lights.size());
-    // Chaîne faite à l'envers : les lumières de surface sans ombre d'abord (la fin), celles qui en ont une, puis les autres (G1400).
+    // Chaîne faite à l'envers : les lumières de surface sans ombre d'abord (la fin), celles qui en ont une (G1400), les ponctuelles et
+    // projecteurs sans ombre (G1470), puis les autres.
     enum class Part : std::uint8_t
     {
         kOther,
+        kUnshadowedLocal, // G1470
         kShadowedArea,
         kUnshadowedArea,
     };
     const auto partOf = [&](std::size_t i)
     {
-        if (out[i].type < static_cast<std::int32_t>(LightType::kRect))
+        if (out[i].type < static_cast<std::int32_t>(LightType::kPoint))
         {
             return Part::kOther;
         }
         const Light &l = lights[i]; // un pavé réuni : sa première face, sans ombre comme les cinq autres (boxLightFromFaces)
-        return shadows && resolveShadowBehavior(l.mobility, l.shadowMode, baked).realtime ? Part::kShadowedArea : Part::kUnshadowedArea;
+        const bool shadowed = shadows && resolveShadowBehavior(l.mobility, l.shadowMode, baked).realtime;
+        if (out[i].type < static_cast<std::int32_t>(LightType::kRect))
+        {
+            return shadowed ? Part::kOther : Part::kUnshadowedLocal;
+        }
+        return shadowed ? Part::kShadowedArea : Part::kUnshadowedArea;
     };
     const auto chain = [&](std::int32_t next, Part part)
     {
@@ -312,7 +321,33 @@ void packLights(std::span<const Light> lights, BakedLightingState baked, bool sh
     };
     header.firstUnshadowedArea = chain(header.size, Part::kUnshadowedArea);
     header.firstArea = chain(header.firstUnshadowedArea, Part::kShadowedArea);
-    header.first = chain(header.firstArea, Part::kOther);
+    header.firstLocal = chain(header.firstArea, Part::kUnshadowedLocal);
+    header.first = chain(header.firstLocal, Part::kOther);
+}
+
+void appendLightGroups(GpuLightHeader &header, std::vector<GpuLight> &lights)
+{
+    std::vector<GpuLightGroup> groups;
+    std::size_t used = 4;
+    for (std::int32_t i = header.firstLocal; i != header.firstArea; i = lights[static_cast<std::size_t>(i)].next)
+    {
+        if (used == 4)
+        {
+            groups.push_back({});
+            used = 0;
+        }
+        const GpuLight &l = lights[static_cast<std::size_t>(i)];
+        GpuLightGroup &group = groups.back();
+        float *const bounds = std::array{group.bounds0, group.bounds1, group.bounds2, group.bounds3}[used];
+        std::copy_n(l.position, 3, bounds);
+        bounds[3] = l.reach * l.reach;
+        group.ranks[used++] = static_cast<float>(i);
+    }
+    header.localGroups = static_cast<std::int32_t>(groups.size());
+    for (const GpuLightGroup &group : groups)
+    {
+        lights.push_back(std::bit_cast<GpuLight>(group));
+    }
 }
 
 core::Result<LightManager> LightManager::create(rhi::Device &device, std::uint32_t initialCapacity)
@@ -336,6 +371,7 @@ void LightManager::changed() noexcept
 {
     dirty_ = true;
     unshadowedAreas_.reset();
+    unshadowedLocals_.reset();
 }
 
 void LightManager::setAmbientLight(const glm::vec3 &color, float strength)
@@ -455,6 +491,24 @@ std::uint32_t LightManager::unshadowedAreaLightCount() const noexcept
     return count;
 }
 
+std::uint32_t LightManager::unshadowedLocalLightCount() const noexcept
+{
+    if (!unshadowedLocals_)
+    {
+        const auto counts = [this](const Light &l)
+        {
+            if (l.type != LightType::kPoint && l.type != LightType::kSpot)
+            {
+                return false;
+            }
+            const ShadowBehavior behavior = resolveShadowBehavior(l.mobility, l.shadowMode, baked_);
+            return behavior.lights && !(realtimeShadows_ && behavior.realtime) && lightRange(l) > 0.0f; // sinon éteinte
+        };
+        unshadowedLocals_ = static_cast<std::uint32_t>(std::ranges::count_if(lights_, counts));
+    }
+    return *unshadowedLocals_;
+}
+
 core::Result<> LightManager::upload()
 {
     if (!buffer_.valid())
@@ -465,10 +519,14 @@ core::Result<> LightManager::upload()
     {
         return {};
     }
-    if (lights_.size() > capacity_)
+    std::vector<GpuLight> array;
+    GpuLightHeader header{};
+    packLights(lights_, baked_, realtimeShadows_, header, array);
+    appendLightGroups(header, array);
+    if (array.size() > capacity_)
     {
         std::uint32_t grown = capacity_;
-        while (grown < lights_.size())
+        while (grown < array.size())
         {
             grown *= 2;
         }
@@ -488,9 +546,6 @@ core::Result<> LightManager::upload()
         tableWritten_ = true;
     }
     std::vector<std::byte> bytes(sizeof(GpuLightHeader));
-    std::vector<GpuLight> array;
-    GpuLightHeader header{};
-    packLights(lights_, baked_, realtimeShadows_, header, array);
     header.ambientColor[0] = ambient_.color.x;
     header.ambientColor[1] = ambient_.color.y;
     header.ambientColor[2] = ambient_.color.z;

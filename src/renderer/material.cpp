@@ -345,6 +345,7 @@ core::Result<std::shared_ptr<PbrMaterial>> PbrMaterialPool::create(rhi::Device &
         if (resources != nullptr && &resources->device == &device && std::memcmp(resources->block.data(), &block, sizeof block) == 0 &&
             resources->entries == entries)
         {
+            resources->shared = true;
             material.resources_ = resources;
             material.shadows_ = shadows;
             material.features_ |= shadows != nullptr ? static_cast<std::uint32_t>(kPbrShadows) : 0u;
@@ -465,9 +466,10 @@ core::Result<> PbrMaterial::setParams(const PbrParams &params)
     {
         return r;
     }
-    if (resources_.use_count() > 1)
+    if (resources_->shared)
     {
-        // Partagé avec les copies : les siens d'abord, avec les nouvelles valeurs (leur groupe et leurs valeurs ne changent pas).
+        // Partagé avec les copies, ou l'a été : les siens d'abord, avec les nouvelles valeurs (leur groupe et leurs valeurs ne changent
+        // pas).
         const PbrParams before = std::exchange(desc_.params, params);
         const std::shared_ptr<Resources> shared = resources_;
         auto own = createParams();

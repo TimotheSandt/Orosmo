@@ -114,7 +114,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     // G1484 : la foule entre aussi dans la pré-passe de profondeur de l'image, s'il y en a une (défaut : non). Les ombres de contact sont
     // alors calculées avant la scène (G1450) même avec une foule. À n'allumer que pour elles : dessiner la foule une fois de plus coûte
     // sinon plus que ce qu'elle évite. L'image change près de la foule (ombres de contact sans l'image de retard, bords de la
-    // demi-résolution).
+    // demi-résolution). Avant la première image de la foule ; plus tard, redonner leurs réglages aux ombres (`ShadowFeature::setSettings`,
+    // les mêmes suffisent) : elles gardent sinon l'ancienne méthode.
     void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
     bool depthPrepass() const noexcept { return depthPrepass_; }
 
