@@ -18,6 +18,7 @@
 #include <orosmo/assets/render_model.hpp>
 #include <orosmo/assets/texture_cache.hpp>
 #include <orosmo/core/log.hpp>
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/image.hpp>
@@ -654,6 +655,60 @@ void main()
                 CHECK(s.renderer->transmissionCopyArea().width == side);
                 s.gpu.expectNoValidationErrors();
             }
+        }
+    }
+
+    TEST_CASE(
+        "G1413 a fully transmissive glass skips what it cannot show: same picture as the whole lighting, reflections of the area lights "
+        "included")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GlassScene s(backend, 128);
+            REQUIRE(s.gpu.device);
+            const std::vector<rd::Light> all{
+                rd::directionalLight({.direction = {-0.3f, -0.8f, -0.6f}, .intensity = 0.8f}),
+                rd::pointLight({.position = {-1.0f, 1.5f, -1.5f}, .color = {1.0f, 0.8f, 0.6f}, .intensity = 2.0f, .range = 12.0f}),
+                rd::rectLight(
+                    {.position = {0.8f, 1.6f, -2.0f}, .direction = {0.0f, -1.0f, -0.6f}, .width = 1.2f, .height = 0.3f, .intensity = 5.0f}),
+                rd::diskLight({.position = {-1.2f, -0.4f, -1.5f},
+                               .direction = {0.6f, 0.2f, -1.0f},
+                               .radius = 0.3f,
+                               .color = {0.5f, 0.7f, 1.0f},
+                               .intensity = 4.0f})};
+            s.lights->setAmbientLight({1, 1, 1}, 0.1f);
+            rd::Mesh back = background(s);
+            rd::MeshBuilder builder(rd::MeshLayout::kPbr);
+            builder.addSphere(glm::vec3(1.0f), glm::vec4(1.0f), glm::vec3(0.0f), 32, 48);
+            const auto glass = [&](float roughness, float transmission)
+            {
+                rd::PbrMaterialDesc d = glassDesc(0.6f, roughness, {0.9f, 1.0f, 0.95f}, 2.0f);
+                d.params.transmission = transmission;
+                rd::Mesh ball = tests::valueOf(builder.create(*s.gpu.device));
+                ball.setMaterial(s.material(d));
+                ball.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -4)));
+                return s.render({&back, &ball});
+            };
+            const auto difference = [](const std::vector<std::uint8_t> &a, const std::vector<std::uint8_t> &b)
+            {
+                int worst = 0;
+                for (std::size_t i = 0; i < a.size(); ++i)
+                    worst = std::max(worst, std::abs(int(a[i]) - int(b[i])));
+                return worst;
+            };
+            for (const float roughness : {0.0f, 0.08f, 0.3f})
+            {
+                CAPTURE(roughness);
+                s.lights->addLights(all);
+                // 0,9999 : il reste un dix-millième du diffus, donc rien n'est sauté ; à l'écran, c'est le même verre.
+                const auto whole = glass(roughness, 0.9999f);
+                CHECK(difference(glass(roughness, 1.0f), whole) <= 1);
+                // Le reflet des lampes est bien dans l'image : sans elles, elle est différente.
+                while (!s.lights->lights().empty())
+                    s.lights->removeLight(std::size_t{0});
+                CHECK(difference(glass(roughness, 1.0f), whole) > 20);
+            }
+            s.gpu.expectNoValidationErrors();
         }
     }
 

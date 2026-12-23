@@ -15,6 +15,12 @@
 // (TransparentFeature, M10 bis L9), comme mesh.frag. Push constants : premier entier = fil de fer (1) ou pré-passe (2), convention de
 // SceneRenderer.
 
+#ifdef OROSMO_PBR_TRANSMISSION
+// G1413 : le verre n'est pas dans la pré-passe : la demi-résolution porte la lumière de ce qui est derrière lui, et chaque pixel ferait
+// le calcul entier des quatre voies d'ombre avant de savoir si elles servent (orosmoHalfShadowPrepare).
+#undef OROSMO_HALF_LIGHTING
+#endif
+
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/lights.glsl"
 #include "../include/orosmo/pbr.glsl"
@@ -220,6 +226,27 @@ AreaSurface areaSurface(Surface s)
     return a;
 }
 
+#if defined(OROSMO_PBR_TRANSMISSION) && !defined(OROSMO_PBR_LAYERS)
+// G1413 : un verre entièrement transmissif ne diffuse rien : une lumière de surface n'y compte que là où elle se reflète. Vrai si elle est
+// tout entière (sphère englobante) hors du cône du reflet, où le lobe GGX vaut moins de 1 / (4 K²) : sin²(angle / 2) = K alpha.
+const float kMirrorConeScale = 32.0; // K : moins de 0,00025 fois sa radiance
+bool areaLightOffMirror(LightStruct lght, vec3 center, Surface s)
+{
+    float cosCone = 1.0 - 2.0 * kMirrorConeScale * s.roughness * s.roughness;
+    vec3 toCenter = center - crntPos;
+    float inverse = 1.0 / max(length(toCenter), 1e-6);
+    float sinRadius = lght.boundingRadius * inverse;
+    if (cosCone <= 0.0 || sinRadius >= 0.7 || dot(s.n, s.v) < 0.1)
+    {
+        return false; // surface trop rugueuse, lumière trop proche, ou vue rasante (le lobe s'écarte du reflet)
+    }
+    // cos(angle avec le reflet) < cos(cône + rayon angulaire) : les deux sont sous 90 degrés
+    float cosRadius = sqrt(1.0 - sinRadius * sinRadius);
+    float sinCone = sqrt(1.0 - cosCone * cosCone);
+    return dot(reflect(-s.v, s.n), toCenter) * inverse < cosCone * cosRadius - sinCone * sinRadius;
+}
+#endif
+
 // Apport d'une lumière de surface, sans son ombre : diffus = albédo × (1 - métal) × facteur de forme ; spéculaire GGX par LTC
 // (area_lights.glsl). Couches ajoutées à `sheen` et `coat`.
 vec3 areaLightRadiance(LightStruct lght, vec3 offset, Surface s, AreaSurface a, inout vec3 sheen, inout vec3 coat)
@@ -230,6 +257,12 @@ vec3 areaLightRadiance(LightStruct lght, vec3 offset, Surface s, AreaSurface a, 
     {
         return vec3(0.0);
     }
+#if defined(OROSMO_PBR_TRANSMISSION) && !defined(OROSMO_PBR_LAYERS)
+    if (s.albedo == vec3(0.0) && areaLightOffMirror(lght, center, s))
+    {
+        return vec3(0.0);
+    }
+#endif
     float formFactor;
     float specular;
     areaLightLobes(lght, center, crntPos, a.view, OROSMO_LOBE_FINE, formFactor, specular);
@@ -272,8 +305,10 @@ vec3 areaLights(Surface s)
 
 // Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul. Un seul appel à
 // orosmoLightShadow, à la fin : le pilote copie la fonction à chaque appel (G1155, voir mesh.frag). Les couches (tissu, vernis)
-// sont accumulées sans l'ombre, puis multipliées par elle avec la base.
-vec3 lightContribution(int i, Surface s)
+// sont accumulées sans l'ombre, puis multipliées par elle avec la base. `lit` : couleur déjà calculée du pixel ; G1413 : sur un verre, une
+// lumière qui en vaut moins de kNegligibleLight n'est pas ombrée (son reflet est ailleurs), quelle que soit l'exposition.
+const float kNegligibleLight = 1.0 / 4096.0;
+vec3 lightContribution(int i, Surface s, vec3 lit)
 {
     LightStruct lght = lights.lights[i];
     if (lght.type == 1)
@@ -341,7 +376,11 @@ vec3 lightContribution(int i, Surface s)
 #ifdef OROSMO_PBR_LAYERS
     unshadowed += sheenHere + coatHere; // toutes positives ou nulles
 #endif
+#ifdef OROSMO_PBR_TRANSMISSION
+    if (all(lessThanEqual(unshadowed, kNegligibleLight * lit)))
+#else
     if (unshadowed == vec3(0.0))
+#endif
     {
         return vec3(0.0); // rien à ombrer : ni recherche ni filtre (G1306)
     }
@@ -667,6 +706,13 @@ void main()
     {
         giLight = giIrradianceUpsampled(crntPos, s.n, s.v, giWeight);
     }
+#elif defined(OROSMO_PBR_TRANSMISSION) && !defined(OROSMO_PBR_LAYERS)
+    vec3 giLight = vec3(0.0);
+    giWeight = 1.0;
+    if (s.ambientResponse != vec3(0.0)) // G1413 : verre entièrement transmissif : rien à multiplier par la lumière indirecte
+    {
+        giLight = giIrradianceUpsampled(crntPos, s.n, s.v, giWeight);
+    }
 #else
     vec3 giLight = giIrradianceUpsampled(crntPos, s.n, s.v, giWeight);
 #endif
@@ -718,22 +764,22 @@ void main()
 #endif
 #endif
 #endif
+    color += area;
+#ifdef OROSMO_PBR_TRANSMISSION
+    color += transmittedLight(s, base.rgb, transmission, thickness); // partie de la base : sous le tissu et le vernis
+#endif
 #ifdef OROSMO_FORWARD_PLUS
     const uint cluster = clusterIndexAt(crntPos);
     const uint count = clusterLightCount(cluster);
     for (uint k = 0u; k < count; k++)
     {
-        color += lightContribution(int(clusterLight(cluster, k)), s);
+        color += lightContribution(int(clusterLight(cluster, k)), s, color);
     }
 #else
     for (int i = lights.first; i != lightsEnd; i = lights.lights[i].next)
     {
-        color += lightContribution(i, s);
+        color += lightContribution(i, s, color);
     }
-#endif
-    color += area;
-#ifdef OROSMO_PBR_TRANSMISSION
-    color += transmittedLight(s, base.rgb, transmission, thickness); // partie de la base : sous le tissu et le vernis
 #endif
 #ifdef OROSMO_PBR_LAYERS
     // M10 bis L8 : base × part laissée par le tissu, + tissu ; le tout (émission comprise) sous le vernis, + vernis.
