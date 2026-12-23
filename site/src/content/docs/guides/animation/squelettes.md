@@ -161,9 +161,9 @@ les matériaux. Chacune garde sa pose, sa place et ses réglages, et reçoit son
 `AnimatedModel::dispatchAll(encoder, modeles)` déforme toutes les copies en un seul calcul, et le renderer les dessine ensemble.
 
 ```cpp
-auto loader = as::ModelLoader::create(context);
+auto loader = as::ModelLoader::create(*context);
 for (int i = 0; i < 200; ++i)
-    heroes.push_back(std::move(*an::AnimatedModel::create(context, *loader, "hero.gltf")));
+    heroes.push_back(std::move(*an::AnimatedModel::create(*context, *loader, "hero.gltf")));
 ```
 
 L'API simple le fait seule : `model("hero.gltf")` appelé deux cents fois ne lit et n'envoie le fichier qu'une fois. Au-delà de

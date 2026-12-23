@@ -245,6 +245,9 @@ class PbrMaterial
         rhi::BindGroupHandle group;
         std::vector<rhi::BindGroupEntry> entries;        // liaisons du groupe, sauf les paramètres
         std::array<std::byte, kParamsBlockSize> block{}; // contenu de `params`
+        // Partagées au moins une fois : un dessin déjà enregistré d'un autre matériau les lit peut-être encore, elles ne sont plus
+        // réécrites.
+        bool shared = false;
     };
     // Matériau vérifié, sans tampon ni groupe.
     static core::Result<std::shared_ptr<PbrMaterial>> describe(rhi::Device &device, PbrMaterialDesc desc,

@@ -6,6 +6,9 @@
 // Une famille (disposition, nombre de sommets, index) a des blocs dont la taille double (1, 1, 2, 4… places, au plus 4 Mio) : un
 // maillage seul de son espèce prend la même mémoire qu'avec `Mesh::create`. Les maillages tiennent leur bloc : le dernier détruit le
 // libère, la réserve peut disparaître avant eux.
+//
+// Un maillage dessiné se garde jusqu'à l'envoi de l'image (`Device::submit`, pas seulement `endFrame`) : détruit avant, sa place peut être
+// reprise, et ses sommets réécrits, par un maillage créé entre les deux.
 #pragma once
 
 #include "orosmo/core/error.hpp"

@@ -430,6 +430,51 @@ TEST_SUITE("anim/model-copies/gpu")
         }
     }
 
+    TEST_CASE("G1461 materials of a pool: once shared, a buffer is never written again; a group set by hand on a mesh stays")
+    {
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        Stage s(backends.front());
+        auto defaults = rd::PbrDefaults::create(*s.gpu.device);
+        REQUIRE(defaults.has_value());
+        rd::PbrMaterialPool pool;
+        auto a = pool.create(*s.gpu.device, {}, *defaults);
+        auto b = pool.create(*s.gpu.device, {}, *defaults);
+        REQUIRE(a.has_value());
+        REQUIRE(b.has_value());
+        const BindGroupHandle common = (*a)->group();
+        REQUIRE((*b)->group() == common);
+        rd::PbrParams params;
+        params.baseColorFactor = {1.0f, 0.0f, 0.0f, 1.0f};
+        REQUIRE((*a)->setParams(params).has_value());
+        CHECK((*a)->group() != common);
+        // Seul à tenir les ressources communes : un dessin de `a`, enregistré avant, les lit peut-être encore.
+        REQUIRE((*b)->setParams(params).has_value());
+        CHECK((*b)->group() != common);
+        const BindGroupHandle own = (*b)->group();
+        params.roughness = 0.25f;
+        REQUIRE((*b)->setParams(params).has_value()); // à lui seul depuis le début : réécrites sur place
+        CHECK((*b)->group() == own);
+
+        auto loader = as::ModelLoader::create(*s.context);
+        REQUIRE(loader.has_value());
+        auto model = loader->createRenderModel(makeArm());
+        REQUIRE(model.has_value());
+        const auto &material = model->materials()[0];
+        params = material->params();
+        auto instance = material->instantiate(params, "by hand");
+        REQUIRE(instance.has_value());
+        model->mesh(0).setMaterialGroup((*instance)->group());
+        REQUIRE(material->rebuild(nullptr).has_value()); // nouveau groupe du matériau d'origine
+        model->placeMeshes();
+        CHECK(model->mesh(0).textureGroup() == (*instance)->group());
+        CHECK(s.gpu->validationErrorCount() == 0);
+    }
+
     TEST_CASE("G1461 updateVertices on one copy of a still model leaves the others alone")
     {
         FOR_EACH_BACKEND(backend)

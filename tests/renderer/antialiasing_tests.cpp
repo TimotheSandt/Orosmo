@@ -816,7 +816,7 @@ TEST_SUITE("renderer/aa")
                         REQUIRE(s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size}).has_value());
                     });
                 s.gpu->waitIdle();
-                CHECK(depthOf(24, 24) == doctest::Approx(close).epsilon(0.02));
+                CHECK(depthOf(24, 24) == doctest::Approx(close).epsilon(0.02).scale(0.0)); // écart relatif : sous le millimètre
             }
 
             // Vue orthographique immense : la profondeur gardée ne sature pas, deux plans lointains restent distincts.

@@ -931,6 +931,59 @@ TEST_SUITE("renderer/scene")
         }
     }
 
+    TEST_CASE("G1462 a reloaded program that no longer links: the draws keep their last pipeline, one by one, instead of failing the frame")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Scene scene(backend);
+            REQUIRE(scene.gpu.device);
+            tests::TempDir dir("engine_scene_merge_reload");
+            std::ifstream meshVs(shaderDir() / "mesh.vert");
+            std::stringstream vs;
+            vs << meshVs.rdbuf();
+            dir.write("m.vert", vs.str());
+            dir.write("m.frag", "#version 450\nlayout(location = 2) in vec3 color;\nlayout(location = 0) out vec4 FragColor;\n"
+                                "void main() { FragColor = vec4(color, 1.0); }\n");
+            auto program = scene.library->loadGraphics(dir.path / "m.vert", dir.path / "m.frag");
+            REQUIRE(program.has_value());
+            std::vector<rd::Mesh> meshes;
+            for (int i = 0; i < 12; ++i)
+            {
+                auto mesh = i == 0 ? rd::Mesh::create(*scene.gpu.device, triangleData({0, 1, 0})) : meshes.front().share("copy");
+                REQUIRE(mesh.has_value());
+                mesh->setProgram(*program);
+                meshes.push_back(std::move(*mesh));
+            }
+            rd::Camera camera;
+            camera.setAspect(4, 4);
+            camera.setFarPlane(100.0f);
+            const TextureHandle out = scene.output(4, 4);
+            scene.renderer->setOutputResolution(4, 4);
+            const auto draw = [&](std::size_t count)
+            {
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(scene.renderer->beginFrame(e).has_value());
+                        REQUIRE(scene.renderer->setCamera(camera).has_value());
+                        for (std::size_t i = 0; i < count; ++i)
+                        {
+                            REQUIRE(scene.renderer->drawMesh(meshes[i], camera).has_value());
+                        }
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
+                    });
+                return rgba(scene.gpu.pixel(out, 2, 2));
+            };
+            const std::array<std::uint8_t, 4> green{0, 255, 0, 255};
+            CHECK(draw(1) == green); // trop peu pour regrouper : la variante à table n'existe pas encore
+            dir.write("m.frag", "#version 450\nlayout(location = 2) in vec4 color;\nlayout(location = 0) out vec4 FragColor;\n"
+                                "void main() { FragColor = color.grba; }\n");
+            REQUIRE(scene.library->pollHotReload() == 1);
+            CHECK(draw(meshes.size()) == green);
+            CHECK(scene.renderer->mergedDrawCount() == 0);
+        }
+    }
+
     TEST_CASE(
         "SceneRenderer: the first SUPPORTED mode of a name is chosen; a failing end of frame leaves no stale generated image nor history")
     {

@@ -164,8 +164,8 @@ void main()
     bool uniformArea = false;
 #ifdef OROSMO_UNIFORM_AREA
     // Voisinage presque uni : l'écrêtage y ramènerait l'historique, et le résultat avec lui. Sa moyenne suffit : ni l'historique ni la
-    // reconstruction lissée ne sont lus.
-    uniformArea = pc.flags.z > 0.5 && all(lessThanEqual(hi - lo, vec3(OROSMO_UNIFORM_AREA)));
+    // reconstruction lissée ne sont lus. Échantillons tous trop loin du pixel (petite échelle de rendu) : leur poids ne dit plus rien.
+    uniformArea = pc.flags.z > 0.5 && sampleWeight > 1e-6 && all(lessThanEqual(hi - lo, vec3(OROSMO_UNIFORM_AREA)));
 #endif
     float historyWeight = 0.0;
     vec3 history = vec3(0.0);
@@ -205,7 +205,7 @@ void main()
         sum += (smoothFactor / smoothWeight) * smoothSum;
     }
     const float total = historyWeight + sampleWeight + smoothFactor;
-    const vec3 result = fromYCoCg(uniformArea ? sampleSum / max(sampleWeight, 1e-6) : sum / max(total, 1e-6));
+    const vec3 result = fromYCoCg(uniformArea ? sampleSum / sampleWeight : sum / max(total, 1e-6));
     outColor = vec4(max(result, vec3(0.0)), alpha);
     outInfo = vec4(total, motion, 0.0);
 #ifdef OROSMO_TAAU_OUTPUT

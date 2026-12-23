@@ -698,10 +698,13 @@ core::Result<> RenderModel::setLightmapDefines(renderer::PbrShaderCache &shaders
 
 void RenderModel::followMaterial(std::size_t mesh)
 {
-    // Un groupe posé à la main sur le maillage reste : seul un nouveau groupe du matériau le remplace.
     if (const rhi::BindGroupHandle group = materials_[meshMaterials_[mesh]]->group(); group != materialGroups_[mesh])
     {
-        meshes_[mesh]->setMaterialGroup(group);
+        renderer::Mesh &target = *meshes_[mesh];
+        if (target.material() != nullptr || target.textureGroup() == materialGroups_[mesh]) // sinon : posé à la main, il reste
+        {
+            target.setMaterialGroup(group);
+        }
         materialGroups_[mesh] = group;
     }
 }
