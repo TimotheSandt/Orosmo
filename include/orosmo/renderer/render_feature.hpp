@@ -183,7 +183,15 @@ class RenderGraphBuilder
     // le format `resources().sceneFormat`.
     void setSceneColorHandOffAllowed(bool allowed) noexcept { handOffAllowed_ = allowed; }
     bool sceneColorHandOffAllowed() const noexcept { return handOffAllowed_; }
-    void handOffSceneColor(RgTexture texture) noexcept { resources_.sceneColor = texture; }
+    // Sans permission : ne fait rien et rend faux (un effet suivant écrirait dans la texture gardée) ; la passe doit alors écrire la scène.
+    bool handOffSceneColor(RgTexture texture) noexcept
+    {
+        if (handOffAllowed_)
+        {
+            resources_.sceneColor = texture;
+        }
+        return handOffAllowed_;
+    }
 
     // G1343 : image floue qu'un effet (bloom) laisse à ajouter à la scène par l'effet suivant (tonemapping), qui la lit de toute façon :
     // une passe plein écran de moins. Le renderer dit avant chaque plugin si celui qui le suit l'accepte

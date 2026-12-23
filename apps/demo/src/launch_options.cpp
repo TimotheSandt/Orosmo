@@ -1174,8 +1174,8 @@ void printUsage(std::ostream &out)
     out << "Post:     --post hdr renders the scene in HDR with ACES tonemapping; bloom adds bloom; full adds auto exposure,\n";
     out << "          a color grading LUT and a vignette. none (default) keeps the LDR scene unchanged.\n";
     out << "AA:       --aa fxaa|smaa run on the displayed values (after tonemapping); taa jitters the camera and accumulates\n";
-    out << "          --taa-scene-depth on: the TAA reads the scene depth (cheaper; sees the crowd of --scene anim, whose pixels change);\n";
     out << "          the HDR scene before the post-processing (motion vectors, history rejection). none (default): no AA.\n";
+    out << "          --taa-scene-depth on: the TAA reads the scene depth (cheaper; sees the crowd of --scene anim, whose pixels change).\n";
     out << "Upscale : --render-scale S (0.25 to 1) renders the scene at S times the output size; --upscale picks how it is brought\n";
     out << "          back: bilinear (default), fsr1 (AMD FSR1: edge-adaptive upsampling + sharpening) or taau (temporal upsampling:\n";
     out << "          jittered samples accumulated in an output-size history; replaces --aa, also anti-aliases at scale 1).\n";

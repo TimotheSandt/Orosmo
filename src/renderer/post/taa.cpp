@@ -290,7 +290,7 @@ core::Result<> TaaFeature::declare(RenderGraphBuilder &builder)
     }
     if (handOff)
     {
-        builder.handOffSceneColor(nextColor);
+        (void)builder.handOffSceneColor(nextColor); // permis : `handOff`
     }
     else if (sceneOut.valid())
     {
