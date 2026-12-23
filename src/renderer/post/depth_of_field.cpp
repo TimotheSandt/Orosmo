@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 #include <string>
 
 namespace orosmo::renderer
@@ -17,9 +18,10 @@ using core::makeError;
 namespace
 {
 
-constexpr rhi::Format kColorFormat = rhi::Format::kRGBA16Float; // demi-résolution (couleur + CoC), champs, composition
-constexpr rhi::Format kTileFormat = rhi::Format::kR16Float;     // CoC proche maximal par tuile
-constexpr float kTilePixels = 2.0f * static_cast<float>(DepthOfFieldFeature::kTileSize); // une tuile en pixels de rendu
+constexpr rhi::Format kColorFormat = rhi::Format::kRGBA16Float;           // demi-résolution (couleur + CoC), champs, tuiles
+constexpr std::uint32_t kTilePixels = 2 * DepthOfFieldFeature::kTileSize; // une tuile en pixels de rendu
+constexpr std::uint32_t kSquareTiles = 4;                                 // tuiles par côté d'un carré dessiné (dof_squares.vert)
+constexpr float kNoCoc = -1000.0f; // CoC du champ du pixel hors des carrés flous : écarté par l'agrandissement bilatéral
 
 template <typename T> std::span<const std::byte> asBytes(const T &value) { return std::as_bytes(std::span(&value, 1)); }
 
@@ -85,13 +87,24 @@ core::Result<std::unique_ptr<DepthOfFieldFeature>> DepthOfFieldFeature::create(s
         return makeError(ErrorCode::kInvalidArgument, "DepthOfFieldFeature::create: null context");
     }
     std::unique_ptr<DepthOfFieldFeature> feature(new DepthOfFieldFeature(std::move(context)));
-    const std::pair<std::shared_ptr<ShaderProgram> *, const char *> programs[] = {
-        {&feature->setup_, "dof_setup.frag"},   {&feature->tiles_, "dof_tiles.frag"},         {&feature->dilate_, "dof_dilate.frag"},
-        {&feature->gather_, "dof_gather.frag"}, {&feature->composite_, "dof_composite.frag"},
-    };
-    for (const auto &[slot, file] : programs)
+    struct Program
     {
-        auto program = feature->context_->fullscreenProgram(file);
+        std::shared_ptr<ShaderProgram> *slot;
+        const char *fragment;
+        const char *vertex;
+    };
+    const Program programs[] = {
+        {&feature->setup_, "dof_setup.frag", nullptr},
+        {&feature->tiles_, "dof_tiles.frag", nullptr},
+        {&feature->dilate_, "dof_dilate.frag", nullptr},
+        {&feature->gather_, "dof_gather.frag", "dof_squares.vert"},
+        {&feature->composite_, "dof_composite.frag", "dof_squares.vert"},
+    };
+    for (const auto &[slot, file, vertex] : programs)
+    {
+        const std::filesystem::path post = feature->context_->shaderDirectory() / "post";
+        auto program = vertex == nullptr ? feature->context_->fullscreenProgram(file)
+                                         : feature->context_->library().loadGraphics(post / vertex, post / file);
         if (!program)
         {
             return std::unexpected(program.error());
@@ -109,6 +122,69 @@ core::Result<> DepthOfFieldFeature::prepare(const FrameData &frame)
     return {};
 }
 
+std::optional<std::uint64_t> DepthOfFieldFeature::declareSignature() const
+{
+    return projYScale_ > 0.0f ? 1 : 0; // réglages et caméra lus à l'exécution (`constants`) ; seule l'absence de lentille change les passes
+}
+
+DepthOfFieldFeature::Push DepthOfFieldFeature::constants(rhi::Extent2D size) const
+{
+    const DofCoc coc = depthOfFieldCoc(settings_, projYScale_, static_cast<float>(size.height));
+    return {.coc = {coc.scale, coc.focusDistance, coc.maxRadius, 0.0f},
+            .depth = depthParams_,
+            .params = {static_cast<float>(std::clamp(settings_.sampleCount, 8u, 128u)), static_cast<float>(kTileSize),
+                       std::ceil(coc.maxRadius / static_cast<float>(kTilePixels)), 0.0f},
+            .target = {1.0f / static_cast<float>(size.width), 1.0f / static_cast<float>(size.height), 0.0f, 0.0f}};
+}
+
+core::Result<> DepthOfFieldFeature::draw(RenderPassContext &ctx, const ShaderProgram &program, std::initializer_list<rhi::Format> targets,
+                                         std::initializer_list<Input> inputs, const Push &push, std::uint32_t vertices)
+{
+    GraphicsState state;
+    state.raster.cull = rhi::CullMode::kNone;
+    state.colorTargets.clear(); // une cible RGBA8 par défaut
+    for (const rhi::Format format : targets)
+    {
+        state.colorTargets.push_back(rhi::ColorTargetState{.format = format});
+    }
+    if (&program == composite_.get()) // par-dessus la scène : source + scène × (1 − alpha), alpha de la scène intact
+    {
+        state.colorTargets.front().blend = {true,
+                                            rhi::BlendFactor::kOne,
+                                            rhi::BlendFactor::kOneMinusSrcAlpha,
+                                            rhi::BlendOp::kAdd,
+                                            rhi::BlendFactor::kZero,
+                                            rhi::BlendFactor::kOne,
+                                            rhi::BlendOp::kAdd};
+        state.colorTargets.front().writeMask = rhi::ColorWriteMask::kR | rhi::ColorWriteMask::kG | rhi::ColorWriteMask::kB;
+    }
+    state.debugName = program.name();
+    auto pipeline = context_->pipelines().graphics(program, state);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    rhi::BindGroupDesc desc;
+    for (const Input &input : inputs)
+    {
+        desc.entries.push_back({.binding = input.binding,
+                                .type = rhi::BindingType::kSampledTexture,
+                                .texture = ctx.texture(input.texture),
+                                .sampler = input.linear ? context_->linearSampler() : context_->nearestSampler()});
+    }
+    desc.debugName = program.name();
+    auto group = frameGroup(desc);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    ctx.encoder().setPipeline(*pipeline);
+    ctx.encoder().setBindGroup(1, *group);
+    ctx.encoder().setPushConstants(asBytes(push));
+    ctx.encoder().draw(vertices);
+    return {};
+}
+
 core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
 {
     const RgTexture depth = builder.resources().sceneDepth;
@@ -122,77 +198,24 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
         lastCoc_ = {};
         return {}; // caméra orthographique : pas de lentille, pas de profondeur de champ (G1034)
     }
-    lastCoc_ = depthOfFieldCoc(settings_, projYScale_, static_cast<float>(size.height));
-    const DofCoc coc = lastCoc_;
-    const glm::vec4 cocParams(coc.scale, coc.focusDistance, coc.maxRadius, 0.0f);
-    const glm::vec4 depthParams = depthParams_;
-    const auto samples = static_cast<float>(std::clamp(settings_.sampleCount, 8u, 128u));
-    const float dilation = std::ceil(coc.maxRadius / kTilePixels);
 
     RenderGraph &graph = builder.graph();
     const RgTexture scene = builder.resources().sceneColor;
     const rhi::Extent2D halfSize = divideUp(size, 2);
     const rhi::Extent2D tileSize = divideUp(halfSize, kTileSize);
     const RgTexture setup = graph.createTexture("post.dof.setup", {.format = kColorFormat, .size = halfSize});
-    const RgTexture tiles = graph.createTexture("post.dof.tiles", {.format = kTileFormat, .size = tileSize});
-    const RgTexture dilated = graph.createTexture("post.dof.dilated", {.format = kTileFormat, .size = tileSize});
+    const RgTexture tileHigh = graph.createTexture("post.dof.tiles.high", {.format = kColorFormat, .size = tileSize});
+    const RgTexture tileLow = graph.createTexture("post.dof.tiles.low", {.format = kColorFormat, .size = tileSize});
+    const RgTexture classes = graph.createTexture("post.dof.dilated", {.format = kColorFormat, .size = tileSize});
     const RgTexture nearField = graph.createTexture("post.dof.near", {.format = kColorFormat, .size = halfSize});
     const RgTexture ownField = graph.createTexture("post.dof.own", {.format = kColorFormat, .size = halfSize});
-    const RgTexture out = sceneOutput(builder, "post.dof.out");
+    // `gather` et `composite` : six sommets par carré de tuiles, réduits à un point quand rien n'y est flou (dof_squares.vert).
+    const rhi::Extent2D squares = divideUp(tileSize, kSquareTiles);
+    const std::uint32_t squareVertices = 6 * squares.width * squares.height;
 
-    // Passe plein écran : `program`, cibles aux formats `targets`, entrées (liaison i = texture i, échantillonneur au choix).
-    struct Input
-    {
-        RgTexture texture;
-        bool linear = false;
-    };
-    auto draw = [this](RenderPassContext &ctx, const ShaderProgram &program, std::initializer_list<rhi::Format> targets,
-                       std::initializer_list<Input> inputs, std::span<const std::byte> push) -> core::Result<>
-    {
-        GraphicsState state;
-        state.raster.cull = rhi::CullMode::kNone;
-        state.colorTargets.clear(); // une cible RGBA8 par défaut
-        for (const rhi::Format format : targets)
-        {
-            state.colorTargets.push_back(rhi::ColorTargetState{.format = format});
-        }
-        state.debugName = program.name();
-        auto pipeline = context_->pipelines().graphics(program, state);
-        if (!pipeline)
-        {
-            return std::unexpected(pipeline.error());
-        }
-        rhi::BindGroupDesc desc;
-        std::uint32_t binding = 0;
-        for (const Input &input : inputs)
-        {
-            desc.entries.push_back({.binding = binding++,
-                                    .type = rhi::BindingType::kSampledTexture,
-                                    .texture = ctx.texture(input.texture),
-                                    .sampler = input.linear ? context_->linearSampler() : context_->nearestSampler()});
-        }
-        desc.debugName = program.name();
-        auto group = frameGroup(desc);
-        if (!group)
-        {
-            return std::unexpected(group.error());
-        }
-        ctx.encoder().setPipeline(*pipeline);
-        ctx.encoder().setBindGroup(1, *group);
-        ctx.encoder().setPushConstants(push);
-        ctx.encoder().draw(3);
-        return {};
-    };
-
-    struct CocPush
-    {
-        glm::vec4 coc;
-        glm::vec4 depth;
-    };
-    const CocPush cocPush{cocParams, depthParams};
     graph
         .addPass("post.dof.setup", PassType::kRaster,
-                 [this, draw, scene, depth, cocPush](RenderPassContext &ctx) -> core::Result<>
+                 [this, scene, depth, size](RenderPassContext &ctx) -> core::Result<>
                  {
                      // La profondeur doit être échantillonnable (addCameraEffects : SceneRenderer::setDepthAsTextureEnabled).
                      auto depthDesc = context_->device().textureDesc(ctx.texture(depth));
@@ -201,40 +224,49 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
                          return makeError(ErrorCode::kUnsupported,
                                           "DepthOfFieldFeature: the scene depth is not sampled (setDepthAsTextureEnabled)");
                      }
-                     return draw(ctx, *setup_, {kColorFormat}, {{scene}, {depth}}, asBytes(cocPush));
+                     lastCoc_ = depthOfFieldCoc(settings_, projYScale_, static_cast<float>(size.height));
+                     return draw(ctx, *setup_, {kColorFormat}, {{0, scene, true}, {1, depth}}, constants(size));
                  })
         .read(scene)
         .read(depth)
         .writeColor(setup, rhi::LoadOp::kDontCare);
-    const glm::vec4 tilePush(static_cast<float>(kTileSize), 0.0f, 0.0f, 0.0f);
     graph
-        .addPass("post.dof.tiles", PassType::kRaster, [this, draw, setup, tilePush](RenderPassContext &ctx)
-                 { return draw(ctx, *tiles_, {kTileFormat}, {{setup}}, asBytes(tilePush)); })
+        .addPass("post.dof.tiles", PassType::kRaster, [this, setup, size](RenderPassContext &ctx)
+                 { return draw(ctx, *tiles_, {kColorFormat, kColorFormat}, {{0, setup}}, constants(size)); })
         .read(setup)
-        .writeColor(tiles, rhi::LoadOp::kDontCare);
-    const glm::vec4 dilatePush(dilation, 0.0f, 0.0f, 0.0f);
+        .writeColor(tileHigh, rhi::LoadOp::kDontCare)
+        .writeColor(tileLow, rhi::LoadOp::kDontCare);
     graph
-        .addPass("post.dof.dilate", PassType::kRaster, [this, draw, tiles, dilatePush](RenderPassContext &ctx)
-                 { return draw(ctx, *dilate_, {kTileFormat}, {{tiles}}, asBytes(dilatePush)); })
-        .read(tiles)
-        .writeColor(dilated, rhi::LoadOp::kDontCare);
-    const glm::vec4 gatherPush(samples, static_cast<float>(kTileSize), 0.0f, 0.0f);
+        .addPass("post.dof.dilate", PassType::kRaster, [this, tileHigh, tileLow, size](RenderPassContext &ctx)
+                 { return draw(ctx, *dilate_, {kColorFormat}, {{0, tileHigh}, {1, tileLow}}, constants(size)); })
+        .read(tileHigh)
+        .read(tileLow)
+        .writeColor(classes, rhi::LoadOp::kDontCare);
     graph
-        .addPass("post.dof.gather", PassType::kRaster, [this, draw, setup, dilated, gatherPush](RenderPassContext &ctx)
-                 { return draw(ctx, *gather_, {kColorFormat, kColorFormat}, {{setup}, {dilated}}, asBytes(gatherPush)); })
+        .addPass("post.dof.gather", PassType::kRaster,
+                 [this, setup, classes, size, halfSize, squareVertices](RenderPassContext &ctx)
+                 {
+                     Push push = constants(size);
+                     push.target.x = 0.5f / static_cast<float>(halfSize.width); // un texel couvre deux pixels de rendu
+                     push.target.y = 0.5f / static_cast<float>(halfSize.height);
+                     return draw(ctx, *gather_, {kColorFormat, kColorFormat}, {{0, setup}, {4, classes}}, push, squareVertices);
+                 })
         .read(setup)
-        .read(dilated)
-        .writeColor(nearField, rhi::LoadOp::kDontCare)
-        .writeColor(ownField, rhi::LoadOp::kDontCare);
+        .read(classes)
+        .writeColor(nearField, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f})
+        .writeColor(ownField, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, kNoCoc});
     graph
-        .addPass("post.dof.composite", PassType::kRaster, [this, draw, scene, depth, nearField, ownField, cocPush](RenderPassContext &ctx)
-                 { return draw(ctx, *composite_, {kColorFormat}, {{scene}, {depth}, {nearField, true}, {ownField}}, asBytes(cocPush)); })
-        .read(scene)
+        .addPass("post.dof.composite", PassType::kRaster,
+                 [this, scene, depth, nearField, ownField, classes, size, squareVertices](RenderPassContext &ctx)
+                 {
+                     return draw(ctx, *composite_, {ctx.desc(scene).format},
+                                 {{0, ownField, true}, {1, depth}, {2, nearField, true}, {4, classes}}, constants(size), squareVertices);
+                 })
         .read(depth)
         .read(nearField)
         .read(ownField)
-        .writeColor(out, rhi::LoadOp::kDontCare);
-    declareCopyToScene(builder, "post.dof.copy", out);
+        .read(classes)
+        .writeColor(scene, rhi::LoadOp::kLoad);
     return {};
 }
 

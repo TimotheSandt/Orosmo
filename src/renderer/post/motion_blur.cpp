@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
 
 namespace orosmo::renderer
 {
@@ -16,6 +17,11 @@ namespace
 
 constexpr rhi::Format kColorFormat = rhi::Format::kRGBA16Float;
 constexpr rhi::Format kTileFormat = rhi::Format::kRG16Float; // demi-vecteur (pixels)
+constexpr std::uint32_t kSquarePixels = 64;                  // côté visé des carrés dessinés (motion_blur_squares.vert)
+
+constexpr std::uint32_t kSmallestSquareTile = 4; // tuiles plus petites : choisir les carrés coûterait plus que l'image entière
+
+std::uint32_t squareTiles(std::uint32_t tileSize) { return std::max(kSquarePixels / tileSize, 1u); }
 
 template <typename T> std::span<const std::byte> asBytes(const T &value) { return std::as_bytes(std::span(&value, 1)); }
 
@@ -116,14 +122,24 @@ core::Result<std::unique_ptr<MotionBlurFeature>> MotionBlurFeature::create(std::
         return makeError(ErrorCode::kInvalidArgument, "MotionBlurFeature::create: null context");
     }
     std::unique_ptr<MotionBlurFeature> feature(new MotionBlurFeature(std::move(context)));
-    const std::pair<std::shared_ptr<ShaderProgram> *, const char *> programs[] = {
-        {&feature->tiles_, "motion_blur_tiles.frag"},
-        {&feature->neighbor_, "motion_blur_neighbor.frag"},
-        {&feature->reconstruct_, "motion_blur_reconstruct.frag"},
-    };
-    for (const auto &[slot, file] : programs)
+    struct Program
     {
-        auto program = feature->context_->fullscreenProgram(file);
+        std::shared_ptr<ShaderProgram> *slot;
+        const char *fragment;
+        const char *vertex;
+    };
+    const Program programs[] = {
+        {&feature->tiles_, "motion_blur_tiles.frag", nullptr},
+        {&feature->neighbor_, "motion_blur_neighbor.frag", nullptr},
+        {&feature->reconstruct_, "motion_blur_reconstruct.frag", nullptr},
+        {&feature->reconstructSquares_, "motion_blur_reconstruct.frag", "motion_blur_squares.vert"},
+        {&feature->apply_, "motion_blur_apply.frag", "motion_blur_squares.vert"},
+    };
+    for (const auto &[slot, file, vertex] : programs)
+    {
+        const std::filesystem::path post = feature->context_->shaderDirectory() / "post";
+        auto program = vertex == nullptr ? feature->context_->fullscreenProgram(file)
+                                         : feature->context_->library().loadGraphics(post / vertex, post / file);
         if (!program)
         {
             return std::unexpected(program.error());
@@ -137,6 +153,63 @@ core::Result<> MotionBlurFeature::prepare(const FrameData &frame)
 {
     const bool perspective = frame.proj[2][3] != 0.0f;
     depthParams_ = glm::vec4(frame.proj[3][2], frame.proj[2][2], perspective ? 1.0f : 0.0f, 0.0f);
+    glm::mat4 projection = frame.proj;
+    projection[2][0] = 0.0f; // décalage de sous-pixel (TAA) : ne compte pas dans les vecteurs de mouvement
+    projection[2][1] = 0.0f;
+    cameraStill_ = frame.view == lastView_ && projection == lastProjection_ && frame.cameraWorldHigh == lastCameraHigh_ &&
+                   frame.cameraWorldLow == lastCameraLow_;
+    lastView_ = frame.view;
+    lastProjection_ = projection;
+    lastCameraHigh_ = frame.cameraWorldHigh;
+    lastCameraLow_ = frame.cameraWorldLow;
+    return {};
+}
+
+std::optional<std::uint64_t> MotionBlurFeature::declareSignature() const
+{
+    // Le reste des réglages et la caméra sont lus à l'exécution (`constants`).
+    return mixPassSignature(motionBlurTileSize(settings_), std::uint64_t{cameraStill_ ? 1u : 0u});
+}
+
+MotionBlurFeature::Push MotionBlurFeature::constants(rhi::Extent2D size) const
+{
+    const std::uint32_t k = motionBlurTileSize(settings_);
+    return {.params = {clampedShutter(settings_), clampedMaxBlur(settings_), static_cast<float>(k),
+                       static_cast<float>(std::clamp(settings_.sampleCount, 4u, 64u))},
+            .depth = depthParams_,
+            .squares = {static_cast<float>(squareTiles(k)), 1.0f / static_cast<float>(size.width), 1.0f / static_cast<float>(size.height),
+                        0.0f}};
+}
+
+core::Result<> MotionBlurFeature::draw(RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format,
+                                       std::initializer_list<Input> inputs, rhi::Extent2D size, std::uint32_t vertices)
+{
+    auto pipeline = fullscreenPipeline(program, format);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    rhi::BindGroupDesc desc;
+    for (const Input &input : inputs)
+    {
+        desc.entries.push_back({.binding = input.binding,
+                                .type = rhi::BindingType::kSampledTexture,
+                                .texture = ctx.texture(input.texture),
+                                .sampler = context_->nearestSampler()});
+    }
+    desc.debugName = program.name();
+    auto group = frameGroup(desc);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    ctx.encoder().setPipeline(*pipeline);
+    ctx.encoder().setBindGroup(1, *group);
+    if (&program != neighbor_.get()) // le seul sans constantes
+    {
+        ctx.encoder().setPushConstants(asBytes(constants(size)));
+    }
+    ctx.encoder().draw(vertices);
     return {};
 }
 
@@ -151,76 +224,33 @@ core::Result<> MotionBlurFeature::declare(RenderGraphBuilder &builder)
     const rhi::Extent2D size = builder.resources().renderSize;
     const std::uint32_t k = motionBlurTileSize(settings_);
     const rhi::Extent2D tileSize{std::max((size.width + k - 1) / k, 1u), std::max((size.height + k - 1) / k, 1u)};
-    struct Push
-    {
-        glm::vec4 params;
-        glm::vec4 depth;
-    } push{{clampedShutter(settings_), clampedMaxBlur(settings_), static_cast<float>(k),
-            static_cast<float>(std::clamp(settings_.sampleCount, 4u, 64u))},
-           depthParams_};
 
     RenderGraph &graph = builder.graph();
     const RgTexture scene = builder.resources().sceneColor;
-    const RgTexture rows = graph.createTexture("post.motion-blur.tiles-x", {.format = kTileFormat, .size = {tileSize.width, size.height}});
     const RgTexture tiles = graph.createTexture("post.motion-blur.tiles", {.format = kTileFormat, .size = tileSize});
     const RgTexture neighbor = graph.createTexture("post.motion-blur.neighbor", {.format = kTileFormat, .size = tileSize});
-    const RgTexture out = sceneOutput(builder, "post.motion-blur.out");
-
-    // Passe plein écran : `program`, une cible `format`, entrées (liaison i = texture i, au plus proche).
-    auto draw = [this](RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format, std::initializer_list<RgTexture> inputs,
-                       std::span<const std::byte> bytes) -> core::Result<>
-    {
-        auto pipeline = fullscreenPipeline(program, format);
-        if (!pipeline)
-        {
-            return std::unexpected(pipeline.error());
-        }
-        rhi::BindGroupDesc desc;
-        std::uint32_t binding = 0;
-        for (const RgTexture input : inputs)
-        {
-            desc.entries.push_back({.binding = binding++,
-                                    .type = rhi::BindingType::kSampledTexture,
-                                    .texture = ctx.texture(input),
-                                    .sampler = context_->nearestSampler()});
-        }
-        desc.debugName = program.name();
-        auto group = frameGroup(desc);
-        if (!group)
-        {
-            return std::unexpected(group.error());
-        }
-        ctx.encoder().setPipeline(*pipeline);
-        ctx.encoder().setBindGroup(1, *group);
-        if (!bytes.empty())
-        {
-            ctx.encoder().setPushConstants(bytes);
-        }
-        ctx.encoder().draw(3);
-        return {};
-    };
-
-    // TileMax séparable : K pixels d'une ligne, puis K lignes (2K lectures par tuile au lieu de K²).
-    const glm::vec4 rowsPush(push.params.x, push.params.y, push.params.z, 0.0f);
-    const glm::vec4 columnsPush(push.params.x, push.params.y, push.params.z, 1.0f);
     graph
-        .addPass("post.motion-blur.tiles-x", PassType::kRaster, [this, draw, motion, rowsPush](RenderPassContext &ctx)
-                 { return draw(ctx, *tiles_, kTileFormat, {motion}, asBytes(rowsPush)); })
+        .addPass("post.motion-blur.tiles", PassType::kRaster,
+                 [this, motion, size](RenderPassContext &ctx) { return draw(ctx, *tiles_, kTileFormat, {{0, motion}}, size); })
         .read(motion)
-        .writeColor(rows, rhi::LoadOp::kDontCare);
-    graph
-        .addPass("post.motion-blur.tiles", PassType::kRaster, [this, draw, rows, columnsPush](RenderPassContext &ctx)
-                 { return draw(ctx, *tiles_, kTileFormat, {rows}, asBytes(columnsPush)); })
-        .read(rows)
         .writeColor(tiles, rhi::LoadOp::kDontCare);
     graph
         .addPass("post.motion-blur.neighbor", PassType::kRaster,
-                 [this, draw, tiles](RenderPassContext &ctx) { return draw(ctx, *neighbor_, kTileFormat, {tiles}, {}); })
+                 [this, tiles, size](RenderPassContext &ctx) { return draw(ctx, *neighbor_, kTileFormat, {{0, tiles}}, size); })
         .read(tiles)
         .writeColor(neighbor, rhi::LoadOp::kDontCare);
+
+    // G1444 : caméra immobile, seuls les carrés où un objet bouge sont reconstruits, dans une texture à part, puis remis dans la scène.
+    // Caméra qui bouge : toute l'image bouge, une seule passe la reconstruit dans la couleur de rechange de la scène.
+    const bool squares = cameraStill_ && k >= kSmallestSquareTile;
+    const std::uint32_t side = squareTiles(k);
+    const std::uint32_t vertices =
+        squares ? 6 * ((tileSize.width + side - 1) / side) * ((tileSize.height + side - 1) / side) : std::uint32_t{3};
+    const RgTexture out = squares ? graph.createTexture("post.motion-blur.squares", {.format = kColorFormat, .size = size})
+                                  : sceneOutput(builder, "post.motion-blur.out");
     graph
         .addPass("post.motion-blur.reconstruct", PassType::kRaster,
-                 [this, draw, scene, motion, depth, neighbor, push](RenderPassContext &ctx) -> core::Result<>
+                 [this, scene, motion, depth, neighbor, size, squares, vertices](RenderPassContext &ctx) -> core::Result<>
                  {
                      auto depthDesc = context_->device().textureDesc(ctx.texture(depth));
                      if (!depthDesc || !rhi::hasFlag(depthDesc->usage, rhi::TextureUsage::kSampled))
@@ -228,14 +258,25 @@ core::Result<> MotionBlurFeature::declare(RenderGraphBuilder &builder)
                          return makeError(ErrorCode::kUnsupported,
                                           "MotionBlurFeature: the scene depth is not sampled (setDepthAsTextureEnabled)");
                      }
-                     return draw(ctx, *reconstruct_, kColorFormat, {scene, motion, depth, neighbor}, asBytes(push));
+                     return draw(ctx, squares ? *reconstructSquares_ : *reconstruct_, kColorFormat,
+                                 {{0, scene}, {1, motion}, {2, depth}, {3, neighbor}}, size, vertices);
                  })
         .read(scene)
         .read(motion)
         .read(depth)
         .read(neighbor)
         .writeColor(out, rhi::LoadOp::kDontCare);
-    declareCopyToScene(builder, "post.motion-blur.copy", out);
+    if (!squares)
+    {
+        declareCopyToScene(builder, "post.motion-blur.copy", out);
+        return {};
+    }
+    graph
+        .addPass("post.motion-blur.copy", PassType::kRaster, [this, scene, out, neighbor, size, vertices](RenderPassContext &ctx)
+                 { return draw(ctx, *apply_, ctx.desc(scene).format, {{0, out}, {3, neighbor}}, size, vertices); })
+        .read(out)
+        .read(neighbor)
+        .writeColor(scene, rhi::LoadOp::kLoad);
     return {};
 }
 

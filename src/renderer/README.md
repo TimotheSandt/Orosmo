@@ -561,12 +561,12 @@ passe, image identique au pixel près (test « disabled camera effects… »). A
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
 | `post.dof.setup` | demi-résolution : couleur moyenne 2×2, CoC signé du plus proche des quatre (alpha) | scène, profondeur → `post.dof.setup` (RGBA16F) |
-| `post.dof.tiles`, `post.dof.dilate` | CoC proche maximal par tuile de 16 pixels, puis maximum des tuiles voisines (rayon ⌈maxCocRadius / 16⌉) | → `post.dof.tiles`, `post.dof.dilated` (R16F) |
-| `post.dof.gather` (deux sorties) | disque d'échantillons ; champ proche = échantillons nettement devant le pixel et devant la mise au point, en « scatter-as-gather » (couleur prémultipliée et couverture) ; champ du pixel = autres échantillons qui le couvrent, un fond plus loin borné pour ne pas baver sur un objet plus net | → `post.dof.near`, `post.dof.own` (RGBA16F, demi-résolution ; alpha de `own` : CoC) |
-| `post.dof.composite`, `post.dof.copy` | net → champ du pixel selon \|CoC\| (agrandissement bilatéral), puis champ proche par-dessus | scène, profondeur, champs → `post.dof.out` → scène |
-| `post.motion-blur.tiles-x`, `post.motion-blur.tiles` | TileMax séparable : demi-vecteur le plus long par tuile de K = ⌈maxBlurPixels / 2⌉ | AOV `motion` → `post.motion-blur.tiles` (RG16F) |
+| `post.dof.tiles`, `post.dof.dilate` | bornes de la couleur et du CoC par tuile de 16 pixels, puis des tuiles voisines (rayon ⌈maxCocRadius / 16⌉) : CoC proche maximal et classe de la tuile, nette, bord, unie ou floue (G1441) | → `post.dof.tiles.high`, `.low`, `post.dof.dilated` (RGBA16F) |
+| `post.dof.gather` (deux sorties) | sur les carrés de 64 pixels qui ont une tuile floue (`dof_squares.vert`) ; une tuile unie garde sa couleur sans lire le disque. Disque d'échantillons ; champ proche = échantillons nettement devant le pixel et devant la mise au point, en « scatter-as-gather » (couleur prémultipliée et couverture) ; champ du pixel = autres échantillons qui le couvrent, un fond plus loin borné pour ne pas baver sur un objet plus net | → `post.dof.near`, `post.dof.own` (RGBA16F, demi-résolution ; alpha de `own` : CoC) |
+| `post.dof.composite` | mêmes carrés, mélangés sur place à la scène : net → champ du pixel selon \|CoC\| (agrandissement bilatéral), puis champ proche par-dessus | profondeur, champs → scène |
+| `post.motion-blur.tiles` | TileMax : demi-vecteur le plus long par tuile de K = ⌈maxBlurPixels / 2⌉, quatre pixels par lecture | AOV `motion` → `post.motion-blur.tiles` (RG16F) |
 | `post.motion-blur.neighbor` | NeighborMax : le plus long des 3×3 tuiles voisines | → `post.motion-blur.neighbor` |
-| `post.motion-blur.reconstruct`, `post.motion-blur.copy` | `sampleCount` échantillons le long du vecteur du voisinage, premier plan / fond par profondeur douce | scène, AOV `motion`, profondeur → `post.motion-blur.out` → scène |
+| `post.motion-blur.reconstruct`, `post.motion-blur.copy` | `sampleCount` échantillons le long du vecteur du voisinage, premier plan / fond par profondeur douce. Caméra immobile (G1444) : seulement les carrés de 64 pixels où un objet bouge (`motion_blur_squares.vert`), remis dans la scène par `copy` ; caméra qui bouge : toute l'image, sans copie sur une scène HDR | scène, AOV `motion`, profondeur → scène |
 
 **Cercle de confusion** (lentille mince) : rayon(z) = K · (1 − S / z), K = ½ · hauteur image / `sensorHeight` · f² / (N (S − f)),
 négatif devant la mise au point, borné à ± `maxCocRadius` ; égal à la moitié du diamètre donné par l'équation des lentilles

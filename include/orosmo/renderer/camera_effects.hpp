@@ -20,7 +20,9 @@
 //     rayon(z) = K · (1 − S / z),   K = ½ · hauteur image / hauteur capteur · f² / (N · (S − f)),
 // borné à ± `maxCocRadius`. Passes (`post.dof.*`) :
 //   1. `setup` (demi-résolution) : couleur moyenne de 2×2 pixels et CoC du plus proche des quatre (alpha) ;
-//   2. `tiles` puis `dilate` : CoC proche maximal par tuile de 16 pixels, étendu aux tuiles voisines (le premier plan flou déborde) ;
+//   2. `tiles` puis `dilate` : CoC proche maximal par tuile de 16 pixels, étendu aux tuiles voisines (le premier plan flou déborde), et
+//      classe de la tuile : nette, de couleur unie (rien à flouter) ou floue. `gather` et `composite` ne dessinent que les carrés de 64
+//      pixels qui ont une tuile floue ou unie (G1441) ;
 //   3. `gather` (demi-résolution, deux sorties) : disque d'échantillons (spirale de l'angle d'or). Champ proche (near field) = les
 //      échantillons nettement devant le pixel et devant la mise au point, en « scatter-as-gather » : chacun répartit sa couleur
 //      sur son disque, d'où une couleur et une couverture (alpha, prémultiplié) ; champ du pixel = moyenne des autres échantillons
@@ -28,21 +30,22 @@
 //      le fond ne bave pas sur un objet net) ;
 //   4. `composite` (pleine résolution) : net → champ du pixel selon |CoC| (agrandissement bilatéral : un texel de CoC trop
 //      différent est écarté), puis champ proche par-dessus selon sa
-//      couverture ; un pixel au point (|CoC| < 1 pixel) sans premier plan flou voisin garde sa couleur exacte ; `copy` vers la scène.
+//      couverture, mélangé sur place à la scène ; un pixel au point (|CoC| < 1 pixel) sans premier plan flou voisin garde sa couleur
+//      exacte.
 //
 // ── Flou de mouvement (`MotionBlurFeature`, « post.motion-blur ») ──
 // Par objet, reconstruction de McGuire et al. 2012 (« A Reconstruction Filter for Plausible Motion Blur »). Vecteur de flou d'un
 // pixel : son déplacement depuis l'image précédente (AOV `motion`, en pixels) × `shutter` (fraction de l'image pendant laquelle
 // l'obturateur est ouvert), borné à `maxBlurPixels` : c'est la longueur de la traînée. Passes (`post.motion-blur.*`) :
-//   1. `tiles-x` puis `tiles` : demi-vecteur le plus long de chaque tuile de K = ⌈maxBlurPixels / 2⌉ pixels (K pixels d'une ligne,
-//      puis K lignes) ;
+//   1. `tiles` : demi-vecteur le plus long de chaque tuile de K = ⌈maxBlurPixels / 2⌉ pixels ;
 //   2. `neighbor` : le plus long des 3×3 tuiles voisines (couvre tout pixel qu'un voisin peut atteindre) ;
 //   3. `reconstruct` : `sampleCount` échantillons le long du vecteur du voisinage ; chacun prend la couleur de l'échantillon si,
 //      plus proche, il passe sur le pixel pendant l'ouverture, ou si le pixel, en mouvement, le laisse voir derrière lui (profondeur
 //      douce, cylindres de vitesse), et la couleur du pixel sinon : traînée en rampe linéaire de largeur vitesse × shutter, centrée
 //      sur la position courante. Différence avec l'article : parts « tout ou rien » au lieu de ses cônes et de son poids 1 / |v|
 //      du pixel, qui raccourcissent la traînée. Un pixel dont le voisinage ne bouge pas (moins d'un demi-pixel) garde sa couleur
-//      exacte ; `copy` vers la scène.
+//      exacte. Caméra immobile, seuls les carrés de 64 pixels où un objet bouge sont reconstruits, puis remis dans la scène par `copy`
+//      (G1444) ; caméra qui bouge, toute l'image l'est, sans copie sur une scène HDR.
 // Limites : les objets instanciés et pilotés par le GPU n'ont pas de vecteur de mouvement (G169, jusqu'au lot L10) ; le ciel
 // (aucune géométrie) n'a pas de mouvement de caméra (G1031).
 //
@@ -57,7 +60,9 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -115,12 +120,30 @@ class DepthOfFieldFeature final : public PostEffect
 
     DepthOfFieldSettings &settings() noexcept { return settings_; }
     const DepthOfFieldSettings &settings() const noexcept { return settings_; }
-    // CoC de la dernière image déclarée (focale utilisée comprise) ; scale = 0 avant la première ou avec une caméra orthographique.
+    // CoC de la dernière image exécutée (focale utilisée comprise) ; scale = 0 avant la première ou avec une caméra orthographique.
     const DofCoc &lastCoc() const noexcept { return lastCoc_; }
 
   private:
     explicit DepthOfFieldFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
+    // Constantes de toutes les passes (dof_common.glsl).
+    struct Push
+    {
+        glm::vec4 coc;
+        glm::vec4 depth;
+        glm::vec4 params;
+        glm::vec4 target;
+    };
+    struct Input
+    {
+        std::uint32_t binding = 0;
+        RgTexture texture;
+        bool linear = false;
+    };
+    Push constants(rhi::Extent2D size) const;
+    core::Result<> draw(RenderPassContext &ctx, const ShaderProgram &program, std::initializer_list<rhi::Format> targets,
+                        std::initializer_list<Input> inputs, const Push &push, std::uint32_t vertices = 3);
 
     DepthOfFieldSettings settings_;
     std::shared_ptr<ShaderProgram> setup_;
@@ -172,12 +195,36 @@ class MotionBlurFeature final : public PostEffect
   private:
     explicit MotionBlurFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
+    // Constantes de toutes les passes (motion_blur_common.glsl).
+    struct Push
+    {
+        glm::vec4 params;
+        glm::vec4 depth;
+        glm::vec4 squares;
+    };
+    struct Input
+    {
+        std::uint32_t binding = 0;
+        RgTexture texture;
+    };
+    Push constants(rhi::Extent2D size) const;
+    core::Result<> draw(RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format, std::initializer_list<Input> inputs,
+                        rhi::Extent2D size, std::uint32_t vertices = 3);
 
     MotionBlurSettings settings_;
     std::shared_ptr<ShaderProgram> tiles_;
     std::shared_ptr<ShaderProgram> neighbor_;
-    std::shared_ptr<ShaderProgram> reconstruct_;
+    std::shared_ptr<ShaderProgram> reconstruct_;        // toute l'image
+    std::shared_ptr<ShaderProgram> reconstructSquares_; // carrés qui bougent (G1444)
+    std::shared_ptr<ShaderProgram> apply_;
     glm::vec4 depthParams_{0.0f};
+    // Caméra de la dernière image préparée, sans son décalage de sous-pixel : immobile, seuls des objets bougent (G1444).
+    glm::mat4 lastView_{0.0f};
+    glm::mat4 lastProjection_{0.0f};
+    glm::vec4 lastCameraHigh_{0.0f};
+    glm::vec4 lastCameraLow_{0.0f};
+    bool cameraStill_ = false;
 };
 
 // ── Enregistrement ──────────────────────────────────────────────────────────────────────────────────────────────────

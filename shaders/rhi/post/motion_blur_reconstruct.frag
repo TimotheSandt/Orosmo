@@ -12,17 +12,12 @@
 // pixel lu (sinon la rampe perd jusqu'à un demi-pixel de chaque côté). Demi-vecteurs bornés à 0,5 pixel au moins. Un voisinage
 // immobile (|vN| < 0,5 pixel) garde la couleur exacte du pixel.
 #include "camera_effects_common.glsl"
+#include "motion_blur_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D scene;
 layout(set = 1, binding = 1) uniform sampler2D motionTexture;
 layout(set = 1, binding = 2) uniform sampler2D depthTexture;
 layout(set = 1, binding = 3) uniform sampler2D neighborMax;
-
-layout(push_constant) uniform Push
-{
-    vec4 params; // x : shutter, y : longueur maximale (pixels), z : K, w : échantillons
-    vec4 depth;  // linéarisation
-} pc;
 
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 outColor;
