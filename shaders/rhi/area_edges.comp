@@ -108,6 +108,7 @@ void main()
         const bvec4 empty = bvec4(uvec4(lessThanEqual(depths, vec4(0.0))) | uvec4(lessThan(normalsX, vec4(0.0))));
         const bvec2 outside = greaterThanEqual(2 * block + 1, size);
         wanted &= ~((empty.z || outside.x ? 1u : 0u) | (empty.x || outside.y ? 2u : 0u) | (empty.y || outside.x || outside.y ? 4u : 0u));
+        wanted = halfPush.emptied != 0u ? 0u : wanted;
         for (uint which = 1u; which < 4u; ++which)
         {
             if ((wanted & (1u << (which - 1u))) != 0u)

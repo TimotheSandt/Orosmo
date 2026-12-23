@@ -79,8 +79,8 @@ TEST_SUITE("rhi/vulkan/device")
             if (!created)
             {
                 MESSAGE("no Vulkan 1.3 device: ", created.error().message);
-                return;
             }
+            SKIP_TEST_IF_NULL(created ? created->get() : nullptr, "Vulkan 1.3 device");
             Device &device = **created;
             auto frame = device.beginFrame();
             REQUIRE(frame.has_value());

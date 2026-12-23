@@ -77,7 +77,7 @@ struct HalfLightingPush
     std::uint32_t tileWidth = 0;
     std::uint32_t tileHeight = 0;
     std::uint32_t offsetX = 0; // première colonne de la tuile
-    std::uint32_t pad = 0;
+    std::uint32_t emptied = 0; // passes du renderer : voir `HalfLighting::setEmptied`
 };
 HalfLightingPush halfLightingPush(rhi::Extent2D tileSize, std::uint32_t tile) noexcept;
 inline constexpr std::uint32_t kHalfWorkgroup = 8; // local_size des shaders des tuiles
@@ -111,6 +111,8 @@ class HalfLighting
     rhi::TextureHandle texture() const noexcept { return texture_; }
     rhi::SamplerHandle sampler() const noexcept { return sampler_; }
     rhi::Extent2D tileSize() const noexcept { return tileSize_; }
+    // Vrai : l'image ne peut pas se servir des tuiles ; le repère dit « pas de surface » partout, donc chaque pixel est calculé en entier.
+    void setEmptied(bool emptied) noexcept { emptied_ = emptied; }
     std::uint32_t tileCount() const noexcept { return tileCount_; }
     // Groupes de l'image, à la fin de l'image.
     void frameEnded() noexcept;
@@ -126,6 +128,7 @@ class HalfLighting
     rhi::Extent2D tileSize_{};
     std::uint32_t tileCount_ = 0;
     std::uint32_t tileRows_ = 0;
+    bool emptied_ = false;
     std::shared_ptr<ShaderProgram> guide_;
     std::shared_ptr<ShaderProgram> area_;  // G1380 : chargé à la première demande de sa tuile
     std::shared_ptr<ShaderProgram> edges_; // G1471 : à la première demande de kHalfEdgeTiles

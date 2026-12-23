@@ -215,10 +215,16 @@ class SceneRenderer
     // trop vite pour être agrandie (pied d'une lampe posée sur une surface, reflet étroit), pour celles qui ont une ombre, et pour les
     // matériaux PBR (leur lobe dépend de la rugosité du pixel). Sans effet tant qu'il n'y en a pas assez (`setHalfAreaMinimum` ; la tuile
     // reste kHalfAreaKeptFrames images après la dernière : une lampe qui clignote ne fait pas recompiler les programmes). Comme la
-    // demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant, et un seul LightManager par image tant
-    // que la tuile existe
-    // (`endFrame` refuse sinon, kUnsupported : elle est faite de ses lumières).
-    void setHalfAreaLights(bool enabled) noexcept { halfAreaLights_ = enabled; }
+    // demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant. La tuile est faite des lumières d'un
+    // seul LightManager : une image dont les dessins en ont plusieurs est calculée en entier, et la tuile n'est plus faite ensuite (un
+    // avertissement ; `setHalfAreaLights` la rend). Avec une autre demi-résolution ou les bords rapides : `endFrame` refuse, comme pour les
+    // autres liaisons des plugins (kUnsupported).
+    void setHalfAreaLights(bool enabled) noexcept
+    {
+        halfAreaLights_ = enabled;
+        severalLights_ = false;
+        halfEmptied_ = false;
+    }
     bool halfAreaLights() const noexcept { return halfAreaLights_; }
     static constexpr std::uint32_t kHalfAreaKeptFrames = 120;
     // G1422 : la tuile n'est faite qu'à partir de ce nombre de lumières à y mettre (`LightManager::unshadowedAreaLightCount`) : en dessous,
@@ -806,6 +812,8 @@ class SceneRenderer
     HalfLighting half_;
     HalfLightingEdges halfEdges_ = HalfLightingEdges::kExact;
     bool halfAreaLights_ = false;     // G1380
+    bool halfEmptied_ = false;        // image à plusieurs LightManager : tuile vide
+    bool severalLights_ = false;      // il y en a eu une : plus de tuile
     HalfAreaMinimum halfAreaMinimum_; // G1422
     std::uint32_t halfEdgesKept_ = 0; // la même chose pour ses bords (G1471)
     std::uint32_t halfAreaKept_ = 0;  // images pendant lesquelles la tuile est encore gardée sans lumière à y mettre
