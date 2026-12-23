@@ -48,6 +48,21 @@ Branche `fix/M10bis-perf3-temporel` (2026-12-23), depuis `dev`. L'état des iden
 - **Tests** : « G1430 », « G1433 », « G1434 », « G1436 » (`tests/renderer/antialiasing_tests.cpp`, `camera_effects_tests.cpp`), « G1431 » (`taau_tests.cpp`), OpenGL et Vulkan. Commande :
   `cd apps/demo && ./bin/tests/tests -tc="G143*"`. Démo : `make run ARGS="--post full --aa taa"`.
 
+## M10 bis, performances : ombres de contact et lumières à ombre (`fix/M10bis-perf3-ombres`, G1450, G1451, G1453)
+
+Branche `fix/M10bis-perf3-ombres` (2026-12-23), vers `dev`.
+- **Ombres de contact** (G1450) : avec les ombres à demi-résolution, marche faite avant la scène dans la profondeur de la pré-passe, seulement
+  dans les carrés de 16 × 16 pixels où quelque chose dépasse sur le chemin des rayons (`shadow_contact_tiles.comp`,
+  `shadow_contact_reach.comp`, `shadow_contact.comp`) ; le matériau lit un bit par pixel (`OROSMO_CONTACT_MASK`). Plus de recopie de la
+  profondeur ni de retard d'une image. Repli automatique quand un dessin opaque manque à la pré-passe (`RenderFeature::observePrepass`).
+- **Lampes à ombre** : « shadow.half » s'arrête à la portée et au cône de la lumière (G1451) ; ses vues ne dessinent que les objets à sa
+  portée (`ShadowFeature`, G1453).
+- **Mesuré** : `docs/PERF_BUDGETS.md`, « Ombres de contact et lumières à ombre ».
+- **Image** : identique à l'octet dans le banc (Vulkan et OpenGL, verre et objets mélangés compris), sauf avec le TAA (117 pixels sur 800 000
+  au-delà d'un niveau, 14/255 au plus) ; dans le test, 0 à 2 pixels sur 77 760 par vue.
+- **Tests** : « G1450 contact shadows before the scene… » (cinq caméras, dont une orthographique, comparées à l'ancienne marche ; aucun retard ;
+  repli), « G1450 …, with a glass and a blended object… » (`simple_light_tests.cpp`) et « G1453 a local light draws only the casters it can light… », OpenGL et Vulkan.
+
 ## M10 bis, performances : boucle des lumières, lampes de surface en forward+ (`fix/M10bis-perf3-lampes`, G1420 à G1423)
 
 Branche `fix/M10bis-perf3-lampes` (2026-12-23), sur `dev` (#202).

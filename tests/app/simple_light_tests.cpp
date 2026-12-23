@@ -12,10 +12,14 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/post_effects.hpp>
+#include <orosmo/renderer/render_graph.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/renderer/ssr.hpp>
+#include <orosmo/renderer/transparent_feature.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/ui/debug_tools.hpp>
 
@@ -685,6 +689,50 @@ TEST_SUITE("app/simple/gpu")
             (void)on;
         }
     }
+    TEST_CASE("G1451 half-resolution shadows : a lit spot narrower than the step between their samples keeps its shadow")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity lamp{};
+            Entity cover{};
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {60.0f, 1.0f, 60.0f}, .color = Color::white});
+                lamp = p.spotLight({0.0f, 2.5f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, Color::white, 3.0f, 40.0f).setShadow(Shadow::Cast);
+                cover = p.cube({.position = {0.0f, 2.0f, 0.0f}, .size = {0.5f, 0.1f, 0.5f}, .color = Color::black});
+                p.placeCamera({0.0f, 30.0f, 40.0f}, {0.0f, 0.0f, 0.0f}); // about half a metre a pixel : the lit disk is one or two pixels
+            };
+            d.start();
+            int lit = 0;
+            for (int step = 0; step < 6; ++step)
+            {
+                const float x = 0.19f * static_cast<float>(step);
+                CAPTURE(x);
+                lamp.setPosition({x, 2.5f, 0.31f * x});
+                cover.setPosition({x, 2.0f, 0.31f * x});
+                cover.setShadow(Shadow::NoCast);
+                d.game.setShadowHalfResolution(false);
+                const auto open = d.picture();
+                dump(open, "g1451-open-" + std::to_string(step));
+                cover.setShadow(Shadow::Cast |
+                                Shadow::Dedicated); // its own picture reaches past the cone, unlike the ordinary one of the lamp
+                const auto whole = d.picture();
+                d.game.setShadowHalfResolution(true);
+                const auto half = d.picture();
+                lit = std::max(lit, largestDifference(open, whole));
+                CHECK(largestDifference(whole, half) <= 2);
+            }
+            CHECK(lit > 20); // the lamp does light the ground when nothing covers it
+            CHECK(d.game.error().empty());
+            CHECK(d.application->device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("G1312 setShadowHalfResolution : off by default ; on, almost the same picture (soft edges a little different), its pass "
               "before the scene ; five shadowed lights, a shape that receives none, contact shadows ; off, the picture of before")
     {
@@ -773,6 +821,86 @@ TEST_SUITE("app/simple/gpu")
             d.picture();
             CHECK(shadows->settings().halfResolution);
             CHECK(shadows->stats().contactShadows);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("G1450 contact shadows before the scene, with a glass and a blended object that are not in the depth prepass : no draw "
+              "refused ; the picture of the march in the scene ; a draw outside the prepass brings that march back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        namespace rd = orosmo::renderer;
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows().setSoftShadows().setShadowHalfResolution(true);
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+                for (int i = 0; i < 6; ++i)
+                    p.cube(
+                        {.position = {-1.5f + 0.6f * static_cast<float>(i), 0.06f, 0.6f}, .size = glm::vec3(0.12f), .color = Color::grey});
+                p.sphere({.position = {0.9f, 0.4f, 1.2f}, .size = glm::vec3(0.8f), .color = Color::white, .roughness = 0.05f})
+                    .setTransmission(1.0f, 1.5f);
+                p.sunLight({0.5f, -0.8f, 0.6f}, Color::white, 1.0f);
+                p.ambientLight(0.1f);
+                p.placeCamera({0.0f, 1.4f, 3.2f}, {0.0f, 0.1f, 0.4f});
+            };
+            d.start();
+            rd::SceneRenderer &renderer = d.application->scene();
+            auto feature = rd::TransparentFeature::create(d.application->renderContext());
+            REQUIRE(feature.has_value());
+            auto added = renderer.addFeature(std::move(*feature));
+            REQUIRE(added.has_value());
+            auto *transparent = static_cast<rd::TransparentFeature *>(*added);
+            auto data = rd::MeshBuilder(rd::MeshLayout::kColored).addBox(glm::vec3(0.3f), glm::vec4(0.2f, 0.5f, 0.9f, 1.0f)).build();
+            REQUIRE(data.has_value());
+            auto pane = rd::Mesh::create(d.application->device(), *data);
+            REQUIRE(pane.has_value());
+            pane->setPosition({-0.8f, 0.4f, 1.3f});
+            bool outside = false;
+            d.application->onRender(
+                [&](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+                {
+                    if (outside)
+                    {
+                        const auto nothing = [](rhi::CommandEncoder &, rhi::BindGroupHandle) -> orosmo::core::Result<> { return {}; };
+                        if (auto r = frame.scene.drawCustom(nothing); !r)
+                            return std::unexpected(r.error());
+                    }
+                    auto r = transparent->submit(frame.scene, *pane, {.alpha = 0.4f});
+                    return r ? orosmo::core::Result<>{} : std::unexpected(r.error());
+                });
+            const auto off = d.picture();
+            rd::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            rd::ShadowSettings settings = shadows->settings();
+            settings.contactShadows = true;
+            REQUIRE(shadows->setSettings(settings).has_value());
+            const auto mask = d.picture();
+            const auto ran = [&](const char *name) { return std::ranges::count(renderer.renderGraph().executionOrder(), name); };
+            CHECK(ran("transmission") == 1);
+            CHECK(ran("shadow.contact") == 1);
+            CHECK(d.game.error().empty());
+            outside = true;
+            d.frames(4);
+            const auto march = d.picture();
+            CHECK(ran("shadow.contact") == 0);
+            CHECK(ran("shadow.contact.depth") == 1);
+            CHECK(shadows->stats().contactShadows);
+            std::size_t contact = 0;
+            std::size_t apart = 0;
+            for (std::size_t i = 0; i < off.rgba.size(); i += 4)
+            {
+                contact += std::abs(int{off.rgba[i + 1]} - int{mask.rgba[i + 1]}) > 8 ? 1u : 0u;
+                apart += std::abs(int{march.rgba[i + 1]} - int{mask.rgba[i + 1]}) > 8 ? 1u : 0u;
+            }
+            MESSAGE(std::string(rhi::toString(backend)), ": ", contact, " pixels in a contact shadow, ", apart, " differ from the march");
+            CHECK(contact > 0);
+            CHECK(apart * 1000 < off.rgba.size() / 4); // the blended box marches in the half-resolution depth : a few pixels
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }
