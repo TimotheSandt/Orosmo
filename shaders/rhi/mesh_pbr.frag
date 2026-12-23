@@ -228,11 +228,13 @@ AreaSurface areaSurface(Surface s)
 
 #if defined(OROSMO_PBR_TRANSMISSION) && !defined(OROSMO_PBR_LAYERS)
 // G1413 : un verre entièrement transmissif ne diffuse rien : une lumière de surface n'y compte que là où elle se reflète. Vrai si elle est
-// tout entière (sphère englobante) hors du cône du reflet, où le lobe GGX vaut moins de 1 / (4 K²) : sin²(angle / 2) = K alpha.
-const float kMirrorConeScale = 32.0; // K : moins de 0,00025 fois sa radiance
+// tout entière (sphère englobante) hors du cône du reflet, où le lobe GGX vaut moins de 1 / (4 K²) : sin²(angle / 2) = K alpha. K grandit
+// avec la radiance de la lumière et leur nombre au-delà de quatre : ce qu'on laisse vaut moins de 0,001 en tout, quelle que soit leur force.
+const float kMirrorConeScale = 32.0; // K d'une lumière de radiance 1 : moins de 0,00025
 bool areaLightOffMirror(LightStruct lght, vec3 center, Surface s)
 {
-    float cosCone = 1.0 - 2.0 * kMirrorConeScale * s.roughness * s.roughness;
+    float radiance = max(lght.color.r, max(lght.color.g, lght.color.b)) * lght.strength * max(0.25 * float(lights.size), 1.0);
+    float cosCone = 1.0 - 2.0 * kMirrorConeScale * sqrt(max(radiance, 1.0)) * s.roughness * s.roughness;
     vec3 toCenter = center - crntPos;
     float inverse = 1.0 / max(length(toCenter), 1e-6);
     float sinRadius = lght.boundingRadius * inverse;
@@ -781,7 +783,10 @@ void main()
 #ifdef OROSMO_PBR_TRANSMISSION
     // Seuil fixé avant la boucle, sur la lumière qui traverse et celle des lampes de surface : il ne dépend pas de l'ordre des lumières, ni
     // de l'exposition. Divisé par leur nombre au-delà de quatre : toutes ensemble, celles qu'on laisse valent moins d'un millième du pixel.
-    const vec3 negligible = color / (1024.0 * max(float(lights.size), 4.0));
+    vec3 negligible = color / (1024.0 * max(float(lights.size), 4.0));
+#ifdef OROSMO_PBR_CLEARCOAT
+    negligible *= 1.0 - s.coat; // part de la base qui reste sous le vernis
+#endif
 #else
     const vec3 negligible = vec3(0.0);
 #endif

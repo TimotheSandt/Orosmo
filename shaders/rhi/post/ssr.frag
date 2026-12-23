@@ -212,7 +212,7 @@ Hit trace(SsrRay ray, int steps, float thickness)
             }
             t = tExit + nudge;
             texel = ivec2(p0 + d * t);
-            level = 1;
+            level = 1; // la pyramide a toujours huit niveaux (kPyramidLevels, ssr.cpp), quelle que soit l'image
         }
     }
     return kMiss;
