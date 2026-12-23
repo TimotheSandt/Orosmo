@@ -1056,7 +1056,7 @@ désactivés). `AntiAliasing::select(mode)` active l'un et désactive les autres
 | --- | --- | --- |
 | `TaaFeature` (`aa.taa`) | `aa.taa.resolve` (raster, deux ou trois sorties) | scène + AOV `motion` (`requiredAovs`) + profondeur de la scène (`samplesSceneDepth`) + historique importé `aa.taa.history` / `aa.taa.info` (image précédente) → historique suivant (RGBA16F : couleur ; RGBA16F : profondeur gardée, mouvement, images accumulées), qui devient la couleur de scène (G1430) |
 | `FxaaFeature` (`aa.fxaa`) | `aa.fxaa` | scène (échantillonnage linéaire) → scène remplacée, ou sortie (G1433) |
-| `SmaaFeature` (`aa.smaa`) | `aa.smaa.edges`, `aa.smaa.tiles`, `aa.smaa.weights`, `aa.smaa.blend`, `aa.smaa.copy` | scène → `aa.smaa.edges` (RG8) → `aa.smaa.tiles` (R8, un texel par carré de 8 pixels) → `aa.smaa.weights` (RGBA8) → `aa.smaa.blended` → scène ; à partir des poids, seulement les carrés qui ont un contour (G1434). Dernier effet : `aa.smaa` écrit toute la sortie, sans les deux dernières passes (G1433) |
+| `SmaaFeature` (`aa.smaa`) | `aa.smaa.edges`, `aa.smaa.tiles`, `aa.smaa.weights`, `aa.smaa.blend`, `aa.smaa.copy` | scène → `aa.smaa.edges` (RG8) → `aa.smaa.tiles` (R8, un texel par carré de 8 pixels) → `aa.smaa.weights` (RGBA8) → `aa.smaa.blended` → scène ; à partir des poids, seulement les carrés qui ont un contour (G1434). Dernier effet : contours, poids, puis `aa.smaa` écrit toute la sortie ; pas de carrés (G1433) |
 
 **La couleur de scène passe d'un effet à l'autre sans copie** (G1341, G1430). `RenderFeature::sceneColorUse` dit ce qu'un plugin en fait :
 rien, la lire, la remplacer (`nextSceneColor`), ou l'écrire sur place (défaut, prudent). Le TAA garde son résultat pour l'image

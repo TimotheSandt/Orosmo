@@ -93,7 +93,7 @@ class FxaaFeature final : public PostEffect
 // arrondi des coins (SMAADetect*CornerPattern) et seuil prédiqué par la profondeur (SMAACalculatePredicatedThreshold), réglages
 // par défaut du préréglage « High » de la référence (seuil prédiqué désactivé, comme dans la référence).
 // G1434 : `aa.smaa.tiles` marque les carrés qui ont un contour ; les poids et le mélange ne dessinent qu'eux, et le mélange
-// revient sur place dans la scène (`aa.smaa.copy`). Dernier effet de l'image : le mélange écrit toute la sortie (G1433).
+// revient sur place dans la scène (`aa.smaa.copy`). Dernier effet de l'image : pas de carrés, le mélange écrit toute la sortie (G1433).
 // Variante : aucune table précalculée n'est embarquée (ni AreaTex ni SearchTex, donc ni provenance ni licence de données à
 // suivre) ; la recherche le long des contours lit les texels un par un, et les aires sont calculées dans le shader par la même
 // construction géométrique que celle qui produit AreaTex (formes L, Z, U ; pour les diagonales, les 16 formes d'extrémités de
@@ -148,7 +148,8 @@ class SmaaFeature final : public PostEffect
     std::shared_ptr<ShaderProgram> weights_;
     std::shared_ptr<ShaderProgram> blend_;
     std::shared_ptr<ShaderProgram> copy_;
-    std::shared_ptr<ShaderProgram> blendAll_; // tout l'écran, dans la sortie
+    std::shared_ptr<ShaderProgram> weightsAll_; // tout l'écran, quand le mélange va dans la sortie
+    std::shared_ptr<ShaderProgram> blendAll_;
 };
 
 // ── TAA ─────────────────────────────────────────────────────────────────────────────────────────────────────────────

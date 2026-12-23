@@ -161,6 +161,7 @@ core::Result<std::unique_ptr<SmaaFeature>> SmaaFeature::create(std::shared_ptr<P
           std::tuple{fullscreen, dir / "post" / "smaa_tiles.frag", &feature->tiles_},
           std::tuple{tiles, dir / "post" / "smaa_weights.frag", &feature->weights_},
           std::tuple{tiles, dir / "post" / "smaa_blend.frag", &feature->blend_}, std::tuple{tiles, dir / "blit.frag", &feature->copy_},
+          std::tuple{fullscreen, dir / "post" / "smaa_weights.frag", &feature->weightsAll_},
           std::tuple{fullscreen, dir / "post" / "smaa_blend.frag", &feature->blendAll_}})
     {
         auto program = feature->context_->library().loadGraphics(vertex, fragment);
@@ -255,9 +256,6 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
     const RgTexture depth = settings_.predication ? builder.resources().sceneDepth : RgTexture{};
     const rhi::Extent2D size = builder.resources().renderSize;
     const RgTexture edges = graph.createTexture(kEdgesTexture, {.format = rhi::Format::kRG8Unorm, .size = size});
-    const RgTexture tiles =
-        graph.createTexture("aa.smaa.tiles", {.format = rhi::Format::kR8Unorm,
-                                              .size = {roundedUp(size.width, kSmaaMarkSize), roundedUp(size.height, kSmaaMarkSize)}});
     const RgTexture weights = graph.createTexture(kWeightsTexture, {.format = rhi::Format::kRGBA8Unorm, .size = size});
     sceneInput_ = scene;
     weightsInput_ = weights;
@@ -301,6 +299,20 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
     {
         edgePass.read(depth);
     }
+    if (auto present = builder.presentPass(*this)) // G1433 : le mélange va droit dans la sortie, par `presentScene`
+    {
+        // Il réécrit toute l'image de toute façon : les carrés ne serviraient qu'aux poids, et coûteraient autant qu'ils rapportent.
+        graph
+            .addPass("aa.smaa.weights", PassType::kRaster, [this, edges, push](RenderPassContext &ctx)
+                     { return draw(ctx, *weightsAll_, rhi::Format::kRGBA8Unorm, {edges}, asBytes(push), "aa.smaa.weights"); })
+            .read(edges)
+            .writeColor(weights, rhi::LoadOp::kDontCare);
+        present->readFinal(scene).readFinal(weights);
+        return {};
+    }
+    const RgTexture tiles =
+        graph.createTexture("aa.smaa.tiles", {.format = rhi::Format::kR8Unorm,
+                                              .size = {roundedUp(size.width, kSmaaMarkSize), roundedUp(size.height, kSmaaMarkSize)}});
     graph
         .addPass("aa.smaa.tiles", PassType::kRaster, [this, edges](RenderPassContext &ctx)
                  { return draw(ctx, *tiles_, rhi::Format::kR8Unorm, {edges}, {}, "aa.smaa.tiles", {}, context_->linearSampler()); })
@@ -312,11 +324,6 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
         .read(edges)
         .read(tiles)
         .writeColor(weights, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f}); // hors des carrés : aucun poids
-    if (auto present = builder.presentPass(*this)) // G1433 : le mélange va droit dans la sortie, par `presentScene`
-    {
-        present->readFinal(scene).readFinal(weights);
-        return {};
-    }
     // Les carrés mélangés passent par une texture à part (le mélange lit les voisins de la scène), puis reviennent à leur place : le
     // reste de la scène n'est ni lu ni écrit.
     const RgTexture blended = graph.createTexture("aa.smaa.blended", {.format = kOutFormat, .size = size});
