@@ -2484,6 +2484,18 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
             return r;
         }
     }
+    else if (settings_.contactShadows && !contactHistory_.isNull())
+    {
+        // Un programme imposé, compilé avant le masque, déclare encore cette liaison : il la trouve, et ne la lit pas (`contact.w` à 2).
+        if (auto r = builder.addFrameBinding({.binding = kContactDepthBinding,
+                                              .type = rhi::BindingType::kSampledTexture,
+                                              .texture = contactHistory_,
+                                              .sampler = pointSampler_});
+            !r)
+        {
+            return r;
+        }
+    }
     if (atlas_.isNull())
     {
         return {};

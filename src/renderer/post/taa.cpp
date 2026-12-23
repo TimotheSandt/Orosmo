@@ -13,6 +13,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace orosmo::renderer
@@ -30,7 +31,6 @@ constexpr rhi::Format kInfoFormat = rhi::Format::kRGBA16Float;
 // plus), son inverse si, avec une précision relative constante (2^-11) de 1 mm à 1000 km à cette échelle. En projection orthographique,
 // la profondeur linéaire elle-même, divisée.
 constexpr float kInverseDepthScale = 64.0f;
-constexpr float kOrthographicDepthScale = 1.0f / 16.0f;
 constexpr float kLeastDepthTolerance = 1.0f / 1024.0f; // précision d'un demi-flottant
 
 struct PackedDepth
@@ -39,13 +39,26 @@ struct PackedDepth
     glm::vec2 fromLinear; // x / profondeur linéaire + y × profondeur linéaire
     glm::vec2 bounds;     // profondeurs à moins de `tolerance` (relatif) d'une autre : entre ces deux facteurs de sa valeur gardée
 };
-PackedDepth packedDepth(const glm::mat4 &projection, bool orthographic, float tolerance)
+// Facteur de la profondeur linéaire en projection orthographique : 1/16, moins si le plan lointain (profondeur de scène 0) n'y tient pas.
+float orthographicDepthScale(const glm::mat4 &projection) noexcept
+{
+    const float farPlane = -ssrDepthTerms(projection).x;
+    float scale = 1.0f / 16.0f;
+    while (farPlane * scale > 65504.0f && std::isfinite(farPlane))
+    {
+        scale *= 0.5f;
+    }
+    return scale;
+}
+
+// `orthographicScale` : 0 en perspective.
+PackedDepth packedDepth(const glm::mat4 &projection, float orthographicScale, float tolerance)
 {
     const glm::vec2 terms = ssrDepthTerms(projection);
     const float t = std::max(tolerance, kLeastDepthTolerance);
-    if (orthographic)
+    if (orthographicScale > 0.0f)
     {
-        return {-terms * kOrthographicDepthScale, {0.0f, kOrthographicDepthScale}, {1.0f - t, 1.0f + t}};
+        return {-terms * orthographicScale, {0.0f, orthographicScale}, {1.0f - t, 1.0f + t}};
     }
     return {terms * kInverseDepthScale, {kInverseDepthScale, 0.0f}, {1.0f / (1.0f + t), 1.0f / std::max(1.0f - t, 1e-6f)}};
 }
@@ -180,11 +193,11 @@ core::Result<> TaaFeature::declare(RenderGraphBuilder &builder)
     const RgTexture previousInfo = graph.importTexture(kInfoTexture, info_[previous], infoDesc);
     const RgTexture nextColor = graph.importTexture("aa.taa.history.next", color_[next], historyDesc);
     const RgTexture nextInfo = graph.importTexture("aa.taa.info.next", info_[next], infoDesc);
-    // Changement de type de projection : les profondeurs gardées ne se comparent plus.
-    const bool orthographic = proj_[3][3] != 0.0f;
-    const bool reset = !continuous || orthographic != orthographic_;
-    orthographic_ = orthographic;
-    const PackedDepth depths = packedDepth(proj_, orthographic, settings_.depthTolerance);
+    // Changement de type de projection ou d'échelle : les profondeurs gardées ne se comparent plus.
+    const float orthographicScale = proj_[3][3] != 0.0f ? orthographicDepthScale(proj_) : 0.0f;
+    const bool reset = !continuous || orthographicScale != orthographicScale_;
+    orthographicScale_ = orthographicScale;
+    const PackedDepth depths = packedDepth(proj_, orthographicScale, settings_.depthTolerance);
     const glm::vec2 pixels(static_cast<float>(size.width), static_cast<float>(size.height));
     struct Push
     {
@@ -321,7 +334,7 @@ core::Result<std::vector<std::array<float, 4>>> TaaFeature::readHistoryInfo() co
         std::uint64_t texel = 0;
         std::memcpy(&texel, raw->data() + i * sizeof texel, sizeof texel);
         const glm::vec4 info = glm::unpackHalf4x16(texel);
-        const float depth = orthographic_ ? info.r / kOrthographicDepthScale : kInverseDepthScale / info.r;
+        const float depth = orthographicScale_ > 0.0f ? info.r / orthographicScale_ : kInverseDepthScale / info.r;
         out[i] = {info.r > 0.0f ? depth : 0.0f, info.g, info.b, info.a};
     }
     return out;

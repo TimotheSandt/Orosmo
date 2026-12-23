@@ -1046,9 +1046,10 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         return makeError(ErrorCode::kInvalidArgument, "--sim-agents runs without window nor graphics device: it cannot be combined with --headless or --capture");
     }
 
-    if (options.taaSceneDepth && options.antiAliasing != orosmo::renderer::AntiAliasingMode::kTaa)
+    if (options.taaSceneDepth &&
+        (options.antiAliasing != orosmo::renderer::AntiAliasingMode::kTaa || options.upscale == UpscaleChoice::kTaau))
     {
-        return makeError(ErrorCode::kInvalidArgument, "--taa-scene-depth on requires --aa taa");
+        return makeError(ErrorCode::kInvalidArgument, "--taa-scene-depth on requires --aa taa, without --upscale taau (which replaces it)");
     }
 
     if (!options.clickId.empty() && options.captureFrames < 3)

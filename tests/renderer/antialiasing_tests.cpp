@@ -797,6 +797,26 @@ TEST_SUITE("renderer/aa")
                 CHECK(s.aa.taa->historyValid());
                 choose(sceneDepth);
             }
+
+            // Vue orthographique immense : la profondeur gardée ne sature pas, deux plans lointains restent distincts.
+            for (const float far : {2.0e6f, 4.0e6f})
+            {
+                rd::Mesh distant = s.mesh(quad(0, 0, -far, 50.0f, {0.3f, 0.3f, 0.3f}));
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        rd::Camera camera;
+                        camera.setAspect(48, 48);
+                        camera.setOrthographic(10.0f);
+                        camera.setFarPlane(1.0e7f);
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        REQUIRE(s.renderer->drawMesh(distant, camera).has_value());
+                        REQUIRE(s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size}).has_value());
+                    });
+                s.gpu->waitIdle();
+                CHECK(depthOf(24, 24) == doctest::Approx(far).epsilon(0.01));
+            }
             s.gpu.expectNoValidationErrors();
         }
     }
