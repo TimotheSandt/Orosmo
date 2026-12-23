@@ -294,7 +294,8 @@ class SceneRenderer
     // l'ensemble change) ; vide sans AOV.
     std::vector<std::pair<std::string, std::string>> aovShaderDefines() const { return orosmo::renderer::aovShaderDefines(activeAovs()); }
     // A75.3 : toutes les définitions qu'un programme de maillage doit recevoir pour cette scène, dans un ordre stable : celles des
-    // plugins (`RenderFeature::shaderDefines`, ex. OROSMO_FORWARD_PLUS, dans l'ordre d'enregistrement) puis celles des AOV actifs.
+    // plugins (`RenderFeature::shaderDefines`, ex. OROSMO_FORWARD_PLUS, dans l'ordre d'enregistrement), OROSMO_NO_AREA_LIGHTS s'il n'y a
+    // pas de lumière de surface (`keepAreaLights`), puis celles des AOV actifs.
     // Les maillages sans programme imposé (`Mesh::setProgram`) sont compilés avec elles au dessin ; un programme chargé à la main
     // les passe à `ShaderLibrary::loadGraphics` (ou à `ShadowFeature::receiverProgramWith`).
     std::vector<Define> shaderDefines() const;

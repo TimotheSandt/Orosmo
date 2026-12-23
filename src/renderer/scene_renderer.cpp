@@ -203,6 +203,10 @@ std::vector<Define> SceneRenderer::shaderDefines() const
         const std::vector<Define> wanted = feature->shaderDefines();
         defines.insert(defines.end(), wanted.begin(), wanted.end());
     }
+    if (!areaLightPrograms_ && !activeLights().hadAreaLight()) // G1420
+    {
+        defines.emplace_back(kNoAreaLightsDefine, "1");
+    }
     const std::vector<Define> aov = aovShaderDefines();
     defines.insert(defines.end(), aov.begin(), aov.end());
     if (const std::uint32_t tiles = halfLightingTiles(); tiles != 0) // G1312 : nombre de tuiles de la texture
@@ -216,10 +220,6 @@ std::vector<Define> SceneRenderer::shaderDefines() const
         {
             defines.emplace_back("OROSMO_HALF_FAST_EDGES", "1");
         }
-    }
-    if (!areaLightPrograms_ && !activeLights().hadAreaLight()) // G1420
-    {
-        defines.emplace_back(kNoAreaLightsDefine, "1");
     }
     // REN-35 (M10 bis, G1043) : vues « cascades » et « clusters » : elles passent par des macros des programmes de maillage
     // ordinaires (mesh.frag), pas par un programme de remplacement. Inertes sans ombres (OROSMO_SHADOWS) ni forward+
