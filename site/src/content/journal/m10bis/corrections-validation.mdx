@@ -323,8 +323,9 @@ objets et au pied d'une lampe posée sur un meuble, où la lumière tourne trop 
 Les passes et les images par seconde viennent de deux séries prises à deux moments : le portable ne laissait pas la même fréquence au GPU,
 chaque ligne se compare de gauche à droite seulement.
 
-Dix pixels sur 2,4 millions changent de plus d'un niveau sur 255, deux au plus. C'est éteint par défaut
-(`game.setAreaLightHalfResolution(true)`, ou `--half-area-lights on` dans la démo).
+Dix pixels sur 2,4 millions changent de plus d'un niveau sur 255, deux au plus. C'est éteint par défaut dans le
+moteur (`game.setAreaLightHalfResolution(true)` pour l'allumer), et allumé dans cette scène, comme les deux autres demi-résolutions
+(`--half-area-lights off` pour comparer).
 
 Une lampe qui projette une ombre reste calculée pour chaque pixel, mais elle ne ralentit plus les autres : avant, une seule lampe ombrée
 ramenait toutes les lampes dans la boucle la plus lente du shader.

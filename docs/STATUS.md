@@ -36,8 +36,8 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 ## M10 bis, performances : lampes, ombres et shader de scène ensemble (`fix/M10bis-perf2-lumiere`, G1380, G1400)
 
 Branche `fix/M10bis-perf2-lumiere` (2026-12-22), sur `fix/M10bis-perf-ombres`.
-- **Lumières de surface à demi-résolution** (G1380, éteintes par défaut) : `SceneRenderer::setHalfAreaLights`,
-  `Game::setAreaLightHalfResolution`, `--half-area-lights on` ; passe « area.half » (`area_half.comp`), lue par `mesh.frag`
+- **Lumières de surface à demi-résolution** (G1380, éteintes par défaut dans le moteur, allumées dans la scène `lighting`) :
+  `SceneRenderer::setHalfAreaLights`, `Game::setAreaLightHalfResolution`, `--half-area-lights` ; passe « area.half » (`area_half.comp`), lue par `mesh.frag`
   (`area_upsample.glsl`). Seulement celles qui n'ont pas d'ombre.
 - **Lampes ombrées** (G1400) : `packLights` les range avant les autres (`GpuLightHeader::firstUnshadowedArea`) ; une seule ombrée ne ramène
   plus toutes les lampes dans la boucle commune. `LightManager::setRealtimeShadows`, `--area-shadows on` dans la démo.

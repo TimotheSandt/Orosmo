@@ -1184,7 +1184,7 @@ void printUsage(std::ostream &out)
     out << "          turn one off (same camera: compare captures); --glass off removes the glass ball and its stand.\n";
     out << "          --half-gi off computes the global illumination for every pixel instead of one out of four (enlarged);\n";
     out << "          --half-shadows off does the same for the shadows; --half-exact-edges off is faster (small steps on thin shadows).\n";
-    out << "          --half-area-lights on computes the area lights without a shadow for one pixel out of four (off by default);\n";
+    out << "          --half-area-lights off does the same for the area lights without a shadow;\n";
     out << "          --area-shadows on gives a shadow to the disk light above the stool (off by default).\n";
     out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
     out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
