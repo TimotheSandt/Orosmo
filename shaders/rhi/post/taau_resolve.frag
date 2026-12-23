@@ -16,7 +16,7 @@
 // OROSMO_TAAU_OUTPUT : 2, la même couleur dans la sortie.
 // G1431 : profondeurs par quatre textureGather, exponentielles par axe, et peu de valeurs vivantes à la fois. Avec les neuf couleurs
 // gardées pour la reconstruction lissée, le compilateur d'Intel ne produisait que du SIMD8 (deux fois moins de pixels par fil).
-// ATTENTION : l'historique relu à chaque image est sensible aux arrondis. Réécrire un calcul autrement (échelle des axes YCoCg, taille
+// ATTENTION : sans OROSMO_STABLE_CLIP (G1495), l'historique relu à chaque image est sensible aux arrondis. Réécrire un calcul autrement (échelle des axes YCoCg, taille
 // multipliée par son inverse, poids de Catmull-Rom) change des pixels des contours, jusqu'à 45/255, sans rien gagner en qualité.
 // Les valeurs sont accumulées telles quelles (image tonemappée, place de la passe « upscale ») : pas de compression 1 / (1 + L).
 #include "post_common.glsl"
@@ -42,6 +42,18 @@ layout(location = 2) out vec4 outFinal;
 #endif
 
 const float kKernel = 2.29; // exp(−2,29 d²) : Blackman-Harris approchée (Karis 2014)
+// G1495 : marge de la boîte d'écrêtage. OROSMO_STABLE_CLIP (`stableClip` des réglages) : deux pas d'un demi-flottant proche de 1, pour que
+// l'arrondi de l'historique ne l'en sorte pas là où un canal YCoCg ne varie pas ; et le raccourci des zones unies (un
+// quart de niveau affiché),
+// sauf avec OROSMO_NO_UNIFORM_AREA (référence des tests).
+#ifdef OROSMO_STABLE_CLIP
+const float kClipMargin = 1e-3;
+#ifndef OROSMO_NO_UNIFORM_AREA
+#define OROSMO_UNIFORM_AREA (1.0 / 1024.0)
+#endif
+#else
+const float kClipMargin = 1e-5;
+#endif
 
 vec3 toYCoCg(vec3 c) { return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
 vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
@@ -50,7 +62,7 @@ vec3 fromYCoCg(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z
 vec3 clipToBox(vec3 lo, vec3 hi, vec3 q)
 {
     const vec3 center = 0.5 * (hi + lo);
-    const vec3 extent = 0.5 * (hi - lo) + 1e-5;
+    const vec3 extent = 0.5 * (hi - lo) + kClipMargin;
     const vec3 v = q - center;
     const vec3 unit = abs(v / extent);
     const float m = max(unit.x, max(unit.y, unit.z));
@@ -149,6 +161,12 @@ void main()
     const vec2 motion = texelFetch(motionTexture, closestP, 0).rg;
     const vec2 previousUv = uv + vec2(-motion.x, motion.y);
 
+    bool uniformArea = false;
+#ifdef OROSMO_UNIFORM_AREA
+    // Voisinage presque uni : l'écrêtage y ramènerait l'historique, et le résultat avec lui. Sa moyenne suffit : ni l'historique ni la
+    // reconstruction lissée ne sont lus.
+    uniformArea = pc.flags.z > 0.5 && all(lessThanEqual(hi - lo, vec3(OROSMO_UNIFORM_AREA)));
+#endif
     float historyWeight = 0.0;
     vec3 history = vec3(0.0);
     const bool inside = all(greaterThanEqual(previousUv, vec2(0.0))) && all(lessThanEqual(previousUv, vec2(1.0)));
@@ -160,7 +178,7 @@ void main()
         const float motionDelta = length((info.gb - motion) * outputF);
         const float keep = 1.0 - saturate((motionDelta - tolerance) / tolerance);
         historyWeight = min(info.r, pc.params.x) * keep;
-        if (historyWeight > 0.0)
+        if (historyWeight > 0.0 && !uniformArea)
         {
             history = toYCoCg(sampleHistory(previousUv, outputF));
             if (pc.flags.z > 0.5)
@@ -176,7 +194,7 @@ void main()
     // résultats resteraient alors tous en registre jusqu'ici.
     vec3 sum = historyWeight * history + sampleSum;
     const float smoothFactor = pc.params.w * saturate(1.0 - 2.0 * historyWeight);
-    if (smoothFactor > 0.0)
+    if (smoothFactor > 0.0 && !uniformArea)
     {
         vec3 smoothSum = vec3(0.0);
         for (int i = 0; i < int(pc.sample0.z); ++i)
@@ -187,7 +205,7 @@ void main()
         sum += (smoothFactor / smoothWeight) * smoothSum;
     }
     const float total = historyWeight + sampleWeight + smoothFactor;
-    const vec3 result = fromYCoCg(sum / max(total, 1e-6));
+    const vec3 result = fromYCoCg(uniformArea ? sampleSum / max(sampleWeight, 1e-6) : sum / max(total, 1e-6));
     outColor = vec4(max(result, vec3(0.0)), alpha);
     outInfo = vec4(total, motion, 0.0);
 #ifdef OROSMO_TAAU_OUTPUT

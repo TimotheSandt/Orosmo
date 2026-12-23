@@ -172,6 +172,7 @@ class TransparentFeature final : public RenderFeature
     static constexpr std::uint32_t kNoPbr = 0xFFFFFFFFu;
     struct SubmitMemo
     {
+        std::uint64_t generation = 0; // SceneRenderer::programGeneration
         BlendMode mode{};
         std::uint32_t features = 0; // variante du matériau PBR ; kNoPbr : aucun
         rhi::CullMode cull{};

@@ -135,6 +135,7 @@ class CrowdRenderer : public renderer::ShadowCasterSource
 
   private:
     CrowdRenderer(rhi::Device &device, renderer::PipelineCache &pipelines) : device_(device), pipelines_(pipelines) {}
+    core::Result<> agentPalette(const Pose &pose, std::span<core::Mat4> out, std::vector<core::Mat4> &nodes) const;
     core::Result<> setPoses(std::span<const core::Mat4> worlds, std::span<const Pose> poses);
     core::Result<> upload(std::span<const core::Mat4> worlds);
     core::Result<> ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name,
@@ -166,8 +167,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     std::unique_ptr<assets::RenderModel> ownedRender_; // A75.11 : modèle au repos propre à la foule (détruit après les lots)
     std::vector<Clip> clips_;                          // A75.11 : clips du modèle animé
     Pose rest_;
-    Pose pose_;                             // travail de setAgents(worlds, clips, times)
-    mutable std::vector<core::Mat4> nodes_; // travail d'agentPalette
+    Pose pose_;                     // travail de setAgents(worlds, clips, times)
+    std::vector<core::Mat4> nodes_; // travail de setAgents, d'un agent au suivant
     std::vector<int> parents_;
     std::vector<assets::SkinData> skins_;
     std::vector<std::uint32_t> skinOffsets_; // premier os de chaque peau dans la palette d'un agent

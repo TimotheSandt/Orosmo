@@ -130,6 +130,8 @@ class SceneRenderer
     // (`RenderFeature::canPresentScene` : tonemapping), écrit la sortie lui-même au lieu de la scène, sans copie « upscale » : mêmes
     // conditions, tout format de sortie, AOV permis, et aucun plugin enregistré après lui ne touche à la scène
     // (`leavesSceneColor`). La cible de scène garde alors l'image d'avant cet effet.
+    // G1491 : un effet qui sait corriger la sortie sur place (`RenderFeature::refinesOutput` : SMAA) laisse celui d'avant l'écrire, si elle
+    // est en RGBA8 échantillonnable.
     void setRenderIntoOutput(bool enabled) noexcept { renderIntoOutput_ = enabled; }
     bool renderIntoOutput() const noexcept { return renderIntoOutput_; }
     // Vrai si la dernière image construite par endFrame a dessiné la scène, ou son dernier effet, dans la sortie (sans copie).
@@ -257,6 +259,11 @@ class SceneRenderer
     // M10 bis L9 : programme PBR du matériau avec les définitions de l'image en cours (celles de `drawMesh`) et `extraDefines` en
     // plus (ex. OROSMO_OIT pour l'accumulation de TransparentFeature). Entre beginFrame et endFrame.
     core::Result<std::shared_ptr<ShaderProgram>> pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines);
+    // Change quand `pbrProgram` rend d'autres programmes que pour le dessin d'avant, même au milieu d'une image (première lumière de
+    // surface, G1420) : pour qui garde leurs pipelines d'un dessin à l'autre (`TransparentFeature`).
+    std::uint64_t programGeneration();
+    // Origine du rendu relatif, celle du dernier `setCamera` (`SceneDrawInfo::cameraOrigin` sans la copie des formats) ; zéro sans lui.
+    const glm::vec3 &cameraOrigin() const noexcept { return cameraOrigin_; }
 
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
     // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
@@ -428,7 +435,7 @@ class SceneRenderer
         std::uint32_t count = 0; // index (maillage) ou sommets (lignes de debug)
         std::uint32_t instanceCount = 1;
         std::int32_t baseVertex = 0;    // premier sommet du maillage dans son tampon (`Mesh::vertexOffset`)
-        std::uint64_t vertexOffset = 0; // octets, depuis le début des lignes de debug de l'image (dans l'anneau)
+        std::uint64_t vertexOffset = 0; // octets : liaison des sommets (dessin avec UV2) ; ou place dans les lignes de debug de l'image
         bool debugLines = false;
         bool mergeable = false;      // opaque, sans rien que `MergedDraws` ne sache rejouer (G1462)
         bool culled = false;         // G1483 : hors du champ de la caméra
@@ -487,7 +494,7 @@ class SceneRenderer
     // (tableaux, clé de recherche) à chaque dessin. Vidé à chaque image et à chaque changement de mode de debug.
     struct RecordMemo
     {
-        const ShaderProgram *program = nullptr;
+        std::uint64_t program = 0; // ShaderProgram::id : une adresse peut resservir dans l'image
         std::uint64_t revision = 0;
         rhi::CullMode cull{};
         rhi::FrontFace frontFace{};
@@ -536,6 +543,7 @@ class SceneRenderer
     bool halfAreaPays() const noexcept;              // G1422 : assez de lumières de surface pour leur tuile
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
+    bool outputRefinable(const UpscaleTarget &output) const; // G1491 : un effet peut la relire et la corriger sur place
     // Le plugin d'après ajoute-t-il à la scène ce que celui-ci lui laisse (G1343) ? La scène n'est-elle que lue après ce plugin, jusqu'à
     // un effet qui la remplace (G1430) ?
     bool acceptsAdditionAfter(std::size_t feature) const noexcept;
@@ -591,6 +599,7 @@ class SceneRenderer
     std::shared_ptr<ShaderProgram> defaultProgram_;                                 // mesh.vert / mesh.frag (disposition kColored)
     std::map<std::vector<Define>, std::shared_ptr<ShaderProgram>> defaultPrograms_; // gardés : les images en vol les référencent
     std::uint64_t resolvedRevision_ = 0;
+    std::uint64_t programGeneration_ = 0; // fois où les programmes résolus ont été vidés
     std::vector<Define> resolvedDefines_; // définitions de la révision résolue (beginFrame)
     bool areaLightPrograms_ = false;      // G1420 : les programmes contiennent le calcul des lumières de surface
     // M10 L7c-6 : variantes des dessins avec lightmap (mêmes règles ; vides tant qu'aucun plugin n'en demande).
@@ -647,6 +656,7 @@ class SceneRenderer
         bool intoOutput = false;
         const RenderFeature *presenter = nullptr; // G1344
         std::vector<RenderFeature *> stages;      // G1442 : effets appliqués par celui d'avant
+        std::vector<bool> handOffs;               // G1490 : par plugin, la couleur de scène peut être donnée (`sceneReplacedAfter`)
         bool prepass = false;
         bool clearDepth = true;
         std::array<float, 4> clearColor{};

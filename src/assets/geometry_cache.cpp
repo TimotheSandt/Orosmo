@@ -3,6 +3,7 @@
 #include "orosmo/assets/render_model.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <optional>
 #include <span>
@@ -44,7 +45,10 @@ struct ContentHash
         if (i < bytes.size())
         {
             std::uint64_t w = 0;
-            std::memcpy(&w, bytes.data() + i, bytes.size() - i);
+            for (std::uint32_t shift = 0; i < bytes.size(); ++i, shift += 8)
+            {
+                w |= std::to_integer<std::uint64_t>(bytes[i]) << shift;
+            }
             word(w);
         }
     }
@@ -52,7 +56,7 @@ struct ContentHash
 
 } // namespace
 
-GeometryCache::Key GeometryCache::keyOf(const MeshPrimitive &p, bool skinned) noexcept
+GeometryCache::Key GeometryCache::keyOf(const rhi::Device &device, const MeshPrimitive &p, bool skinned) noexcept
 {
     ContentHash hash;
     hash.array(p.positions);
@@ -67,14 +71,14 @@ GeometryCache::Key GeometryCache::keyOf(const MeshPrimitive &p, bool skinned) no
         hash.array(p.joints);
         hash.array(p.weights);
     }
-    return {hash.a, hash.b, skinned};
+    return {&device, hash.a, hash.b, skinned};
 }
 
 core::Result<std::shared_ptr<SharedPrimitive>> GeometryCache::primitive(rhi::Device &device, const MeshPrimitive &source, bool skinnable,
                                                                         const std::string &name)
 {
     const bool skinned = skinnable && !source.joints.empty();
-    const Key key = keyOf(source, skinned);
+    const Key key = keyOf(device, source, skinned);
     if (const auto found = primitives_.find(key); found != primitives_.end())
     {
         if (auto live = found->second.lock())

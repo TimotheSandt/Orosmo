@@ -11,9 +11,9 @@
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
-#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -1184,6 +1184,67 @@ TEST_SUITE("renderer/scene")
                     REQUIRE(scene.renderer->beginFrame(e).has_value());
                     REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
                 });
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1462 a program freed and another made at the same address in one frame: the mesh is drawn with the new one")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Scene scene(backend);
+            REQUIRE(scene.gpu.device);
+            std::ifstream file(shaderDir() / "mesh.vert");
+            std::stringstream vertex;
+            vertex << file.rdbuf();
+            tests::TempDir dir("engine_scene_program");
+            dir.write("m.vert", vertex.str());
+            const auto program = [&](const char *name, const char *color)
+            {
+                dir.write(name, std::string("#version 450\nlayout(location = 0) in vec3 normal;\nlayout(location = 1) in vec3 crntPos;\n"
+                                            "layout(location = 2) in vec3 color;\nlayout(location = 9) flat in uint shadowFlags;\n"
+                                            "layout(location = 0) out vec4 FragColor;\n"
+                                            "void main() { FragColor = vec4(") +
+                                    color + ", 1.0) * (1.0 + 1e-6 * abs(normal.x + crntPos.x + color.x + float(shadowFlags))); }\n");
+                auto made = scene.library->loadGraphics(dir.path / "m.vert", dir.path / name);
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            scene.renderer->setDrawMerging(false); // le regroupement garde les programmes en vie
+            auto mesh = rd::Mesh::create(*scene.gpu.device, triangleData({1, 1, 1}));
+            REQUIRE(mesh.has_value());
+            rd::Camera camera;
+            camera.setAspect(4, 4);
+            camera.setFarPlane(100.0f);
+            const TextureHandle out = scene.output(4, 4);
+            scene.renderer->setOutputResolution(4, 4);
+            bool reused = false;
+            std::vector<std::shared_ptr<rd::ShaderProgram>> others; // à une autre adresse : gardés, pour ne pas la reprendre
+            scene.gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    REQUIRE(scene.renderer->beginFrame(e).has_value());
+                    REQUIRE(scene.renderer->setCamera(camera).has_value());
+                    mesh->setProgram(program("red.frag", "1.0, 0.0, 0.0"));
+                    const auto address = reinterpret_cast<std::uintptr_t>(mesh->program().get());
+                    mesh->setPosition({0.0f, 0.0f, -5.0f}); // derrière
+                    REQUIRE(scene.renderer->drawMesh(*mesh).has_value());
+                    mesh->setProgram(nullptr); // le maillage en était le seul propriétaire
+                    for (int i = 0; i < 16 && !reused; ++i)
+                    {
+                        others.push_back(program("green.frag", "0.0, 1.0, 0.0"));
+                        reused = reinterpret_cast<std::uintptr_t>(others.back().get()) == address;
+                    }
+                    mesh->setProgram(others.back());
+                    mesh->setPosition({0.0f, 0.0f, 0.0f});
+                    REQUIRE(scene.renderer->drawMesh(*mesh).has_value());
+                    REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
+                });
+            if (!reused)
+            {
+                MESSAGE("the allocator did not give the address again: nothing proven here");
+            }
+            CHECK(rgba(scene.gpu.pixel(out, 2, 2)) == std::array<std::uint8_t, 4>{0, 255, 0, 255});
             scene.gpu.expectNoValidationErrors();
         }
     }

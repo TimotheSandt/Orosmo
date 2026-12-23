@@ -2621,6 +2621,19 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
             return r;
         }
     }
+    else if (settings_.contactShadows && !(contactHistory_.isNull() && atlas_.isNull()))
+    {
+        // Un programme imposé, compilé avant le masque, déclare encore cette liaison : il la trouve, et ne la lit pas (`contact.w` à 2).
+        // Sans profondeur recopiée jusqu'ici, l'atlas en tient lieu : une texture de profondeur aussi, sans rien allouer.
+        if (auto r = builder.addFrameBinding({.binding = kContactDepthBinding,
+                                              .type = rhi::BindingType::kSampledTexture,
+                                              .texture = contactHistory_.isNull() ? atlas_ : contactHistory_,
+                                              .sampler = pointSampler_});
+            !r)
+        {
+            return r;
+        }
+    }
     if (atlas_.isNull())
     {
         return {};

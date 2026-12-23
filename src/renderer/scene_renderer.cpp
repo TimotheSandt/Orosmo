@@ -790,6 +790,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
 
 void SceneRenderer::clearResolvedPrograms() noexcept
 {
+    ++programGeneration_;
     pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
     pbrLightmapPrograms_.clear();
     defaultProgram_.reset();
@@ -811,6 +812,12 @@ void SceneRenderer::followAreaLights()
     {
         keepAreaLights();
     }
+}
+
+std::uint64_t SceneRenderer::programGeneration()
+{
+    followAreaLights();
+    return programGeneration_;
 }
 
 void SceneRenderer::keepAreaLights()
@@ -984,7 +991,7 @@ const SceneRenderer::RecordMemo *SceneRenderer::findMemo(const Mesh &mesh, const
     for (std::size_t i = 0; i < count; ++i)
     {
         const RecordMemo &memo = recordMemos_[recordMemos_.size() - 1 - i];
-        if (memo.program == &program && memo.revision == program.revision() && memo.cull == mesh.cullMode() &&
+        if (memo.program == program.id() && memo.revision == program.revision() && memo.cull == mesh.cullMode() &&
             memo.frontFace == mesh.frontFace() && memo.material.blend == mesh.aovMaterial().blend &&
             memo.material.request == mesh.aovMaterial().request && sameVertexLayouts(memo.layouts, mesh))
         {
@@ -1096,7 +1103,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         bounded = keepsVertices(drawProgram);
         if (plain)
         {
-            recordMemos_.push_back({.program = &drawProgram,
+            recordMemos_.push_back({.program = drawProgram.id(),
                                     .revision = drawProgram.revision(),
                                     .cull = mesh.cullMode(),
                                     .frontFace = mesh.frontFace(),
@@ -1153,6 +1160,13 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
     draw.baseVertex = mesh.vertexOffset();
+    if (lightmapStream && draw.baseVertex != 0)
+    {
+        // Le premier sommet décalerait aussi les UV2, dont le tampon n'a que ceux du maillage (personnage dans un tampon commun, G1461) :
+        // c'est la liaison des sommets qui est décalée.
+        draw.vertexOffset = static_cast<std::uint64_t>(draw.baseVertex) * mesh.vertexBuffers().front().stride;
+        draw.baseVertex = 0;
+    }
     draw.instanceCount = mesh.instanceCount();
     if (mesh.vertexBounds().valid() && draw.instanceBuffer.isNull()) // sinon : inconnue (sommets réécrits)
     {
@@ -1581,7 +1595,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
         const std::uint32_t modelOffset = draw.modelOffset;
         e.setBindGroup(2, modelSliceGroup_, std::span(&modelOffset, 1)); // la tranche de CE dessin
         pushDrawConstants(e, draw, prepass);
-        e.setVertexBuffer(0, draw.vertexBuffer);
+        e.setVertexBuffer(0, draw.vertexBuffer, draw.vertexOffset);
         if (!draw.instanceBuffer.isNull())
         {
             e.setVertexBuffer(1, draw.instanceBuffer);
@@ -1682,6 +1696,11 @@ bool SceneRenderer::outputSampled(rhi::TextureHandle texture) const
     return desc && rhi::hasFlag(desc->usage, rhi::TextureUsage::kSampled);
 }
 
+bool SceneRenderer::outputRefinable(const UpscaleTarget &output) const
+{
+    return output.format == rhi::Format::kRGBA8Unorm && outputSampled(output.texture);
+}
+
 void SceneRenderer::setRenderGraphCaching(bool enabled) noexcept
 {
     graphCaching_ = enabled;
@@ -1723,18 +1742,29 @@ RenderFeature *SceneRenderer::scenePresenter(const UpscaleTarget &output) const
     {
         return nullptr;
     }
+    // G1491 : l'effet qui corrige la sortie sur place laisse un effet d'avant l'écrire ; sans lui, il l'écrit lui-même.
+    const bool refinable = outputRefinable(output);
+    RenderFeature *presenter = nullptr;
     for (auto it = features_.rbegin(); it != features_.rend(); ++it)
     {
         if ((*it)->canPresentScene())
         {
-            return it->get();
+            if (!refinable || !(*it)->refinesOutput())
+            {
+                return it->get();
+            }
+            presenter = presenter == nullptr ? it->get() : presenter;
         }
-        if (!(*it)->leavesSceneColor() && std::ranges::find(stages_, it->get()) == stages_.end())
+        else if (!(*it)->leavesSceneColor() && std::ranges::find(stages_, it->get()) == stages_.end())
         {
-            return nullptr; // ce plugin écrit dans la scène (ou la lit) après l'effet
+            break; // ce plugin écrit dans la scène (ou la lit) après l'effet
+        }
+        if (presenter != nullptr && !(*it)->leavesOutput())
+        {
+            break; // une superposition avant la correction : elle n'en fait pas partie
         }
     }
-    return nullptr;
+    return presenter;
 }
 
 core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHistory)
@@ -1845,6 +1875,11 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     }
     key.halfTiles = halfTiles_;
     key.halfTexture = halfTiles_ != 0 ? half_.texture() : rhi::TextureHandle{};
+    key.handOffs.clear();
+    for (std::size_t i = 0; i < features_.size(); ++i)
+    {
+        key.handOffs.push_back(sceneReplacedAfter(i));
+    }
     key.signatures.clear();
     bool cacheable = graphCaching_;
     for (const auto &feature : features_)
@@ -1858,6 +1893,14 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
         {
             graphValid_ = false;
             return r;
+        }
+        for (const auto &feature : features_) // G1490
+        {
+            if (auto r = feature->refreshPasses(graph_); !r)
+            {
+                graphValid_ = false;
+                return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            }
         }
         featureFrameBindings_ = graphFrameBindings_; // liaisons du groupe 0 déclarées avec le graphe
         graphReused_ = true;
@@ -2295,13 +2338,21 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     for (std::size_t i = 0; i < features_.size(); ++i)
     {
         builder.setAdditionAccepted(acceptsAdditionAfter(i));       // G1343
-        builder.setSceneColorHandOffAllowed(sceneReplacedAfter(i)); // G1430
+        builder.setSceneColorHandOffAllowed(sceneReplacedAfter(i)); // G1430 ; dans la clé du graphe
         if (auto r = features_[i]->declarePasses(builder); !r)
         {
             return makeError(r.error().code, "feature '" + features_[i]->name() + "': " + r.error().message, r.error().where);
         }
+        if (features_[i].get() == presenter_) // G1491
+        {
+            graphImports_.sceneReplaced = builder.sceneReplaced();
+            builder.continueOnOutput(output.format);
+        }
     }
-    graphImports_.sceneReplaced = builder.sceneReplaced();
+    if (presenter_ == nullptr)
+    {
+        graphImports_.sceneReplaced = builder.sceneReplaced();
+    }
     if (!graphImports_.nextScene.valid())
     {
         sceneTarget_.releaseAlternateColor(); // plus aucun effet ne remplace la scène : sa mémoire est rendue

@@ -6,9 +6,12 @@
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/light.hpp>
+#include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/transparent_feature.hpp>
@@ -17,6 +20,8 @@
 #include <array>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace rd = orosmo::renderer;
@@ -383,6 +388,103 @@ TEST_SUITE("renderer/transparency")
             CHECK(close(scene.at(next, 5, 4), byte(0, 0, 0))); // le dépôt de l'image ratée n'est pas dessiné
             CHECK(scene.feature->stats().submitted == 0);
             scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1465 deposits of one frame: each follows the camera's origin of its moment")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            TransparentScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            scene.renderer->setCameraRelative(true);
+            const rd::TransparentMaterial opaque{.mode = rd::BlendMode::kBlend, .alpha = 1.0f};
+            rd::Mesh first = scene.quad(2.0f, {1, 0, 0}, 0.0f, -5.0f, "first");
+            rd::Mesh second = scene.quad(2.0f, {0, 1, 0}, 100.0f, -5.0f, "second");
+            const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "output");
+            scene.gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                    scene.camera.setPosition({0.0f, 0.0f, 0.0f});
+                    REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                    REQUIRE(scene.feature->submit(*scene.renderer, first, opaque).has_value());
+                    scene.camera.setPosition({100.0f, 0.0f, 0.0f});
+                    REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                    REQUIRE(scene.feature->submit(*scene.renderer, second, opaque).has_value());
+                    REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSize, kSize}}).has_value());
+                });
+            CHECK(scene.at(out, 4, 4)[1] > 200); // devant la caméra d'aujourd'hui
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1465 the first area light arrives between two deposits of the same kind: the second one is lit by it")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            // `early` : la lampe est là dès le début de l'image ; sinon elle arrive entre les deux dépôts.
+            const auto picture = [&](bool early)
+            {
+                TransparentScene scene(backend);
+                REQUIRE(scene.gpu.device);
+                scene.lights.setAmbientLight({1, 1, 1}, 0.05f);
+                auto defaults = rd::PbrDefaults::create(*scene.gpu.device);
+                REQUIRE(defaults.has_value());
+                rd::PbrMaterialDesc desc;
+                desc.blend = rd::BlendMode::kBlend;
+                desc.params.metallic = 0.0f;
+                auto material = rd::PbrMaterial::create(*scene.gpu.device, desc, *defaults);
+                REQUIRE(material.has_value());
+                std::vector<rd::Mesh> quads;
+                for (const float x : {-2.0f, 2.0f})
+                {
+                    auto data = rd::MeshBuilder(rd::MeshLayout::kPbr).addBox({1.0f, 1.0f, 0.1f}, {1, 1, 1, 1}).build();
+                    REQUIRE(data.has_value());
+                    auto mesh = rd::Mesh::create(*scene.gpu.device, *data);
+                    REQUIRE(mesh.has_value());
+                    mesh->setMaterial(*material);
+                    mesh->setPosition({x, 0.0f, -5.0f});
+                    quads.push_back(std::move(*mesh));
+                }
+                const auto lamp = [&]
+                {
+                    scene.lights.addLight(rd::rectLight({.position = {0, 0, -1},
+                                                         .direction = {0, 0, -1},
+                                                         .width = 6.0f,
+                                                         .height = 6.0f,
+                                                         .intensity = 2.0f,
+                                                         .range = 20.0f}));
+                    REQUIRE(scene.lights.upload().has_value());
+                };
+                REQUIRE(scene.lights.upload().has_value());
+                if (early)
+                {
+                    lamp();
+                }
+                const rd::TransparentMaterial blend{.mode = rd::BlendMode::kBlend, .alpha = 1.0f};
+                const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "output");
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                        REQUIRE(scene.feature->submit(*scene.renderer, quads[0], blend).has_value());
+                        if (!early)
+                        {
+                            lamp();
+                        }
+                        REQUIRE(scene.feature->submit(*scene.renderer, quads[1], blend).has_value());
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSize, kSize}}).has_value());
+                    });
+                scene.gpu.expectNoValidationErrors();
+                return std::pair{scene.at(out, 1, 4), scene.at(out, 6, 4)};
+            };
+            const auto [firstEarly, secondEarly] = picture(true);
+            const auto [firstLate, secondLate] = picture(false);
+            CHECK(secondEarly[0] > 60);
+            CHECK(firstLate[0] < firstEarly[0]); // déposé avant elle : il la voit à l'image suivante (G1420)
+            CHECK(secondLate == secondEarly);
         }
     }
 }

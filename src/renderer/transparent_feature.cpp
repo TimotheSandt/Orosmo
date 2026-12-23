@@ -267,7 +267,8 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         frameScene_ = &scene;
         memos_.clear();
     }
-    if (auto r = mesh.prepareTransform(frameInfo_.cameraOrigin); !r) // la tranche de l'image porte le bloc au GPU (anneau)
+    // Origine d'aujourd'hui (un setCamera a pu passer depuis le dépôt d'avant) ; la tranche de l'image porte le bloc au GPU (anneau).
+    if (auto r = mesh.prepareTransform(scene.cameraOrigin()); !r)
     {
         return std::unexpected(r.error());
     }
@@ -287,9 +288,10 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
     }
     Entry e;
     const std::uint32_t features = mesh.material() != nullptr ? mesh.material()->features() : kNoPbr;
+    const std::uint64_t generation = scene.programGeneration(); // la première lumière de surface change les programmes PBR en pleine image
     const auto same = [&](const SubmitMemo &memo)
     {
-        return memo.mode == material.mode && memo.features == features && memo.cull == mesh.cullMode() &&
+        return memo.generation == generation && memo.mode == material.mode && memo.features == features && memo.cull == mesh.cullMode() &&
                memo.frontFace == mesh.frontFace() && sameVertexLayouts(memo.layouts, mesh);
     };
     const auto recent = memos_.size() > 8 ? memos_.end() - 8 : memos_.begin();
@@ -306,8 +308,8 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         {
             return std::unexpected(r.error());
         }
-        memos_.push_back({material.mode, features, mesh.cullMode(), mesh.frontFace(), mesh.layouts(), e.pipeline, e.revealagePipeline,
-                          e.weightedBlended, e.pushSize});
+        memos_.push_back({generation, material.mode, features, mesh.cullMode(), mesh.frontFace(), mesh.layouts(), e.pipeline,
+                          e.revealagePipeline, e.weightedBlended, e.pushSize});
     }
     e.pbr = mesh.material();
     e.modelOffset = *slice;

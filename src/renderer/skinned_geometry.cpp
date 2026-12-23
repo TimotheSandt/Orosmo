@@ -16,8 +16,6 @@ using core::makeError;
 namespace
 {
 constexpr std::uint64_t kMaxBlockBytes = 64ull << 20; // sous les 128 Mio qu'un tampon de stockage Vulkan permet toujours de lier
-// Places non demandées entre deux demandées : refaites avec leur dernière palette (même résultat) plutôt qu'un dispatch de plus.
-constexpr std::uint32_t kMaxGap = 4;
 } // namespace
 
 const std::shared_ptr<GpuBuffer> &SkinnedGeometry::Output::vertices() const noexcept { return block_->vertices; }
@@ -279,10 +277,11 @@ core::Result<> SkinnedGeometry::dispatch(rhi::CommandEncoder &encoder, PipelineC
             {
                 continue;
             }
+            // Rien qu'une suite de places demandées : la palette d'une autre a pu changer (`palette`) sans que son personnage soit envoyé.
             std::uint32_t last = first;
-            for (std::uint32_t i = first + 1; i < places && i - last <= kMaxGap + 1 && i - first < maxRun; ++i)
+            while (last + 1 < places && wanted[last + 1] != 0 && last + 1 - first < maxRun)
             {
-                last = wanted[i] != 0 ? i : last;
+                ++last;
             }
             const std::uint32_t count = last - first + 1;
             const std::span<const glm::mat4> matrices =

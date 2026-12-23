@@ -14,6 +14,7 @@ import Mesures from '../../../components/journal/Mesures.astro';
 import ssrAvant from '../../../assets/journal/m10bis/corrections-ssr-avant.webp';
 import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp';
 import Figure from '../../../components/journal/Figure.astro';
+import taauStable from '../../../assets/journal/m10bis/corrections-taau-stable.webp';
 import panneau from '../../../assets/journal/m10bis/corrections-panneau-lighting.webp';
 
 Le jalon M10 bis est passé dans `dev` (PR #159). L'auteur l'a essayé, puis a répondu aux questions ouvertes (A157 point 7,
@@ -425,6 +426,46 @@ L'image est identique à l'octet pour SMAA, FXAA et FSR 1, et à quelques pixels
 
 En option, le TAA peut lire la profondeur de la scène au lieu d'en demander une deuxième (`TaaSettings::sceneDepth`, `--taa-scene-depth on`
 dans la démo) : environ 0,1 ms de moins par image. Il voit alors les personnages d'une foule à leur vraie place, et leurs pixels changent un peu. C'est éteint par défaut.
+
+## Des effets d'image qui se passent le relais
+
+Les effets d'image se suivent : anticrénelage, profondeur de champ, bloom, conversion pour l'écran (*tonemapping*), agrandissement. Chacun est déjà
+allégé ; restait ce qui se perd entre deux.
+
+- **FSR 1** : pour agrandir l'image, il lit douze pixels et cherche la direction du contour. Sur un mur uni ou un dégradé doux, il n'y a pas de
+  contour. Son résultat ne peut de toute façon pas sortir des quatre pixels les plus proches : s'ils sont presque égaux, le programme s'arrête là.
+- **SMAA**, en option (`onOutput`) : il réécrivait tout l'écran pour ne changer que les bords. L'effet d'avant écrit alors l'image affichée, et le
+  SMAA y corrige les seuls carrés qui ont un bord.
+- **TAA** : le moteur garde son plan de travail (*render graph*) d'une image à l'autre, sauf si un effet l'en empêche. Le TAA, avec ses deux
+  images gardées qui alternent, l'en empêchait. Tous les effets allumés, le processeur exécute 14 % d'instructions en moins par image.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, médiane de deux ou trois tours en ordre alterné, temps ramenés à la même fréquence du GPU par la passe de scène ; portable partagé avec d'autres calculs" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| FSR 1, agrandissement à 67 % | 0,99 | 0,49 |
+| SMAA avec l'option, ses passes (GPU ralenti) | 0,96 | 0,74 |
+
+</Mesures>
+
+Le gain de FSR 1 dépend de l'image : moitié dans la cour de la démo, un quart dans la vallée, et une perte de 11 % si rien n'est uni.
+L'image ne change pas de plus d'un niveau sur 255. Avec l'option du SMAA, un bord dont le contraste tombe juste au seuil peut être lissé ou non :
+elle est donc éteinte par défaut.
+
+**Un défaut ancien, trouvé en route.** Le TAA et le TAAU comparent l'image gardée aux neuf pixels voisins de l'image en cours, et la ramènent entre
+leurs couleurs si elle en sort. Près d'un bord gris, la teinte ne varie pas du tout : le simple arrondi de l'image gardée suffisait à la faire
+« sortir », et une partie du lissage était perdue. Avec une petite marge, les bords sont plus proches d'une image calculée seize fois plus
+finement, et l'effet coûte moins cher : 7 à 17 % de moins pour le TAA, 11 à 23 % pour le TAAU, selon la scène.
+
+<Figure
+  src={taauStable}
+  alt="Trois vues agrandies du même toit et du même sapin de la vallée. À gauche, le bord droit du sapin est coupé de points clairs ; au milieu, il est continu ; à droite, la référence, continue aussi."
+>
+  Vallée de la démo, TAAU à 67 %, agrandie six fois : réglage par défaut, `stableClip`, référence calculée seize fois plus finement.
+</Figure>
+
+Comme des pixels de bord changent, c'est une option, éteinte par défaut : `TaaSettings::stableClip`, `TaauSettings::stableClip`,
+`--taa-stable-clip on` dans la démo.
 
 ## Des ombres de contact qui ne cherchent que là où il y a un contact
 

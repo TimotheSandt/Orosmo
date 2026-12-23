@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <string>
@@ -805,8 +806,10 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
     return model;
 }
 
+using BeforeRead = std::function<void(const std::filesystem::path &)>;
+
 core::Result<Model> parse(std::span<const std::byte> bytes, const std::filesystem::path &baseDir, std::string_view name,
-                          std::vector<std::filesystem::path> *buffers)
+                          const BeforeRead &beforeRead)
 {
     if (bytes.empty())
     {
@@ -825,6 +828,15 @@ core::Result<Model> parse(std::span<const std::byte> bytes, const std::filesyste
     {
         return std::unexpected(supported.error());
     }
+    for (cgltf_size i = 0; beforeRead && i < data->buffers_count; ++i)
+    {
+        if (const char *uri = data->buffers[i].uri; uri != nullptr && std::strncmp(uri, "data:", 5) != 0)
+        {
+            std::string file = uri;
+            file.resize(cgltf_decode_uri(file.data()));
+            beforeRead(baseDir / std::filesystem::path(file));
+        }
+    }
     // cgltf_load_buffers attend le chemin du fichier glTF : il en retire le nom pour résoudre les URI relatives.
     const std::string anchor = (baseDir / std::filesystem::path(std::string(name)).filename()).string();
     r = cgltf_load_buffers(&options, data.get(), anchor.c_str());
@@ -838,20 +850,15 @@ core::Result<Model> parse(std::span<const std::byte> bytes, const std::filesyste
     {
         return makeError(ErrorCode::kParse, "glTF: " + std::string(name) + " is invalid: " + resultName(r));
     }
-    for (cgltf_size i = 0; buffers != nullptr && i < data->buffers_count; ++i)
-    {
-        if (const char *uri = data->buffers[i].uri; uri != nullptr && std::strncmp(uri, "data:", 5) != 0)
-        {
-            std::string file = uri;
-            file.resize(cgltf_decode_uri(file.data()));
-            buffers->push_back(baseDir / std::filesystem::path(file));
-        }
-    }
     return convert(data.get(), baseDir, name);
 }
 
-core::Result<Model> load(const std::filesystem::path &path, std::vector<std::filesystem::path> *buffers)
+core::Result<Model> load(const std::filesystem::path &path, const BeforeRead &beforeRead)
 {
+    if (beforeRead)
+    {
+        beforeRead(path);
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in)
     {
@@ -876,21 +883,21 @@ core::Result<Model> load(const std::filesystem::path &path, std::vector<std::fil
     {
         dir = ".";
     }
-    return parse(std::as_bytes(std::span(bytes)), dir, path.filename().generic_string(), buffers);
+    return parse(std::as_bytes(std::span(bytes)), dir, path.filename().generic_string(), beforeRead);
 }
 
 } // namespace
 
 core::Result<Model> parseGltf(std::span<const std::byte> bytes, const std::filesystem::path &baseDir, std::string_view name)
 {
-    return parse(bytes, baseDir, name, nullptr);
+    return parse(bytes, baseDir, name, {});
 }
 
-core::Result<Model> loadGltf(const std::filesystem::path &path) { return load(path, nullptr); }
+core::Result<Model> loadGltf(const std::filesystem::path &path) { return load(path, {}); }
 
-core::Result<Model> loadGltf(const std::filesystem::path &path, std::vector<std::filesystem::path> &buffers)
+core::Result<Model> loadGltf(const std::filesystem::path &path, const std::function<void(const std::filesystem::path &)> &beforeRead)
 {
-    return load(path, &buffers);
+    return load(path, beforeRead);
 }
 
 } // namespace orosmo::assets

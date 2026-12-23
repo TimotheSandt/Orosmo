@@ -33,9 +33,17 @@ core::Result<Model> ModelLoader::load(const std::filesystem::path &path) const
     return loaded;
 }
 
+// Un chemin relatif désigne un autre fichier dès que le dossier courant change.
+static std::filesystem::path absolutePath(const std::filesystem::path &file)
+{
+    std::error_code failed;
+    std::filesystem::path absolute = std::filesystem::absolute(file, failed);
+    return failed ? file : absolute;
+}
+
 ModelLoader::FileStamp ModelLoader::stampOf(const std::filesystem::path &file)
 {
-    FileStamp stamp{.file = file};
+    FileStamp stamp{.file = absolutePath(file)};
     std::error_code failed;
     stamp.time = std::filesystem::last_write_time(file, failed);
     if (failed)
@@ -52,7 +60,8 @@ ModelLoader::FileStamp ModelLoader::stampOf(const std::filesystem::path &file)
 
 core::Result<std::shared_ptr<const Model>> ModelLoader::loadShared(const std::filesystem::path &path)
 {
-    if (const auto found = files_.find(path); found != files_.end())
+    const std::filesystem::path key = absolutePath(path);
+    if (const auto found = files_.find(key); found != files_.end())
     {
         if (auto live = found->second.model.lock();
             live && std::ranges::all_of(found->second.stamps, [](const FileStamp &stamp) { return stampOf(stamp.file) == stamp; }))
@@ -60,24 +69,17 @@ core::Result<std::shared_ptr<const Model>> ModelLoader::loadShared(const std::fi
             return live;
         }
     }
-    // Le fichier est daté avant sa lecture : changé pendant qu'il est lu, il sera relu la prochaine fois (ses tampons, dont il donne
-    // les noms, sont datés juste après la leur).
+    // Le fichier et ses tampons sont datés avant leur lecture : changés pendant qu'ils sont lus, ils seront relus la prochaine fois.
     SharedFile file;
-    file.stamps.push_back(stampOf(path));
-    std::vector<std::filesystem::path> buffers;
-    auto loaded = loadGltf(path, buffers);
+    auto loaded = loadGltf(path, [&file](const std::filesystem::path &read) { file.stamps.push_back(stampOf(read)); });
     if (!loaded)
     {
         return core::makeError(loaded.error().code, "ModelLoader: loading " + path.string() + ": " + loaded.error().message);
     }
-    for (const std::filesystem::path &buffer : buffers)
-    {
-        file.stamps.push_back(stampOf(buffer));
-    }
     auto shared = std::make_shared<const Model>(std::move(*loaded));
     file.model = shared;
     std::erase_if(files_, [](const auto &entry) { return entry.second.model.expired(); });
-    files_[path] = std::move(file);
+    files_[key] = std::move(file);
     return shared;
 }
 

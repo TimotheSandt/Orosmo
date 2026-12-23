@@ -264,8 +264,31 @@ TEST_SUITE("Demo launch options")
         CHECK(withDepth->taaSceneDepth);
         const char *alone[] = {"Orosmo", "--taa-scene-depth", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(3, alone).has_value());
+        const char *replaced[] = {"Orosmo", "--aa", "taa", "--upscale", "taau", "--taa-scene-depth", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(7, replaced).has_value()); // le TAAU remplace le TAA
         const char *badDepth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "maybe"};
         CHECK_FALSE(demo::parseLaunchOptions(5, badDepth).has_value());
+        // G1495 : écrêtage stable, pour le TAA et pour le TAAU.
+        CHECK_FALSE(parsed->taaStableClip);
+        for (const auto &[option, mode] : {std::pair{"--aa", "taa"}, std::pair{"--upscale", "taau"}})
+        {
+            const char *stable[] = {"Orosmo", option, mode, "--taa-stable-clip", "on"};
+            const auto withClip = demo::parseLaunchOptions(5, stable);
+            REQUIRE(withClip.has_value());
+            CHECK(withClip->taaStableClip);
+        }
+        const char *clipAlone[] = {"Orosmo", "--taa-stable-clip", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(3, clipAlone).has_value());
+        const char *badClip[] = {"Orosmo", "--aa", "taa", "--taa-stable-clip", "maybe"};
+        CHECK_FALSE(demo::parseLaunchOptions(5, badClip).has_value());
+        // G1491 : SMAA sur l'image déjà affichable.
+        CHECK_FALSE(parsed->smaaOnOutput);
+        const char *onOutput[] = {"Orosmo", "--aa", "smaa", "--smaa-on-output", "on"};
+        const auto withOutput = demo::parseLaunchOptions(5, onOutput);
+        REQUIRE(withOutput.has_value());
+        CHECK(withOutput->smaaOnOutput);
+        const char *outputAlone[] = {"Orosmo", "--smaa-on-output", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(3, outputAlone).has_value());
     }
 
     TEST_CASE("launch options parse --instances; none by default (REN-28)")
@@ -915,7 +938,9 @@ TEST_SUITE("Demo launch options")
         }
         Assert(effects, "the lighting effects are written in the report");
         const auto courtyard = demo::perfReportOptions(*parsed);
-        Assert(courtyard.size() == 25, "twenty-five courtyard settings (REN-20 : dynamicResolution, dof, motionBlur)");
+        Assert(courtyard.size() == 28,
+               "twenty-eight courtyard settings (REN-20 : dynamicResolution, dof, motionBlur ; G1436 : taaSceneDepth ; "
+               "G1495 : taaStableClip ; G1491 : smaaOnOutput)");
         // Revue de la PR #153 : deux lancements qui ne diffèrent que par un réglage passé au renderer ont des options différentes.
         const char *uncached[] = {"Orosmo", "--perf-report", "p.json", "--graph-cache", "off"};
         const auto noCache = demo::parseLaunchOptions(5, uncached);

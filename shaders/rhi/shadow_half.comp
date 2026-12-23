@@ -23,14 +23,16 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
     mat4 matrix;
 } camera;
 
-// Rayon (m), sur la surface, de ce que ce texel peut agrandir : les pixels à trois pixels de lui au plus. Vue rasante : étiré, dix fois au plus.
+// Rayon (m), sur la surface, de ce que ce texel peut agrandir : les pixels à trois pixels de lui au plus. Vue trop rasante pour le borner :
+// infini, la lumière est toujours calculée.
 float footprint(vec3 position, vec3 normal)
 {
     const bool orthographic = frame.proj[2][3] == 0.0;
     const vec3 toEye = orthographic ? vec3(frame.view[0][2], frame.view[1][2], frame.view[2][2]) : normalize(camera.position - position);
     const float w = orthographic ? 1.0 : -(frame.view * vec4(position, 1.0)).z;
     const float pixel = 2.0 * w / (abs(frame.proj[1][1]) * frame.viewport.y);
-    return 3.0 * pixel / max(abs(dot(normal, toEye)), 0.1);
+    const float facing = abs(dot(normal, toEye));
+    return facing < 0.1 ? 1.0e30 : 3.0 * pixel / facing;
 }
 
 // Vrai si la sphère (centre à `fromLight` du sommet, rayon `radius`) est hors du cône d'axe `axis` et de demi-angle au cosinus `outer`.
@@ -75,7 +77,9 @@ void main()
                 continue;
             }
             const vec3 toLight = away / max(span, 1.0e-6);
-            if (type == 4 && outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
+            // Cônes inversés (intérieur plus large) : `spotCone` éclaire hors du cône extérieur, pas de rejet (comme light_clusters.comp).
+            if (type == 4 && lights.lights[light].innerCone >= lights.lights[light].outerCone &&
+                outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
             {
                 continue;
             }
