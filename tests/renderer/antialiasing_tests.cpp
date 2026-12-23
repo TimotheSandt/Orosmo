@@ -6,6 +6,8 @@
 //     traînée (borne ci-dessous) ;
 //   - G1430 : le TAA donne son historique comme couleur de scène quand la suite ne fait que la lire puis la remplace, et l'écrit aussi
 //     dans la couleur de rechange sinon : même image, jamais de passe de copie, un effet qui écrit sur place ne touche pas l'historique ;
+//   - G1433, G1434 : FXAA et SMAA droit dans la sortie (même image), SMAA limité aux carrés qui ont un contour (même image que le
+//     mélange plein écran, contours aux limites des carrés compris) ;
 //   - SMAA complet (M10 bis L6) : diagonales (arête à 40° plus proche d'une référence suréchantillonnée, arête à 45° au dégradé plus
 //     doux), arrondi des coins (carré), seuil prédiqué par la profondeur, SMAA éteint sans effet, coûts (horodatages GPU, indicatifs).
 #include <doctest/doctest.h>
@@ -500,10 +502,10 @@ TEST_SUITE("renderer/aa")
             s.frame({});
             CHECK(s.renderer->cameraJitter() != glm::vec2(0.0f)); // TAA actif : jitter de Halton
             const auto order = s.renderer->renderGraph().executionOrder();
-            // Chacun remplace la scène sans recopie (G1341), TAA compris (G1430).
+            // Chacun remplace la scène sans recopie (G1341), TAA compris (G1430) ; le SMAA y remet ses seuls carrés (G1434).
             CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end());
-            const char *chain[] = {"scene",         "aa.taa.resolve",  "post.bloom.down0", "post.tonemap", "aa.fxaa",
-                                   "aa.smaa.edges", "aa.smaa.weights", "aa.smaa.blend",    "upscale"};
+            const char *chain[] = {"scene",         "aa.taa.resolve",  "post.bloom.down0", "post.tonemap", "aa.fxaa", "aa.smaa.edges",
+                                   "aa.smaa.tiles", "aa.smaa.weights", "aa.smaa.blend",    "aa.smaa.copy", "upscale"};
             for (const char *name : chain)
             {
                 INFO(name);
@@ -700,6 +702,112 @@ TEST_SUITE("renderer/aa")
             CHECK(worstStep(handed, written) <= 1);          // deux variantes du shader, compilées à part : arrondis
             CHECK(countBetween(handed, 0.02f, 0.98f) >= 30); // contours lissés : l'historique sert
             CHECK(run(0.0f, 0.5f, order) == written);
+        }
+    }
+
+    TEST_CASE("G1433: FXAA and SMAA as the last effect write straight into the output with setRenderIntoOutput: same picture, no upscale "
+              "pass")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            for (const rd::AntiAliasingMode mode : {rd::AntiAliasingMode::kFxaa, rd::AntiAliasingMode::kSmaa})
+            {
+                CAPTURE(rd::toString(mode));
+                AaScene s(backend, {80, 80});
+                REQUIRE(s.gpu.device);
+                rd::Mesh triangle = s.mesh(slantedTriangle());
+                s.fx.tonemap->setEnabled(true);
+                s.frame({&triangle});
+                const auto aliased = s.image();
+                REQUIRE(s.aa.select(mode).has_value());
+                s.frame({&triangle});
+                const auto copied = s.image();
+                CHECK(meanAbsDifference(copied, aliased) > 0.001f); // l'effet agit
+                CHECK_FALSE(s.renderer->renderedIntoOutput());
+                s.renderer->setRenderIntoOutput(true);
+                for (int i = 0; i < 2; ++i) // la seconde image réutilise le graphe
+                {
+                    s.frame({&triangle});
+                    const auto order = s.renderer->renderGraph().executionOrder();
+                    CHECK(s.renderer->renderedIntoOutput());
+                    CHECK(s.renderer->graphReused() == (i == 1));
+                    CHECK(std::find(order.begin(), order.end(), "upscale") == order.end());
+                    CHECK(std::find(order.begin(), order.end(), mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa" : "aa.smaa") !=
+                          order.end());
+                    const auto direct = s.image();
+                    CHECK(worstStep(direct, copied) <= 1);
+                }
+                s.gpu.expectNoValidationErrors();
+            }
+        }
+    }
+
+    TEST_CASE("G1434: SMAA limited to the tiles that hold an edge gives the same picture as blending the whole screen, edges on tile "
+              "borders included")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr std::uint32_t kSize = 131; // pas un multiple de 32 : derniers carrés coupés
+            Gpu gpu(backend, {kSize, kSize});
+            REQUIRE(gpu.device);
+            rd::ShaderLibrary library(*gpu.device);
+            rd::PipelineCache pipelines(*gpu.device);
+            auto context = rd::PostContext::create(*gpu.device, library, pipelines, shaderDir());
+            REQUIRE(context.has_value());
+            auto smaa = rd::SmaaFeature::create(*context);
+            REQUIRE(smaa.has_value());
+            // Escaliers dont les marches tombent sur les limites des carrés (31, 32, 33, 63, 64...), dans un seul coin de l'image et
+            // dans toute l'image.
+            for (const std::uint32_t reach : {40u, kSize})
+            {
+                CAPTURE(reach);
+                std::vector<std::uint8_t> gray(std::size_t{kSize} * kSize, 40);
+                for (std::uint32_t y = 0; y < reach; ++y)
+                {
+                    for (std::uint32_t x = 0; x < reach; ++x)
+                    {
+                        const std::uint32_t step = 31 + (y / 5) % 3; // 31, 32 ou 33
+                        const bool vertical = x >= step && x < step + 32;
+                        const bool horizontal = y >= 63 + (x / 7) % 3 && y < 96;
+                        gray[std::size_t{y} * kSize + x] = vertical != horizontal ? 220 : 40;
+                    }
+                }
+                const auto pixels = toRgba(gray);
+                TextureDesc desc;
+                desc.format = Format::kRGBA8Unorm;
+                desc.size = {kSize, kSize, 1};
+                desc.usage = TextureUsage::kSampled | TextureUsage::kRenderTarget | TextureUsage::kCopySrc | TextureUsage::kCopyDst;
+                auto scene = gpu->createTexture(desc);
+                REQUIRE(scene.has_value());
+                REQUIRE(gpu->updateTexture(*scene, {}, std::as_bytes(std::span(pixels))).has_value());
+                const TextureHandle out = gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "smaa.whole");
+                // Tout l'écran : le même effet, dans la sortie. Avant l'autre, qui modifie la scène.
+                rd::RenderGraph graph(*gpu.device);
+                rd::RenderGraphBuilder::Resources res;
+                res.sceneColor = graph.importTexture("scene.color", *scene, {.format = Format::kRGBA8Unorm, .size = {kSize, kSize}});
+                res.output = graph.importTexture("output", out, {.format = Format::kRGBA8Unorm, .size = {kSize, kSize}});
+                res.renderSize = res.outputSize = {kSize, kSize};
+                auto present = graph.addPass("aa.smaa", rd::PassType::kRaster,
+                                             [&](rd::RenderPassContext &ctx) { return (*smaa)->presentScene(ctx, Format::kRGBA8Unorm); });
+                present.writeColor(res.output, LoadOp::kDontCare);
+                rd::RenderGraphBuilder builder(graph, res, gpu->capabilities(), "scene");
+                builder.setPresentPass(smaa->get(), present);
+                REQUIRE((*smaa)->declarePasses(builder).has_value());
+                gpu.run([&](CommandEncoder &e) { REQUIRE(graph.execute(e).has_value()); });
+                const auto whole = readGray(gpu, out);
+                runEffect(gpu, **smaa, *scene, {kSize, kSize});
+                const auto tiled = readGray(gpu, *scene);
+                CHECK(worstStep(tiled, whole) <= 1); // le mélange des carrés passe par une texture RGBA16F avant la scène RGBA8
+                int changed = 0;
+                for (std::size_t i = 0; i < tiled.size(); ++i)
+                {
+                    changed += std::abs(tiled[i] - static_cast<float>(gray[i]) / 255.0f) > 0.01f ? 1 : 0;
+                }
+                CHECK(changed > 20);
+                gpu->destroy(*scene);
+                gpu->destroy(out);
+            }
+            gpu.expectNoValidationErrors();
         }
     }
 

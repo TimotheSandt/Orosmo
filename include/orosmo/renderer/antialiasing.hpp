@@ -21,9 +21,12 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -60,23 +63,37 @@ class FxaaFeature final : public PostEffect
     std::string name() const override { return kName; }
     bool needsHdr() const noexcept override { return false; }
     FxaaSettings &settings() noexcept { return settings_; }
+    bool canPresentScene() const noexcept override { return enabled(); } // G1433 : dernier effet, droit dans la sortie
+    core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override { return draw(ctx, format); }
 
   private:
     explicit FxaaFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
     SceneColorUse activeSceneColorUse(bool) const noexcept override { return SceneColorUse::kReplaces; }
+    std::optional<std::uint64_t> declareSignature() const override;
+    core::Result<> draw(RenderPassContext &ctx, rhi::Format format);
+
+    struct Push
+    {
+        glm::vec4 params;
+        glm::vec4 extra;
+    };
 
     FxaaSettings settings_;
+    RgTexture scene_; // lue par la passe déclarée
+    Push push_{};
     std::shared_ptr<ShaderProgram> program_;
 };
 
 // ── SMAA 1x (Jimenez et al., 2012), variante analytique ─────────────────────────────────────────────────────────────
-// Trois passes : `aa.smaa.edges` (contours de luminance, seuil + adaptation au contraste local, RG8 : r = contour à gauche du
+// Trois étapes : `aa.smaa.edges` (contours de luminance, seuil + adaptation au contraste local, RG8 : r = contour à gauche du
 // pixel, g = contour au-dessus), `aa.smaa.weights` (diagonales, puis pour chaque contour horizontal ou vertical : longueur de la
 // ligne de part et d'autre, formes des extrémités, aire couverte par la ligne de reconstruction, arrondi des coins ; RGBA8) et
 // `aa.smaa.blend` (mélange du voisinage selon les poids). M10 bis L6 : détection des diagonales (SMAACalculateDiagWeights),
 // arrondi des coins (SMAADetect*CornerPattern) et seuil prédiqué par la profondeur (SMAACalculatePredicatedThreshold), réglages
 // par défaut du préréglage « High » de la référence (seuil prédiqué désactivé, comme dans la référence).
+// G1434 : `aa.smaa.tiles` marque les carrés qui ont un contour ; les poids et le mélange ne dessinent qu'eux, et le mélange
+// revient sur place dans la scène (`aa.smaa.copy`). Dernier effet de l'image : le mélange écrit toute la sortie (G1433).
 // Variante : aucune table précalculée n'est embarquée (ni AreaTex ni SearchTex, donc ni provenance ni licence de données à
 // suivre) ; la recherche le long des contours lit les texels un par un, et les aires sont calculées dans le shader par la même
 // construction géométrique que celle qui produit AreaTex (formes L, Z, U ; pour les diagonales, les 16 formes d'extrémités de
@@ -108,21 +125,30 @@ class SmaaFeature final : public PostEffect
     // Projection inverse de la caméra (seuil prédiqué).
     core::Result<> prepare(const FrameData &frame) override;
     SmaaSettings &settings() noexcept { return settings_; }
+    bool canPresentScene() const noexcept override { return enabled(); } // G1433 : dernier effet, le mélange va droit dans la sortie
+    core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override;
     // Vrai si la dernière image exécutée a détecté ses contours avec le seuil prédiqué (réglage actif et profondeur échantillonnable).
     bool lastFramePredicated() const noexcept { return lastFramePredicated_; }
 
   private:
     explicit SmaaFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
-    SceneColorUse activeSceneColorUse(bool) const noexcept override { return SceneColorUse::kReplaces; }
+    std::optional<std::uint64_t> declareSignature() const override;
+    core::Result<> draw(RenderPassContext &ctx, const ShaderProgram &program, rhi::Format format, std::initializer_list<RgTexture> inputs,
+                        std::span<const std::byte> push, const char *name, RgTexture tiles = {}, rhi::SamplerHandle sampler = {});
 
     SmaaSettings settings_;
+    RgTexture sceneInput_; // lues par `presentScene`
+    RgTexture weightsInput_;
     glm::mat4 invProj_{1.0f};
     bool lastFramePredicated_ = false;
     std::shared_ptr<ShaderProgram> edges_;
     std::shared_ptr<ShaderProgram> edgesPredicated_;
+    std::shared_ptr<ShaderProgram> tiles_; // carrés qui ont un contour (G1434) ; les trois suivants ne dessinent qu'eux
     std::shared_ptr<ShaderProgram> weights_;
     std::shared_ptr<ShaderProgram> blend_;
+    std::shared_ptr<ShaderProgram> copy_;
+    std::shared_ptr<ShaderProgram> blendAll_; // tout l'écran, dans la sortie
 };
 
 // ── TAA ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
