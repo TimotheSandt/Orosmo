@@ -809,14 +809,13 @@ void Game::applyShadowHalfResolution()
 Game &Game::setAreaLightHalfResolution(bool on)
 {
     areaHalf_ = on;
-    areaHalfAsked_ = true;
     applyAreaLightHalfResolution();
     return *this;
 }
 
 void Game::applyAreaLightHalfResolution()
 {
-    if (app_ != nullptr && areaHalfAsked_)
+    if (app_ != nullptr)
         app_->scene().setHalfAreaLights(areaHalf_);
 }
 
@@ -1668,8 +1667,7 @@ void Game::detach()
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
         if (halfEdgesAsked_)
             app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
-        if (areaHalfAsked_)
-            app_->scene().setHalfAreaLights(areaHalfBefore_);
+        app_->scene().setHalfAreaLights(areaHalfBefore_);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;

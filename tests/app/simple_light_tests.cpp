@@ -1237,7 +1237,6 @@ TEST_SUITE("app/simple/gpu")
         {
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
-            d.game.setAreaLightHalfResolution(true);
             Entity panel{};
             d.steps().start = [&](Scene &scene)
             {
@@ -1248,6 +1247,7 @@ TEST_SUITE("app/simple/gpu")
                 s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
             };
             d.start();
+            CHECK(d.application->scene().halfAreaLights());                       // on by default : nothing was asked for
             d.application->scene().setHalfAreaMinimum({.alone = 1, .shared = 1}); // the tile from the first light on (G1422)
             CHECK_FALSE(d.application->lights().realtimeShadows());               // known before the first picture
             // Asked for in the component itself : the simple API asks for nothing without enableShadows.

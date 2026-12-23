@@ -108,6 +108,10 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 - **Formatage** (#162, #185) : tout `include/`, `src/` et `tests/` est formaté par clang-format 19.1.1 ; le job « Format » de la CI
   vérifie tous les fichiers et bloque. Une branche ouverte qui touche du C++ passe `git clang-format --binary clang-format-19
   origin/dev` après avoir fusionné `dev`.
+- **Réglages par défaut** (A165) : les lumières sans ombre sont à demi-résolution dans l'API simple dès qu'elles sont assez nombreuses. Une
+  application qui dessine la même image avec deux `LightManager` doit l'éteindre (`Game::setAreaLightHalfResolution(false)`) : `endFrame` le
+  refuse sinon. Le TAA lit la profondeur de la scène (`TaaSettings::sceneDepth`) et ne demande plus l'AOV `kLinearDepth` ; `stableClip` et
+  `SmaaSettings::onOutput` sont allumés. L'image de ces effets change un peu.
 - RHI, renderer, API simple : ajouts seulement (détail par lot dans `docs/STATUS.md` ; questions A139 à A162).
 
 ## Identifiants
