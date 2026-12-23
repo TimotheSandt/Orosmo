@@ -72,6 +72,10 @@ bool contactHidden(ivec2 pixel, ivec2 size, vec3 toSun, vec4 increment)
 void main()
 {
     const ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(texel, imageSize(contactMask))))
+    {
+        return; // carré qui dépasse le bord de l'image
+    }
     uint bits = 0u;
     if (texelFetch(contactReach, ivec2(gl_WorkGroupID.xy), 0).r != 0u)
     {

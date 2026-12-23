@@ -2435,9 +2435,17 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
     {
         builder.addSceneInput(contactMaskRead_);
     }
-    else if (settings_.contactShadows && !contactMask_.isNull())
+    else if (settings_.contactShadows && (contactMaskWanted() || !contactMask_.isNull()))
     {
-        // Un programme imposé avant le passage à la profondeur recopiée déclare encore cette liaison : il la trouve, et ne la lit pas.
+        // Les programmes de l'image la déclarent (`shaderDefines`), même si elle n'a pas pu calculer le masque ; un programme imposé avant
+        // le passage à la profondeur recopiée aussi : ils la trouvent, et ne la lisent pas (`contact.w` < 2).
+        if (contactMask_.isNull())
+        {
+            if (auto r = ensureContactMask(builder.resources().renderSize); !r)
+            {
+                return r;
+            }
+        }
         if (auto r = builder.addFrameBinding({.binding = kContactMaskBinding,
                                               .type = rhi::BindingType::kSampledTexture,
                                               .texture = contactMask_,
