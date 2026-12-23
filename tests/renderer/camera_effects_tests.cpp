@@ -32,6 +32,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -188,6 +189,7 @@ struct CamScene
     rd::Camera camera;
     Extent2D size;
     TextureHandle out;
+    std::optional<Format> sceneFormat; // vide : celui que demande la chaîne d'effets
 
     CamScene(Backend backend, Extent2D extent, Options options = {}) : gpu(backend, extent), size(extent)
     {
@@ -268,7 +270,7 @@ struct CamScene
 
     void frame(std::initializer_list<rd::Mesh *> meshes, rd::ProfilerGpuTimerFactory *timers = nullptr)
     {
-        REQUIRE(post.sync(*renderer).has_value());
+        REQUIRE((sceneFormat ? renderer->setSceneColorFormat(*sceneFormat) : post.sync(*renderer)).has_value());
         gpu.run(
             [&](CommandEncoder &e)
             {
@@ -635,6 +637,20 @@ TEST_SUITE("renderer/camera-effects/gpu")
             s.fx.depthOfField->setEnabled(false);
             s.frame({&far});
             CHECK(s.image().rgba == focused.rgba);
+
+            // Scène RGBA32F : ni filtrage ni mélange garantis, l'effet travaille sur une copie RGBA16F. Même image.
+            s.fx.depthOfField->setEnabled(true);
+            dof.focusDistance = 2.0f;
+            const auto passes = [&](const char *name) { return std::ranges::count(s.renderer->renderGraph().executionOrder(), name); };
+            s.sceneFormat = Format::kRGBA16Float;
+            s.frame({&sharp, &far});
+            const rd::Image half = s.image();
+            CHECK(passes("post.dof.copy") == 0);
+            s.sceneFormat = Format::kRGBA32Float;
+            s.frame({&sharp, &far});
+            CHECK(passes("post.dof.scene") == 1);
+            CHECK(passes("post.dof.copy") == 1);
+            CHECK(largestDifference(half, s.image(), 0, 0, static_cast<int>(size.width), height) <= 1);
             s.gpu.expectNoValidationErrors();
         }
     }

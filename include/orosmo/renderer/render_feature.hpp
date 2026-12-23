@@ -61,6 +61,8 @@ class RenderGraphBuilder
         std::array<RgTexture, kAovCount> aovs{}; // AOV de la passe de scène (REN-21) ; invalides s'ils ne sont pas actifs
         rhi::Extent2D renderSize{};
         rhi::Extent2D outputSize{};
+        rhi::Format sceneFormat =
+            rhi::Format::kUndefined; // format de la couleur de scène (kUndefined : inconnu, graphe sans SceneRenderer)
     };
 
     // `frameBindings` : liaisons que les plugins ajoutent au groupe 0 de l'image (nul : `addFrameBinding` est refusé).

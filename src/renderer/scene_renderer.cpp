@@ -1707,6 +1707,7 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     RenderGraphBuilder::Resources known;
     known.renderSize = renderSize;
     known.outputSize = output.size;
+    known.sceneFormat = intoOutput ? output.format : sceneTarget_.info().colorFormats[0];
     if (intoOutput)
     {
         known.output = graph_.importTexture("output", output.texture, {.format = output.format, .size = output.size});
