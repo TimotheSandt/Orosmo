@@ -264,6 +264,8 @@ TEST_SUITE("Demo launch options")
         CHECK(withDepth->taaSceneDepth);
         const char *alone[] = {"Orosmo", "--taa-scene-depth", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(3, alone).has_value());
+        const char *replaced[] = {"Orosmo", "--aa", "taa", "--upscale", "taau", "--taa-scene-depth", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(7, replaced).has_value()); // le TAAU remplace le TAA
         const char *badDepth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "maybe"};
         CHECK_FALSE(demo::parseLaunchOptions(5, badDepth).has_value());
     }

@@ -210,8 +210,8 @@ class TaaFeature final : public PostEffect
     // scène, G1430].
     core::Result<const ShaderProgram *> program(bool linearDepth, bool withScene);
     std::array<std::array<std::shared_ptr<ShaderProgram>, 2>, 2> programs_;
-    glm::mat4 proj_{1.0f};      // projection de l'image (`prepare`)
-    bool orthographic_ = false; // projection de la dernière information écrite
+    glm::mat4 proj_{1.0f};           // projection de l'image (`prepare`)
+    float orthographicScale_ = 0.0f; // échelle des profondeurs de la dernière information écrite ; 0 : perspective
     std::array<rhi::TextureHandle, 2> color_{};
     std::array<rhi::TextureHandle, 2> info_{};
     rhi::Extent2D size_{};
