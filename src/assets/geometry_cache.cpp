@@ -3,6 +3,7 @@
 #include "orosmo/assets/render_model.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 #include <optional>
 #include <span>
@@ -44,7 +45,10 @@ struct ContentHash
         if (i < bytes.size())
         {
             std::uint64_t w = 0;
-            std::memcpy(&w, bytes.data() + i, bytes.size() - i);
+            for (std::uint32_t shift = 0; i < bytes.size(); ++i, shift += 8)
+            {
+                w |= std::to_integer<std::uint64_t>(bytes[i]) << shift;
+            }
             word(w);
         }
     }
