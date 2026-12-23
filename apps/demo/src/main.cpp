@@ -257,7 +257,8 @@ int main(int argc, char **argv)
             shadowSettings.cascadeBlend = launchOptions.cascadeBlend;
             game.setShadowSettings(shadowSettings);
             game.setPostMode(launchOptions.post);
-            game.setAntiAliasing(launchOptions.antiAliasing, launchOptions.taaSceneDepth, launchOptions.taaStableClip);
+            game.setAntiAliasing(launchOptions.antiAliasing, launchOptions.taaSceneDepth, launchOptions.taaStableClip,
+                                 launchOptions.smaaOnOutput);
             game.setUpscale(launchOptions.upscale, launchOptions.renderScale);
             game.setDynamicResolution(launchOptions.dynamicResolution); // REN-20
             game.setCameraEffects(launchOptions.depthOfField, launchOptions.motionBlur);

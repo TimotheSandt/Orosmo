@@ -265,6 +265,7 @@ orosmo::core::Result<> Game::createPostEffects()
             return orosmo::core::makeError(edge.error().code, "Failed to create the anti-aliasing: " + edge.error().message);
         }
         this->antiAliasing = *edge;
+        this->antiAliasing.smaa->settings().onOutput = this->smaaOnOutput;
     }
     if (auto r = this->registerOverlay(); !r)
     {

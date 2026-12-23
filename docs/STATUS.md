@@ -37,13 +37,14 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 
 Branche `fix/M10bis-perf4-image` (2026-12-23), depuis `fix/M10bis-perf4-base`. L'état des identifiants de `docs/02` ne change pas.
 - **FSR 1** (G1494) : EASU s'arrête après quatre texels quand ils sont presque égaux (murs, ciel, dégradés doux). Moitié moins cher dans le banc et la cour.
-- **SMAA** (G1491) : l'effet d'avant écrit la sortie, le SMAA y corrige les seuls carrés qui ont un contour (`RenderFeature::refinesOutput`, `leavesOutput`).
+- **SMAA** (G1491), option `SmaaSettings::onOutput` éteinte par défaut : l'effet d'avant écrit la sortie, le SMAA y corrige les seuls carrés qui
+  ont un contour (`RenderFeature::refinesOutput`, `leavesOutput`).
 - **TAA** : graphe de passes gardé d'une image à l'autre (G1490, `RenderFeature::refreshPasses`) ; enregistré en dernier, il écrit la sortie
   lui-même (G1492, Vulkan).
 - **Option** (G1495, éteinte) : `TaaSettings::stableClip`, `TaauSettings::stableClip`, `--taa-stable-clip on` : contours plus proches d'une image de
   référence, et passe moins chère : TAA −17 % dans le banc, −7 % dans la vallée ; TAAU −23 et −11 %. **À l'auteur de décider** si elle devient le défaut : des pixels de contours changent.
-- **Mesuré** (`docs/PERF_BUDGETS.md`) : FSR 1 0,99 → 0,49 ms ; SMAA, total de l'image −8 à −11 % ; processeur, tous les effets ensemble, −14 % d'instructions.
-- **Image** : TAA et TAAU par défaut identiques à l'octet, FSR 1 et TAA en dernier à 1/255 au plus ; SMAA, un contour au seuil bascule (72 pixels).
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : FSR 1 0,99 → 0,49 ms ; SMAA avec `onOutput`, total de l'image −8 à −11 % ; processeur, tous les effets ensemble, −14 % d'instructions.
+- **Image** : TAA et TAAU par défaut identiques à l'octet, FSR 1 et TAA en dernier à 1/255 au plus ; SMAA inchangé par défaut, un contour au seuil bascule avec `onOutput` (72 pixels).
 - **Tests** : « G1491 », « G1492 » (avec G1490) dans `tests/renderer/antialiasing_tests.cpp`, « G1494 », « G1495 » dans `uniform_area_tests.cpp`,
   OpenGL et Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="G149*"`. Démo : `make run ARGS="--scene valley --post hdr --upscale taau --render-scale 0.67 --taa-stable-clip on"`.
 

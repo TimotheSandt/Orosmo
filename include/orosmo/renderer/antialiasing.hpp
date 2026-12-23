@@ -111,6 +111,11 @@ struct SmaaSettings
     float predicationThreshold = 0.01f; // écart relatif de profondeur de vue qui fait un contour géométrique
     float predicationScale = 2.0f;      // seuil hors contour géométrique : threshold × scale
     float predicationStrength = 0.4f;   // sur un contour géométrique : threshold × scale × (1 - strength)
+    // G1491 : dernier effet de l'image, vrai : l'effet d'avant (tonemapping, FXAA) écrit lui-même la sortie, et le SMAA y corrige sur place
+    // les seuls carrés qui ont un contour (moins cher ; sortie RGBA8 échantillonnable, `SceneRenderer::setRenderIntoOutput`). Il lit alors
+    // des valeurs arrondies à 8 bits : un contour dont le contraste tombe juste au seuil peut basculer. Éteint par défaut : image
+    // inchangée.
+    bool onOutput = false;
 };
 
 class SmaaFeature final : public PostEffect
@@ -127,7 +132,7 @@ class SmaaFeature final : public PostEffect
     SmaaSettings &settings() noexcept { return settings_; }
     bool canPresentScene() const noexcept override { return enabled(); } // G1433 : dernier effet, le mélange va droit dans la sortie
     core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override;
-    bool refinesOutput() const noexcept override { return enabled(); } // G1491 : la sortie déjà écrite, corrigée par carrés
+    bool refinesOutput() const noexcept override { return enabled() && settings_.onOutput; } // G1491
     // Vrai si la dernière image exécutée a détecté ses contours avec le seuil prédiqué (réglage actif et profondeur échantillonnable).
     bool lastFramePredicated() const noexcept { return lastFramePredicated_; }
 

@@ -106,6 +106,7 @@ tout seul à la première image, après un changement de taille et après une im
 | `predicationThreshold` | `float` | `0.01` | Écart relatif de profondeur qui fait un contour géométrique. |
 | `predicationScale` | `float` | `2` | Seuil hors contour géométrique : `threshold × predicationScale`. |
 | `predicationStrength` | `float` | `0.4` | Sur un contour géométrique : seuil × `predicationScale` × (1 - `predicationStrength`). |
+| `onOutput` | `bool` | `false` | Vrai, et dernier effet de l'image : corrige sur place l'image déjà affichable, seulement là où il y a un contour. Moins cher ; un contour dont le contraste tombe juste au seuil peut basculer. |
 
 | Option (`TaaSettings`) | Type | Défaut | Effet |
 |---|---|---|---|

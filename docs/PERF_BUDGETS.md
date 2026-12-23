@@ -534,7 +534,7 @@ tournait entre 100 et 750 MHz (2 250 au plus) : chaque lancement est ramené à 
 | — cour de la démo, `upscale` | 4,07 ms | 1,92 ms |
 | — vallée de la démo, `upscale` | 4,02 ms | 2,96 ms |
 | — pire cas forcé, aucun pixel uni, `upscale` | 0,99 ms | 1,09 ms |
-| SMAA après le tonemapping (G1491) : ses passes ensemble | 0,96 ms | **0,74 ms** |
+| SMAA après le tonemapping, option `onOutput` (G1491) : ses passes ensemble | 0,96 ms | **0,74 ms** |
 | — total de l'image (trois séries) | 1 | 0,89 à 0,92 |
 | TAA en dernier (G1492) : sa passe + `upscale` | 1,90 ms | **1,65 ms** |
 | — total de l'image | 1 | 0,92 |
@@ -547,7 +547,7 @@ Processeur (G1490), instructions par image de tous les fils, shaders déjà en c
 (−15 %) ; tous les effets et l'éclairage global 4,53 → 3,91 millions (−14 %). Avant, le TAA faisait refaire le graphe entier à chaque image.
 
 Image, après le même nombre d'images : TAA et TAAU par défaut identiques à l'octet ; FSR 1, 1/255 au plus partout ; TAA en dernier, 1/255 au
-plus ; SMAA, 72 pixels sur 2,4 millions au-delà d'un niveau, 15/255 au plus, tous sur un même contour dont le contraste est au seuil ; tous les
+plus ; SMAA identique par défaut ; avec `onOutput`, 72 pixels sur 2,4 millions au-delà d'un niveau, 15/255 au plus, tous sur un même contour dont le contraste est au seuil ; tous les
 effets ensemble dans l'ordre conseillé, identique (TAA après le tonemapping : 1/255). Scène `lighting`, trois tours : total × 0,996.
 
 **Option `stableClip`** (`--taa-stable-clip on`), 960 × 720, 40 images, écart quadratique à un rendu 4 × 4 fois plus fin :

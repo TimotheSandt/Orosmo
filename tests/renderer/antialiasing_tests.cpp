@@ -907,8 +907,7 @@ TEST_SUITE("renderer/aa")
                     CHECK(s.renderer->renderedIntoOutput());
                     CHECK(s.renderer->graphReused() == (i == 1));
                     CHECK(std::find(order.begin(), order.end(), "upscale") == order.end());
-                    // Le SMAA corrige sur place l'image que le tonemapping a écrite dans la sortie (G1491).
-                    CHECK(std::find(order.begin(), order.end(), mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa" : "aa.smaa.copy") !=
+                    CHECK(std::find(order.begin(), order.end(), mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa" : "aa.smaa") !=
                           order.end());
                     const auto direct = s.image();
                     // Même image à un niveau près. Un pixel où FXAA hésite entre deux directions (égalité au dernier bit) peut basculer
@@ -925,7 +924,8 @@ TEST_SUITE("renderer/aa")
         }
     }
 
-    TEST_CASE("G1491: SMAA corrects in place an output written by the effect before it; blends into the output itself when no shader can "
+    TEST_CASE("G1491: with SmaaSettings::onOutput, SMAA corrects in place an output written by the effect before it; blends into the "
+              "output itself when no shader can "
               "read it, or when an overlay is drawn in between")
     {
         // Superposition enregistrée avant le SMAA.
@@ -947,6 +947,8 @@ TEST_SUITE("renderer/aa")
             REQUIRE(s.gpu.device);
             rd::Mesh triangle = s.mesh(slantedTriangle());
             REQUIRE(s.aa.select(rd::AntiAliasingMode::kSmaa).has_value());
+            CHECK_FALSE(s.aa.smaa->refinesOutput()); // éteint par défaut
+            s.aa.smaa->settings().onOutput = true;
             s.fx.tonemap->setEnabled(true);
             const auto passes = [&](const char *name) { return std::ranges::count(s.renderer->renderGraph().executionOrder(), name); };
             s.frame({&triangle});
@@ -1002,6 +1004,7 @@ TEST_SUITE("renderer/aa")
             auto added = s.renderer->addFeature(std::move(*smaa));
             REQUIRE(added.has_value());
             s.aa.smaa = static_cast<rd::SmaaFeature *>(*added);
+            s.aa.smaa->settings().onOutput = true;
             blendsItself();
             const auto order = s.renderer->renderGraph().executionOrder();
             CHECK(position(order, "aa.smaa") < position(order, "test.overlay")); // la superposition n'est pas lissée
