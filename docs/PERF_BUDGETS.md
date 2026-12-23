@@ -508,6 +508,49 @@ Forward ou forward+, lumières ponctuelles de 6 m de portée, total calibré en 
 | Forward | 0,97 | 1,16 | 1,53 | 2,17 | 4,5 |
 | Forward+ | 0,93 | 1,02 | 1,23 | 1,52 | 3,1 |
 
+### Copies de modèles, dessins regroupés, plans à relief (2026-12-23, G1460 à G1467)
+
+Banc de la comparaison par effet (une pièce, soleil, bloom, pré-passe), release, 1430 × 1683, Vulkan, deux ou trois tours entrelacés. GPU :
+somme des passes, 10e centile, rapportée à un témoin du même lancement (`post.bloom.down0`) et ramenée à sa valeur au repos (0,227 ms), car
+la machine compilait et la fréquence du GPU variait. Processeur : fil principal, le plus petit des tours. « Avant » : `5fa0ff3a`. « Après »
+contient aussi la boucle des lumières ci-dessus (G1420, G1421).
+
+| 1430 × 1683, Vulkan, release | GPU avant, ms | GPU après, ms | Processeur avant, ms | Processeur après, ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1000 personnages animés (*) | 4,4 | **1,8** | 22,6 | **3,0** |
+| 1000 modèles PBR | 4,0 | **1,8** | 11,2 | **1,0** |
+| 1000 formes dessinées seules | 1,40 | 1,21 | 3,5 | **1,1** |
+| 1000 transparents | 1,65 | 1,48 | 1,7 | 1,6 |
+| 100 personnages animés | 1,64 | 1,31 | 2,1 | **0,6** |
+| 64 plans à relief | 13,4 | **5,3** | 0,8 | 0,5 |
+| 16 plans à relief | 4,5 | **2,7** | 0,3 | 0,3 |
+| 4 plans à relief | 2,3 | 1,8 | 0,5 | 0,4 |
+| 1 plan à relief | 1,66 | 1,33 | 0,3 | 0,3 |
+| Foule de 1000 de la démo (**) | 2,14 | 2,04 | 1,11 | 0,82 |
+
+(*) « Avant » : le code du lot où seul le chargement est corrigé (G1460), sinon une minute et demie de chargement par lancement. Un tour,
+20 images. (**) GPU non calibré, médiane.
+
+Part de chaque lot sur le GPU, mesurée avec le code d'avant la fusion des deux branches : 1000 modèles 4,0 → 1,99 par ce lot, puis 1,78 ;
+16 plans 4,5 → 2,77, puis 2,5 ; 100 personnages 1,64 → 1,51, puis 1,30. Pour les formes seules et les transparents, **tout le gain
+du GPU vient de la boucle des lumières** ; ce lot n'y réduit que le travail du processeur.
+
+Travail du fil principal, pilote logiciel (il ne dépend pas de la charge de la machine) :
+
+| Par image | Instructions avant | Instructions après | Appels Vulkan avant | Appels Vulkan après |
+| --- | ---: | ---: | ---: | ---: |
+| 1000 modèles PBR | 35,0 M | 5,0 M | 24 079 | 105 |
+| 1000 formes dessinées seules | 16,4 M | 4,6 M | 8 081 | 2 133 |
+| 1000 personnages animés (*) | 64,1 M | 33,6 M | 36 079 | 4 779 |
+| 1000 transparents | 9,1 M | 4,1 M | 4 100 | 4 100 |
+| Foule de 1000 de la démo | 18,1 M | 4,7 M | 144 | 145 |
+
+Chargement : une copie de plus d'un personnage coûtait 80 à 90 ms (lancement entier avec 100 copies : 12,7 s, contre 4,5 s avec une seule).
+Mille copies ajoutent maintenant environ 0,06 s aux 0,9 s de compilation du premier (profil du chargement, pilote logiciel).
+
+Essayé sans gain : retirer aux modèles le calcul des lampes de surface (G1420 pour les programmes imposés) : 1,89 ms dans les deux cas à 1000
+modèles, 1,09 contre 1,10 à dix.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

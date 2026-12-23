@@ -51,6 +51,23 @@ Branche `fix/M10bis-perf3-lampes` (2026-12-23), sur `dev` (#202).
   (`tests/anim/crowd_tests.cpp`), Vulkan et OpenGL. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G142*,*lights.glsl*,*one crowd agent*"`.
   Démo : `make run ARGS="--lights 100"`.
 
+## M10 bis, performances : copies de modèles et dessins regroupés (`fix/M10bis-perf3-modeles`, G1460 à G1467)
+
+Branche `fix/M10bis-perf3-modeles` (2026-12-23), depuis `dev`.
+- **Copies d'un modèle** (G1460, G1461) : un programme de skinning pour tous ; données du fichier, tampons et groupes des matériaux
+  communs (`assets::GeometryCache`, `ModelLoader::loadShared`, `renderer::PbrMaterialPool`) ; sommets déformés dans un tampon commun
+  (`renderer::SkinnedGeometry`), un envoi et un dispatch pour toutes (`AnimatedModel::dispatchAll`).
+- **Dessins regroupés** (G1462, G1464) : `SceneRenderer::setDrawMerging` (allumé), `scene_renderer_merge.cpp`, `OROSMO_DRAW_TABLE` ;
+  `renderer::MeshPool` pour les formes. `Mesh::vertexOffset()` est à donner à tout `drawIndexed`.
+- **Plans à relief** (G1463), **transparents** (G1465), **foule** (G1466).
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : 1000 personnages : processeur 22,6 → 3,0 ms, GPU 4,4 → 1,8 ; 1000 modèles PBR : 11,2 → 1,0 et 4,0 → 1,8 ; 64 plans à
+  relief : GPU 13,4 → 5,3 ; une copie de plus au chargement : 80 à 90 ms → moins de 0,1 ms. Rien de mesurable sur le temps des
+  transparents.
+- **Image** : identique à l'octet sur le GPU (Vulkan, 10 configurations) et en pilotes logiciels (6 configurations par API, validation : 0
+  message) ; avec des lampes de surface, 1/255 au plus, venu de G1420 à G1423.
+- **Tests** : `tests/anim/model_copies_tests.cpp`, `tests/renderer/mesh_pool_tests.cpp`, « G1463 heightPlane… »
+  (`simple_compute_tests.cpp`), Vulkan et OpenGL. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G146*"`.
+
 ## M10 bis, performances : lampes, ombres et shader de scène ensemble (`fix/M10bis-perf2-lumiere`, G1380, G1400)
 
 Branche `fix/M10bis-perf2-lumiere` (2026-12-22), sur `fix/M10bis-perf-ombres`.
