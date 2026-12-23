@@ -40,8 +40,6 @@ struct ResolvePush
     glm::vec4 sample0;
     glm::vec4 params;
     glm::vec4 flags;
-    glm::vec4 renderSize; // xy : taille, zw : inverse
-    glm::vec4 outputSize;
 };
 
 } // namespace
@@ -307,21 +305,10 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
         return std::unexpected(*failed);
     }
 
-    // Taille de la texture lue (textureSize du shader) plutôt que celle annoncée.
-    auto color = device_.textureDesc(input.color);
-    if (!color)
-    {
-        return std::unexpected(color.error());
-    }
-    const glm::vec2 renderPixels(static_cast<float>(color->size.width), static_cast<float>(color->size.height));
-    const glm::vec2 outputPixels(static_cast<float>(outputSize.width), static_cast<float>(outputSize.height));
     const glm::vec2 offset = taauSampleOffset(input.jitter, input.renderResolution);
-    const ResolvePush push{
-        {offset.x, offset.y, kSmoothTaps, 0.0f},
-        {settings_.maxAccumulatedWeight, settings_.clipGamma, 1.0f / std::max(settings_.motionTolerancePixels, 1e-3f), kSmoothWeight},
-        {reset ? 1.0f : 0.0f, depthUsable ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f},
-        {renderPixels, 1.0f / renderPixels},
-        {outputPixels, 1.0f / outputPixels}};
+    const ResolvePush push{{offset.x, offset.y, kSmoothTaps, 0.0f},
+                           {settings_.maxAccumulatedWeight, settings_.clipGamma, settings_.motionTolerancePixels, kSmoothWeight},
+                           {reset ? 1.0f : 0.0f, depthUsable ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f}};
 
     // G1431 : sans netteté, la résolution écrit aussi la destination ; pas d'autre passe. Le framebuffer de fenêtre d'OpenGL, qui n'est
     // pas échantillonnable, refuse d'autres cibles à côté de lui : copie.
