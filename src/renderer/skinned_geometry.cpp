@@ -35,6 +35,10 @@ Aabb SkinnedGeometry::Output::bounds() const noexcept
 {
     const Aabb &drawn = block_->drawn[slot_];
     const Aabb &posed = block_->posed[slot_];
+    if (drawn.min == posed.min && drawn.max == posed.max)
+    {
+        return posed;
+    }
     if (!drawn.valid() || !posed.valid())
     {
         return Aabb::empty();
@@ -51,7 +55,7 @@ Aabb SkinnedGeometry::deformedBounds(std::span<const glm::mat4> palette) const n
     Aabb hull = Aabb::empty();
     for (const JointBox &j : jointBoxes_)
     {
-        hull.merge(j.box.transformed(palette[j.joint]));
+        hull.merge(j.box.around(palette[j.joint]));
     }
     if (!hull.valid() || !glm::all(glm::lessThan(glm::abs(hull.min) + glm::abs(hull.max), glm::vec3(1e30f))))
     {

@@ -421,6 +421,34 @@ core::Result<std::shared_ptr<renderer::ShaderProgram>> CrowdRenderer::batchProgr
     return batch.programWithoutAreaLights;
 }
 
+// Programme d'une foule qui est dans la pré-passe : le sien, plus la sortie des normales quand la pré-passe les écrit (elles servent à
+// l'éclairage à demi-résolution du décor autour d'elle).
+core::Result<std::shared_ptr<renderer::ShaderProgram>> CrowdRenderer::prepassProgram(Batch &batch, const renderer::SceneDrawInfo &info)
+{
+    std::vector<renderer::Define> added;
+    for (const renderer::Define &define : info.defines)
+    {
+        if (define.first == renderer::kNoAreaLightsDefine ||
+            (info.prepassFlag == 3 && define.first == renderer::aovInfo(renderer::Aov::kNormals).define))
+        {
+            added.push_back(define);
+        }
+    }
+    std::shared_ptr<renderer::ShaderProgram> &program = batch.prepassPrograms[added];
+    if (program == nullptr)
+    {
+        std::vector<renderer::Define> defines = batch.defines;
+        defines.insert(defines.end(), added.begin(), added.end());
+        auto loaded = library_->loadGraphics(shaderDirectory_ / "mesh_pbr_crowd.vert", shaderDirectory_ / "mesh_pbr.frag", defines);
+        if (!loaded)
+        {
+            return std::unexpected(loaded.error());
+        }
+        program = *loaded;
+    }
+    return program;
+}
+
 core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene, bool wireframe)
 {
     CrowdDrawStats stats;
@@ -469,6 +497,8 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
         std::uint32_t indexCount = 0;
     };
     std::vector<Command> commands;
+    std::vector<Command> prepassCommands; // les mêmes, dans la pré-passe de profondeur (G1484)
+    const bool inPrepass = depthPrepass_ && library_ != nullptr && info->prepassFlag != 0;
     // G1420 : les définitions de l'image disent si la scène a (ou a eu) une lumière de surface.
     const bool areaLights =
         std::ranges::none_of(info->defines, [](const renderer::Define &define) { return define.first == renderer::kNoAreaLightsDefine; });
@@ -477,7 +507,8 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
         const bool lines = pass == 1;
         for (Batch &batch : batches_)
         {
-            auto program = batchProgram(batch, areaLights);
+            const bool prepass = inPrepass && !lines;
+            auto program = prepass ? prepassProgram(batch, *info) : batchProgram(batch, areaLights);
             if (!program)
             {
                 return std::unexpected(program.error());
@@ -496,6 +527,10 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
             }
             state.vertexAttributes.push_back({.location = 12, .binding = 2, .format = rhi::VertexFormat::kUint4, .offset = 64});
             state.debugName = (*program)->name() + ".crowd" + (lines ? ".lines" : "");
+            if (prepass)
+            {
+                state.depth = renderer::kAfterPrepassDepth;
+            }
             auto pipeline = pipelines_.graphics(**program, state);
             if (!pipeline)
             {
@@ -509,6 +544,27 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
             c.influences = batch.influences.handle();
             c.indices = batch.mesh->indexBuffer();
             c.indexCount = batch.mesh->indexCount();
+            if (prepass)
+            {
+                const renderer::AovLayout layout(info->aovs);
+                renderer::GraphicsState early = state;
+                renderer::aovColorTargets(early.colorTargets, layout, info->colorFormats.front(), {renderer::Aov::kNormals},
+                                          (*program)->reflection().colorOutputs);
+                early = renderer::depthPrepassState(std::move(early), info->prepassFlag, layout.index(renderer::Aov::kNormals));
+                early.debugName += ".prepass";
+                auto earlyPipeline = pipelines_.graphics(**program, early);
+                if (!earlyPipeline)
+                {
+                    return std::unexpected(earlyPipeline.error());
+                }
+                Command first = c;
+                first.pipeline = *earlyPipeline;
+                if (first.pushConstants.size() >= sizeof(std::int32_t))
+                {
+                    std::memcpy(first.pushConstants.data(), &info->prepassFlag, sizeof(std::int32_t)); // comme SceneRenderer::playDraws
+                }
+                prepassCommands.push_back(std::move(first));
+            }
             commands.push_back(std::move(c));
             ++stats.drawCalls;
             stats.instances += static_cast<std::uint32_t>(agents_);
@@ -517,11 +573,12 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
     const rhi::BufferHandle instances = instanceBuffer_.handle();
     const rhi::BindGroupHandle palettes = paletteGroup_;
     const auto count = static_cast<std::uint32_t>(agents_);
-    auto record = scene.drawCustom(
-        [commands = std::move(commands), instances, palettes, count](rhi::CommandEncoder &e,
-                                                                     rhi::BindGroupHandle frameGroup) -> core::Result<>
+    const auto play = [instances, palettes, count](std::vector<Command> list) -> renderer::SceneDrawCallback
+    {
+        return
+            [list = std::move(list), instances, palettes, count](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
         {
-            for (const Command &c : commands)
+            for (const Command &c : list)
             {
                 e.setPipeline(c.pipeline);
                 e.setBindGroup(0, frameGroup);
@@ -538,7 +595,10 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
                 e.drawIndexed(c.indexCount, count, 0, 0, 0);
             }
             return {};
-        });
+        };
+    };
+    auto record = scene.drawCustom(play(std::move(commands)),
+                                   prepassCommands.empty() ? renderer::SceneDrawCallback{} : play(std::move(prepassCommands)));
     if (!record)
     {
         return std::unexpected(record.error());

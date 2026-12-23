@@ -1200,7 +1200,7 @@ void ShadowFeature::collectFrameMeshes()
         m.transparency = c.transparency;
         m.model = c.placement ? *c.placement : mesh.modelMatrix();
         const Aabb &box = c.localBounds.valid() ? c.localBounds : mesh.vertexBounds();
-        m.bounds = box.valid() ? box.transformed(m.model) : Aabb::empty();
+        m.bounds = box.valid() ? box.around(m.model) : Aabb::empty();
         ShadowHash hash;
         hash.value(caster.id);
         hash.value(m.model);

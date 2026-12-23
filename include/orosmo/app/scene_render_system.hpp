@@ -146,6 +146,9 @@ class SceneRenderSystem
     // celles des composants `LightComponent`, dans la limite de ce budget (défaut renderer::kDefaultGlowLightBudget ; 0 : aucune) :
     // une lumière par objet d'abord, par puissance décroissante, puis la forme complète si le budget le permet, sinon une ponctuelle.
     void setEmissiveLightBudget(std::uint32_t lights) noexcept;
+    // G1484 : les foules entrent dans la pré-passe de profondeur (`anim::CrowdRenderer::setDepthPrepass`). Défaut : non.
+    void setCrowdDepthPrepass(bool enabled) noexcept;
+    bool crowdDepthPrepass() const noexcept;
     std::uint32_t emissiveLightBudget() const noexcept;
     // M10 L7c-7 (REN-16) : lightmaps lues par les dessins `kSingle`. Avec un plugin (non nul, il doit survivre au système ou être
     // retiré avant), chaque dessin d'une entité qui contribue (`MeshRenderer::contributeGI`, `receiveGI` = kLightmaps) règle la

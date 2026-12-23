@@ -13,9 +13,12 @@
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
+#include <orosmo/renderer/render_feature.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 
 namespace fs = std::filesystem;
@@ -290,6 +293,76 @@ TEST_SUITE("anim/crowd")
             const long first = draw(true);
             CHECK(first > dark + dark / 2);
             CHECK(draw(false) == first);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1484 a crowd in the depth pre-pass: same picture to the byte, the pre-pass is complete and has its normals; off by default")
+    {
+        // Ce que les plugins savent de la pré-passe (les ombres de contact la demandent complète).
+        struct Watcher final : rd::RenderFeature
+        {
+            std::string name() const override { return "watcher"; }
+            void observePrepass(const rd::PrepassContent &content) noexcept override { complete = content.complete; }
+            orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &) override { return {}; }
+            bool complete = false;
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            CrowdScene s(backend);
+            auto added = s.renderer->addFeature(std::make_unique<Watcher>());
+            REQUIRE(added.has_value());
+            const auto *watcher = static_cast<const Watcher *>(*added);
+            const as::Model model = makeArm();
+            as::RenderModel render = s.model(model, false, "arm");
+            auto crowd = an::CrowdRenderer::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir(), model, render);
+            REQUIRE(crowd.has_value());
+            CHECK_FALSE((*crowd)->depthPrepass());
+            std::vector<Mat4> worlds;
+            std::vector<an::Pose> poses;
+            for (int i = 0; i < 6; ++i) // les uns devant les autres
+            {
+                worlds.push_back(
+                    glm::translate(Mat4(1.0f), Vec3(0.3f * static_cast<float>(i) - 0.8f, 0.0f, -0.4f * static_cast<float>(i))));
+                poses.push_back(bent(model, 0.3f * static_cast<float>(i)));
+            }
+            REQUIRE((*crowd)->setAgents(worlds, poses).has_value());
+            rd::Camera camera;
+            camera.setAspect(32, 32);
+            camera.setPosition({0.0f, 1.0f, 4.0f});
+            camera.setOrientation({0.0f, 0.0f, -1.0f});
+            camera.setFarPlane(100.0f);
+            s.renderer->setOutputResolution(32, 32);
+            const TextureHandle out = s.gpu.target(Format::kRGBA8Unorm, {32, 32}, "out");
+            const auto picture = [&](bool prepass, bool inside)
+            {
+                s.renderer->setDepthPrepass(prepass);
+                (*crowd)->setDepthPrepass(inside);
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        auto drawn = (*crowd)->draw(*s.renderer);
+                        INFO((drawn ? std::string() : drawn.error().message));
+                        REQUIRE(drawn.has_value());
+                        CHECK(drawn->drawCalls == 1);
+                        REQUIRE(s.renderer->endFrame({out, Format::kRGBA8Unorm, {32, 32}}).has_value());
+                    });
+                auto bytes = s.gpu->readTexture(out);
+                REQUIRE(bytes.has_value());
+                return *bytes;
+            };
+            const auto plain = picture(false, false);
+            CHECK(std::ranges::count_if(plain, [](std::byte b) { return b != std::byte{0}; }) > 32 * 32 + 50); // l'alpha, et des pixels
+            CHECK((picture(false, true) == plain)); // pas de pré-passe : sans effet
+            CHECK((picture(true, false) == plain));
+            CHECK_FALSE(watcher->complete);
+            CHECK((picture(true, true) == plain));
+            CHECK(watcher->complete);
+            // Avec les normales dans la cible, l'image ne change pas non plus.
+            REQUIRE(s.renderer->declareAov(rd::Aov::kNormals).has_value());
+            CHECK((picture(true, true) == picture(true, false)));
             s.gpu.expectNoValidationErrors();
         }
     }

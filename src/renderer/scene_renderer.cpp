@@ -1159,7 +1159,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         // Le modèle du bloc est celui que lisent les shaders (relatif à la caméra en rendu relatif), pour CE dessin.
         glm::mat4 model(1.0f);
         std::memcpy(&model, mesh.modelBlock().data(), sizeof model);
-        draw.bounds = mesh.vertexBounds().transformed(model);
+        draw.bounds = mesh.vertexBounds().around(model);
     }
     // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
     if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
