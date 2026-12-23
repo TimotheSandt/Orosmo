@@ -87,7 +87,7 @@ PostEffect::~PostEffect() = default;
 
 core::Result<> PostEffect::declarePasses(RenderGraphBuilder &builder)
 {
-    if (!enabled_ || !builder.resources().sceneColor.valid())
+    if (!enabled_ || !builder.resources().sceneColor.valid() || builder.pixelStageTaken(*this)) // G1442 : appliqué par l'effet d'avant
     {
         return {};
     }
@@ -154,7 +154,7 @@ core::Result<std::unique_ptr<TonemapFeature>> TonemapFeature::create(std::shared
     {
         return std::unexpected(program.error());
     }
-    feature->program_ = *program;
+    feature->programs_[0] = *program;
     const glm::vec4 unit(1.0f, 0.0f, 1.0f, 0.0f);
     rhi::BufferDesc desc;
     desc.size = sizeof unit;
@@ -194,17 +194,45 @@ core::Result<> TonemapFeature::declare(RenderGraphBuilder &builder)
                            settings_.encodeSrgb ? 1.0f : 0.0f};
     if (const auto addition = builder.takeSceneAddition()) // G1343 : le bloom juste avant laisse son image floue à ajouter ici
     {
-        if (bloomProgram_ == nullptr)
-        {
-            auto program = context_->fullscreenProgram("tonemap.frag", {{"OROSMO_TONEMAP_BLOOM", "1"}});
-            if (!program)
-            {
-                return std::unexpected(program.error());
-            }
-            bloomProgram_ = *program;
-        }
+        inputs_.variant |= kBloom;
         inputs_.bloom = addition->texture;
         inputs_.push.bloom = {addition->params[0], addition->params[1], addition->params[2], addition->params[3]};
+    }
+    for (RenderFeature *const follower : builder.pixelStages(*this)) // G1442 : étalonnage et vignettage juste après
+    {
+        const PixelStage stage = follower->givePixelStage();
+        const glm::vec4 params(stage.params[0], stage.params[1], stage.params[2], stage.params[3]);
+        if (stage.kind == PixelStageKind::kColorLut)
+        {
+            inputs_.variant |= kLut;
+            inputs_.lut = stage.texture;
+            inputs_.push.lut = params;
+        }
+        else
+        {
+            inputs_.variant |= kVignette;
+            inputs_.push.vignette = params;
+        }
+    }
+    const rhi::Extent2D size = builder.resources().renderSize;
+    inputs_.push.lut.w = static_cast<float>(size.width) / static_cast<float>(std::max(size.height, 1u));
+    if (std::shared_ptr<ShaderProgram> &program = programs_[inputs_.variant]; program == nullptr)
+    {
+        std::vector<Define> defines;
+        for (const auto &[bit, name] : {std::pair{kBloom, "OROSMO_TONEMAP_BLOOM"}, std::pair{kLut, "OROSMO_TONEMAP_LUT"},
+                                        std::pair{kVignette, "OROSMO_TONEMAP_VIGNETTE"}})
+        {
+            if ((inputs_.variant & bit) != 0)
+            {
+                defines.push_back({name, "1"});
+            }
+        }
+        auto loaded = context_->fullscreenProgram("tonemap.frag", defines);
+        if (!loaded)
+        {
+            return std::unexpected(loaded.error());
+        }
+        program = *loaded;
     }
     const auto readInputs = [this](RenderGraph::PassBuilder &pass)
     {
@@ -241,8 +269,7 @@ core::Result<> TonemapFeature::declare(RenderGraphBuilder &builder)
 
 core::Result<> TonemapFeature::draw(RenderPassContext &ctx, rhi::Format format)
 {
-    const bool bloom = inputs_.bloom.valid();
-    auto pipeline = fullscreenPipeline(bloom ? *bloomProgram_ : *program_, format);
+    auto pipeline = fullscreenPipeline(*programs_[inputs_.variant], format);
     if (!pipeline)
     {
         return std::unexpected(pipeline.error());
@@ -256,12 +283,17 @@ core::Result<> TonemapFeature::draw(RenderPassContext &ctx, rhi::Format format)
                             .type = rhi::BindingType::kUniformBuffer,
                             .buffer = inputs_.exposure.valid() ? ctx.buffer(inputs_.exposure) : unitExposure_,
                             .size = sizeof(glm::vec4)});
-    if (bloom)
+    if (inputs_.bloom.valid())
     {
         desc.entries.push_back({.binding = 2,
                                 .type = rhi::BindingType::kSampledTexture,
                                 .texture = ctx.texture(inputs_.bloom),
                                 .sampler = context_->linearSampler()});
+    }
+    if (!inputs_.lut.isNull())
+    {
+        desc.entries.push_back(
+            {.binding = 3, .type = rhi::BindingType::kSampledTexture, .texture = inputs_.lut, .sampler = context_->linearSampler()});
     }
     desc.debugName = "post.tonemap";
     auto group = frameGroup(desc);
@@ -271,7 +303,7 @@ core::Result<> TonemapFeature::draw(RenderPassContext &ctx, rhi::Format format)
     }
     ctx.encoder().setPipeline(*pipeline);
     ctx.encoder().setBindGroup(1, *group);
-    ctx.encoder().setPushConstants(bloom ? asBytes(inputs_.push) : asBytes(inputs_.push.params));
+    ctx.encoder().setPushConstants(asBytes(inputs_.push));
     ctx.encoder().draw(3);
     return {};
 }
@@ -367,11 +399,8 @@ std::optional<std::uint64_t> ColorGradingFeature::declareSignature() const
     return mixPassSignature(s, std::uint64_t{pendingLut_ ? lutSize_ : activeLutSize_});
 }
 
-core::Result<> ColorGradingFeature::declare(RenderGraphBuilder &builder)
+PixelStage ColorGradingFeature::givePixelStage()
 {
-    RenderGraph &graph = builder.graph();
-    const RgTexture scene = builder.resources().sceneColor;
-    const RgTexture out = sceneOutput(builder, "post.color-grading.out");
     if (pendingLut_)
     {
         // Début d'image : la LUT en attente devient la LUT active ; l'ancienne n'est plus référencée par une passe à exécuter.
@@ -381,8 +410,17 @@ core::Result<> ColorGradingFeature::declare(RenderGraphBuilder &builder)
         activeLutSize_ = lutSize_;
     }
     const float n = static_cast<float>(activeLutSize_);
-    const glm::vec4 params((n - 1.0f) / n, 0.5f / n, strength_, 0.0f);
-    const rhi::TextureHandle lut = lut_;
+    return {.kind = PixelStageKind::kColorLut, .texture = lut_, .params = {(n - 1.0f) / n, 0.5f / n, strength_, 0.0f}};
+}
+
+core::Result<> ColorGradingFeature::declare(RenderGraphBuilder &builder)
+{
+    RenderGraph &graph = builder.graph();
+    const RgTexture scene = builder.resources().sceneColor;
+    const RgTexture out = sceneOutput(builder, "post.color-grading.out");
+    const PixelStage stage = givePixelStage();
+    const glm::vec4 params(stage.params[0], stage.params[1], stage.params[2], stage.params[3]);
+    const rhi::TextureHandle lut = stage.texture;
     graph
         .addPass(kName, PassType::kRaster,
                  [this, scene, lut, params](RenderPassContext &ctx) -> core::Result<>
@@ -438,6 +476,13 @@ core::Result<std::unique_ptr<VignetteFeature>> VignetteFeature::create(std::shar
 std::optional<std::uint64_t> VignetteFeature::declareSignature() const
 {
     return mixPassSignature(0, {settings_.intensity, settings_.radius, settings_.softness, settings_.roundness});
+}
+
+PixelStage VignetteFeature::givePixelStage()
+{
+    return {.kind = PixelStageKind::kVignette,
+            .texture = {},
+            .params = {settings_.intensity, settings_.radius, settings_.softness, settings_.roundness}};
 }
 
 core::Result<> VignetteFeature::declare(RenderGraphBuilder &builder)

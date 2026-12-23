@@ -198,7 +198,11 @@ sortie** (G1344) : avec un post-traitement et la même option, le dernier effet 
 sait le faire (`RenderFeature::canPresentScene`, `presentScene` ; aujourd'hui `TonemapFeature`). Le renderer déclare pour lui une passe
 raster à son nom, avant les plugins (les superpositions passent donc après), et l'effet y ajoute ses lectures
 (`RenderGraphBuilder::presentPass`). Mêmes conditions que ci-dessus, mais tout format de sortie et AOV permis, et aucun plugin enregistré
-après l'effet ne touche à la scène (`RenderFeature::leavesSceneColor`, faux par défaut : prudent).
+après l'effet ne touche à la scène (`RenderFeature::leavesSceneColor`, faux par défaut : prudent). **Étapes par pixel** (G1442) : un effet
+qui ne fait que transformer la couleur de chaque pixel (`RenderFeature::pixelStage` : étalonnage, vignettage) est appliqué dans la passe de
+l'effet qui le précède si celui-ci les prend (`takesPixelStages` : tonemapping) et qu'aucun plugin placé entre les deux ne touche à la scène.
+Il ne déclare alors aucune passe, et le tonemapping peut toujours écrire droit dans la sortie. Ordre pris : étalonnage puis vignettage ; dans
+l'autre ordre, le second garde sa passe.
 
 ### Sorties auxiliaires et modes de debug (M5 : REN-21, REN-41, REN-35)
 

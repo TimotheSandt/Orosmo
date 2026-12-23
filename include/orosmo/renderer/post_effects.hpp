@@ -8,7 +8,8 @@
 //
 // Chaîne conseillée (ordre de `addPostEffects`) : exposition automatique (mesure la scène) → bloom (ajouté à la scène HDR) →
 // tonemapping (exposition, opérateur, sRGB) → étalonnage par LUT (valeurs affichées) → vignettage. Tout s'exécute à la résolution
-// de rendu, après la passe « scene » et avant la mise à l'échelle.
+// de rendu, après la passe « scene » et avant la mise à l'échelle. L'étalonnage et le vignettage placés juste après le tonemapping sont
+// appliqués dans sa passe (G1442).
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -225,6 +226,7 @@ class TonemapFeature final : public PostEffect
     TonemapSettings &settings() noexcept { return settings_; }
     bool acceptsSceneAddition() const noexcept override { return enabled(); } // G1343 : le bloom, ajouté dans sa passe
     bool canPresentScene() const noexcept override { return enabled(); }      // G1344
+    bool takesPixelStages() const noexcept override { return enabled(); }     // G1442 : étalonnage, vignettage
     core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override { return draw(ctx, format); }
 
   private:
@@ -233,24 +235,31 @@ class TonemapFeature final : public PostEffect
     core::Result<> draw(RenderPassContext &ctx, rhi::Format format);
     std::optional<std::uint64_t> declareSignature() const override;
 
+    // Même bloc pour toutes les variantes de tonemap.frag.
     struct Push
     {
-        glm::vec4 params;
-        glm::vec4 bloom; // seulement avec le bloom (`Inputs::bloom`)
+        glm::vec4 params{0.0f};
+        glm::vec4 bloom{0.0f};    // avec le bloom (`Inputs::bloom`)
+        glm::vec4 lut{0.0f};      // avec l'étalonnage : PixelStage::params ; w : largeur / hauteur de l'image (vignettage)
+        glm::vec4 vignette{0.0f}; // avec le vignettage : PixelStage::params
     };
     // Ce que lit la passe déclarée pour l'image en cours.
     struct Inputs
     {
         RgTexture scene;
         RgBuffer exposure;
-        RgTexture bloom; // G1343 : invalide sans bloom à ajouter
+        RgTexture bloom;           // G1343 : invalide sans bloom à ajouter
+        rhi::TextureHandle lut;    // G1442 : nulle sans étalonnage à appliquer
+        std::uint32_t variant = 0; // bits kBloom, kLut, kVignette
         Push push;
     };
     TonemapSettings settings_;
     Inputs inputs_;
-    std::shared_ptr<ShaderProgram> program_;
-    std::shared_ptr<ShaderProgram> bloomProgram_; // variante OROSMO_TONEMAP_BLOOM, compilée au premier bloom
-    rhi::BufferHandle unitExposure_;              // vec4(1) : lu quand l'exposition automatique est absente
+    static constexpr std::uint32_t kBloom = 1;
+    static constexpr std::uint32_t kLut = 2;
+    static constexpr std::uint32_t kVignette = 4;
+    std::array<std::shared_ptr<ShaderProgram>, 8> programs_; // variantes de tonemap.frag, compilées à leur premier usage
+    rhi::BufferHandle unitExposure_;                         // vec4(1) : lu quand l'exposition automatique est absente
     float frameExposure_ = 1.0f;
 };
 
@@ -272,6 +281,11 @@ class ColorGradingFeature final : public PostEffect
     // 0 : image inchangée, 1 : LUT entière (bornée à [0, 1]).
     void setStrength(float strength) noexcept;
     float strength() const noexcept { return strength_; }
+    std::optional<PixelStageKind> pixelStage() const noexcept override
+    {
+        return enabled() ? std::optional(PixelStageKind::kColorLut) : std::nullopt;
+    }
+    PixelStage givePixelStage() override;
 
   private:
     explicit ColorGradingFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
@@ -295,6 +309,11 @@ class VignetteFeature final : public PostEffect
     std::string name() const override { return kName; }
     bool needsHdr() const noexcept override { return false; }
     VignetteSettings &settings() noexcept { return settings_; }
+    std::optional<PixelStageKind> pixelStage() const noexcept override
+    {
+        return enabled() ? std::optional(PixelStageKind::kVignette) : std::nullopt;
+    }
+    PixelStage givePixelStage() override;
 
   private:
     explicit VignetteFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}

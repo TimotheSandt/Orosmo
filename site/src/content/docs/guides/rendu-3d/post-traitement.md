@@ -246,7 +246,8 @@ une rotation de la caméra (G1031).
 ## Ordre des effets
 
 L'ordre des passes est l'ordre d'enregistrement. `addPostEffects` enregistre : exposition automatique, bloom, tonemapping,
-étalonnage, vignettage. Enregistrez-le après les plugins qui complètent la scène (transparents, 2D dans le monde), après le
+étalonnage, vignettage. L'étalonnage et le vignettage placés juste après le tonemapping sont appliqués dans sa passe : ils ne coûtent
+presque rien, tant qu'aucun plugin qui touche à la scène ne s'intercale. Enregistrez-le après les plugins qui complètent la scène (transparents, 2D dans le monde), après le
 TAA et des effets de caméra (`addCameraEffects`), et avant FXAA ou SMAA et l'interface (voir
 [Anticrénelage](/guides/rendu-3d/anticrenelage/)). La démo retire puis
 réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le dernier.

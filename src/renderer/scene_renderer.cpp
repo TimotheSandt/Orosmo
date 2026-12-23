@@ -1471,6 +1471,32 @@ void SceneRenderer::setRenderGraphCaching(bool enabled) noexcept
     graphValid_ = false; // la prochaine image reconstruit (et garde ou non) le graphe
 }
 
+void SceneRenderer::mergePixelStages()
+{
+    stageHost_ = nullptr;
+    stages_.clear();
+    const auto host = std::ranges::find_if(features_, [](const auto &f) { return f->takesPixelStages(); });
+    if (host == features_.end())
+    {
+        return;
+    }
+    std::optional<PixelStageKind> last;
+    for (auto it = std::next(host); it != features_.end(); ++it)
+    {
+        const std::optional<PixelStageKind> kind = (*it)->pixelStage();
+        if (kind && (!last || *kind > *last))
+        {
+            stages_.push_back(it->get());
+            last = kind;
+        }
+        else if (!(*it)->leavesSceneColor())
+        {
+            break; // ce plugin lit ou écrit la scène : ce qui le suit garde sa passe
+        }
+    }
+    stageHost_ = stages_.empty() ? nullptr : host->get();
+}
+
 RenderFeature *SceneRenderer::scenePresenter(const UpscaleTarget &output) const
 {
     // Mêmes conditions que le dessin droit dans la sortie (A63), sauf le format et les AOV : l'effet lit la cible de scène.
@@ -1486,7 +1512,7 @@ RenderFeature *SceneRenderer::scenePresenter(const UpscaleTarget &output) const
         {
             return it->get();
         }
-        if (!(*it)->leavesSceneColor())
+        if (!(*it)->leavesSceneColor() && std::ranges::find(stages_, it->get()) == stages_.end())
         {
             return nullptr; // ce plugin écrit dans la scène (ou la lit) après l'effet
         }
@@ -1505,6 +1531,7 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
         postProcessPasses_.empty() && aovLayout_.set().list().empty() && output.format == sceneTarget_.info().colorFormats[0] &&
         output.size.width == renderSize.width && output.size.height == renderSize.height &&
         std::ranges::none_of(features_, [](const auto &f) { return f->postProcessesScene(); }) && outputSampled(output.texture);
+    mergePixelStages();
     presenter_ = intoOutput ? nullptr : scenePresenter(output);
     renderedIntoOutput_ = intoOutput || presenter_ != nullptr;
 
@@ -1574,6 +1601,7 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.depth = !sceneTarget_.depth().isNull();
     key.intoOutput = intoOutput;
     key.presenter = presenter_;
+    key.stages = stages_;
     key.prepass = prepassThisFrame_;
     key.clearDepth = frameOptions_.clearDepth;
     key.clearColor = frameOptions_.clearColor;
@@ -2013,6 +2041,7 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     {
         builder.setPresentPass(presenter_, *presentPass);
     }
+    builder.setPixelStages(stageHost_, stages_); // G1442
     for (std::size_t i = 0; i < features_.size(); ++i)
     {
         builder.setAdditionAccepted(i + 1 < features_.size() && features_[i + 1]->acceptsSceneAddition()); // G1343
