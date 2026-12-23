@@ -302,7 +302,7 @@ core::Result<Mesh> Mesh::share(const std::string &name) const
     out.indexCount_ = indexCount_;
     out.vertexRevision_ = vertexRevision_;
     out.localBounds_ = localBounds_;
-    out.deformedBounds_ = deformedBounds_;
+    // `deformedBounds_` reste inconnue : la suite d'un calcul des sommets n'est dite qu'à l'original.
     out.staticVertices_ = staticVertices_;
     out.localArea_ = localArea_;
     if (auto r = out.createModelBlock(name); !r)

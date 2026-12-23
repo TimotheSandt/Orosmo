@@ -482,8 +482,9 @@ class ShadowFeature : public RenderFeature
     };
     struct MeshState
     {
-        rhi::BufferHandle vertices; // un tampon n'a qu'une disposition de sommets (`Mesh::share`, `MeshPool`)
+        rhi::BufferHandle vertices;
         rhi::BufferHandle indices;
+        const VertexLayouts *layouts = nullptr; // un seul objet par disposition (`Mesh::create`)
         bool alphaTest = false;
         bool operator==(const MeshState &) const = default;
         std::size_t hash() const noexcept { return hashHandles({vertices.index, indices.index, alphaTest ? 1u : 0u}); }

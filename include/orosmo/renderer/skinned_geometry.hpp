@@ -54,7 +54,8 @@ class SkinnedGeometry : public std::enable_shared_from_this<SkinnedGeometry>
         std::span<glm::mat4> palette() const noexcept;
         // G1480 : boîte (repère du maillage) de ses sommets tels qu'un dessin de l'image les lit : ceux du dernier `dispatch` de sa place,
         // et ceux de sa palette si elle a changé depuis (`palettePosed`, à appeler après l'avoir écrite). Non valide : inconnue (poids
-        // négatifs ou non finis).
+        // négatifs ou non finis). Un `dispatch` dont l'encodeur n'est jamais envoyé est à refaire avant de dessiner : la boîte le croit
+        // fait.
         void palettePosed() noexcept;
         Aabb bounds() const noexcept;
         const SkinnedGeometry &geometry() const noexcept { return *geometry_; }

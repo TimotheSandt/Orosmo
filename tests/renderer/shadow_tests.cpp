@@ -2639,6 +2639,42 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(merged.casterInstances >= 17u);
             CHECK(merged.drawCalls <= 2u * 6u); // le carreau répété, puis un appel par taille
             CHECK(scene.red(-6.0f, -4.0f) < scene.red(-4.0f, -4.0f));
+            // Deux dispositions de sommets dans les mêmes tampons (`MeshPlacement`) : chacune garde son pas, avec ou sans regroupement.
+            {
+                rd::MeshData wide = quadData(-0.7f, -0.7f, 0.7f, 0.7f, 2.0f, 1.0f, "wide");
+                rd::MeshData narrow = wide; // positions seules, rangées après le premier
+                narrow.name = "narrow";
+                narrow.attributeSizes = {3};
+                narrow.vertices = {-0.7f, 2.0f, -0.7f, 0.7f, 2.0f, -0.7f, 0.7f, 2.0f, 0.7f, -0.7f, 2.0f, 0.7f};
+                std::vector<float> both = wide.vertices;
+                both.insert(both.end(), narrow.vertices.begin(), narrow.vertices.end());
+                const auto buffer = [&](orosmo::rhi::BufferUsage usage, std::span<const std::byte> bytes)
+                {
+                    orosmo::rhi::BufferDesc desc;
+                    desc.size = bytes.size();
+                    desc.usage = usage | orosmo::rhi::BufferUsage::kCopyDst;
+                    auto made = rd::GpuBuffer::create(*scene.gpu.device, desc, bytes);
+                    REQUIRE(made.has_value());
+                    return std::make_shared<rd::GpuBuffer>(std::move(*made));
+                };
+                rd::MeshPlacement place;
+                place.vertices = buffer(orosmo::rhi::BufferUsage::kVertex, std::as_bytes(std::span(both)));
+                place.indices = buffer(orosmo::rhi::BufferUsage::kIndex, std::as_bytes(std::span(wide.indices)));
+                auto first = rd::Mesh::create(*scene.gpu.device, wide, &place);
+                place.firstVertex = static_cast<std::uint32_t>(wide.vertices.size() / 3);
+                auto second = rd::Mesh::create(*scene.gpu.device, narrow, &place);
+                REQUIRE(first.has_value());
+                REQUIRE(second.has_value());
+                add(*first, {-4.0f, 0.0f, -7.0f});
+                add(*second, {4.0f, 0.0f, -7.0f});
+                scene.frame();
+                CHECK(scene.red(-4.0f, -7.0f) < scene.red(0.0f, -7.0f));
+                CHECK(scene.red(4.0f, -7.0f) == scene.red(-4.0f, -7.0f));
+                scene.shadows->removeCaster(ids.back());
+                ids.pop_back();
+                scene.shadows->removeCaster(ids.back());
+                ids.pop_back();
+            }
             // Une ombre retirée au milieu de la suite ne déplace pas les autres.
             REQUIRE(scene.shadows->setCasterTransparency(ids[5], {rd::TransparentShadowMode::kNone, 1.0f, 0.5f}).has_value());
             scene.frame();

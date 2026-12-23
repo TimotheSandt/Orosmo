@@ -195,15 +195,23 @@ core::Result<> SkinnedModel::setPose(const Pose &pose)
         }
         e.output->palettePosed();
     }
-    followBounds();
+    followBounds(false);
     return render_->exchangeNodeMatrices(world_);
 }
 
-void SkinnedModel::followBounds() const noexcept
+void SkinnedModel::followBounds(bool dispatched) const noexcept
 {
     for (const Entry &e : entries_)
     {
-        render_->mesh(e.mesh).setDeformedBounds(e.output->bounds());
+        // Sommets remplacés par l'application (`Mesh::updateVertices`) : boîte inconnue, jusqu'au prochain calcul s'ils sont à la place de
+        // ce personnage, pour toujours si le maillage a depuis ses propres sommets.
+        renderer::Mesh &mesh = render_->mesh(e.mesh);
+        const bool own = mesh.vertexBuffer() == e.output->vertices()->handle() &&
+                         mesh.vertexOffset() == static_cast<std::int32_t>(e.output->firstVertex());
+        if (own && (dispatched || mesh.vertexBounds().valid()))
+        {
+            mesh.setDeformedBounds(e.output->bounds());
+        }
     }
 }
 
@@ -246,7 +254,7 @@ core::Result<> SkinnedModel::dispatchAll(rhi::CommandEncoder &encoder, std::span
     }
     for (const SkinnedModel *model : models)
     {
-        model->followBounds();
+        model->followBounds(true);
     }
     return {};
 }

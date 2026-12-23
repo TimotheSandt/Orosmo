@@ -96,6 +96,29 @@ TEST_SUITE("visibility/culling")
         }
     }
 
+    TEST_CASE("G1480 Aabb::around contains every transformed corner, also when the middle of the box is rounded")
+    {
+        const rd::Aabb far{{16777215.0f, -1.0f, 0.0f}, {16777216.0f, 1.0f, 2.0f}}; // milieu arrondi à `max` en x
+        const rd::Aabb moved = far.around(glm::translate(glm::mat4(1.0f), {-16777216.0f, 0.0f, 0.0f}));
+        CHECK(moved.min.x <= -1.0f);
+        CHECK(moved.max.x >= 0.0f);
+        const rd::Aabb box{{-1.0f, 0.25f, 3.0f}, {2.0f, 0.75f, 3.5f}};
+        glm::mat4 model = glm::rotate(glm::translate(glm::mat4(1.0f), {5.0f, -7.0f, 0.3f}), 0.8f, glm::vec3(0.6f, 0.0f, 0.8f));
+        model = glm::scale(model, {1.0f, -2.0f, 0.5f});
+        const rd::Aabb turned = box.around(model);
+        const rd::Aabb exact = box.transformed(model);
+        for (int k = 0; k < 8; ++k)
+        {
+            const glm::vec3 corner((k & 1) != 0 ? box.max.x : box.min.x, (k & 2) != 0 ? box.max.y : box.min.y,
+                                   (k & 4) != 0 ? box.max.z : box.min.z);
+            const glm::vec3 p(model * glm::vec4(corner, 1.0f));
+            CHECK(glm::all(glm::lessThanEqual(turned.min, p)));
+            CHECK(glm::all(glm::greaterThanEqual(turned.max, p)));
+        }
+        CHECK(glm::all(glm::lessThan(glm::abs(turned.min - exact.min), glm::vec3(1e-4f)))); // et guère plus grande
+        CHECK(glm::all(glm::lessThan(glm::abs(turned.max - exact.max), glm::vec3(1e-4f))));
+    }
+
     TEST_CASE("Frustum: planes of a reverse-Z infinite projection; inside, outside, intersecting boxes (REN-30)")
     {
         const rd::Camera camera = testCamera();

@@ -424,6 +424,7 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
         if (output != nullptr)
         {
             mesh->setVertexSource(output->vertices(), output->firstVertex(), output);
+            mesh->setDeformedBounds(output->bounds()); // au repos
         }
         const auto &material = prim.material >= 0 ? out.materials_[static_cast<std::size_t>(prim.material)] : out.materials_.back();
         auto program = shaders.program(material->features(), options.extraDefines);

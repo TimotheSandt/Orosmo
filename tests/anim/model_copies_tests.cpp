@@ -865,6 +865,19 @@ TEST_SUITE("anim/model-copies/gpu")
                     const std::vector<float> moved(3, 9.0f);
                     REQUIRE(mesh.updateVertices(moved).has_value());
                     CHECK_FALSE(mesh.vertexBounds().valid());
+                    // Une nouvelle pose ne la rend pas connue : le dessin lit encore ces sommets. Le calcul suivant, si.
+                    REQUIRE(arms[0]->update(0.1f).has_value());
+                    CHECK_FALSE(mesh.vertexBounds().valid());
+                    s.gpu.run([&](CommandEncoder &e) { REQUIRE(arms[0]->dispatch(e).has_value()); });
+                    CHECK(mesh.vertexBounds().valid());
+                    // Une copie faite par l'application ne suit pas les poses ; l'original détaché de sa place non plus.
+                    auto copy = mesh.share("copy");
+                    REQUIRE(copy.has_value());
+                    CHECK_FALSE(copy->vertexBounds().valid());
+                    REQUIRE(mesh.updateVertices(moved).has_value());
+                    REQUIRE(arms[0]->update(0.1f).has_value());
+                    s.gpu.run([&](CommandEncoder &e) { REQUIRE(arms[0]->dispatch(e).has_value()); });
+                    CHECK_FALSE(mesh.vertexBounds().valid());
                 }
             }
             CHECK(s.gpu->validationErrorCount() == 0);
