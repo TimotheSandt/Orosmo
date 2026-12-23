@@ -229,8 +229,8 @@ apps/demo/bin/debug/main --lighting forwardplus --lights 1000
 - Objets lumineux : lumières sans ombre, maillages quelconques approchés par une ponctuelle, motif d'une carte d'émission
   perdu, budget de 32 lumières (G930 à G934) ; l'ombre que leur donnent les autres lumières reste visible si leur lueur est
   plus faible que ces lumières (comportement juste, G1301).
-- La première lumière de surface (ou le premier objet lumineux) ajoutée en cours de partie fait recompiler les programmes de maillage, une
-  fois : tant qu'il n'y en a pas, leur calcul n'y est pas. `renderer.keepAreaLights()` avant la première image l'évite (G1425).
+- La première lumière de surface (ou le premier objet lumineux) ajoutée en cours de partie fait recompiler les programmes de maillage :
+  tant qu'il n'y en a pas, leur calcul n'y est pas. Une image longue (190 à 320 ms mesurés) la première fois sur une machine, rien de visible ensuite. `renderer.keepAreaLights()` avant la première image l'évite (G1425).
 - Pas d'éclairage précalculé (lightmaps).
 - En forward+ : un seul `LightManager` par image, et les dessins externes (`drawCustom`, objets instanciés) ne passent pas
   par la pré-passe et lisent toutes les lumières.
