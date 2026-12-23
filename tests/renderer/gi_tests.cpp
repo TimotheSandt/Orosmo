@@ -401,11 +401,18 @@ TEST_SUITE("renderer/gi/gpu")
     {
         FOR_EACH_BACKEND(backend)
         {
-            // `unbounded` : des sommets réécrits (les mêmes) rendent la boîte du maillage inconnue, aucun dessin n'est écarté.
-            const auto capture = [&](bool unbounded) -> std::pair<std::vector<std::byte>, rd::GiStats>
+            enum class Bounds
+            {
+                kOwn,     // ceux de `create`
+                kUnknown, // des sommets réécrits (les mêmes) rendent la boîte du maillage inconnue, aucun dessin n'est écarté
+                kGiven,   // G1480 : réécrits, puis bornés par celui qui les écrit (skinning)
+            };
+            // `merged` : dessins des captures lus en table, sans rien relier (G1481).
+            const auto capture = [&](Bounds bounds, bool merged = true) -> std::pair<std::vector<std::byte>, rd::GiStats>
             {
                 GiScene scene(backend);
                 REQUIRE(scene.gpu.device);
+                scene.renderer->setDrawMerging(merged);
                 buildCornell(scene);
                 const rd::MeshData block = box({0, 0, 0}, {0.15f, 0.2f, 0.1f}, {0.2f, 0.4f, 0.9f}, "cornell.block");
                 for (const glm::vec3 &at : {glm::vec3(-1.2f, 0.3f, -1.1f), glm::vec3(1.3f, 0.4f, 0.9f), glm::vec3(0.1f, 2.2f, -1.4f)})
@@ -413,10 +420,15 @@ TEST_SUITE("renderer/gi/gpu")
                     rd::Mesh &mesh = scene.add(block);
                     mesh.setPosition(at);
                     CHECK(mesh.staticVertices());
-                    if (unbounded)
+                    if (bounds != Bounds::kOwn)
                     {
                         REQUIRE(mesh.updateVertices(block.vertices).has_value());
                         CHECK_FALSE(mesh.staticVertices());
+                        CHECK_FALSE(mesh.vertexBounds().valid());
+                    }
+                    if (bounds == Bounds::kGiven)
+                    {
+                        mesh.setDeformedBounds({glm::vec3(-0.15f, -0.2f, -0.1f), glm::vec3(0.15f, 0.2f, 0.1f)});
                     }
                 }
                 rd::GiFeature &gi = scene.addGi(fastSettings());
@@ -428,8 +440,14 @@ TEST_SUITE("renderer/gi/gpu")
                 scene.gpu.expectNoValidationErrors();
                 return {rd::encodeIrradianceVolume(*data), gi.stats()};
             };
-            const auto [culled, few] = capture(false);
-            const auto [whole, more] = capture(true);
+            const auto [culled, few] = capture(Bounds::kOwn);
+            const auto [whole, more] = capture(Bounds::kUnknown);
+            const auto [given, asFew] = capture(Bounds::kGiven);
+            const auto [oneByOne, sameFew] = capture(Bounds::kOwn, false);
+            CHECK((given == culled));
+            CHECK(asFew.drawsRecorded == few.drawsRecorded);
+            CHECK((oneByOne == culled));
+            CHECK(sameFew.drawsRecorded == few.drawsRecorded);
             CHECK(few.drawsReplayed == 9);
             CHECK(more.drawsReplayed == 9);
             CHECK(few.probesCaptured == more.probesCaptured);

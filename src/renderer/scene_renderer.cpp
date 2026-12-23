@@ -958,7 +958,7 @@ SceneRenderer::TransmissionRead SceneRenderer::transmissionRead() const
     TransmissionRead read{.area = {}, .levels = 1};
     for (const SceneDraw &draw : draws_)
     {
-        if (!draw.transmission)
+        if (!draw.transmission || draw.culled)
         {
             continue;
         }
@@ -1082,6 +1082,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
     const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
     SceneDraw draw;
     std::uint32_t pushSize = 0;
+    bool bounded = false;
     const bool plain = !lines && debugView_ == DebugView::kNone && !lightmapStream && !mesh.instanced();
     if (const RecordMemo *memo = plain ? findMemo(mesh, drawProgram) : nullptr; memo != nullptr)
     {
@@ -1089,6 +1090,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         draw.prepassPipeline = memo->prepassPipeline;
         draw.mergeable = memo->mergeable;
         pushSize = memo->pushSize;
+        bounded = memo->keepsVertices;
     }
     else
     {
@@ -1098,6 +1100,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         }
         // Taille de la révision qui a construit CE pipeline (après un rechargement qui ne se lie pas, c'est l'ancienne).
         pushSize = pipelines_.pushConstantSize(draw.pipeline);
+        bounded = keepsVertices(drawProgram);
         if (plain)
         {
             recordMemos_.push_back({.program = drawProgram.id(),
@@ -1109,7 +1112,8 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
                                     .pipeline = draw.pipeline,
                                     .prepassPipeline = draw.prepassPipeline,
                                     .pushSize = pushSize,
-                                    .mergeable = draw.mergeable});
+                                    .mergeable = draw.mergeable,
+                                    .keepsVertices = bounded});
         }
     }
     // Les valeurs sont celles de CE dessin : copiées maintenant.
@@ -1164,6 +1168,13 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         draw.baseVertex = 0;
     }
     draw.instanceCount = mesh.instanceCount();
+    if (mesh.vertexBounds().valid() && draw.instanceBuffer.isNull()) // sinon : inconnue (sommets réécrits)
+    {
+        // Le modèle du bloc est celui que lisent les shaders (relatif à la caméra en rendu relatif), pour CE dessin.
+        glm::mat4 model(1.0f);
+        std::memcpy(&model, mesh.modelBlock().data(), sizeof model);
+        draw.bounds = mesh.vertexBounds().around(model);
+    }
     // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
     if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
     {
@@ -1172,13 +1183,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         geometry.modelOffset = modelOffset;
         geometry.materialGroup = draw.textureGroup;
         geometry.frontFace = mesh.frontFace();
-        if (mesh.staticVertices() && mesh.localBounds().valid()) // sinon : inconnue (skinning, sommets réécrits)
-        {
-            // Le modèle du bloc est celui que lisent les shaders (relatif à la caméra en rendu relatif), pour CE dessin.
-            glm::mat4 model(1.0f);
-            std::memcpy(&model, mesh.modelBlock().data(), sizeof model);
-            geometry.bounds = mesh.localBounds().transformed(model);
-        }
+        geometry.bounds = draw.bounds; // les programmes de la capture sont ceux du moteur
         if (!geometry.materialGroup.isNull())
         {
             for (const rhi::ReflectedBinding &b : drawProgram.reflection().bindings)
@@ -1195,8 +1200,43 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         geometry_.push_back(geometry);
         geometrySignature_ = mixPassSignature(geometrySignature_, captureSignature(mesh, draw.textureGroup));
     }
+    if (!bounded)
+    {
+        draw.bounds = Aabb::empty();
+    }
     draws_.push_back(std::move(draw));
     return {};
+}
+
+// Vertex shader du moteur : il pose les sommets par la matrice du modèle, sans les déplacer.
+bool SceneRenderer::keepsVertices(const ShaderProgram &program) const
+{
+    const std::filesystem::path &file = program.vertexFile();
+    return std::ranges::any_of(std::array{"mesh.vert", "mesh_textured.vert", "mesh_pbr.vert"},
+                               [&](const char *name) { return file == shaderDirectory_ / name; });
+}
+
+void SceneRenderer::cullDraws()
+{
+    culledCount_ = 0;
+    if (!frustumCulling_)
+    {
+        return;
+    }
+    // Matrice des vertex shaders de l'image, décalage du sous-pixel compris.
+    const Frustum frustum = Frustum::fromMatrix(glm::make_mat4(cameraData_.matrix));
+    for (SceneDraw &draw : draws_)
+    {
+        if (!draw.bounds.valid())
+        {
+            continue;
+        }
+        // Arrondi des positions calculées par le GPU.
+        const glm::vec3 reach = glm::max(glm::abs(draw.bounds.min), glm::abs(draw.bounds.max));
+        const glm::vec3 slack(1e-5f * std::max({reach.x, reach.y, reach.z}));
+        draw.culled = frustum.outside({draw.bounds.min - slack, draw.bounds.max + slack});
+        culledCount_ += draw.culled ? 1u : 0u;
+    }
 }
 
 // Ancienne signature : comportement d'avant M8 (programme imposé obligatoire), fil de fer de la caméra donnée.
@@ -1326,7 +1366,8 @@ core::Result<> SceneRenderer::uploadFrameRing()
         slot.modelBuffer = ring_.buffer();
     }
     modelSliceGroup_ = slot.model;
-    if (!mergedDraws_.empty() && (slot.table.isNull() || slot.tableBuffer != ring_.buffer()))
+    const bool replayedFromTable = mergeSupported_ && mergeDraws_ && !geometry_.empty(); // G1481
+    if ((!mergedDraws_.empty() || replayedFromTable) && (slot.table.isNull() || slot.tableBuffer != ring_.buffer()))
     {
         rhi::BindGroupDesc group;
         group.entries.push_back({.binding = 0, .type = rhi::BindingType::kStorageBuffer, .buffer = ring_.buffer()});
@@ -1342,6 +1383,8 @@ core::Result<> SceneRenderer::uploadFrameRing()
     }
     modelTableGroup_ = slot.table;
     frameResources_.modelGroup = modelSliceGroup_;
+    frameResources_.modelTable = replayedFromTable ? modelTableGroup_ : rhi::BindGroupHandle{};
+    frameResources_.modelRowBytes = static_cast<std::uint32_t>(modelSliceStride_);
     frameResources_.buffer = ring_.buffer();
     // Une seule écriture pour toute l'image, dans une zone que plus aucune image en vol ne lit.
     return ring_.write(0, std::span<const std::byte>(ringBytes_));
@@ -1507,6 +1550,10 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
     for (std::size_t k = 0; k < count; ++k)
     {
         const SceneDraw &draw = draws_[transmission ? order[k] : merged ? plays_[k].draw : k];
+        if (draw.culled)
+        {
+            continue; // hors champ
+        }
         if (prepass && draw.prepassPipeline.isNull() && !draw.customPrepass)
         {
             continue; // dessin externe, lignes, fil de fer : seulement dans la passe de scène
@@ -1815,7 +1862,8 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.history = history;
     key.previousHistory = previousValid;
     // M10 bis L9 : passes de transmission seulement pour une image qui a un dessin transmissif.
-    transmissionDraws_ = static_cast<std::uint32_t>(std::ranges::count_if(draws_, [](const SceneDraw &d) { return d.transmission; }));
+    transmissionDraws_ =
+        static_cast<std::uint32_t>(std::ranges::count_if(draws_, [](const SceneDraw &d) { return d.transmission && !d.culled; }));
     transmissionThisFrame_ = transmissionDraws_ > 0;
     key.transmission = transmissionThisFrame_;
     if (halfTiles_ != 0)
@@ -2428,6 +2476,7 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     {
         return r;
     }
+    cullDraws();
     if (auto r = mergeDraws(); !r) // G1462 : ajoute ses lignes à l'anneau
     {
         return r;

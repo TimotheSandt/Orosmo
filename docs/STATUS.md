@@ -96,6 +96,24 @@ Branche `fix/M10bis-perf3-lampes` (2026-12-23), sur `dev` (#202).
   (`tests/anim/crowd_tests.cpp`), Vulkan et OpenGL. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G142*,*lights.glsl*,*one crowd agent*"`.
   Démo : `make run ARGS="--lights 100"`.
 
+## M10 bis, performances : beaucoup d'objets avec les ombres et l'éclairage global (`fix/M10bis-perf4-geometrie`, G1480 à G1485)
+
+Branche `fix/M10bis-perf4-geometrie` (2026-12-23), sur `fix/M10bis-perf4-base` (#205, #206 et #207).
+- **Boîte des personnages animés** (G1480) : `Mesh::vertexBounds`, `setDeformedBounds`, calculée d'après la pose par `renderer::SkinnedGeometry`.
+- **Captures des sondes** (G1481, G1485) : `captureFaceMask` écarte d'une face ce qui ne peut y écrire aucun texel ; dessins rangés par état
+  (`StateOrder`), matrices lues en table (`FrameResources::modelTable`) ; portée d'une lumière vérifiée d'abord.
+- **Vues d'ombre** (G1482) : casters préparés une fois par image, matrice par instance (`OROSMO_SHADOW_MERGED`), rien de relié entre deux.
+- **Rejet hors champ** (G1483) : `SceneRenderer::setFrustumCulling` (allumé), `culledDrawCount`.
+- **Foule dans la pré-passe** (G1484) : option éteinte, `CrowdRenderer::setDepthPrepass`, `SceneRenderSystem::setCrowdDepthPrepass`.
+- **Mesuré** (`docs/PERF_BUDGETS.md`, « Beaucoup d'objets avec les ombres et l'éclairage global ») : 1000 personnages avec ombres et éclairage
+  global : GPU 22,5 → 6,9 ms, processeur 110 → 8,7 ms ; 100 personnages : 6,2 → 5,0 et 14,9 → 3,1. Avec les ombres seules : 5,5 → 5,2 et
+  14,8 → 6,6. Sans ombres ni éclairage global, et dans l'image complète : rien de changé.
+- **Image** : identique à l'octet sur le GPU (Vulkan, 10 configurations du banc et la scène `lighting`) ; en pilotes logiciels, six configurations en Vulkan et en OpenGL,
+  validation 0 message : identique, sauf une à 1/255.
+- **Tests** : « G1480 » (`tests/anim/model_copies_tests.cpp`), « G1481 » (`probe_volume_tests.cpp`), « GI captures… » (`gi_tests.cpp`), « G1482 »
+  (`shadow_tests.cpp`), « G1483 » (`scene_tests.cpp`), « G1484 » (`crowd_tests.cpp`), Vulkan et OpenGL. Commande :
+  `cd apps/demo && ./bin/tests/tests -tc="*G148*,GI captures*"`.
+
 ## M10 bis, performances : copies de modèles et dessins regroupés (`fix/M10bis-perf3-modeles`, G1460 à G1467)
 
 Branche `fix/M10bis-perf3-modeles` (2026-12-23), depuis `dev`.

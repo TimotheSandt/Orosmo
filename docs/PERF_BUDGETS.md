@@ -658,6 +658,52 @@ Forward ou forward+, lumières ponctuelles de 6 m de portée, total calibré en 
 | Forward | 0,97 | 1,16 | 1,53 | 2,17 | 4,5 |
 | Forward+ | 0,93 | 1,02 | 1,23 | 1,52 | 3,1 |
 
+### Beaucoup d'objets avec les ombres et l'éclairage global (2026-12-23, G1480 à G1485)
+
+Même banc et même calibrage que ci-dessous, 1430 × 1683, Vulkan, release. « Avant » : `aa064858` (copies de modèles et
+boucle des lumières comprises). Image identique à l'octet dans toutes ces lignes. « Ombres » : soleil, ombres douces ; « GI » : 300 sondes et
+une lampe qui bouge, donc des captures à chaque image.
+
+| GPU par image, ms | Avant | Après | Passe qui change |
+| --- | ---: | ---: | --- |
+| 1000 personnages, ombres et GI (*) | 20,7 à 22,5 | **6,5 à 6,9** | `gi.capture` 15,3 → 0,43 ; `shadow.atlas` 0,81 → 0,35 |
+| 100 personnages, ombres et GI | 6,2 | **5,0** | `gi.capture` 1,32 → 0,27 |
+| 1000 cubes séparés, ombres et GI | 5,8 | 5,4 | `gi.capture` 0,51 → 0,22 |
+| 1000 personnages, ombres | 5,5 | 5,2 | `shadow.atlas` 0,71 → 0,42 |
+| 1000 personnages dont la plupart hors champ (*) | 1,31 | **0,69** | `depth-prepass` 0,33 → 0,03 ; `scene` 0,31 → 0,02 |
+| 1000 personnages, ni ombres ni GI | 1,81 | 1,80 | aucune |
+| Image complète, tous les effets, peu d'objets (*) | 9,60 | 9,72 | aucune : dans le bruit |
+
+Témoin : la somme des passes que le lot ne touche pas (bloom, tonemapping, `half.guide`, `shadow.half`, `gi.project`), trois tours. (*) Témoin
+`post.bloom.down0` seul, deux tours. Scène `lighting` : image identique, total rapporté au témoin 34,2 → 34,6, dans le bruit. « gi.half » lit
+0,03 à 0,06 ms de plus quand `gi.capture` raccourcit, sans que son travail ait changé ; cause non cherchée, comprise dans les totaux.
+
+Processeur : fil principal, le plus petit des tours, sur une machine partagée (à comparer de gauche à droite) ; instructions et appels avec le
+pilote logiciel, qui ne dépendent pas de la charge.
+
+| Par image | Avant, ms | Après, ms | Instructions | Appels Vulkan |
+| --- | ---: | ---: | ---: | ---: |
+| 1000 personnages, ombres et GI | 110,5 | **8,7** | 494 → 37 M | 504 948 → 10 746 |
+| 1000 personnages, ombres | 14,8 | **6,6** | 50 → 25 M | 24 142 → 8 222 |
+| 100 personnages, ombres et GI | 14,9 | **3,1** | 50 → 6,5 M | 51 933 → 3 223 |
+| 1000 cubes séparés, ombres et GI | 7,3 | **3,2** | 41 → 13 M | 19 743 → 4 503 |
+| 1000 personnages, ni ombres ni GI | 4,7 | 4,1 | 17 à 19 M des deux côtés | 4 712 → 4 710 |
+| Tout × 100 (***) | 32,0 | **15,3** | 36 → 27 M | 9 555 → 5 039 |
+| Tout × 1000, image de 357 × 420 (**) | 66 | **21** | 254 → 124 M | 74 267 → 24 244 |
+
+(***) GPU inchangé (61,2 et 61,7) : ce sont les lampes. Instructions et appels avec 10 lampes de surface au lieu de 100.
+(**) Mesuré juste avant les dernières économies par objet ; instructions et appels avec 10 lampes de surface au lieu de 1000.
+
+Foule de 1000 membres dans la pré-passe (`CrowdRenderer::setDepthPrepass`, G1484, éteinte par défaut), un ou deux tours :
+
+| GPU par image, ms | Hors de la pré-passe | Dans la pré-passe |
+| --- | ---: | ---: |
+| 100 membres, ombres de contact | 4,75 | **4,05** |
+| 1000 membres, ombres de contact | 5,71 | 5,53 |
+| 1000 membres, ombres sans contact | **3,81** | 4,21 |
+| 1000 membres, TAA | **3,11** | 3,51 |
+| 1000 membres seuls | **1,49** | 1,82 |
+
 ### Copies de modèles, dessins regroupés, plans à relief (2026-12-23, G1460 à G1467)
 
 Banc de la comparaison par effet (une pièce, soleil, bloom, pré-passe), release, 1430 × 1683, Vulkan, deux ou trois tours entrelacés. GPU :

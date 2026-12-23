@@ -115,6 +115,11 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
     {
         const auto d = static_cast<std::uint32_t>(i);
         std::uint32_t found = kEnd;
+        if (draws_[i].culled)
+        {
+            groupOf[i - first] = kEnd; // hors champ (G1483) : ni groupe, ni dessin
+            continue;
+        }
         if (draws_[i].mergeable)
         {
             // Les primitives d'un modèle se suivent, puis recommencent pour la copie suivante : le groupe est souvent parmi les derniers.
@@ -187,6 +192,10 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
     {
         const std::uint32_t g = groupOf[i - first];
         const auto d = static_cast<std::uint32_t>(i);
+        if (g == kEnd)
+        {
+            continue;
+        }
         if (groups[g].merged < 0 || groups[g].lead == d)
         {
             plays_.push_back({.draw = d, .merged = groups[g].merged});

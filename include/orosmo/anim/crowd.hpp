@@ -33,6 +33,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <span>
 #include <vector>
@@ -110,6 +111,13 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     // tampons sont réécrits par le `setAgents` suivant.
     core::Result<CrowdDrawStats> draw(renderer::SceneRenderer &scene, bool wireframe = false);
 
+    // G1484 : la foule entre aussi dans la pré-passe de profondeur de l'image, s'il y en a une (défaut : non). Les ombres de contact sont
+    // alors calculées avant la scène (G1450) même avec une foule. À n'allumer que pour elles : dessiner la foule une fois de plus coûte
+    // sinon plus que ce qu'elle évite. L'image change près de la foule (ombres de contact sans l'image de retard, bords de la
+    // demi-résolution).
+    void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
+    bool depthPrepass() const noexcept { return depthPrepass_; }
+
     // M10 L8c : boîte MONDE de l'agent `agent` du dernier `setAgents` (vide hors limites) : chaque os pose la boîte, au repos, des
     // sommets qu'il influence dans les lots dessinés, par sa matrice de palette, puis la matrice de l'agent ; des poids dont la somme
     // n'est pas 1 sont suivis comme `poseBounds`. Contient tout sommet dessiné : rejet par vue d'ombre et cadre d'une ombre dédiée.
@@ -139,6 +147,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
         std::shared_ptr<renderer::ShaderProgram> program;
         // G1420 : le même sans le calcul des lumières de surface, compilé au premier dessin dans une scène qui n'en a pas.
         std::shared_ptr<renderer::ShaderProgram> programWithoutAreaLights;
+        // G1484 : ceux de la pré-passe (et de la scène qui la suit), par sortie des normales et par présence de lampes de surface.
+        std::map<std::vector<renderer::Define>, std::shared_ptr<renderer::ShaderProgram>> prepassPrograms;
         std::vector<renderer::Define> defines; // ceux de `program`
         std::shared_ptr<renderer::PbrMaterial>
             material; // son groupe, lu à chaque dessin (il change si les paramètres d'une copie changent)
@@ -146,9 +156,11 @@ class CrowdRenderer : public renderer::ShadowCasterSource
         renderer::GpuBuffer influences; // uvec4 os (relatifs à la peau + début de la peau) + vec4 poids par sommet
     };
     core::Result<std::shared_ptr<renderer::ShaderProgram>> batchProgram(Batch &batch, bool areaLights);
+    core::Result<std::shared_ptr<renderer::ShaderProgram>> prepassProgram(Batch &batch, const renderer::SceneDrawInfo &info);
 
     rhi::Device &device_;
     renderer::PipelineCache &pipelines_;
+    bool depthPrepass_ = false;
     renderer::ShaderLibrary *library_ = nullptr; // M10 L8c : variante d'ombre, compilée au premier besoin
     std::filesystem::path shaderDirectory_;
     std::shared_ptr<renderer::ShaderProgram> shadowProgram_;

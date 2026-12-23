@@ -26,16 +26,17 @@ core::Vec3 safeNormalize(const core::Vec3 &v)
 
 void jointPalette(const assets::SkinData &skin, std::span<const core::Mat4> world, int meshNode, std::span<core::Mat4> palette)
 {
-    const core::Mat4 toMesh = meshNode >= 0 && static_cast<std::size_t>(meshNode) < world.size()
-                                  ? glm::inverse(world[static_cast<std::size_t>(meshNode)])
-                                  : core::Mat4(1.0f);
+    // Le nœud d'un maillage à peau est le plus souvent à l'origine du modèle : rien à inverser, et un produit de moins par os.
+    const bool placed =
+        meshNode >= 0 && static_cast<std::size_t>(meshNode) < world.size() && world[static_cast<std::size_t>(meshNode)] != core::Mat4(1.0f);
+    const core::Mat4 toMesh = placed ? glm::inverse(world[static_cast<std::size_t>(meshNode)]) : core::Mat4(1.0f);
     for (std::size_t j = 0; j < skin.joints.size() && j < palette.size(); ++j)
     {
         const int node = skin.joints[j];
         const core::Mat4 jointWorld =
             node >= 0 && static_cast<std::size_t>(node) < world.size() ? world[static_cast<std::size_t>(node)] : core::Mat4(1.0f);
         const core::Mat4 inverseBind = j < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[j] : core::Mat4(1.0f);
-        palette[j] = toMesh * jointWorld * inverseBind;
+        palette[j] = placed ? toMesh * jointWorld * inverseBind : jointWorld * inverseBind;
     }
 }
 
@@ -187,11 +188,23 @@ core::Result<> SkinnedModel::setPose(const Pose &pose)
         if (&e != &first && e.skin == first.skin && e.node == first.node) // même peau, même nœud (primitives d'un maillage)
         {
             std::ranges::copy(first.output->palette(), palette.begin());
-            continue;
         }
-        jointPalette(skins_[static_cast<std::size_t>(e.skin)], world_, e.node, palette);
+        else
+        {
+            jointPalette(skins_[static_cast<std::size_t>(e.skin)], world_, e.node, palette);
+        }
+        e.output->palettePosed();
     }
+    followBounds();
     return render_->exchangeNodeMatrices(world_);
+}
+
+void SkinnedModel::followBounds() const noexcept
+{
+    for (const Entry &e : entries_)
+    {
+        render_->mesh(e.mesh).setDeformedBounds(e.output->bounds());
+    }
 }
 
 core::Result<> SkinnedModel::dispatch(rhi::CommandEncoder &encoder)
@@ -230,6 +243,10 @@ core::Result<> SkinnedModel::dispatchAll(rhi::CommandEncoder &encoder, std::span
         {
             return r;
         }
+    }
+    for (const SkinnedModel *model : models)
+    {
+        model->followBounds();
     }
     return {};
 }

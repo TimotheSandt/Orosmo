@@ -352,8 +352,8 @@ mode qui garde son historique, `UpscaleInput::resetHistory` réduit à la demand
 
 `GiFeature` (`gi`, M10 L6) est un plugin du graphe. Il demande au renderer de garder les dessins opaques de l'image
 (`RenderFeature::wantsSceneGeometry`, `FrameResources::geometry` : maillage, programme, matériau, décalage du modèle) et les rejoue
-dans ses propres vues : `gi.capture` (six faces basse résolution par sonde du budget, ciel puis géométrie avec
-`gi_capture.vert/frag`, éclairage direct, ombres, grille précédente, émission), `gi.project` (compute : un groupe de travail par
+dans ses propres vues : `gi.capture` (six faces basse résolution par sonde du budget, chacune avec les seuls dessins qui peuvent y écrire un
+texel, `captureFaceMask` ; matrices lues en table, `FrameResources::modelTable` ; ciel puis géométrie avec `gi_capture.vert/frag`, éclairage direct, ombres, grille précédente, émission), `gi.project` (compute : un groupe de travail par
 sonde et par tâche, harmoniques sphériques d'ordre 2 et moments de distance octaédriques mélangés avec l'hystérésis),
 `gi.reflection.capture` et `gi.reflection.filter` (carte octaédrique par sonde de reflet, un niveau par rugosité ; les échantillons
 d'un niveau, les mêmes pour tous ses texels, sont calculés une fois par le processeur). Les données

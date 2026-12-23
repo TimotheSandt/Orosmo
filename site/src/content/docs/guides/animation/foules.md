@@ -141,6 +141,20 @@ projet](/projet/etat/).
 
 La démo `--scene anim` dessine 1000 agents avec 2 primitives skinnées : 2 draw calls, 2000 instances. Pour la voir : `make all-debug` puis `apps/demo/bin/debug/main --scene anim`.
 
+### Foule et ombres de contact
+
+Une foule n'est pas dans la pré-passe de profondeur (*depth pre-pass*), ce qui ramène les [ombres de contact](/guides/rendu-3d/ombres/) à leur
+ancienne méthode, plus chère. Vous pouvez l'y mettre :
+
+```cpp
+crowd->setDepthPrepass(true);          // une foule à vous
+system.setCrowdDepthPrepass(true);     // toutes celles de SceneRenderSystem
+```
+
+C'est éteint par défaut, parce que la foule est alors dessinée une fois de plus. Mesuré sur un Intel Arc intégré, en 1430 × 1683 : avec les
+ombres de contact, l'image passe de 4,75 à 4,05 ms pour 100 membres et de 5,71 à 5,53 ms pour 1000. **Sans ombres de contact, vous y perdez**
+environ 0,4 ms. L'image change un peu autour des membres.
+
 ## Niveaux de détail
 
 Avec la scène à entités, les membres d'une foule (`DrawMode::kCrowd`) loin de la caméra peuvent être dessinés par un modèle plus
@@ -168,7 +182,6 @@ Mesuré sur un GPU intégré Intel Arc, pour un personnage de 10 147 sommets et 
 - Limites :
   - pas de culling par agent : tout le lot est dessiné ;
   - pas d'AOV ni de vecteurs de mouvement, donc pas de TAA ni de flou de mouvement sur la foule ;
-  - la foule ne projette pas d'ombres ;
   - les palettes sont calculées sur le CPU à chaque `setAgents` (pas d'évaluation des clips sur le GPU).
 - Une normale est déformée par `mat3(modèle × palette)` : exact sans échelle non uniforme.
 - Le pipeline instancié ne suit pas la face avant d'une transformation miroir.

@@ -15,6 +15,7 @@
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
+#include <orosmo/renderer/mesh_pool.hpp>
 #include <orosmo/renderer/object_set.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
@@ -2570,6 +2571,78 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK((scene.shadows->setCasterRevision(id, 1).error().code == orosmo::core::ErrorCode::kNotFound));
             scene.shadows->removeCaster(id);
             scene.frame();
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1482 casters of one geometry are drawn together: one call per view for a repeated mesh, same shadows as one by one")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            ShadowScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            auto tile = rd::Mesh::create(*scene.gpu.device, quadData(-0.7f, -0.7f, 0.7f, 0.7f, 2.0f, 1.0f, "tile"));
+            REQUIRE(tile.has_value());
+            rd::MeshPool pool;
+            std::vector<rd::Mesh> sizes;
+            sizes.reserve(5);
+            std::vector<rd::ShadowFeature::CasterId> ids;
+            const auto add = [&](const rd::Mesh &mesh, const glm::vec3 &at)
+            {
+                auto id = scene.shadows->addMeshCaster(mesh, rd::Aabb::empty(), rd::CasterMobility::kMovable);
+                REQUIRE(id.has_value());
+                REQUIRE(scene.shadows->setCasterPlacement(*id, glm::translate(glm::mat4(1.0f), at)).has_value());
+                ids.push_back(*id);
+            };
+            for (int i = 0; i < 12; ++i)
+            {
+                add(*tile, {-6.0f + 4.0f * static_cast<float>(i % 4), 0.0f, -4.0f + 4.0f * static_cast<float>(i / 4)});
+            }
+            for (int i = 0; i < 5; ++i)
+            {
+                const float half = 0.3f + 0.1f * static_cast<float>(i);
+                auto mesh = pool.create(*scene.gpu.device, quadData(-half, -half, half, half, 1.5f, 1.0f, "size"));
+                REQUIRE(mesh.has_value());
+                sizes.push_back(std::move(*mesh));
+                add(sizes.back(), {-6.0f + 3.0f * static_cast<float>(i), 0.0f, 7.0f});
+            }
+            add(*tile, {400.0f, 0.0f, 0.0f}); // boîte tenue par le maillage (G1480) : hors de toutes les vues
+            const auto all = [&](rd::TransparentShadowMode mode)
+            {
+                for (const auto id : ids)
+                {
+                    REQUIRE(scene.shadows->setCasterTransparency(id, {mode, 1.0f, 0.5f}).has_value());
+                }
+                return scene.frame();
+            };
+            const auto image = [&]
+            {
+                std::vector<int> pixels;
+                for (int y = 0; y < static_cast<int>(kSize); ++y)
+                {
+                    for (int x = 0; x < static_cast<int>(kSize); ++x)
+                    {
+                        pixels.push_back(rgba(scene.gpu.pixel(scene.out, x, y))[0]);
+                    }
+                }
+                return pixels;
+            };
+            // Masqué au-dessus du seuil : la même ombre, une matrice en push constants et un appel par objet.
+            const rd::ShadowStats one = all(rd::TransparentShadowMode::kMasked);
+            const auto expected = image();
+            CHECK(one.drawCalls == one.casterInstances);
+            const rd::ShadowStats merged = all(rd::TransparentShadowMode::kFull);
+            CHECK(image() == expected);
+            CHECK(merged.casterInstances == one.casterInstances);
+            CHECK(merged.casterInstances <= 2u * 17u); // le dernier est écarté
+            CHECK(merged.casterInstances >= 17u);
+            CHECK(merged.drawCalls <= 2u * 6u); // le carreau répété, puis un appel par taille
+            CHECK(scene.red(-6.0f, -4.0f) < scene.red(-4.0f, -4.0f));
+            // Une ombre retirée au milieu de la suite ne déplace pas les autres.
+            REQUIRE(scene.shadows->setCasterTransparency(ids[5], {rd::TransparentShadowMode::kNone, 1.0f, 0.5f}).has_value());
+            scene.frame();
+            CHECK(scene.red(-2.0f, 0.0f) > scene.red(-6.0f, 0.0f));
             scene.gpu.expectNoValidationErrors();
         }
     }

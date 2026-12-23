@@ -17,6 +17,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -734,5 +735,94 @@ TEST_SUITE("anim/model-copies/gpu")
         CHECK(*first != *other);
         CHECK(cache.primitiveCount() == 2);
         CHECK(*cache.primitive(*a.device, prim, false, "arm") == *first); // toujours partagée sur le sien
+    }
+
+    TEST_CASE("G1480 Mesh::vertexBounds follows the skinned vertices the draw reads: rest, posed, dispatched, neighbour and CPU path")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            tests::TempDir dir("model_copies");
+            const fs::path path = writeArm(dir.path);
+            Stage s(backend);
+            auto loader = as::ModelLoader::create(*s.context);
+            REQUIRE(loader.has_value());
+            for (const bool cpu : {false, true})
+            {
+                CAPTURE(cpu);
+                std::vector<std::unique_ptr<an::AnimatedModel>> arms;
+                for (int i = 0; i < 16; ++i)
+                {
+                    auto arm = an::AnimatedModel::create(*s.context, *loader, path, {.forceCpuSkinning = cpu});
+                    REQUIRE(arm.has_value());
+                    REQUIRE((*arm)->play(i % 2 == 0 ? "bend" : "twist").has_value());
+                    arms.push_back(std::move(*arm));
+                }
+                // Tous les sommets lus sur le GPU sont dans la boîte ; `slack` : agrandissement permis de leur propre boîte.
+                const auto check = [&](std::size_t i, float slack)
+                {
+                    CAPTURE(i);
+                    const rd::Mesh &mesh = arms[i]->renderModel().mesh(0);
+                    CHECK_FALSE(mesh.staticVertices());
+                    const rd::Aabb box = mesh.vertexBounds();
+                    REQUIRE(box.valid());
+                    const std::size_t floats = 8 * rd::kPbrVertexFloats;
+                    auto bytes = s.gpu->readBuffer(mesh.vertexBuffer(),
+                                                   static_cast<std::uint64_t>(mesh.vertexOffset()) * rd::kPbrVertexFloats * 4, floats * 4);
+                    REQUIRE(bytes.has_value());
+                    std::vector<float> got(floats);
+                    std::memcpy(got.data(), bytes->data(), bytes->size());
+                    rd::Aabb real = rd::Aabb::empty();
+                    for (std::size_t v = 0; v < floats; v += rd::kPbrVertexFloats)
+                    {
+                        real.merge({{got[v], got[v + 1], got[v + 2]}, {got[v], got[v + 1], got[v + 2]}});
+                    }
+                    CHECK(glm::all(glm::lessThanEqual(box.min, real.min + 1e-4f)));
+                    CHECK(glm::all(glm::greaterThanEqual(box.max, real.max - 1e-4f)));
+                    CHECK(glm::all(glm::greaterThanEqual(box.min, real.min - slack)));
+                    CHECK(glm::all(glm::lessThanEqual(box.max, real.max + slack)));
+                };
+                const auto poseAll = [&](float step)
+                {
+                    for (const auto &arm : arms)
+                    {
+                        REQUIRE(arm->update(step).has_value());
+                    }
+                };
+                poseAll(0.6f);
+                if (!cpu)
+                {
+                    check(3, 4.0f); // posé, pas encore déformé : les sommets au repos sont lus
+                }
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        for (const auto &arm : arms)
+                        {
+                            REQUIRE(arm->dispatch(e).has_value());
+                        }
+                    });
+                for (std::size_t i = 0; i < arms.size(); ++i)
+                {
+                    check(i, 0.8f);
+                }
+                poseAll(0.35f); // sommets d'avant sur le GPU, nouvelle palette sur le processeur
+                check(5, 4.0f);
+                // Deux copies du même bloc envoyées ensemble : celle qui est entre elles garde ses sommets d'avant.
+                if (!cpu)
+                {
+                    const std::array<const an::AnimatedModel *, 2> pair{arms[9].get(), arms[11].get()};
+                    s.gpu.run([&](CommandEncoder &e) { REQUIRE(an::AnimatedModel::dispatchAll(e, pair).has_value()); });
+                    check(9, 0.8f);
+                    check(10, 4.0f);
+                    check(11, 0.8f);
+                    // Des sommets écrits par l'application : boîte inconnue.
+                    rd::Mesh &mesh = arms[0]->renderModel().mesh(0);
+                    const std::vector<float> moved(3, 9.0f);
+                    REQUIRE(mesh.updateVertices(moved).has_value());
+                    CHECK_FALSE(mesh.vertexBounds().valid());
+                }
+            }
+            CHECK(s.gpu->validationErrorCount() == 0);
+        }
     }
 }

@@ -14,12 +14,6 @@ Aabb Aabb::empty() noexcept
     return {glm::vec3(kMax), glm::vec3(-kMax)};
 }
 
-void Aabb::merge(const Aabb &other) noexcept
-{
-    min = glm::min(min, other.min);
-    max = glm::max(max, other.max);
-}
-
 Aabb Aabb::transformed(const glm::mat4 &transform) const noexcept
 {
     // Arvo : chaque axe de sortie est la translation plus la somme, sur les axes d'entrée, du min et du max des produits.

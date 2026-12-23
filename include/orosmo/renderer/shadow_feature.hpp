@@ -17,12 +17,14 @@
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/instance_batch.hpp"
 #include "orosmo/renderer/light.hpp"
+#include "orosmo/renderer/mesh.hpp"
 #include "orosmo/renderer/object_set.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_feature.hpp"
 #include "orosmo/renderer/shadow_caster_source.hpp"
 #include "orosmo/renderer/shader_library.hpp"
 #include "orosmo/renderer/shadows.hpp"
+#include "orosmo/renderer/state_order.hpp"
 #include "orosmo/renderer/transparent_shadow.hpp"
 #include "orosmo/rhi/device.hpp"
 
@@ -357,7 +359,8 @@ class ShadowFeature : public RenderFeature
     const ShadowSettings &settings() const noexcept { return settings_; }
 
     // Casters (non possédés : ils doivent vivre jusqu'à leur retrait ou au dernier endFrame). `localBounds` : boîte du maillage
-    // (culling par vue) ; invalide : toujours dessiné. Un maillage avec ses propres données d'instance est refusé (kUnsupported).
+    // (culling par vue) ; invalide : celle que le maillage connaît à chaque image (`Mesh::vertexBounds`, G1480), sinon toujours dessiné. Un
+    // maillage avec ses propres données d'instance est refusé (kUnsupported).
     core::Result<CasterId> addMeshCaster(const Mesh &mesh, const Aabb &localBounds, CasterMobility mobility);
     // Tous les objets de `objects` (culling et LOD par vue d'ombre ; LOD choisi depuis la caméra), maillages de `meshes`.
     CasterId addObjectCasters(ObjectSet &objects, const InstanceRenderer &meshes, CasterMobility mobility);
@@ -464,7 +467,43 @@ class ShadowFeature : public RenderFeature
         ObjectCasters objects;
         SourceCasters source;
     };
-    // Dessin d'une vue : un maillage (matrice complète en push constants) ou un lot instancié (tampon de l'image).
+    // G1482 : caster maillage de l'image, préparé une fois pour toutes ses vues (`frameMeshes_`, rangés par état : ceux d'un même état se
+    // suivent dans chaque vue, dessinés sans rien relier entre eux).
+    struct FrameMesh
+    {
+        const Mesh *mesh = nullptr;
+        std::uint32_t state = 0; // dans frameStates_
+        CasterMobility mobility = CasterMobility::kStatic;
+        std::uint64_t group = 0;
+        std::uint64_t digest = 0; // tout ce qui change son ombre : place, forme, révision, transparence
+        Aabb bounds;              // monde ; non valide : inconnue, jamais écarté
+        glm::mat4 model{1.0f};
+        TransparentShadow transparency;
+    };
+    struct MeshState
+    {
+        rhi::BufferHandle vertices; // un tampon n'a qu'une disposition de sommets (`Mesh::share`, `MeshPool`)
+        rhi::BufferHandle indices;
+        bool alphaTest = false;
+        bool operator==(const MeshState &) const = default;
+        std::size_t hash() const noexcept { return hashHandles({vertices.index, indices.index, alphaTest ? 1u : 0u}); }
+    };
+    // Ce que le rejet par vue lit de chaque caster, à part : des milliers de casters pour des dizaines de vues.
+    struct MeshCull
+    {
+        Aabb bounds;
+        bool bounded = false;
+        bool movable = false;
+        bool dedicated = false;
+    };
+    // Maillages qui se suivent avec les mêmes sommets : un appel à instances, une matrice (clip × modèle) chacune dans frameMatrices_.
+    struct MeshRun
+    {
+        std::uint32_t mesh = 0; // dans frameMeshes_
+        std::uint32_t first = 0;
+        std::uint32_t count = 0;
+    };
+    // Autre dessin d'une vue : un maillage seul (matrice complète en push constants) ou un lot instancié (tampon de l'image).
     struct CasterDraw
     {
         const Mesh *mesh = nullptr;
@@ -472,10 +511,20 @@ class ShadowFeature : public RenderFeature
         glm::mat4 matrix{1.0f}; // maillage : clip × modèle ; instancié : clip
         std::uint32_t firstInstance = 0;
         std::uint32_t instanceCount = 0;
-        TransparentShadow transparency; // maillage : mode (kMasked / kDithered : programme à rejet) ; instancié : toujours kFull
         // M10 L8c : dessin d'une source (`mesh` nul) : éléments [firstInstance, + instanceCount) de sa liste de l'image, `matrix` : clip
         ShadowCasterSource *source = nullptr;
         glm::mat4 model{1.0f}; // M10 bis L11 : maillage : modèle (matrix = clip × model), pour redessiner dans une autre vue
+    };
+    struct ViewDraws
+    {
+        glm::mat4 viewProjection{1.0f};
+        std::vector<std::uint32_t> meshes; // dans frameMeshes_
+        std::vector<MeshRun> runs;         // les mêmes, une fois la vue retenue
+        std::vector<CasterDraw> others;
+        bool empty() const noexcept { return meshes.empty() && others.empty(); }
+        void clear() noexcept;
+        void append(const ViewDraws &draws);
+        void retarget(const glm::mat4 &clip); // même contenu, dessiné dans une autre vue
     };
     enum class Action : std::uint8_t
     {
@@ -538,15 +587,15 @@ class ShadowFeature : public RenderFeature
         ViewKey key;
         AtlasTile tile;
         Action action = Action::kNone;
-        std::vector<CasterDraw> staticDraws; // dans le cache (kStaticCopy) ou dans l'atlas (kFull : statiques + mobiles)
-        std::vector<CasterDraw> movableDraws;
+        ViewDraws staticDraws; // dans le cache (kStaticCopy) ou dans l'atlas (kFull : statiques + mobiles)
+        ViewDraws movableDraws;
         // M10 bis L11 (G156) : recopie du cache décalée (colonnes, rangées, profondeur ajoutée) et bandes entrantes dessinées depuis la
         // géométrie fixe (pixels de la tuile, dessins de la vue de l'image).
         glm::ivec2 cacheOffset{0};
         float cacheDepthBias = 0.0f;
         std::uint32_t stripCount = 0;
         std::array<TileRect, 2> strips{};
-        std::array<std::vector<CasterDraw>, 2> stripDraws;
+        std::array<ViewDraws, 2> stripDraws;
     };
 
     static constexpr std::uint32_t kCubeLayer = 2;
@@ -566,8 +615,12 @@ class ShadowFeature : public RenderFeature
     void collectRequests(const FrameData &frame, std::vector<Request> &requests);
     void allocateTiles(std::vector<Request> &requests);
     // `group` non nul : les casters de cette ombre dédiée seuls ; sinon, ceux qui ont la leur pour la lumière `light` sont écartés.
-    std::uint64_t gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, std::vector<CasterDraw> &draws,
+    std::uint64_t gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, ViewDraws &draws,
                                 std::uint64_t group, std::size_t light);
+    void collectFrameMeshes(); // G1482
+    // Casters maillages que la lumière `light`, de portée `reach`, peut éclairer (gardés pour les autres vues de cette lumière).
+    const std::vector<std::uint32_t> &meshesNear(std::size_t light, float reach);
+    void placeMeshes(ViewDraws &draws); // G1482 : matrices et suites d'une vue retenue
     bool servedFor(std::size_t light, std::uint64_t group) const noexcept;
     // M10 L8b : caster d'identifiant `id` (nul s'il n'y en a pas), par recherche dichotomique : `casters_` reste trié par identifiant
     // (ajouts en fin avec un identifiant croissant, retraits qui gardent l'ordre). Un caster par entité : des milliers de réglages
@@ -590,8 +643,16 @@ class ShadowFeature : public RenderFeature
     core::Result<> ensureContactMask(rhi::Extent2D size);
     core::Result<> declareContactMask(RenderGraphBuilder &builder, const HalfLightingTargets &targets);
     void updateContactView(const FrameData &frame);
-    core::Result<> drawCasters(rhi::CommandEncoder &e, const std::vector<CasterDraw> &draws);
-    core::Result<rhi::PipelineHandle> casterPipeline(const Mesh &mesh, bool instanced, bool alphaTest);
+    core::Result<> drawCasters(rhi::CommandEncoder &e, const ViewDraws &draws);
+    core::Result<> drawMeshRuns(rhi::CommandEncoder &e, const ViewDraws &draws);
+    enum class CasterKind : std::uint8_t
+    {
+        kSingle,    // clip × modèle en push constants
+        kAlphaTest, // le même, avec le rejet masqué ou tramé (REN-39)
+        kInstanced, // lot d'un ObjectSet : clip en push constants, modèle par instance
+        kMerged,    // G1482 : clip × modèle par instance
+    };
+    core::Result<rhi::PipelineHandle> casterPipeline(const Mesh &mesh, CasterKind kind);
     void writeGpuData(const glm::vec3 &origin);
 
     rhi::Device &device_;
@@ -606,6 +667,7 @@ class ShadowFeature : public RenderFeature
     std::vector<ShadowStatus> statuses_;
 
     std::shared_ptr<ShaderProgram> casterProgram_;
+    std::shared_ptr<ShaderProgram> mergedCasterProgram_; // G1482 : OROSMO_SHADOW_MERGED
     std::shared_ptr<ShaderProgram> instancedCasterProgram_;
     std::shared_ptr<ShaderProgram> alphaCasterProgram_; // REN-39 : OROSMO_SHADOW_ALPHA (rejet masqué / tramé)
     std::shared_ptr<ShaderProgram> clearProgram_;
@@ -629,6 +691,7 @@ class ShadowFeature : public RenderFeature
     rhi::BindGroupHandle copyGroup_;
     GpuBuffer dataBuffer_;
     GpuBuffer instanceBuffer_;
+    GpuBuffer matrixBuffer_; // frameMatrices_
     bool atlasFresh_ = true; // contenu indéfini : effacer l'atlas et le cache à la première passe
     bool cacheFresh_ = true;
 
@@ -636,6 +699,7 @@ class ShadowFeature : public RenderFeature
     std::map<ViewKey, ViewState> views_;
     std::vector<ViewKey> pending_; // vues mises à jour cette image, pas encore validées (enregistrement de la passe de l'atlas réussi)
     std::vector<Caster> casters_;
+    std::size_t lastCaster_ = 0; // findCaster : place du dernier trouvé
     // (lumière, groupe) des ombres dédiées qui ont une tuile cette image (triés).
     std::vector<std::pair<std::size_t, std::uint64_t>> served_;
     bool dedicatedWarned_ = false;
@@ -643,6 +707,15 @@ class ShadowFeature : public RenderFeature
     CasterId nextCaster_ = 1;
     std::vector<PlannedView> planned_;
     std::vector<GpuInstance> frameInstances_;
+    std::vector<FrameMesh> frameMeshes_;
+    std::vector<FrameMesh> unsortedMeshes_;
+    std::vector<MeshCull> frameCulls_;           // comme frameMeshes_
+    std::vector<std::uint32_t> dedicatedMeshes_; // dans frameMeshes_ : ceux qui ont une ombre dédiée
+    std::vector<std::uint32_t> nearMeshes_;      // meshesNear, pour la lumière nearLight_
+    std::optional<std::size_t> nearLight_;
+    StateOrder<MeshState> frameStates_;
+    std::vector<rhi::PipelineHandle> framePipelines_; // par état, trouvés au premier dessin
+    std::vector<glm::mat4> frameMatrices_;
     std::vector<std::uint32_t> frameSourceItems_; // M10 L8c : éléments des sources choisis par vue (gatherCasters)
     InstanceBatchBuilder scratchBatches_;
     ShadowGpuData gpu_{};

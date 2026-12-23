@@ -247,6 +247,12 @@ class Mesh
     // G1340 : faux si les sommets du GPU ont pu quitter ceux de `create` (`updateVertices`, tampon écrit par un compute : usage
     // kStorage, skinning) : `localBounds` ne les borne alors plus.
     bool staticVertices() const noexcept { return staticVertices_; }
+    // G1480 : boîte (repère du maillage) des sommets tels qu'ils sont dessinés : `localBounds`, ou, pour des sommets déformés, celle que
+    // donne qui les écrit (`setDeformedBounds`) ; vide (non `valid`) : inconnue, le dessin n'est jamais écarté. Lue par le rejet hors champ
+    // de la scène, des captures de sondes et des vues d'ombre.
+    const Aabb &vertexBounds() const noexcept { return staticVertices_ ? localBounds_ : deformedBounds_; }
+    // Sans effet sur un maillage aux sommets de `create`. Vaut jusqu'au prochain appel, `updateVertices` ou `setVertexSource`.
+    void setDeformedBounds(const Aabb &box) noexcept { deformedBounds_ = box; }
     // M10 L5 (REN-43) : aire des triangles (attribut 0, repère du maillage), calculée par `create` (liste de triangles, indexée ou
     // non) ; 0 quand l'attribut 0 a moins de trois composantes. Donne l'intensité de la lumière d'un objet lumineux (glow_light.hpp).
     float localArea() const noexcept { return localArea_; }
@@ -306,6 +312,7 @@ class Mesh
     rhi::BindGroupHandle textureGroup_;
     bool ownsTextureGroup_ = true; // faux : groupe donné par setMaterialGroup
     static const std::shared_ptr<const VertexLayouts> &noLayouts();
+    static std::shared_ptr<const VertexLayouts> commonLayouts(VertexLayouts &&layouts);
     std::shared_ptr<const VertexLayouts> layouts_ = noLayouts(); // jamais nul
     std::vector<std::uint32_t> instanceSizes_;
     std::uint32_t indexCount_ = 0;
@@ -315,8 +322,9 @@ class Mesh
     std::shared_ptr<ShaderProgram> instancedProgram_;
     std::shared_ptr<ShaderProgram> lightmapProgram_; // M10 L7c-6
     Aabb localBounds_ = Aabb::empty();
-    bool staticVertices_ = true; // G1340
-    float localArea_ = 0.0f;     // M10 L5
+    Aabb deformedBounds_ = Aabb::empty(); // G1480
+    bool staticVertices_ = true;          // G1340
+    float localArea_ = 0.0f;              // M10 L5
     std::shared_ptr<PbrMaterial> material_;
     std::vector<std::byte> pushConstants_;
     glm::vec3 position_{0.0f};
@@ -348,5 +356,6 @@ class Mesh
 
 // Vrai si `layouts` est la disposition de `mesh`, le même objet ou un égal (pipelines déjà trouvés, G1465).
 bool sameVertexLayouts(const std::shared_ptr<const VertexLayouts> &layouts, const Mesh &mesh) noexcept;
+bool equalLayouts(const VertexLayouts &x, const VertexLayouts &y) noexcept;
 
 } // namespace orosmo::renderer
