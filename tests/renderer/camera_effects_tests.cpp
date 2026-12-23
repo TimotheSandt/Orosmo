@@ -493,7 +493,6 @@ TEST_SUITE("renderer/camera-effects/gpu")
             const auto order = s.renderer->renderGraph().executionOrder();
             const char *chain[] = {"scene",
                                    "aa.taa.resolve",
-                                   "aa.taa.copy",
                                    "post.dof.setup",
                                    "post.dof.tiles",
                                    "post.dof.dilate",

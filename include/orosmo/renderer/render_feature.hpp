@@ -45,12 +45,15 @@ class RenderGraphBuilder
         std::array<RgTexture, kAovCount> aovs{}; // AOV de la passe de scène (REN-21) ; invalides s'ils ne sont pas actifs
         rhi::Extent2D renderSize{};
         rhi::Extent2D outputSize{};
+        rhi::Format sceneFormat =
+            rhi::Format::kUndefined; // format de la couleur de scène (kUndefined : inconnu, graphe sans SceneRenderer)
     };
 
     // `frameBindings` : liaisons que les plugins ajoutent au groupe 0 de l'image (nul : `addFrameBinding` est refusé).
     RenderGraphBuilder(RenderGraph &graph, const Resources &resources, const rhi::Capabilities &capabilities, std::string scenePass,
                        std::vector<rhi::BindGroupEntry> *frameBindings = nullptr)
-        : graph_(graph), resources_(resources), capabilities_(capabilities), scenePass_(std::move(scenePass)), frameBindings_(frameBindings)
+        : graph_(graph), resources_(resources), capabilities_(capabilities), scenePass_(std::move(scenePass)),
+          frameBindings_(frameBindings), primaryScene_(resources.sceneColor)
     {
     }
 
@@ -133,23 +136,38 @@ class RenderGraphBuilder
     void provideNextSceneColor(NextSceneColor provider) { nextSceneProvider_ = std::move(provider); }
     RgTexture nextSceneColor(rhi::Format format)
     {
-        if (!nextScene_.valid() && nextSceneProvider_)
+        if (resources_.sceneFormat != format)
         {
-            nextScene_ = nextSceneProvider_(format);
+            return {};
         }
-        return nextScene_;
+        if (resources_.sceneColor != primaryScene_)
+        {
+            return primaryScene_; // déjà lue par l'effet qui l'a remplacée
+        }
+        if (!alternateScene_.valid() && nextSceneProvider_)
+        {
+            alternateScene_ = nextSceneProvider_(format);
+        }
+        return alternateScene_;
     }
-    bool isNextSceneColor(RgTexture texture) const noexcept { return nextScene_.valid() && texture == nextScene_; }
+    bool isNextSceneColor(RgTexture texture) const noexcept { return texture.valid() && texture == spareSceneColor(); }
     void replaceSceneColor() noexcept
     {
-        if (nextScene_.valid())
+        if (const RgTexture next = spareSceneColor(); next.valid())
         {
-            std::swap(resources_.sceneColor, nextScene_);
-            sceneReplaced_ = !sceneReplaced_;
+            resources_.sceneColor = next;
         }
     }
-    // Vrai : la scène finie est dans la texture de rechange du renderer (nombre impair de remplacements).
-    bool sceneReplaced() const noexcept { return sceneReplaced_; }
+    // Vrai : la scène finie est dans la texture de rechange du renderer.
+    bool sceneReplaced() const noexcept { return alternateScene_.valid() && resources_.sceneColor == alternateScene_; }
+
+    // G1430 : un effet qui garde son résultat pour l'image suivante (historique du TAA) le donne tel quel comme couleur de scène,
+    // `texture` étant à lui : ni copie, ni seconde écriture. Permis seulement quand ce qui suit ne fait que la lire, jusqu'à un effet
+    // qui remplace la scène (`RenderFeature::sceneColorUse`) : le renderer le dit avant chaque plugin. `texture` a la taille de rendu et
+    // le format `resources().sceneFormat`.
+    void setSceneColorHandOffAllowed(bool allowed) noexcept { handOffAllowed_ = allowed; }
+    bool sceneColorHandOffAllowed() const noexcept { return handOffAllowed_; }
+    void handOffSceneColor(RgTexture texture) noexcept { resources_.sceneColor = texture; }
 
     // G1343 : image floue qu'un effet (bloom) laisse à ajouter à la scène par l'effet suivant (tonemapping), qui la lit de toute façon :
     // une passe plein écran de moins. Le renderer dit avant chaque plugin si celui qui le suit l'accepte
@@ -189,15 +207,19 @@ class RenderGraphBuilder
     // une passe qui écrit `resources().sceneColor` ; la mise à l'échelle la lit avec `readFinal`, donc après elle.
 
   private:
+    // Celle des deux couleurs du renderer que la scène n'occupe pas (invalide : la seconde n'a pas été demandée).
+    RgTexture spareSceneColor() const noexcept { return resources_.sceneColor != primaryScene_ ? primaryScene_ : alternateScene_; }
+
     RenderGraph &graph_;
     Resources resources_;
     const rhi::Capabilities &capabilities_;
     std::string scenePass_;
     std::vector<rhi::BindGroupEntry> *frameBindings_ = nullptr;
     NextSceneColor nextSceneProvider_; // G1341
-    RgTexture nextScene_;
-    bool sceneReplaced_ = false;
-    bool additionAccepted_ = false; // G1343
+    RgTexture primaryScene_;           // couleur de scène donnée par le renderer
+    RgTexture alternateScene_;         // sa couleur de rechange
+    bool handOffAllowed_ = false;      // G1430
+    bool additionAccepted_ = false;    // G1343
     std::optional<SceneAddition> addition_;
     const RenderFeature *presenter_ = nullptr; // G1344
     std::optional<RenderGraph::PassBuilder> presentPass_;
@@ -240,6 +262,15 @@ struct SceneSignature
     std::uint64_t lights = 0;   // lumières, ambiante, état de l'éclairage précalculé (LightManager de l'image)
     std::uint64_t lighting = 0; // révisions des plugins qui changent l'éclairage capté (`RenderFeature::lightingRevision` : IBL, ombres)
     friend bool operator==(const SceneSignature &, const SceneSignature &) noexcept = default;
+};
+
+// G1430 : ce que les passes d'un plugin font de `resources().sceneColor` à une image.
+enum class SceneColorUse : std::uint8_t
+{
+    kNone,     // ni lue ni écrite
+    kReads,    // lue seulement
+    kReplaces, // lue, puis remplacée : le résultat va dans `nextSceneColor` (ou la sortie), jamais dans la couleur lue
+    kModifies, // écrite sur place, en tout ou en partie
 };
 
 class RenderFeature
@@ -293,6 +324,14 @@ class RenderFeature
     // G1344 : vrai si les passes de ce plugin, à cette image, n'écrivent ni ne lisent `resources().sceneColor`. Un plugin enregistré
     // après le dernier effet qui répond faux (défaut, prudent) garde l'effet et la copie « upscale » séparés.
     virtual bool leavesSceneColor() const noexcept { return false; }
+    // G1430 : la même chose en détail. `additionAccepted` : l'effet suivant ajoutera à la scène ce que celui-ci lui laisse
+    // (`RenderGraphBuilder::deferSceneAddition`). Une scène qui n'est que lue, puis remplacée, peut être l'historique d'un effet
+    // précédent (TAA). Le défaut, prudent, le fait recopier.
+    virtual SceneColorUse sceneColorUse(bool additionAccepted) const noexcept
+    {
+        (void)additionAccepted;
+        return leavesSceneColor() ? SceneColorUse::kNone : SceneColorUse::kModifies;
+    }
     // G1344 : vrai si cet effet sait écrire son résultat droit dans la sortie. Avec `SceneRenderer::setRenderIntoOutput`, quand il
     // est le dernier effet et que seule la copie 1:1 le sépare de la sortie, le renderer déclare pour lui une passe raster à son nom, à
     // la place de « upscale » (les superpositions passent après) ; `declarePasses` la complète (`RenderGraphBuilder::presentPass`) et

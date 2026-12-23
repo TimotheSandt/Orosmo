@@ -64,16 +64,14 @@ Source : `src/renderer/README.md` (§ Anticrénelage) et `Game::createPostEffect
 
 ## TAA : sorties auxiliaires et programmes
 
-Le TAA lit deux sorties auxiliaires (AOV) de la scène : le mouvement (`Aov::kMotion`) et la profondeur linéaire
-(`Aov::kLinearDepth`). Les programmes de maillage doivent les écrire, donc être compilés avec `aovShaderDefines()` une fois
-ces AOV connus du renderer. Deux façons :
+Le TAA lit la profondeur de la scène et une sortie auxiliaire (AOV) : le mouvement (`Aov::kMotion`). Les programmes de
+maillage doivent l'écrire, donc être compilés avec `aovShaderDefines()` une fois cet AOV connu du renderer. Deux façons :
 
-- enregistrer le TAA d'abord, puis compiler les programmes (le plugin les exige par `requiredAovs`, même désactivé) ;
-- ou, comme la démo, déclarer les AOV avant de compiler, puis enregistrer le TAA plus tard :
+- enregistrer le TAA d'abord, puis compiler les programmes (le plugin l'exige par `requiredAovs`, même désactivé) ;
+- ou, comme la démo, déclarer l'AOV avant de compiler, puis enregistrer le TAA plus tard :
 
 ```cpp
-for (const rd::Aov aov : rd::AovSet{rd::Aov::kMotion, rd::Aov::kLinearDepth}.list())
-    if (auto r = renderer.declareAov(aov); !r) { /* kUnsupported : pas assez de cibles */ }
+if (auto r = renderer.declareAov(rd::Aov::kMotion); !r) { /* kUnsupported : pas assez de cibles */ }
 auto program = shaders.loadGraphics(shaderDir / "mesh.vert", shaderDir / "mesh.frag", renderer.aovShaderDefines());
 ```
 

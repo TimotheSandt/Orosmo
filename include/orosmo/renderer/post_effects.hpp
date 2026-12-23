@@ -88,6 +88,10 @@ class PostEffect : public RenderFeature
     virtual bool needsHdr() const noexcept { return true; }
     bool postProcessesScene() const noexcept override { return enabled_; }
     bool leavesSceneColor() const noexcept override { return !enabled_; }
+    SceneColorUse sceneColorUse(bool additionAccepted) const noexcept final // G1430
+    {
+        return enabled_ ? activeSceneColorUse(additionAccepted) : SceneColorUse::kNone;
+    }
     core::Result<> declarePasses(RenderGraphBuilder &builder) final;
     std::optional<std::uint64_t> passSignature() const final;
     void frameEnded() noexcept final { groups_.frameEnded(); }
@@ -95,6 +99,12 @@ class PostEffect : public RenderFeature
   protected:
     explicit PostEffect(std::shared_ptr<PostContext> context) : context_(std::move(context)) {}
     virtual core::Result<> declare(RenderGraphBuilder &builder) = 0;
+    // `sceneColorUse` de l'effet allumé. kReplaces : `declare` passe par `sceneOutput` et `declareCopyToScene`.
+    virtual SceneColorUse activeSceneColorUse(bool additionAccepted) const noexcept
+    {
+        (void)additionAccepted;
+        return SceneColorUse::kModifies;
+    }
     // Tout ce que `declare` lit de l'effet et copie dans ses passes (réglages, ressources, valeurs de `prepare`) : tant que la valeur
     // ne change pas, le graphe est gardé et `declare` n'est pas rappelée (RenderFeature::passSignature). `std::nullopt` (défaut) :
     // graphe refait à chaque image tant que l'effet est actif.
@@ -163,6 +173,7 @@ class AutoExposureFeature final : public PostEffect
   private:
     explicit AutoExposureFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    SceneColorUse activeSceneColorUse(bool) const noexcept override { return SceneColorUse::kReads; }
 
     AutoExposureSettings settings_;
     std::shared_ptr<ShaderProgram> clear_;
@@ -195,6 +206,10 @@ class BloomFeature final : public PostEffect
   private:
     explicit BloomFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    SceneColorUse activeSceneColorUse(bool additionAccepted) const noexcept override
+    {
+        return additionAccepted ? SceneColorUse::kReads : SceneColorUse::kModifies; // G1343
+    }
     std::optional<std::uint64_t> declareSignature() const override;
 
     BloomSettings settings_;
@@ -228,6 +243,7 @@ class TonemapFeature final : public PostEffect
   private:
     explicit TonemapFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    SceneColorUse activeSceneColorUse(bool) const noexcept override { return SceneColorUse::kReplaces; }
     core::Result<> draw(RenderPassContext &ctx, rhi::Format format);
     std::optional<std::uint64_t> declareSignature() const override;
 
@@ -274,6 +290,7 @@ class ColorGradingFeature final : public PostEffect
   private:
     explicit ColorGradingFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    SceneColorUse activeSceneColorUse(bool) const noexcept override { return SceneColorUse::kReplaces; }
     std::optional<std::uint64_t> declareSignature() const override;
 
     std::shared_ptr<ShaderProgram> program_;

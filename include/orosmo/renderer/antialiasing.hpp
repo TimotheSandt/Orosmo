@@ -64,6 +64,7 @@ class FxaaFeature final : public PostEffect
   private:
     explicit FxaaFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    SceneColorUse activeSceneColorUse(bool) const noexcept override { return SceneColorUse::kReplaces; }
 
     FxaaSettings settings_;
     std::shared_ptr<ShaderProgram> program_;
@@ -113,6 +114,7 @@ class SmaaFeature final : public PostEffect
   private:
     explicit SmaaFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    SceneColorUse activeSceneColorUse(bool) const noexcept override { return SceneColorUse::kReplaces; }
 
     SmaaSettings settings_;
     glm::mat4 invProj_{1.0f};
@@ -133,22 +135,23 @@ struct TaaSettings
     float motionTolerancePixels = 2.0f;      // écart de mouvement (pixels) au-delà duquel l'historique est rejeté progressivement
 };
 
-// Historique propre au plugin (deux couleurs RGBA16F et deux informations RGBA16F en double tampon, à la résolution de rendu) :
+// Historique propre au plugin (deux couleurs et deux informations RGBA16F en double tampon, à la résolution de rendu) :
 // celui de SceneRenderer (`needsHistory`, RGBA8, après les post-traitements) ne convient pas à une accumulation en HDR.
 class TaaFeature final : public PostEffect
 {
   public:
     static constexpr const char *kName = "aa.taa";
     static constexpr const char *kHistoryTexture = "aa.taa.history"; // couleur accumulée (RGBA16F), image précédente
-    static constexpr const char *kInfoTexture = "aa.taa.info";       // RGBA32F : r profondeur linéaire, gb mouvement, a images accumulées
+    static constexpr const char *kInfoTexture = "aa.taa.info";       // RGBA16F : r profondeur gardée (taa.cpp), gb mouvement, a images
     static core::Result<std::unique_ptr<TaaFeature>> create(std::shared_ptr<PostContext> context);
     ~TaaFeature() override;
 
     std::string name() const override { return kName; }
     bool needsHdr() const noexcept override { return false; } // accepte une scène LDR ; son historique est RGBA16F de toute façon
-    // Mouvement et profondeur linéaire, tant que le plugin est enregistré (même désactivé : les programmes de maillage restent
-    // compilés pour les mêmes sorties).
-    AovSet requiredAovs() const override { return {Aov::kMotion, Aov::kLinearDepth}; }
+    // Mouvement, tant que le plugin est enregistré (même désactivé : les programmes de maillage restent compilés pour les mêmes
+    // sorties). La profondeur est celle de la scène (G1430), échantillonnable tant qu'il est allumé : rien de plus à dessiner.
+    AovSet requiredAovs() const override { return {Aov::kMotion}; }
+    bool samplesSceneDepth() const noexcept override { return enabled(); }
     bool wantsJitter() const noexcept override { return enabled(); }
     core::Result<> prepare(const FrameData &frame) override;
 
@@ -170,6 +173,9 @@ class TaaFeature final : public PostEffect
 
     TaaSettings settings_;
     std::shared_ptr<ShaderProgram> program_;
+    std::shared_ptr<ShaderProgram> programWithScene_; // écrit aussi la couleur de rechange de la scène (G1430)
+    glm::mat4 proj_{1.0f};                            // projection de l'image (`prepare`)
+    bool orthographic_ = false;                       // projection de la dernière information écrite
     std::array<rhi::TextureHandle, 2> color_{};
     std::array<rhi::TextureHandle, 2> info_{};
     rhi::Extent2D size_{};

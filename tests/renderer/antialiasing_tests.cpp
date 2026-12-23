@@ -4,6 +4,8 @@
 //   - TAA : jitter seulement quand il est actif, une image fixe converge (écart entre images successives qui baisse) et son arête
 //     est lissée, l'historique est rejeté sur un changement de scène brusque (profondeur), un objet en mouvement ne laisse pas de
 //     traînée (borne ci-dessous) ;
+//   - G1430 : le TAA donne son historique comme couleur de scène quand la suite ne fait que la lire puis la remplace, et l'écrit aussi
+//     dans la couleur de rechange sinon : même image, jamais de passe de copie, un effet qui écrit sur place ne touche pas l'historique ;
 //   - SMAA complet (M10 bis L6) : diagonales (arête à 40° plus proche d'une référence suréchantillonnée, arête à 45° au dégradé plus
 //     doux), arrondi des coins (carré), seuil prédiqué par la profondeur, SMAA éteint sans effet, coûts (horodatages GPU, indicatifs).
 #include <doctest/doctest.h>
@@ -29,6 +31,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -379,6 +382,18 @@ float meanAbsDifference(const std::vector<float> &a, const std::vector<float> &b
     return static_cast<float>(sum / static_cast<double>(a.size()));
 }
 
+// Plus grand écart entre deux images, en niveaux sur 255.
+int worstStep(const std::vector<float> &a, const std::vector<float> &b)
+{
+    REQUIRE(a.size() == b.size());
+    float worst = 0.0f;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        worst = std::max(worst, std::abs(a[i] - b[i]));
+    }
+    return static_cast<int>(std::lround(worst * 255.0f));
+}
+
 } // namespace
 
 TEST_SUITE("aa/names")
@@ -485,9 +500,10 @@ TEST_SUITE("renderer/aa")
             s.frame({});
             CHECK(s.renderer->cameraJitter() != glm::vec2(0.0f)); // TAA actif : jitter de Halton
             const auto order = s.renderer->renderGraph().executionOrder();
-            // Le TAA garde son historique : il le recopie dans la scène. Les autres effets la remplacent sans recopie (G1341).
-            const char *chain[] = {"scene",   "aa.taa.resolve", "aa.taa.copy",     "post.bloom.down0", "post.tonemap",
-                                   "aa.fxaa", "aa.smaa.edges",  "aa.smaa.weights", "aa.smaa.blend",    "upscale"};
+            // Chacun remplace la scène sans recopie (G1341), TAA compris (G1430).
+            CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end());
+            const char *chain[] = {"scene",         "aa.taa.resolve",  "post.bloom.down0", "post.tonemap", "aa.fxaa",
+                                   "aa.smaa.edges", "aa.smaa.weights", "aa.smaa.blend",    "upscale"};
             for (const char *name : chain)
             {
                 INFO(name);
@@ -604,6 +620,86 @@ TEST_SUITE("renderer/aa")
             s.frame({&greenNear});
             CHECK(center()[0] <= 2);
             s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1430: TAA hands its history over as the scene color: same picture as when it writes the scene too, no copy pass, an effect "
+              "that writes the scene in place leaves the history alone")
+    {
+        // Plugin placé après le TAA. Par défaut (kModifies), le TAA doit lui laisser une couleur de scène à part.
+        struct InPlace final : rd::RenderFeature
+        {
+            explicit InPlace(float v) : value(v) {}
+            std::string name() const override { return "test.in-place"; }
+            bool postProcessesScene() const noexcept override { return true; }
+            core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+            {
+                allowed = builder.sceneColorHandOffAllowed();
+                if (value > 0.0f) // remplit toute la scène
+                {
+                    builder.graph()
+                        .addPass(name(), rd::PassType::kRaster, [](rd::RenderPassContext &) -> core::Result<> { return {}; })
+                        .writeColor(builder.resources().sceneColor, LoadOp::kClear, {value, value, value, 1.0f});
+                }
+                return {};
+            }
+            float value;
+            bool allowed = false;
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            const auto run = [&](std::optional<float> inPlace, float later, std::vector<std::string> &order)
+            {
+                AaScene s(backend, {48, 48});
+                REQUIRE(s.gpu.device);
+                InPlace *plugin = nullptr;
+                if (inPlace)
+                {
+                    // Entre le TAA et les effets : les effets sont remis après lui.
+                    const rd::TonemapSettings kept = s.fx.tonemap->settings();
+                    s.renderer->removeFeature(rd::TonemapFeature::kName);
+                    auto added = s.renderer->addFeature(std::make_unique<InPlace>(*inPlace));
+                    REQUIRE(added.has_value());
+                    plugin = static_cast<InPlace *>(*added);
+                    auto tonemap = rd::TonemapFeature::create(s.context);
+                    REQUIRE(tonemap.has_value());
+                    (*tonemap)->settings() = kept;
+                    auto again = s.renderer->addFeature(std::move(*tonemap));
+                    REQUIRE(again.has_value());
+                    s.fx.tonemap = static_cast<rd::TonemapFeature *>(*again);
+                }
+                rd::Mesh triangle = s.mesh(slantedTriangle());
+                REQUIRE(s.aa.select(rd::AntiAliasingMode::kTaa).has_value());
+                s.fx.tonemap->setEnabled(true);
+                for (int i = 0; i < 10; ++i)
+                {
+                    s.frame({&triangle});
+                }
+                if (plugin != nullptr && later > 0.0f)
+                {
+                    plugin->value = later; // une image entière remplie sur place...
+                    s.frame({&triangle});
+                    CHECK(countBetween(s.image(), 0.0f, 1.0f) == 48 * 48);
+                    plugin->value = 0.0f; // ... ne laisse rien dans la suivante
+                }
+                else
+                {
+                    s.frame({&triangle});
+                }
+                s.frame({&triangle});
+                order = s.renderer->renderGraph().executionOrder();
+                CHECK(s.aa.taa->historyValid());
+                s.gpu.expectNoValidationErrors();
+                return s.image();
+            };
+            std::vector<std::string> order;
+            const auto handed = run(std::nullopt, 0.0f, order);
+            CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end());
+            const auto written = run(0.0f, 0.0f, order);
+            CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end());
+            CHECK(worstStep(handed, written) <= 1);          // deux variantes du shader, compilées à part : arrondis
+            CHECK(countBetween(handed, 0.02f, 0.98f) >= 30); // contours lissés : l'historique sert
+            CHECK(run(0.0f, 0.5f, order) == written);
         }
     }
 
@@ -728,7 +824,7 @@ TEST_SUITE("renderer/aa")
                 REQUIRE(std::find(order.begin(), order.end(), "aa.mix.overlay") != order.end());
                 if (mode != rd::AntiAliasingMode::kNone)
                 {
-                    const char *lastAaPass = mode == rd::AntiAliasingMode::kTaa    ? "aa.taa.copy"
+                    const char *lastAaPass = mode == rd::AntiAliasingMode::kTaa    ? "aa.taa.resolve"
                                              : mode == rd::AntiAliasingMode::kFxaa ? "aa.fxaa.copy"
                                                                                    : "aa.smaa.copy";
                     REQUIRE(std::find(order.begin(), order.end(), lastAaPass) != order.end());

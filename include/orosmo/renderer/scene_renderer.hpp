@@ -419,6 +419,10 @@ class SceneRenderer
     bool hasUnshadowedAreaLights() const noexcept { return (lights_ != nullptr ? *lights_ : defaultLights_).unshadowedAreaLights(); }
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
+    // Le plugin d'après ajoute-t-il à la scène ce que celui-ci lui laisse (G1343) ? La scène n'est-elle que lue après ce plugin, jusqu'à
+    // un effet qui la remplace (G1430) ?
+    bool acceptsAdditionAfter(std::size_t feature) const noexcept;
+    bool sceneReplacedAfter(std::size_t feature) const noexcept;
     RenderFeature *scenePresenter(const UpscaleTarget &output) const; // G1344
     // `lightmapped` (M10 L7c-6) : `meshProgram` lit l'UV2 (variante OROSMO_LIGHTMAP) : le second flux de sommets est ajouté.
     core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset, bool lightmapped);

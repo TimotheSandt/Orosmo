@@ -454,16 +454,13 @@ orosmo::core::Result<> Game::init()
         LOG_INFO("Dynamic resolution: budget ", *this->dynamicBudgetMs, " ms, scale ", dynamicSettings.minScale, " to ", dynamicSettings.maxScale,
                  gpuTimed ? " (GPU timers)" : (timer.error().code == orosmo::core::ErrorCode::kUnsupported ? " (no timestamp queries: CPU frame time)" : " (CPU frame time)"));
     }
-    // REN-19 : le TAA lit le mouvement et la profondeur linéaire ; demandés ici pour que le programme de maillage les écrive (le
-    // plugin, enregistré plus tard après les plugins de la scène, les exige aussi).
+    // REN-19 : le TAA lit le mouvement ; demandé ici pour que le programme de maillage l'écrive (le plugin, enregistré plus tard
+    // après les plugins de la scène, l'exige aussi).
     if (this->antiAliasingMode == rd::AntiAliasingMode::kTaa)
     {
-        for (const rd::Aov aov : rd::AovSet{rd::Aov::kMotion, rd::Aov::kLinearDepth}.list())
+        if (auto declared = this->sceneRenderer->declareAov(rd::Aov::kMotion); !declared)
         {
-            if (auto declared = this->sceneRenderer->declareAov(aov); !declared)
-            {
-                return orosmo::core::makeError(declared.error().code, "Failed to request the TAA inputs: " + declared.error().message);
-            }
+            return orosmo::core::makeError(declared.error().code, "Failed to request the TAA inputs: " + declared.error().message);
         }
     }
     // REN-04 : forward+ (pré-passe de profondeur + clusters en compute) si demandé et possible ; sinon forward (règle 11).
