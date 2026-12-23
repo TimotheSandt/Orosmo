@@ -227,8 +227,8 @@ class SceneRenderer
         std::uint32_t alone = 10;
         std::uint32_t shared = 3;
         // G1470 : la même chose pour les ponctuelles et projecteurs sans ombre, moins chers à calculer. Les deux sortes s'additionnent :
-        // 5 lumières de surface sur 10 et 12 ponctuelles sur 24 suffisent.
-        std::uint32_t localsAlone = 24;
+        // 5 lumières de surface sur 10 et 16 ponctuelles sur 32 suffisent.
+        std::uint32_t localsAlone = 32;
         std::uint32_t localsShared = 6;
         // G1471 : lumières de surface à partir desquelles les pixels que la tuile ne sait pas agrandir sont calculés à part, une fois pour
         // toutes (passe « area.edges ») : en dessous, elle coûte plus que le calcul entier dans la scène.

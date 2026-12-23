@@ -128,7 +128,7 @@ Le temps de dessin comprend l'attente de la vsync et du GPU : l'API simple ne le
 | `--gi-cascades` | `on`, `off` | `off` | `on` : des sondes qui suivent la caméra (`probeCascades`, M10 bis L12). |
 | `--half-gi` | `on`, `off` | `on` | Éclairage global à demi-résolution (G1312) ; `off` : calculé pour chaque pixel. |
 | `--half-shadows` | `on`, `off` | `on` | Ombres à demi-résolution (G1314) ; `off` : calculées pour chaque pixel. |
-| `--half-area-lights` | `on`, `off` | `on` | Lumières de surface sans ombre (néon, disque, cube qui luit) à demi-résolution (G1380) ; `off` : calculées pour chaque pixel. |
+| `--half-area-lights` | `on`, `off` | `on` | Lumières sans ombre (néon, disque, cube qui luit, ponctuelles) à demi-résolution (G1380, G1470) ; `off` : calculées pour chaque pixel. |
 | `--half-exact-edges` | `on`, `off` | `on` | Bords de la demi-résolution calculés en entier (G1315) ; `off` : bords rapides. |
 | `--area-shadows` | `on`, `off` | `off` | `on` : le disque au-dessus du tabouret projette une ombre (G1400) ; sert à mesurer une lumière de surface ombrée. |
 | `--glass` | `on`, `off` | `on` | La boule de verre (transparence par transmission) et son socle ; `off` : absents, pour mesurer ce que coûte la transparence. |

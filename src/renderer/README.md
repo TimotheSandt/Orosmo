@@ -1793,7 +1793,7 @@ masque non nul dans `halfLightingTiles()` (ni `setHalfAreaLights`, étape 6) : n
    les lumières de surface aussi (étape 6).
 6. `SceneRenderer::setHalfAreaLights(true)` (G1380, G1470, éteint par défaut) ajoute la tuile des **lumières locales sans ombre** (« area.half »,
    `area_half.comp`, `half_lights.glsl`), sans plugin : lumières de surface, ponctuelles et projecteurs. Elle est demandée quand il y en a assez
-   pour qu'elle rapporte (`setHalfAreaMinimum`, G1422) : 10 lumières de surface ou 24 ponctuelles, 3 ou 6 si une autre demi-résolution est déjà
+   pour qu'elle rapporte (`setHalfAreaMinimum`, G1422) : 10 lumières de surface ou 32 ponctuelles, 3 ou 6 si une autre demi-résolution est déjà
    là, les deux sortes s'additionnant ; puis tant que leur nombre ne descend pas d'un quart sous ce seuil. `mesh.frag` la lit
    (`area_upsample.glsl`) et refait le calcul entier aux bords d'objets, là où elle change de plus de 6 % entre voisins (pied d'une lampe posée sur
    une surface), et là où la tuile dit qu'elle change trop vite pour être agrandie (alpha nul : lumière très proche, reflet étroit). Les

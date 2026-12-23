@@ -611,6 +611,59 @@ Forward ou forward+, lumières ponctuelles de 6 m de portée, total calibré en 
 | Forward | 0,97 | 1,16 | 1,53 | 2,17 | 4,5 |
 | Forward+ | 0,93 | 1,02 | 1,23 | 1,52 | 3,1 |
 
+### Beaucoup de lumières avec d'autres effets (2026-12-23, G1470 à G1473)
+
+Même banc, demi-résolutions permises (éclairage global, ombres, lampes). Pour chaque version, le plus rapide de deux lancements entrelacés ou plus,
+rapporté au témoin du même lancement (`post.bloom.down0` et `down1`, 0,227 ms au repos). « Avant » : `aa064858`. Un écart de moins de
+0,1 ms est du bruit : la machine compilait, et la fréquence du GPU variait.
+
+| Total calibré par image (passe `scene`), ms | Avant | Après | Écart du total |
+| --- | ---: | ---: | ---: |
+| 100 ponctuelles, éclairage global, ombres | 11,8 (10,1) | 4,3 (1,5) | **−64 %** |
+| Les mêmes en forward+ | 8,0 (5,9) | 4,1 (1,6) | **−49 %** |
+| 100 objets lumineux, 100 cubes, éclairage global, ombres | 8,2 (6,1) | 5,5 (2,7) | −33 % |
+| 100 objets lumineux, 100 miroirs, éclairage global | 9,5 (6,9) | 7,1 (3,5) | −25 % |
+| 100 lampes de surface, 100 miroirs | 10,0 (4,9) | 7,3 (1,2) | −27 % |
+| 100 lampes de surface, 100 objets lumineux | 10,9 (6,7) | 7,8 (0,9) | −28 % |
+| 100 verres, 100 ponctuelles | 8,3 (4,4) | 5,2 (0,6) | −38 % |
+| 100 verres, 100 objets lumineux | 4,7 (2,3) | 4,1 (0,9) | −13 % |
+| 100 ponctuelles seules | 4,6 (3,8) | 2,4 (0,6) | −47 % |
+| 100 ponctuelles, éclairage global, ombres, demi-résolutions **refusées** (défaut du moteur) | 11,0 (9,9) | 11,2 (10,0) | bruit |
+| 100 modèles PBR, 100 ponctuelles | 6,5 (5,6) | 4,5 (2,6) | −31 % |
+| 10 ponctuelles seules | 1,30 (0,61) | 1,20 (0,54) | bruit |
+| 1000 personnages et ombres douces | 4,04 (1,85) | 4,06 (1,86) | 0 |
+| 100 verres seuls | 1,30 (0,23) | 1,28 (0,23) | 0 |
+| 100 lampes de surface seules, neuf blocs | 5,15 (1,18) | 5,39 (0,92) | **+4 %** |
+| Éclairage global seul | 2,12 (0,90) | 2,12 (0,92) | 0 |
+| Ombres douces seules | 1,99 (0,82) | 2,02 (0,82) | bruit |
+| Image complète (tous les effets, nombres courants) | 7,9 (2,0) | 7,9 (2,0) | 0 |
+| Scène `lighting`, total rapporté au témoin (deux séries) | 34,0 ; 34,8 | 34,3 ; 32,9 | bruit |
+
+100 objets lumineux dépassent le budget de 32 lumières (G930) : le moteur les remplace par 32 ponctuelles, d'où le gain de G1470.
+
+**Pourquoi c'était si cher** : seul, `mesh.frag` tient en SIMD16 (309 instructions). Avec l'éclairage global (1 042), les ombres (1 204) ou les deux
+(1 812), le compilateur d'Intel ne trouve plus assez de registres et n'accepte que le SIMD8 : chaque lumière de la boucle coûte le
+double. Sortir la boucle des lumières du reste ne suffit pas à retrouver le SIMD16 : les sondes et les ombres seules l'en empêchent déjà. Il fallait la
+sortir du programme : c'est la tuile.
+
+**Bords** : ce que coûte le calcul entier des lampes aux bords, mesuré en le retirant : 3,5 ms sur 100 lampes et 100 miroirs. Les pixels
+auxiliaires en faisaient 2,6 (mesuré avec la passe des bords : les deux ne s'additionnent pas). Une fois écartés, calculer les bords à part (« area.edges ») gagne encore 2,1 ms avec 100 lampes et 100 miroirs, et
+coûte plus qu'il ne rapporte avec 10 lampes ou moins (+0,24), ou avec 100 lampes et presque aucun objet (+0,24) : d'où le seuil de 32 lampes, qui ne voit pas le nombre d'objets.
+
+**Seuils de la tuile** pour les ponctuelles (portée 6 m), total calibré en ms :
+
+| Ponctuelles | 24, seules | 40, seules | 64, seules | 5, avec ombres | 6, avec ombres |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Tuile | 1,75 | **1,84** | **2,09** | | 2,27 |
+| Chaque pixel | **1,66** | 2,07 | 2,88 | 2,24 | |
+
+Retenu : 32 seules, 6 avec une autre demi-résolution (une lumière de plus, au passage du seuil, ne change alors pas le temps), le double en forward+.
+
+Essayé sans gain : boucle des ponctuelles à part, dans un programme qui a aussi l'éclairage global ou les ombres (+300 instructions, 0,1 à 0,2 ms de
+plus par image, même avec une seule lumière) ; boucle intérieure des groupes de quatre déroulée par le compilateur (ombres seules +18 %) ; « area.edges » pour
+des ponctuelles seules (0,44 ms de recherche des bords pour 0,13 gagnées sans objet, égalité avec 100 cubes) ; premier rejet du verre avec la direction du reflet
+gardée en registre (le programme perdait le SIMD16 : passe `transmission` 3,2 → 4,5 ms).
+
 ### Copies de modèles, dessins regroupés, plans à relief (2026-12-23, G1460 à G1467)
 
 Banc de la comparaison par effet (une pièce, soleil, bloom, pré-passe), release, 1430 × 1683, Vulkan, deux ou trois tours entrelacés. GPU :

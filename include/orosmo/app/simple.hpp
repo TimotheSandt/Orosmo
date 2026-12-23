@@ -2466,7 +2466,7 @@ class Game
     // G1380, G1470 : the lights without a shadow (`Scene::areaLight`, `diskLight`, the glow of a shape, `pointLight`, `spotLight`) computed
     // for one pixel out of four, then enlarged along the surfaces : cheaper in a scene lit by many of them, no visible difference (the
     // edges of the objects, and what is close to a light, are computed whole). Without a shadow : `setShadow(Shadow::NoCast)`, or a game
-    // without `enableShadows`. Only when there are enough of them for it to pay (10 area lights or 24 point and spot lights, 3 or 6 with
+    // without `enableShadows`. Only when there are enough of them for it to pay (10 area lights or 32 point and spot lights, 3 or 6 with
     // another half resolution, twice that in forward+, see `renderer::SceneRenderer::setHalfAreaMinimum`) : below, each pixel is computed.
     // Any time, from the main thread ; off by default. Needs compute shaders (without them : no effect).
     Game &setAreaLightHalfResolution(bool on);
