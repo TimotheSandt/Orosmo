@@ -271,7 +271,7 @@ lecture de la copie au mip `log2(largeur) × rugosité × clamp(2·ior − 2, 0,
 Références CPU : `transmission.hpp` / `transmission.cpp`, comparées au GLSL par `tests/renderer/transmission_tests.cpp`.
 
 Un verre ne diffuse presque rien : ce qui l'éclaire ne compte que là où il se reflète. Cette variante ne lit donc pas la demi-résolution
-(le verre n'est pas dans la pré-passe), n'ombre pas une lumière sous 1/4096 de la couleur déjà calculée, et, quand `transmission` vaut 1, ne
+(le verre n'est pas dans la pré-passe), laisse de côté une lumière sous 1/4096 de celle qui traverse (moins encore s'il y a plus de quatre lumières), et, quand `transmission` vaut 1, ne
 lit pas les sondes et saute les lumières de surface hors du cône du reflet (`areaLightOffMirror`, G1413).
 
 OIT des matériaux PBR (G1101) : en `kWeightedBlended`, `drawMeshWith` confie un maillage PBR `kBlend` / `kPremultiplied` à la

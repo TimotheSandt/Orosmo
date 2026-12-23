@@ -1692,7 +1692,7 @@ les passes, les programmes et les octets sont ceux d'avant (aucune texture allou
   `transmissionEnvBrdf`).
 - **Éclairage du verre** (G1413) : le verre n'est pas dans la pré-passe, donc rien de la demi-résolution ne vaut pour lui. Dans cette
   variante, `mesh_pbr.frag` ne la lit pas ; il calcule la lumière transmise avant la boucle des lumières, et n'ombre une lumière que si elle
-  vaut plus de 1/4096 de la couleur déjà calculée (`kNegligibleLight`). Un verre entièrement transmissif (`transmission` 1) ne diffuse rien :
+  vaut plus de 1/4096 de la lumière qui traverse et de celle des lampes de surface (seuil fixé avant la boucle, divisé par le nombre de lumières au-delà de quatre). Un verre entièrement transmissif (`transmission` 1) ne diffuse rien :
   l'éclairage global n'est pas lu, et une lumière de surface hors du cône du reflet est sautée (`areaLightOffMirror`). Même image à 1/255
   près ; la passe coûte trois fois moins dans la scène `lighting`.
 - **OIT** (G1101) : en mode `kWeightedBlended`, un maillage `drawMesh` à matériau PBR `kBlend` / `kPremultiplied` est confié au

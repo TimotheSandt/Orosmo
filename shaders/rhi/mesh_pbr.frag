@@ -315,10 +315,9 @@ vec3 areaLights(Surface s)
 
 // Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul. Un seul appel à
 // orosmoLightShadow, à la fin : le pilote copie la fonction à chaque appel (G1155, voir mesh.frag). Les couches (tissu, vernis)
-// sont accumulées sans l'ombre, puis multipliées par elle avec la base. `lit` : couleur déjà calculée du pixel ; G1413 : sur un verre, une
-// lumière qui en vaut moins de kNegligibleLight n'est pas ombrée (son reflet est ailleurs), quelle que soit l'exposition.
-const float kNegligibleLight = 1.0 / 4096.0;
-vec3 lightContribution(int i, Surface s, vec3 lit)
+// sont accumulées sans l'ombre, puis multipliées par elle avec la base. `negligible` : G1413 : sur un verre, une
+// lumière qui apporte moins que cela est laissée de côté, sans lire son ombre (son reflet est ailleurs) ; calculé dans main.
+vec3 lightContribution(int i, Surface s, vec3 negligible)
 {
     LightStruct lght = lights.lights[i];
     if (lght.type == 1)
@@ -387,7 +386,7 @@ vec3 lightContribution(int i, Surface s, vec3 lit)
     unshadowed += sheenHere + coatHere; // toutes positives ou nulles
 #endif
 #ifdef OROSMO_PBR_TRANSMISSION
-    if (all(lessThanEqual(unshadowed, kNegligibleLight * lit)))
+    if (all(lessThanEqual(unshadowed, negligible)))
 #else
     if (unshadowed == vec3(0.0))
 #endif
@@ -779,17 +778,24 @@ void main()
 #ifdef OROSMO_PBR_TRANSMISSION
     color += transmittedLight(s, base.rgb, transmission, thickness); // partie de la base : sous le tissu et le vernis
 #endif
+#ifdef OROSMO_PBR_TRANSMISSION
+    // Seuil fixé avant la boucle, sur la lumière qui traverse et celle des lampes de surface : il ne dépend pas de l'ordre des lumières, ni
+    // de l'exposition. Divisé par leur nombre au-delà de quatre : toutes ensemble, celles qu'on laisse valent moins d'un millième du pixel.
+    const vec3 negligible = color / (1024.0 * max(float(lights.size), 4.0));
+#else
+    const vec3 negligible = vec3(0.0);
+#endif
 #ifdef OROSMO_FORWARD_PLUS
     const uint cluster = clusterIndexAt(crntPos);
     const uint count = clusterLightCount(cluster);
     for (uint k = 0u; k < count; k++)
     {
-        color += lightContribution(int(clusterLight(cluster, k)), s, color);
+        color += lightContribution(int(clusterLight(cluster, k)), s, negligible);
     }
 #else
     for (int i = lights.first; i != OROSMO_LIGHTS_END; i = lights.lights[i].next)
     {
-        color += lightContribution(i, s, color);
+        color += lightContribution(i, s, negligible);
     }
 #endif
 #ifdef OROSMO_PBR_LAYERS
