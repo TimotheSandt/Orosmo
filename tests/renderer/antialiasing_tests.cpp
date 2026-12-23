@@ -801,6 +801,26 @@ TEST_SUITE("renderer/aa")
         }
     }
 
+    TEST_CASE("G1430: a scene color handed over without the renderer's permission is refused and changes nothing")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            rd::RenderGraph graph(*gpu.device);
+            rd::RenderGraphBuilder::Resources res;
+            res.renderSize = res.outputSize = {8, 8};
+            res.sceneColor = graph.createTexture("scene.color", {.format = Format::kRGBA16Float, .size = {8, 8}});
+            const rd::RgTexture kept = graph.createTexture("kept", {.format = Format::kRGBA16Float, .size = {8, 8}});
+            rd::RenderGraphBuilder builder(graph, res, gpu->capabilities(), "scene");
+            CHECK_FALSE(builder.handOffSceneColor(kept));
+            CHECK((builder.resources().sceneColor == res.sceneColor));
+            builder.setSceneColorHandOffAllowed(true);
+            CHECK(builder.handOffSceneColor(kept));
+            CHECK((builder.resources().sceneColor == kept));
+        }
+    }
+
     TEST_CASE("G1433: FXAA and SMAA as the last effect write straight into the output with setRenderIntoOutput: same picture, no upscale "
               "pass")
     {
