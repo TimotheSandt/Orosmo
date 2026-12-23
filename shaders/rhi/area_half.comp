@@ -1,0 +1,40 @@
+#version 450
+// G1380 : lumières de surface à demi-résolution (HalfLighting, passe « area.half ») : somme, au pixel (2x, 2y), de l'apport de celles qui
+// n'ont pas d'ombre, tel que mesh.frag le calcule (diffus exact + lobe de rugosité 0,58). area_upsample.glsl l'agrandit.
+// Groupe 0 : image (caméra 0, lumières 1, FrameData 2). Groupe 1 : half_common.glsl (0 à 2).
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/coords.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "frame_data.glsl"
+#include "light_block.glsl"
+#include "area_lights.glsl"
+#include "half_common.glsl"
+
+layout(set = 0, binding = 0, std140) uniform CamBlock
+{
+    vec3 position;
+    mat4 matrix;
+} camera;
+
+void main()
+{
+    bool inTile;
+    vec3 position;
+    vec3 normal;
+    const bool surface = halfSurface(inTile, position, normal);
+    if (!inTile)
+    {
+        return;
+    }
+    vec3 sum = vec3(0.0);
+    if (surface)
+    {
+        const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
+        const AreaView view = areaPhongView(normal, normalize(camera.position - position));
+        for (int i = lights.firstUnshadowedArea; i < lights.size; i = lights.lights[i].next)
+        {
+            sum += areaPhongRadiance(lights.lights[i], offset, position, view);
+        }
+    }
+    halfStore(vec4(sum, 1.0));
+}

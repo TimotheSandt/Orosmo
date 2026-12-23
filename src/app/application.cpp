@@ -1455,6 +1455,8 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     impl->scene->setLights(&impl->system->lights());
     if (impl->shadows != nullptr)
         impl->shadows->setLights(&impl->system->lights());
+    else
+        impl->system->lights().setRealtimeShadows(false); // G1400 : aucune ombre n'est dessinée, même demandée
 
     impl->camera.setPosition({0.0f, 2.0f, 5.0f});
     impl->camera.lookAt({0.0f, 0.0f, 0.0f});

@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace tests
@@ -369,9 +370,9 @@ TEST_SUITE("Demo launch options")
         Assert(!all.bakedLighting, "Baked lighting off by default (it needs a bake)");
         AssertEqual(
             demo::describeLightingEffects(all),
-            std::string(
-                "point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
-                "dedicated-shadows on, gi-volumes off, gi-cascades off, half-gi on, half-shadows on, half-exact-edges on, glass on"),
+            std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
+                        "dedicated-shadows on, gi-volumes off, gi-cascades off, half-gi on, half-shadows on, half-area-lights on, "
+                        "half-exact-edges on, area-shadows off, glass on"),
             "describeLightingEffects");
 
         // Chaque option éteint son effet seul ; la forme « = » et la casse sont acceptées.
@@ -414,6 +415,13 @@ TEST_SUITE("Demo launch options")
         Assert(dynamicParsed->dynamicResolution == 15.0f, "--scene lighting --dynamic-resolution 15");
         const char *baked[] = {"Orosmo", "--scene", "lighting", "--baked-lighting", "on"};
         Assert(demo::lightingEffectsFor(*demo::parseLaunchOptions(5, baked)).bakedLighting, "--baked-lighting on");
+        // G1380 : allumée au départ ; G1400 : éteinte.
+        for (const auto &[flag, value, member] : {std::tuple{"--half-area-lights", "off", &demo::LightingEffects::halfAreaLights},
+                                                  std::tuple{"--area-shadows", "on", &demo::LightingEffects::areaShadows}})
+        {
+            const char *changed[] = {"Orosmo", "--scene", "lighting", flag, value};
+            Assert(all.*member != demo::lightingEffectsFor(*demo::parseLaunchOptions(5, changed)).*member, std::string(flag) + " " + value);
+        }
         const char *bake[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--headless"};
         const auto baking = demo::parseLaunchOptions(5, bake);
         REQUIRE(baking.has_value());

@@ -48,6 +48,15 @@ core::Result<> HalfLighting::ensure(rhi::Device &device, ShaderLibrary &library,
         }
         guide_ = *program;
     }
+    if (area_ == nullptr && (tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380
+    {
+        auto program = library.loadCompute(shaderDirectory / "area_half.comp");
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        area_ = *program;
+    }
     if (sampler_.isNull())
     {
         rhi::SamplerDesc desc;
@@ -102,22 +111,39 @@ core::Result<HalfLightingTargets> HalfLighting::declareGuide(RenderGraph &graph,
                                 .normals = normals,
                                 .sampler = sampler_,
                                 .tileSize = tileSize_};
+    declareTile(graph, pipelines, targets, "half.guide", *guide_, kHalfGuideTile);
+    return targets;
+}
+
+core::Result<> HalfLighting::declareArea(RenderGraph &graph, PipelineCache &pipelines, const HalfLightingTargets &targets)
+{
+    if (area_ == nullptr || !targets.target.valid())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "HalfLighting: the area light tile was not asked for (ensure)");
+    }
+    declareTile(graph, pipelines, targets, "area.half", *area_, kHalfAreaTile);
+    return {};
+}
+
+void HalfLighting::declareTile(RenderGraph &graph, PipelineCache &pipelines, const HalfLightingTargets &targets, const char *name,
+                               ShaderProgram &program, std::uint32_t tile)
+{
     graph
         .addPass(
-            "half.guide", PassType::kGeneric,
-            [this, &pipelines, targets](RenderPassContext &ctx) -> core::Result<>
+            name, PassType::kGeneric,
+            [this, &pipelines, targets, name, &program, tile](RenderPassContext &ctx) -> core::Result<>
             {
                 if (ctx.frame() == nullptr || ctx.frame()->group.isNull())
                 {
-                    return makeError(ErrorCode::kInvalidArgument, "half.guide: the frame has no group 0 (FrameData)");
+                    return makeError(ErrorCode::kInvalidArgument, std::string(name) + ": the frame has no group 0 (FrameData)");
                 }
-                auto pipeline = pipelines.compute(*guide_);
+                auto pipeline = pipelines.compute(program);
                 if (!pipeline)
                 {
                     return std::unexpected(pipeline.error());
                 }
                 rhi::BindGroupDesc desc;
-                desc.debugName = "half.guide";
+                desc.debugName = name;
                 desc.entries = {
                     {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(targets.depth), .sampler = sampler_},
                     {.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(targets.normals), .sampler = sampler_},
@@ -127,7 +153,7 @@ core::Result<HalfLightingTargets> HalfLighting::declareGuide(RenderGraph &graph,
                 {
                     return std::unexpected(group.error());
                 }
-                const HalfLightingPush push = halfLightingPush(tileSize_, kHalfGuideTile);
+                const HalfLightingPush push = halfLightingPush(tileSize_, tile);
                 rhi::CommandEncoder &e = ctx.encoder();
                 e.bindComputePipeline(*pipeline);
                 e.setBindGroup(0, ctx.frame()->group);
@@ -137,10 +163,9 @@ core::Result<HalfLightingTargets> HalfLighting::declareGuide(RenderGraph &graph,
                            (tileSize_.height + kHalfWorkgroup - 1) / kHalfWorkgroup, 1);
                 return {};
             })
-        .read(depth)
-        .read(normals)
+        .read(targets.depth)
+        .read(targets.normals)
         .write(targets.target);
-    return targets;
 }
 
 } // namespace orosmo::renderer

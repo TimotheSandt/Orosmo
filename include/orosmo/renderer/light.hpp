@@ -151,16 +151,17 @@ struct GpuLightHeader
     std::int32_t size;
     std::int32_t first;     // G1361 : rang de la première lumière qui éclaire (`size` : aucune) ; la suite par GpuLight::next
     std::int32_t firstArea; // G1361 : rang de la première lumière de surface de cette suite, qui finit par elles (`size` : aucune)
-    std::int32_t pad0;
+    std::int32_t firstUnshadowedArea; // G1400 : première lumière de surface sans ombre : elles ferment la suite (`size` : aucune)
     float ambientColor[4];
     float ambientStrength;
     float pad1[3];
 };
 static_assert(sizeof(GpuLightHeader) == 48, "la table LTC (REN-42), puis le tableau de lumières, commencent à l'offset 48");
-static_assert(
-    offsetof(GpuLightHeader, first) == 4 && offsetof(GpuLightHeader, firstArea) == 8 && offsetof(GpuLightHeader, ambientColor) == 16 &&
-        offsetof(GpuLightHeader, ambientStrength) == 32,
-    "LightBlock std430 : int size (0), int first (4), int firstArea (8), vec4 AmbientLightColor (16), float AmbientLightStrength (32)");
+static_assert(offsetof(GpuLightHeader, first) == 4 && offsetof(GpuLightHeader, firstArea) == 8 &&
+                  offsetof(GpuLightHeader, firstUnshadowedArea) == 12 && offsetof(GpuLightHeader, ambientColor) == 16 &&
+                  offsetof(GpuLightHeader, ambientStrength) == 32,
+              "LightBlock std430 : int size (0), first (4), firstArea (8), firstUnshadowedArea (12), vec4 AmbientLightColor (16), float "
+              "AmbientLightStrength (32)");
 static_assert(sizeof(GpuLightHeader) % 16 == 0 && sizeof(GpuLight) % 16 == 0,
               "std430 : le tableau de LightStruct (alignement 16, celui de ses vec3) commence et avance par multiples de 16");
 static_assert(offsetof(GpuLight, type) == 0 && offsetof(GpuLight, innerCone) == 68 && offsetof(GpuLight, a) == 72,
@@ -182,8 +183,10 @@ inline constexpr std::int32_t kGpuBoxLight = 7;
 bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept;
 // Disposition GPU des lumières. Une lumière qui n'éclaire pas en temps réel (`resolveShadowBehavior`) est vide (type 0) ; les rangs ne
 // changent pas (les ombres et les clusters désignent une lumière par son rang). `next` chaîne celles qui éclairent (une portée nulle
-// n'éclaire rien), les lumières de surface à la fin ; `header` : seulement `size`, `first` et `firstArea`.
-void packLights(std::span<const Light> lights, BakedLightingState baked, GpuLightHeader &header, std::vector<GpuLight> &out);
+// n'éclaire rien) : les autres lumières, puis les lumières de surface qui ont une ombre en temps réel, puis celles qui n'en ont pas (G1400)
+// ; `header` : seulement `size`, `first`, `firstArea` et `firstUnshadowedArea`. `shadows` : des ombres en temps réel sont dessinées
+// (LightManager::setRealtimeShadows) ; sinon aucune lumière n'en a.
+void packLights(std::span<const Light> lights, BakedLightingState baked, bool shadows, GpuLightHeader &header, std::vector<GpuLight> &out);
 
 class LightManager
 {
@@ -215,6 +218,12 @@ class LightManager
 
     // G1364 : une lumière de surface au moins a une ombre en temps réel (ShadowFeature::shaderDefines) ; une lumière cuite chargée : non.
     bool areaLightShadows() const noexcept;
+    // G1380 : une lumière de surface au moins éclaire en temps réel et n'a pas d'ombre (SceneRenderer::setHalfAreaLights).
+    bool unshadowedAreaLights() const noexcept;
+    // G1400 : faux si aucun plugin d'ombres (ShadowFeature) ne lit ces lumières : une lumière qui demande une ombre est alors rangée avec
+    // celles qui n'en ont pas. Vrai par défaut (prudent). Marque le tampon à renvoyer.
+    void setRealtimeShadows(bool drawn) noexcept;
+    bool realtimeShadows() const noexcept { return realtimeShadows_; }
 
     const GpuBuffer &buffer() const noexcept { return buffer_; }
     bool dirty() const noexcept { return dirty_; }
@@ -233,6 +242,7 @@ class LightManager
     bool dirty_ = true;
     bool tableWritten_ = false; // REN-42 : table LTC écrite dans ce tampon (une fois par tampon)
     BakedLightingState baked_ = BakedLightingState::kNone;
+    bool realtimeShadows_ = true; // G1400
 };
 
 } // namespace orosmo::renderer

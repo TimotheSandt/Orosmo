@@ -208,6 +208,10 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     if (const std::uint32_t tiles = halfLightingTiles(); tiles != 0) // G1312 : nombre de tuiles de la texture
     {
         defines.emplace_back("OROSMO_HALF_LIGHTING", std::to_string(halfTileCount(tiles)));
+        if ((tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380
+        {
+            defines.emplace_back("OROSMO_AREA_HALF", "1");
+        }
         if (halfEdges_ == HalfLightingEdges::kFast)
         {
             defines.emplace_back("OROSMO_HALF_FAST_EDGES", "1");
@@ -227,12 +231,28 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     return defines;
 }
 
+bool SceneRenderer::wantsHalfAreaTile() const
+{
+    if (!halfAreaLights_ || (halfAreaKept_ == 0 && !hasUnshadowedAreaLights()))
+    {
+        return false;
+    }
+    // En forward+, un pixel suit la liste de son cluster : aucun programme ne lirait la tuile.
+    return std::ranges::none_of(
+        features_, [](const std::unique_ptr<RenderFeature> &feature)
+        { return std::ranges::any_of(feature->shaderDefines(), [](const Define &d) { return d.first == "OROSMO_FORWARD_PLUS"; }); });
+}
+
 std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
 {
     std::uint32_t tiles = 0;
     for (const std::unique_ptr<RenderFeature> &feature : features_)
     {
         tiles |= feature->halfLightingTiles();
+    }
+    if (wantsHalfAreaTile())
+    {
+        tiles |= halfTileBit(kHalfAreaTile);
     }
     if (tiles == 0 || !device_.capabilities().compute)
     {
@@ -666,6 +686,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     aovLayout_ = AovLayout(aovActive_);
     info.colorFormats = aovLayout_.colorFormats(sceneColorFormat_); // sans AOV : la couleur seule, comme avant
     info.depth = true;
+    halfAreaKept_ = !halfAreaLights_ ? 0 : hasUnshadowedAreaLights() ? kHalfAreaKeptFrames : halfAreaKept_ - std::min(halfAreaKept_, 1u);
     halfTiles_ = halfLightingTiles();
     halfFeatures_.clear();
     for (const auto &feature : features_)
@@ -1731,6 +1752,13 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
             if (auto r = feature->declareHalfLighting(builder, *halfTargets); !r)
             {
                 return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            }
+        }
+        if ((halfTiles_ & halfTileBit(kHalfAreaTile)) != 0) // G1380
+        {
+            if (auto r = half_.declareArea(graph_, pipelines_, *halfTargets); !r)
+            {
+                return r;
             }
         }
     }

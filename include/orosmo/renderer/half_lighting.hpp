@@ -7,7 +7,9 @@
 // (arrondie au-dessus) :
 //   kHalfGuideTile  : repère, écrit par le renderer : normale (octaédrique, xy), profondeur linéaire (z), 1 où il y a une surface (w) ;
 //   kHalfGiTile     : irradiance / π des sondes × poids (rgb), poids (a) (GiFeature) ;
-//   kHalfShadowTile : visibilité de quatre lumières au plus (ShadowFeature).
+//   kHalfShadowTile : visibilité de quatre lumières au plus (ShadowFeature) ;
+//   kHalfAreaTile   : apport des lumières de surface sans ombre (rgb), écrit par le renderer (G1380, `SceneRenderer::setHalfAreaLights`,
+//                     éteint par défaut ; passe « area.half », shaders/rhi/area_half.comp).
 // Le texel (x, y) d'une tuile vaut pour le pixel (2x, 2y) de la scène. Lecture : shaders/rhi/half_lighting.glsl.
 //
 // La pré-passe de profondeur tourne alors toujours, écrit aussi l'AOV des normales, et la profondeur est échantillonnable.
@@ -32,6 +34,7 @@ inline constexpr std::uint32_t kHalfLightingBinding = 13; // groupe 0
 inline constexpr std::uint32_t kHalfGuideTile = 0;
 inline constexpr std::uint32_t kHalfGiTile = 1;
 inline constexpr std::uint32_t kHalfShadowTile = 2;
+inline constexpr std::uint32_t kHalfAreaTile = 3;     // G1380 (OROSMO_HALF_AREA_TILE)
 inline constexpr std::uint32_t kHalfShadowLights = 4; // voies de la tuile des ombres (OROSMO_SHADOW_HALF_LIGHTS)
 
 // G1315 : pixels sans assez de voisins sur leur surface (`SceneRenderer::setHalfLightingEdges`).
@@ -83,6 +86,9 @@ class HalfLighting
                           rhi::Extent2D renderSize, std::uint32_t tiles);
     // Importe la texture et déclare la passe « half.guide » (elle lit le groupe 0 de l'image : FrameData).
     core::Result<HalfLightingTargets> declareGuide(RenderGraph &graph, PipelineCache &pipelines, RgTexture depth, RgTexture normals);
+    // G1380 : passe « area.half », qui remplit kHalfAreaTile (elle lit le groupe 0 de l'image : caméra, lumières, FrameData) ; `ensure` a
+    // reçu le bit de cette tuile.
+    core::Result<> declareArea(RenderGraph &graph, PipelineCache &pipelines, const HalfLightingTargets &targets);
 
     rhi::TextureHandle texture() const noexcept { return texture_; }
     rhi::SamplerHandle sampler() const noexcept { return sampler_; }
@@ -92,12 +98,17 @@ class HalfLighting
     void frameEnded() noexcept;
 
   private:
+    // Passe de calcul `name` : `program` remplit la tuile `tile` depuis la profondeur et les normales de la pré-passe.
+    void declareTile(RenderGraph &graph, PipelineCache &pipelines, const HalfLightingTargets &targets, const char *name,
+                     ShaderProgram &program, std::uint32_t tile);
+
     rhi::Device *device_ = nullptr;
     rhi::TextureHandle texture_;
     rhi::SamplerHandle sampler_; // au plus proche
     rhi::Extent2D tileSize_{};
     std::uint32_t tileCount_ = 0;
     std::shared_ptr<ShaderProgram> guide_;
+    std::shared_ptr<ShaderProgram> area_; // G1380 : chargé à la première demande de sa tuile
     BindGroupCache groups_;
 };
 

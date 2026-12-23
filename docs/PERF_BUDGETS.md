@@ -420,6 +420,45 @@ Essayé sans gain : une seule copie de l'intégrale pour le diffus et le spécul
 entiers. Le programme est plus court (5 920 instructions au lieu de 6 389), mais pas plus rapide : dans la boucle commune, il perd tout le
 gain du pavé réuni.
 
+### Lampes, ombres et shader de scène ensemble (2026-12-22, G1380, G1400)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, Vulkan, 10e centile de 300 images, médiane de trois tours entrelacés, machine peu
+chargée. « Base » : les six zones de la première série assemblées. Témoin : `post.bloom.down0` du même lancement (la fréquence du GPU change).
+
+| | Base | Lumières de surface à demi-résolution (`--half-area-lights on`) |
+| --- | ---: | ---: |
+| Passe `scene` | 3,3 à 3,5 ms | **1,8 ms** |
+| Passe `area.half` | | 0,49 ms |
+| Total des passes | 8,3 à 8,6 ms | **7,0 ms** |
+| Total rapporté au témoin | 42,5 à 42,8 | 38,5 (−9 à −10 %) |
+| En fenêtre, `--vsync off`, série 1 (deux tours) | 104 à 105 images/s | **126 à 130 images/s** |
+| En fenêtre, série 2, plus tard (trois tours) | 126 à 128 images/s | **163 à 164 images/s** |
+
+Les deux séries en fenêtre ont le même binaire : seule la fréquence laissée au GPU a changé entre elles, on ne compare que dans une série. Le
+temps baisse plus que le rapport au témoin : le GPU, bridé en puissance, monte en fréquence quand il a moins à faire. Image : 10 pixels sur
+2 406 690 à plus de 1/255, 2/255 au plus, au pied du cube qui luit (OpenGL : les mêmes chiffres). OpenGL, deux tours : passe `scene` 3,7 → 2,2 ms,
+total rapporté au témoin 43,1 → 40,4 (−6 %).
+
+Avec les bords rapides (`--half-exact-edges off`), deux tours : total rapporté au témoin 40,5 → 35,8 (−12 %). Le calcul entier des lampes reste
+aux bords : sans lui, encore 2,5 % de moins, mais une ligne visible au pied du cube (104/255).
+
+Une lumière de surface **ombrée** (`--area-shadows on` : le disque projette l'ombre du tabouret) :
+
+| Total rapporté au témoin (passe `scene`, ms) | Avant G1400 | Après G1400 | Et les deux autres à demi-résolution |
+| --- | ---: | ---: | ---: |
+| Première série | 45,2 (3,9) | 44,6 (3,6) | 41,7 (2,4) |
+| Seconde série | 44,3 (3,7) | 44,5 (3,6) | |
+
+G1400 seul ne gagne donc presque rien : depuis la lecture des ombres en une boucle (G1316), garder les lampes dans la boucle commune ne coûte plus
+que 0,1 à 0,3 ms. Il sert à G1380, qui sans lui n'aurait pu servir dans une scène dont une lampe est ombrée.
+
+Ce qui reste dans la passe `scene` avec la demi-résolution (1,8 ms), par élimination, deux tours : boucle des autres lumières (soleil, lampe)
+0,4 ms ; calcul entier aux bords 0,4 ms ; reflet des sondes par objet 0,05 ms ; le reste est la lecture des tuiles et l'écriture des cibles.
+
+Essais non gardés : deux boucles à part, les lampes ombrées après les ombres (44,6 contre 44,4) ; ombres en pleine résolution calculées
+d'avance (58,2 contre 57,9) ; repli de la tuile à 25 ou 12 % d'écart entre voisins au lieu de 6 (38,3 partout, plus de pixels changés) ;
+passe `area.half` en deux temps, de loin puis de près (le compilateur reste en SIMD8).
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des
