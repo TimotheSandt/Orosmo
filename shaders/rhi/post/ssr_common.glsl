@@ -116,11 +116,30 @@ SsrRay ssrMakeRay(vec3 viewPosition, vec3 direction, mat4 projection, float maxD
 // orthographique. La marche Hi-Z compare des valeurs de ssrScreenDepth, sans division. Deux fois : la profondeur.
 vec2 ssrScreenDepth(vec2 depth, bool orthographic) { return orthographic ? -depth : 1.0 / depth; }
 
-// Ce qu'un rayon peut toucher dans un pixel de profondeur `depth` (0 : pas de géométrie, rien) : ssrScreenDepth de la plus proche, et de
-// la plus lointaine à laquelle le rayon ne passe pas derrière.
-vec2 ssrScreenRange(float depth, float thickness, bool orthographic)
+// G1411 : les réflexions lisent la profondeur de la scène elle-même (D32F, z inversé : 0 au loin et sans géométrie), pas une copie
+// linéaire. ssrScreenDepth en est une fonction affine, sans division : x + y × profondeur (`terms`, deux termes de la projection).
+vec2 ssrDepthTerms(mat4 projection)
 {
-    return ssrScreenDepth(vec2(depth > 0.0 ? depth : kSsrFar, depth + thickness), orthographic);
+    return projection[3][3] == 1.0 ? vec2(-projection[3][2], 1.0) / projection[2][2] : vec2(projection[2][2], 1.0) / projection[3][2];
+}
+
+// Profondeur linéaire (distance le long de l'axe de la vue) d'une profondeur de la scène ; 0 sans géométrie.
+float ssrLinearDepth(float sceneDepth, vec2 terms, bool orthographic)
+{
+    float screen = terms.x + terms.y * sceneDepth;
+    return sceneDepth > 0.0 ? (orthographic ? -screen : 1.0 / screen) : 0.0;
+}
+
+// Ce qu'un rayon peut toucher dans un pixel de profondeur `sceneDepth` (0 : pas de géométrie, rien) : ssrScreenDepth de la surface, et de
+// la profondeur à partir de laquelle le rayon passe derrière elle.
+vec2 ssrScreenRange(float sceneDepth, vec2 terms, float thickness, bool orthographic)
+{
+    if (sceneDepth <= 0.0)
+    {
+        return ssrScreenDepth(vec2(kSsrFar, thickness), orthographic);
+    }
+    float screen = terms.x + terms.y * sceneDepth;
+    return vec2(screen, orthographic ? screen - thickness : screen / (1.0 + thickness * screen));
 }
 
 float ssrRayDepth(SsrRay ray, float t)

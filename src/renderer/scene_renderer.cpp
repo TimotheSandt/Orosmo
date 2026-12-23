@@ -695,7 +695,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
             halfFeatures_.push_back(feature.get());
         }
     }
-    info.depthSampled = depthAsTextureEnabled_ || halfTiles_ != 0;
+    info.depthSampled = depthAsTextureEnabled_ || halfTiles_ != 0 ||
+                        std::ranges::any_of(features_, [](const auto &feature) { return feature->samplesSceneDepth(); });
     info.debugName = "scene";
     if (!sceneTarget_.valid())
     {
@@ -1717,10 +1718,15 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     {
         auto depth =
             graph_.addPass("depth-prepass", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), true); });
-        depth.writeColor(known.sceneColor, rhi::LoadOp::kClear, frameOptions_.clearColor);
-        for (const Aov aov : aovLayout_.set().list()) // mêmes attachements que la scène ; la pré-passe n'écrit AUCUN AOV (masque nul)
+        // G1381 : mêmes attachements que la scène (ses pipelines sont construits pour eux), mais la pré-passe n'en écrit aucun, sauf
+        // les normales quand l'éclairage à demi-résolution les lit (drapeau 3, G1312) : les autres ne sont ni effacés ni chargés ici,
+        // la passe de scène les efface avant de les écrire.
+        depth.writeColor(known.sceneColor, rhi::LoadOp::kDontCare);
+        for (const Aov aov : aovLayout_.set().list())
         {
-            depth.writeColor(known.aovs[static_cast<std::size_t>(aov)], rhi::LoadOp::kClear, aovInfo(aov).clear);
+            const bool written = prepassFlag() == 3 && aov == Aov::kNormals;
+            depth.writeColor(known.aovs[static_cast<std::size_t>(aov)], written ? rhi::LoadOp::kClear : rhi::LoadOp::kDontCare,
+                             aovInfo(aov).clear);
         }
         depth.writeDepth(known.sceneDepth, frameOptions_.clearDepth ? rhi::LoadOp::kClear : rhi::LoadOp::kLoad, 0.0f);
     }

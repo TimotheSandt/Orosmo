@@ -6,7 +6,7 @@ lot: Corrections
 libelle: "Corrections · Après la validation"
 ordre: 22
 etat: en relecture
-maj: 2026-12-21
+maj: 2026-12-22
 ---
 
 import Comparaison from '../../../components/journal/Comparaison.astro';
@@ -266,6 +266,39 @@ change pas : 65 pixels isolés sur 2,4 millions bougent de plus d'un niveau sur 
 En option, les **rayons guides** (`SsrSettings::guideSpacing`) : un rayon complet tous les quatre pixels, les autres partent juste avant le
 point que leurs voisins ont touché. Encore 11 % de moins sur les réflexions, au risque de perdre un objet très fin dans un reflet. Éteints
 par défaut.
+
+## Un verre qui ne calcule que ce qui se voit
+
+La boule de verre couvre un cinquantième de l'image et coûtait un vingtième du temps du GPU. Un verre laisse passer la lumière, il ne la
+diffuse pas : une lampe n'y compte que là où elle se reflète, en un petit point brillant. Le shader faisait pourtant tout l'éclairage
+d'un mur : sondes, ombres, lampes, pour multiplier le résultat par zéro.
+
+Le verre calcule maintenant d'abord ce qui se voit à travers lui. Une lumière qui vaut moins d'un quatre-millième de cette couleur n'a pas
+droit à son ombre, et une lampe loin du reflet est sautée. La passe coûte trois fois moins, et l'image est la même.
+
+## Moins d'images intermédiaires pour les réflexions
+
+Pour que le sol reflète la pièce, la scène écrivait quatre images de travail en plus de la couleur : orientation des surfaces, matériau,
+profondeur, couleur de base (*G-buffer*). Trois ne servaient qu'aux pixels qui reflètent, un sur cinq. Il en reste deux : l'orientation, et
+une image qui dit d'un coup combien et avec quelle netteté chaque surface reflète. La profondeur, elle, existait déjà : les réflexions
+lisent maintenant celle de la scène.
+
+Suivre un rayon réfléchi, c'est lire une carte grossière de la pièce tant qu'il est loin de tout, puis la profondeur exacte quand il approche
+d'un objet. Le GPU suit seize rayons à la fois, au même pas : dès qu'un seul lisait la profondeur exacte, les quinze autres attendaient. Ils
+lisent maintenant la carte ensemble, puis la profondeur ensemble.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, pleine résolution, 10e centile de 300 images, cinq tours, ordre inversé d'un tour à l'autre" source="docs/PERF_BUDGETS.md, 2026-12-22">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Boule de verre | 0,42 | 0,15 |
+| Pré-passe de profondeur | 0,34 | 0,27 |
+| Suivi des rayons réfléchis | 1,04 | 0,96 |
+| Total des passes | 6,9 | 6,5 |
+
+</Mesures>
+
+L'image ne change pas : 1/255 d'écart au plus.
 
 ## Moins de travail pour le processeur
 

@@ -14,9 +14,9 @@
 // M10 bis (correction après test de l'auteur) : la pyramide la plus lointaine évite au Hi-Z de traverser pixel par pixel ce qui
 // est devant le rayon (il épuisait ses itérations derrière la sphère de la scène `lighting` : colonnes sans reflet, traînées).
 //
-// Entrées : les AOV de la passe de scène (REN-21) normales, matériau (rugosité, métal), profondeur linéaire et albédo, demandés
-// tant que l'effet est enregistré (`requiredAovs`) ; FrameData (groupe 0 de l'image) ; l'IBL du groupe 0 s'il est enregistré AVANT
-// cet effet (`IblFeature`, liaisons 5 à 7).
+// Entrées : la profondeur de la scène (`samplesSceneDepth`) et deux AOV de la passe de scène (REN-21), normales et réflectance (F0 et
+// rugosité), demandés tant que l'effet est enregistré (`requiredAovs`) ; FrameData (groupe 0 de l'image) ; l'IBL du groupe 0 s'il est
+// enregistré AVANT cet effet (`IblFeature`, liaisons 5 à 7).
 //
 // Composition (même split-sum que `iblShade`, ibl.glsl) : couleur += intensité × confiance × S × (touché − E), où S est la part
 // spéculaire du matériau (table BRDF de l'IBL, ou son approximation analytique `ssrEnvBrdfApprox` sans IBL) et E le reflet de
@@ -133,6 +133,13 @@ float ssrRayDepth(const SsrRay &ray, float t) noexcept;
 // Paramètre t où le rayon atteint la profondeur linéaire `depth` (non borné ; t courant si le rayon ne change pas de profondeur).
 float ssrRayTAtDepth(const SsrRay &ray, float depth, float fallback) noexcept;
 
+// G1411 : profondeur de la scène (z inversé, 0 : pas de géométrie) vers la profondeur linéaire. La marche Hi-Z compare des grandeurs
+// affines en la profondeur de la scène, `terms.x + terms.y × profondeur` : l'inverse de la profondeur linéaire en perspective, son opposé
+// en orthographique.
+bool ssrOrthographic(const glm::mat4 &projection) noexcept;
+glm::vec2 ssrDepthTerms(const glm::mat4 &projection) noexcept;
+float ssrLinearDepth(float sceneDepth, const glm::vec2 &terms, bool orthographic) noexcept; // 0 sans géométrie
+
 // Profondeur linéaire d'une image (0 = pas de géométrie), lignes serrées, première ligne en haut.
 struct SsrDepthImage
 {
@@ -201,9 +208,10 @@ class SsrFeature final : public PostEffect
     std::string name() const override { return kName; }
     // Marche aussi sur une scène RGBA8 (les reflets y restent bornés à [0, 1]) : ne force pas la scène HDR.
     bool needsHdr() const noexcept override { return false; }
-    // Normales, matériau, profondeur linéaire, albédo : demandés tant que l'effet est enregistré, même désactivé (les programmes
-    // de maillage ne changent pas quand on l'allume ou l'éteint).
+    // Normales et réflectance (F0, rugosité) : demandées tant que l'effet est enregistré, même désactivé (les programmes de maillage
+    // ne changent pas quand on l'allume ou l'éteint). La profondeur est celle de la scène.
     AovSet requiredAovs() const override;
+    bool samplesSceneDepth() const noexcept override { return true; }
     core::Result<> prepare(const FrameData &frame) override;
 
     SsrSettings &settings() noexcept { return settings_; }
@@ -225,7 +233,7 @@ class SsrFeature final : public PostEffect
         RgTexture pyramid;
         RgTexture tiles; // un texel par carré de 16 × 16 pixels : non nul si un pixel peut y refléter
     };
-    HiZTextures declareHiZ(RenderGraph &graph, RgTexture depth, RgTexture material, rhi::Extent2D size);
+    HiZTextures declareHiZ(RenderGraph &graph, RgTexture depth, RgTexture reflectance, rhi::Extent2D size);
     // Ce que dessinent la marche et la composition : les carrés réfléchissants en Hi-Z, un triangle plein écran sinon.
     std::filesystem::path vertexShader(SsrTrace trace) const;
     enum class March : std::uint8_t // variantes de ssr.frag
@@ -246,7 +254,9 @@ class SsrFeature final : public PostEffect
     SsrTrace lastTrace_ = SsrTrace::kLinear;
     bool usedEnvironment_ = false;
     bool usedProbes_ = false;
-    bool orthographic_ = false; // projection de l'image (la pyramide porte des profondeurs linéaires à l'écran, voir ssr_hiz.comp)
+    // Projection de l'image : la pyramide porte des profondeurs linéaires à l'écran (ssr_hiz.comp).
+    bool orthographic_ = false;
+    glm::vec2 depthTerms_{0.0f}; // ssrDepthTerms (ssr_common.glsl)
 };
 
 } // namespace orosmo::renderer

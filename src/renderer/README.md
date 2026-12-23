@@ -204,7 +204,7 @@ après l'effet ne touche à la scène (`RenderFeature::leavesSceneColor`, faux p
 
 | En-tête | Rôle |
 | --- | --- |
-| `aov.hpp` | `Aov` (mouvement RG16F, normales octaédriques RG16F, rugosité/métal RG8, identifiant R32Uint, profondeur linéaire R32F, émission RGBA16F, albédo RGBA8), `AovSet`, `AovLayout` (couleur 0 puis un attachement par AOV actif, dans l'ordre de l'énumération), `aovShaderDefines`, `AovMaterial` / `aovWrites` (REN-41), `aovColorTargets` |
+| `aov.hpp` | `Aov` (mouvement RG16F, normales octaédriques RG16F, rugosité/métal RG8, identifiant R32Uint, profondeur linéaire R32F, émission RGBA16F, albédo RGBA8, réflectance RGBA8 : racine carrée de F0 et rugosité en une cible, G1410), `AovSet`, `AovLayout` (couleur 0 puis un attachement par AOV actif, dans l'ordre de l'énumération), `aovShaderDefines`, `AovMaterial` / `aovWrites` (REN-41), `aovColorTargets` |
 | `debug_view.hpp` | `DebugView` (none, normals, albedo, overdraw, lod, wireframe, motion, uv2 : M10 L7c-1, cascades et clusters : M10 bis G1043), `lodDebugColor`, `FrustumFreeze` |
 | `shaders/rhi/aov.glsl`, `debug_view*.frag` | sorties GLSL (macros `OROSMO_AOV_*`) ; visualisations |
 
@@ -297,13 +297,14 @@ l'exposition automatique mesure toute l'image (pas de pondération centrale) ; p
 
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
-| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramide de la profondeur la plus proche (x) et la plus lointaine (y, épaisseur ajoutée) : niveau 0 = AOV profondeur linéaire, lue sur place (la texture commence au niveau 1, G1310), huit niveaux en deux dispatchs (un groupe en fait quatre, `ssr_hiz.comp`) ; valeurs linéaires le long d'un rayon à l'écran (`ssrScreenDepth` : 1/profondeur en perspective, −profondeur en orthographique) ; texture agrandie au multiple de 256 pixels : la case x du niveau i couvre les pixels de x << i à (x + 1) << i. Marque aussi les carrés de 16 × 16 pixels où un pixel au moins peut refléter (géométrie, rugosité sous `maxRoughness`) | AOV `linear-depth`, `material` → transitoires `post.ssr.hiz` (RG32F, 8 mips) et `post.ssr.tiles` (R32UI) |
+| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramide de la profondeur la plus proche (x) et la plus lointaine (y, épaisseur ajoutée) : niveau 0 = profondeur de la scène (D32F), lue sur place (la texture commence au niveau 1, G1310 ; G1411), huit niveaux en deux dispatchs (un groupe en fait quatre, `ssr_hiz.comp`) ; valeurs linéaires le long d'un rayon à l'écran (`ssrScreenDepth` : 1/profondeur en perspective, −profondeur en orthographique) ; texture agrandie au multiple de 256 pixels : la case x du niveau i couvre les pixels de x << i à (x + 1) << i. Marque aussi les carrés de 16 × 16 pixels où un pixel au moins peut refléter (géométrie, rugosité sous `maxRoughness`) | profondeur de la scène, AOV `reflectance` → transitoires `post.ssr.hiz` (RG32F, 8 mips) et `post.ssr.tiles` (R32UI) |
 | `post.ssr.guide` (mêmes carrés que `post.ssr.trace`, Hi-Z et `guideSpacing` > 1) | rayons guides : un pixel sur `guideSpacing` dans chaque sens fait tout le chemin et écrit l'uv touchée (−1 : rien, −2 : ne reflète pas) | AOV, pyramide → transitoire `post.ssr.guides` (RG32F, taille divisée par `guideSpacing`) |
-| `post.ssr.trace` (carrés de 64 pixels qui contiennent un carré marqué, `ssr_tiles.vert` ; plein écran en marche linéaire) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, couleur touchée lue sur le cône du reflet, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) ; un pixel sans reflet n'est pas écrit (`discard`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramide ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F, effacé à 0 ; alpha 1 : reflet trouvé) |
+| `post.ssr.trace` (carrés de 64 pixels qui contiennent un carré marqué, `ssr_tiles.vert` ; plein écran en marche linéaire) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, couleur touchée lue sur le cône du reflet, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) ; un pixel sans reflet n'est pas écrit (`discard`) | scène et sa profondeur, AOV `normals` et `reflectance`, pyramide ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F, effacé à 0 ; alpha 1 : reflet trouvé) |
 | `post.ssr.composite` (mêmes carrés) | reporte dans la scène les seuls pixels qui ont un reflet (`ssr_composite.frag`) ; l'alpha de la scène ne change pas | `post.ssr.out` → scène |
 
 La boucle de la marche Hi-Z fait l'essentiel du coût (scène `lighting` : 34 itérations par rayon en moyenne) : elle ne compare que des
-grandeurs linéaires en t, sans division. Ce qui sert après la marche est relu et recalculé, pas gardé en registres : gardées, ces
+grandeurs linéaires en t, sans division. Elle est faite de deux boucles (G1417) : l'intérieure suit la pyramide, l'extérieure ne lit la
+profondeur de la scène (niveau 0) que quand tous les rayons du groupe de pixels en sont là. Ce qui sert après la marche est relu et recalculé, pas gardé en registres : gardées, ces
 valeurs coûtaient un quart de la marche (`ssr.frag` ne tenait plus en SIMD16 sur Intel).
 
 **Rayons guides** (`SsrSettings::guideSpacing`, éteints par défaut : 1 ; 2, 4 ou 8 : un guide tous les 2, 4 ou 8 pixels). Deux pixels voisins d'un sol suivent
@@ -312,8 +313,11 @@ pixel avant le plus proche des quatre points (`ssrGuidedStart`) ; il finit sa pr
 de son rayon. Les quatre n'ont rien touché : rien. Sinon (bord d'objet, reflet qui change de surface), le rayon fait tout le chemin.
 Limite : dans le reflet, un objet plus étroit que l'espacement peut passer entre les guides.
 
-Les AOV `normals`, `material`, `linear-depth` et `albedo` sont demandés tant que l'effet est enregistré (`requiredAovs`), allumé ou
-non : allumer ou éteindre l'effet ne recompile aucun programme de maillage. Désactivé (`setEnabled(false)`) ou absent : aucune passe,
+Les AOV `normals` et `reflectance` sont demandés tant que l'effet est enregistré (`requiredAovs`), allumé ou non : allumer ou éteindre
+l'effet ne recompile aucun programme de maillage. La profondeur est celle de la scène : `samplesSceneDepth()` la rend échantillonnable, sans
+que l'application ait à le demander. Avant (G1410, G1411), l'effet demandait quatre AOV (`normals`, `material`, `linear-depth`, `albedo`, 14 octets
+par pixel ; 8 maintenant). Ils existent toujours pour qui les demande. Un dessin qui écrit la profondeur sans écrire les AOV (programme à une
+seule sortie) arrête maintenant un rayon et se voit dans le reflet ; avant, les rayons passaient à travers (G1415). Désactivé (`setEnabled(false)`) ou absent : aucune passe,
 image inchangée (test GPU). Enregistrer l'effet **après** l'IBL (`IblFeature`, liaisons 5 à 7 du groupe 0, vues par
 `hasFrameBinding`) et **avant** le bloom et le tonemapping (il lit la scène HDR linéaire). Avec l'IBL, `S` vient de la table BRDF
 et `E` (le reflet de l'environnement que le matériau PBR a déjà reçu, cube préfiltré × intensité spéculaire) est retiré là où le
@@ -1686,6 +1690,11 @@ les passes, les programmes et les octets sont ceux d'avant (aucune texture allou
   approximation de Karis) ; la base diffuse est multipliée par `1 − t`. Les ombres (`orosmoLightShadow`) gardent leur appel unique.
   Références CPU de même nom : `transmission.hpp` (`transmissionRay`, `transmissionLod`, `transmissionUv`, `volumeAttenuation`,
   `transmissionEnvBrdf`).
+- **Éclairage du verre** (G1413) : le verre n'est pas dans la pré-passe, donc rien de la demi-résolution ne vaut pour lui. Dans cette
+  variante, `mesh_pbr.frag` ne la lit pas ; il calcule la lumière transmise avant la boucle des lumières, et n'ombre une lumière que si elle
+  vaut plus de 1/4096 de la lumière qui traverse et de celle des lampes de surface (seuil fixé avant la boucle, divisé par le nombre de lumières au-delà de quatre). Un verre entièrement transmissif (`transmission` 1) ne diffuse rien :
+  l'éclairage global n'est pas lu, et une lumière de surface hors du cône du reflet est sautée (`areaLightOffMirror`). Même image à 1/255
+  près ; la passe coûte trois fois moins dans la scène `lighting`.
 - **OIT** (G1101) : en mode `kWeightedBlended`, un maillage `drawMesh` à matériau PBR `kBlend` / `kPremultiplied` est confié au
   premier plugin enregistré qui est un **receveur de transparents** (*transparent receiver*, M10 bis L20, A153 point 4 :
   `RenderFeature::receivesTransparents()` vrai, puis `RenderFeature::receiveTransparent(scene, mesh, mode)`), aujourd'hui

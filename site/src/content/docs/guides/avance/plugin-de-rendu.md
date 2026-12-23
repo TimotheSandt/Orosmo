@@ -73,6 +73,7 @@ l'utiliser ensuite.
 | `supports(capabilities)` | `true` | Faux : refus à l'enregistrement (`kUnsupported`). Pour les capacités optionnelles. |
 | `prepare(frame)` | rien | Avant `declarePasses`, avec `FrameData` : caméra, temps, lumière principale. Préparation CPU. |
 | `requiredAovs()` | aucun | AOV que le plugin lit ; ils sont ajoutés à la passe de scène tant qu'il est enregistré. |
+| `samplesSceneDepth()` | `false` | Vrai : le plugin lit la profondeur de la scène dans un shader ; elle devient échantillonnable, comme avec `setDepthAsTextureEnabled(true)`. |
 | `wantsJitter()` | `false` | Vrai : caméra décalée d'un sous-pixel à chaque image (TAA). |
 | `postProcessesScene()` | `false` | Vrai : le plugin modifie ou échantillonne la couleur de scène après la passe de scène. |
 | `passSignature()` | aucune | Résumé de ce que `declarePasses` déclarerait à cette image (voir ci-dessous). Sans signature, le graphe est reconstruit à chaque image. |

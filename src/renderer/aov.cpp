@@ -16,6 +16,7 @@ constexpr std::array<AovInfo, kAovCount> kInfos{{
     {"linear-depth", "OROSMO_AOV_LINEAR_DEPTH", rhi::Format::kR32Float, AovResolve::kNearestSample, {0, 0, 0, 0}},
     {"emission", "OROSMO_AOV_EMISSION", rhi::Format::kRGBA16Float, AovResolve::kAverage, {0, 0, 0, 0}},
     {"albedo", "OROSMO_AOV_ALBEDO", rhi::Format::kRGBA8Unorm, AovResolve::kAverage, {0, 0, 0, 0}},
+    {"reflectance", "OROSMO_AOV_REFLECTANCE", rhi::Format::kRGBA8Unorm, AovResolve::kAverage, {0, 0, 0, 1}},
 }};
 } // namespace
 

@@ -89,7 +89,7 @@ valent `"1"`. Colonne « Fixée par » : ce qui les passe ; sinon c'est à l'app
 | `OROSMO_CLUSTER_DEBUG` | `mesh.frag` | Avec forward+ : affiche le nombre de lumières par cluster. | `forwardPlusDefines(true)`, `SceneRenderer::setDebugView` (`kClusters`) |
 | `OROSMO_CASCADE_DEBUG` | `shadow_receiver.glsl`, `mesh.frag` | Avec ombres : teinte chaque pixel par la cascade d'ombre qui l'ombre. | `SceneRenderer::setDebugView` (`kCascades`) |
 | `OROSMO_IBL` | `mesh_pbr.frag`, `ibl.glsl` | Éclairage d'environnement. | `iblDefines()` |
-| `OROSMO_AOV_<NOM>` | `mesh*.vert/frag`, `aov.glsl` | Emplacement de sortie d'un AOV : `MOTION`, `NORMALS`, `MATERIAL`, `OBJECT_ID`, `LINEAR_DEPTH`, `EMISSION`, `ALBEDO`. | `SceneRenderer::aovShaderDefines()` |
+| `OROSMO_AOV_<NOM>` | `mesh*.vert/frag`, `aov.glsl` | Emplacement de sortie d'un AOV : `MOTION`, `NORMALS`, `MATERIAL`, `OBJECT_ID`, `LINEAR_DEPTH`, `EMISSION`, `ALBEDO`, `REFLECTANCE` (`aovReflectanceOf` : racine carrée de F0, rugosité). | `SceneRenderer::aovShaderDefines()` |
 | `OROSMO_RT_HARDWARE`, `OROSMO_RT_SOFTWARE` | `orosmo/ray_query.glsl` | Voie du tracé de rayons : ray queries matérielles ou BVH logicielle (l'une des deux est obligatoire ; `ORO_RT_SET`, `ORO_RT_BINDING`, `ORO_RT_STACK_SIZE` facultatives). | `RayTracingScene::shaderDefines()` |
 | `OROSMO_PBR_BASE_COLOR_MAP`, `_METALLIC_ROUGHNESS_MAP`, `_NORMAL_MAP`, `_OCCLUSION_MAP`, `_EMISSIVE_MAP` | `mesh_pbr.frag` | La texture correspondante existe. | `PbrMaterialDesc::features` |
 | `OROSMO_PBR_ALPHA_MASK`, `_ALPHA_BLEND`, `_DOUBLE_SIDED`, `_UNLIT` | `mesh_pbr.frag` | Mode alpha, double face, sans éclairage. | `PbrMaterialDesc::features` |

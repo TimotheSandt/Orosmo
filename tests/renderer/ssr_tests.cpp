@@ -494,6 +494,36 @@ TEST_SUITE("renderer/ssr")
         CHECK_FALSE(rd::ssrMakeRay(glm::vec3(0, 0, 0.5f), up, scene.projection, 10.0f, scene.nearZ).valid); // derrière la caméra
     }
 
+    TEST_CASE(
+        "G1411 SSR reads the scene depth: linear depth from the reverse-Z depth, in perspective and in orthographic; no geometry stays 0")
+    {
+        rd::Camera camera;
+        camera.setAspect(160, 90);
+        camera.setNearPlane(0.1f);
+        camera.setFarPlane(500.0f);
+        for (const bool orthographic : {false, true})
+        {
+            CAPTURE(orthographic);
+            if (orthographic)
+            {
+                camera.setOrthographic(8.0f);
+            }
+            const glm::mat4 projection = camera.projectionMatrix();
+            REQUIRE(rd::ssrOrthographic(projection) == orthographic);
+            const glm::vec2 terms = rd::ssrDepthTerms(projection);
+            for (const float z : {0.11f, 0.5f, 3.0f, 40.0f, 480.0f})
+            {
+                const glm::vec4 clip = projection * glm::vec4(0.0f, 0.0f, -z, 1.0f);
+                const float sceneDepth = clip.z / clip.w;
+                CHECK(rd::ssrLinearDepth(sceneDepth, terms, orthographic) == doctest::Approx(z).epsilon(1e-3));
+                // Ce que la marche compare : plus grand quand la surface est plus près.
+                const glm::vec4 nearer = projection * glm::vec4(0.0f, 0.0f, -0.9f * z, 1.0f);
+                CHECK(terms.y * (nearer.z / nearer.w) > terms.y * sceneDepth);
+            }
+            CHECK(rd::ssrLinearDepth(0.0f, terms, orthographic) == 0.0f);
+        }
+    }
+
     TEST_CASE("SSR pyramid: nearest depth per cell, empty pixels far, a cell of an odd edge covers the pixels that are left")
     {
         rd::SsrDepthImage image;
@@ -850,6 +880,31 @@ TEST_SUITE("renderer/ssr/gpu")
             const auto rough = rgba(scene.gpu.pixel(scene.render(floor.get(), nullptr, *cube), px, py));
             CHECK(std::abs(int(rough[0]) - int(without[0])) <= 1);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1410 SSR asks the scene pass for two targets, normals and reflectance, and makes the scene depth readable by itself")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            SsrScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            CHECK(scene.renderer->activeAovs().empty());
+            scene.addSsr(true);
+            CHECK((scene.renderer->activeAovs() == rd::AovSet{rd::Aov::kNormals, rd::Aov::kReflectance}));
+            CHECK_FALSE(scene.renderer->depthAsTextureEnabled()); // pas demandée par l'application : c'est l'effet qui la lit
+            auto floor = makeMesh(scene, floorQuad(glm::vec3(1.0f)));
+            floor->setSurface(0.0f, 1.0f);
+            auto cube = makeMesh(scene, box({0.0f, 0.5f, 0.0f}, glm::vec3(0.5f), {1, 0, 0}, "ssr.cube"));
+            scene.render(floor.get(), nullptr, *cube);
+            CHECK(scene.renderer->sceneTarget().info().depthSampled);
+            CHECK(scene.renderer->sceneTarget().info().colorFormats.size() == 3);
+            // Un autre lecteur garde les AOV d'avant : ils s'ajoutent, l'effet ne les remplace pas.
+            REQUIRE(scene.renderer->declareAov(rd::Aov::kMaterial).has_value());
+            REQUIRE(scene.renderer->declareAov(rd::Aov::kLinearDepth).has_value());
+            scene.render(floor.get(), nullptr, *cube);
+            CHECK(scene.renderer->sceneTarget().info().colorFormats.size() == 5);
+            scene.gpu.expectNoValidationErrors();
         }
     }
 
