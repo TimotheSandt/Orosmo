@@ -1,6 +1,7 @@
 #include "orosmo/renderer/shadow_feature.hpp"
 
 #include "orosmo/renderer/area_light.hpp"
+#include "orosmo/renderer/forward_plus.hpp"
 #include "orosmo/renderer/frame_data.hpp"
 #include "orosmo/renderer/half_lighting.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
@@ -16,6 +17,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <numbers>
 #include <span>
 #include <tuple>
@@ -822,6 +824,35 @@ void ShadowFeature::fitRequestsInAtlas(std::vector<Request> &requests) const
                      { return a.priority != b.priority ? a.priority > b.priority : a.size > b.size; });
 }
 
+namespace
+{
+// G1453 : distance (m) au-delà de laquelle une lumière locale n'éclaire plus rien, donc où un objet ne peut plus priver de lumière que des
+// points déjà sans elle ; infinie pour une directionnelle.
+float shadowReach(const Light &light) noexcept
+{
+    if (light.type == LightType::kDirectional)
+    {
+        return std::numeric_limits<float>::infinity();
+    }
+    const float extent = isAreaLight(light.type) ? std::hypot(light.halfWidth, light.halfHeight) : 0.0f;
+    return 1.001f * (lightRange(light) + extent);
+}
+
+// Clip d'une vue perspective pour choisir ses casters : plan lointain ramené à `reach` (l'image d'ombre garde le sien).
+glm::mat4 casterClip(const ShadowViewFit &fit, float reach) noexcept
+{
+    if (!(reach < fit.farPlane))
+    {
+        return fit.viewProjection;
+    }
+    const float farPlane = std::max(reach, 1.01f * fit.nearPlane);
+    glm::mat4 projection = fit.projection;
+    projection[2][2] = farPlane / (fit.nearPlane - farPlane);
+    projection[3][2] = -(farPlane * fit.nearPlane) / (farPlane - fit.nearPlane);
+    return projection * fit.view;
+}
+} // namespace
+
 void ShadowFeature::collectDedicated(const glm::vec3 &eye, const std::optional<Request> &sun, const std::vector<Request> &locals,
                                      std::vector<Request> &requests) const
 {
@@ -896,7 +927,7 @@ void ShadowFeature::collectDedicated(const glm::vec3 &eye, const std::optional<R
         {
             const glm::vec3 toObject = sphere.first - light.light.position;
             const float distance = glm::length(toObject);
-            if (!(distance - sphere.second < light.lightParams.spotRange))
+            if (!(distance - sphere.second < std::min(light.lightParams.spotRange, shadowReach(light.light))))
             {
                 continue;
             }
@@ -1114,7 +1145,9 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
                                            std::vector<CasterDraw> &draws, std::uint64_t group, std::size_t light)
 {
     ShadowHash hash;
-    const Frustum frustum = Frustum::fromMatrix(fit.viewProjection);
+    const float reach = lights_ != nullptr && light < lights_->lights().size() ? shadowReach(lights_->lights()[light])
+                                                                               : std::numeric_limits<float>::infinity();
+    const Frustum frustum = Frustum::fromMatrix(casterClip(fit, reach));
     for (const Caster &caster : casters_)
     {
         if (caster.sourced)

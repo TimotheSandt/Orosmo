@@ -1911,6 +1911,79 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("G1453 a local light draws only the casters it can light: past its range, neither drawn, nor redrawn for, nor dedicated")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.pointResolution = 128;
+            settings.spotResolution = 128;
+            settings.dedicatedResolution = 128;
+            settings.keepUnchangedViews = true;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            rd::Mesh probe = visibilityProbe(scene);
+            scene.lights.setAmbientLight({1, 1, 1}, 0.0f);
+            const rd::Aabb unit{glm::vec3(-0.5f), glm::vec3(0.5f)};
+            rd::Mesh near = spheresMesh(*scene.gpu.device, {{0, 0, 0}}, 0.5f);
+            rd::Mesh far = spheresMesh(*scene.gpu.device, {{0, 0, 0}}, 0.5f);
+            const auto nearId = scene.shadows->addMeshCaster(near, unit, rd::CasterMobility::kMovable);
+            const auto farId = scene.shadows->addMeshCaster(far, unit, rd::CasterMobility::kMovable);
+            REQUIRE(nearId.has_value());
+            REQUIRE(farId.has_value());
+            const auto place = [&](rd::ShadowFeature::CasterId id, const glm::vec3 &at)
+            { REQUIRE(scene.shadows->setCasterPlacement(id, glm::translate(glm::mat4(1.0f), at)).has_value()); };
+            place(*nearId, {2.0f, 1.0f, 0.0f});
+            place(*farId, {9.0f, 1.0f, 0.0f});
+            for (const bool point : {true, false})
+            {
+                INFO("point light ", point);
+                const auto light = [&](float range)
+                {
+                    rd::Light l = point ? rd::pointLight({.position = {0.0f, 2.0f, 0.0f}, .range = range})
+                                        : rd::spotLight({.position = {0.0f, 2.0f, 0.0f},
+                                                         .direction = {1.0f, -0.3f, 0.0f},
+                                                         .range = range,
+                                                         .outerAngleDegrees = 50.0f,
+                                                         .innerAngleDegrees = 40.0f});
+                    l.shadowMode = rd::ShadowMode::kDynamic;
+                    if (scene.lights.lights().empty())
+                    {
+                        scene.lights.addLight(l);
+                    }
+                    else
+                    {
+                        REQUIRE(scene.lights.setLight(0, l).has_value());
+                    }
+                    REQUIRE(scene.lights.upload().has_value());
+                };
+                light(30.0f);
+                const std::uint32_t both = scene.frame(&probe).drawCalls;
+                CHECK(both == (point ? 3u : 2u));           // les deux boules ; la première touche deux faces du cube
+                const int shadowed = scene.red(4.0f, 0.0f); // derrière la première boule
+                CHECK(shadowed == 0);
+                light(6.0f);
+                scene.shadows->invalidate();
+                CHECK(scene.frame(&probe).drawCalls == both - 1);
+                CHECK(scene.red(4.0f, 0.0f) == shadowed);
+                // La boule lointaine bouge hors de portée : rien à redessiner. Elle entre dans la portée : dessinée.
+                place(*farId, {9.5f, 1.0f, 0.5f});
+                CHECK(scene.frame(&probe).viewsUpdated == 0);
+                place(*farId, {5.0f, 1.0f, 0.0f});
+                CHECK(scene.frame(&probe).drawCalls >= 1);
+                place(*farId, {9.0f, 1.0f, 0.0f});
+                scene.frame(&probe);
+                // Une ombre dédiée hors de portée n'est pas demandée : sa place reste aux autres.
+                REQUIRE(scene.shadows->setCasterDedicated(*farId, 7, {9.0f, 1.0f, 0.0f}, 0.6f).has_value());
+                CHECK(scene.frame(&probe).dedicatedViews == 0);
+                light(30.0f);
+                CHECK(scene.frame(&probe).dedicatedViews == 1);
+                REQUIRE(scene.shadows->setCasterDedicated(*farId, 0, {}, 0.0f).has_value());
+            }
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE(
         "Dedicated shadow under a local light: read outside the spot's ordinary tile, cut at the point light's shadow range (M10 L8, G620)")
     {
