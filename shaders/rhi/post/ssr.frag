@@ -167,40 +167,53 @@ Hit trace(SsrRay ray, int steps, float thickness)
         texel = ivec2(p0 + d * t);
     }
 #endif
-    for (int i = 2 * steps; i > 0 && t < tMax; --i) // ssrHiZIterations : deux itérations par pas
+    // Deux boucles (G1417) : l'intérieure suit la pyramide jusqu'à ce que chaque rayon du groupe de pixels attende au niveau 0, l'extérieure
+    // regarde alors le texel lui-même. En une seule boucle, un groupe payait les deux à chaque tour dès qu'un de ses rayons était au
+    // niveau 0. Chaque rayon passe par les mêmes cases, dans le même ordre. Pas de `continue` : voir giIrradiance (Mesa 25.2).
+    int left = 2 * steps; // ssrHiZIterations : deux itérations par pas
+    while (left > 0 && t < tMax)
     {
-        ivec2 cell = texel >> level;
-        vec2 exits = vec2((cell + forward) << level) * invD + exit0;
-        float tExit = max(min(exits.x, exits.y), t);
-        float tEnd = min(tExit, tMax);
-        vec2 range; // la plus proche, la plus lointaine avec l'épaisseur
-        if (level == 0)
+        while (level > 0 && left > 0)
         {
-            range = ssrScreenRange(texelFetch(sceneDepth, min(cell, ivec2(pc.size.xy) - 1), 0).r, terms, thickness, orthographic);
+            --left;
+            ivec2 cell = texel >> level;
+            vec2 exits = vec2((cell + forward) << level) * invD + exit0;
+            float tExit = max(min(exits.x, exits.y), t);
+            vec2 range = texelFetch(hiz, cell, level - 1).rg; // la plus proche, la plus lointaine avec l'épaisseur
+            vec2 ends = s.x + s.y * vec2(t, min(tExit, tMax));
+            // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut.
+            if (min(ends.x, ends.y) > range.x || max(ends.x, ends.y) < range.y)
+            {
+                t = tExit + nudge;
+                texel = ivec2(p0 + d * t);
+                level = t < tMax ? min(level + 1, maxLevel) : 0; // 0 : bout du rayon, sort des deux boucles
+            }
+            else
+            {
+                --level;
+            }
         }
-        else
+        if (left > 0 && t < tMax)
         {
-            range = texelFetch(hiz, cell, level - 1).rg;
-        }
-        vec2 ends = s.x + s.y * vec2(t, tEnd);
-        float nearest = max(ends.x, ends.y);
-        // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut.
-        if (min(ends.x, ends.y) > range.x || nearest < range.y)
-        {
+            --left;
+            vec2 exits = vec2(texel + forward) * invD + exit0;
+            float tExit = max(min(exits.x, exits.y), t);
+            float tEnd = min(tExit, tMax);
+            vec2 range = ssrScreenRange(texelFetch(sceneDepth, min(texel, ivec2(pc.size.xy) - 1), 0).r, terms, thickness, orthographic);
+            vec2 ends = s.x + s.y * vec2(t, tEnd);
+            float nearest = max(ends.x, ends.y);
+            if (min(ends.x, ends.y) <= range.x && nearest >= range.y)
+            {
+                // Intersection avec la profondeur du texel, bornée à la traversée du texel.
+                t = min(max(t, (range.x - s.x) * invS), tEnd);
+                vec2 travelled = d * t;
+                vec2 depths = ssrScreenDepth(vec2(nearest, range.x), orthographic);
+                return Hit(t, (p0 + travelled) * pc.size.zw, max(depths.x - depths.y, 0.0), max(abs(travelled.x), abs(travelled.y)));
+            }
             t = tExit + nudge;
             texel = ivec2(p0 + d * t);
-            level = min(level + 1, maxLevel);
-            continue;
+            level = 1;
         }
-        if (level == 0)
-        {
-            // Intersection avec la profondeur du texel, bornée à la traversée du texel.
-            t = min(max(t, (range.x - s.x) * invS), tEnd);
-            vec2 travelled = d * t;
-            vec2 depths = ssrScreenDepth(vec2(nearest, range.x), orthographic);
-            return Hit(t, (p0 + travelled) * pc.size.zw, max(depths.x - depths.y, 0.0), max(abs(travelled.x), abs(travelled.y)));
-        }
-        --level;
     }
     return kMiss;
 }
