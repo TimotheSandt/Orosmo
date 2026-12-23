@@ -34,6 +34,8 @@ Pose restPose(const assets::Model &model);
 std::vector<int> nodeParents(const assets::Model &model);
 // Matrices monde de la pose (parent avant enfant, sans récursion). kInvalidArgument si les tailles diffèrent.
 core::Result<std::vector<core::Mat4>> worldMatrices(std::span<const int> parents, const Pose &pose);
+// Même calcul dans `world` (sa mémoire sert de nouveau : une pose par personnage et par image).
+core::Result<> worldMatrices(std::span<const int> parents, const Pose &pose, std::vector<core::Mat4> &world);
 
 // Mélange de deux transformations : translation et échelle linéaires, rotation par slerp (chemin le plus court).
 Transform blend(const Transform &a, const Transform &b, float weight);

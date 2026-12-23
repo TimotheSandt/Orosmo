@@ -124,6 +124,7 @@ class TransparentFeature final : public RenderFeature
         rhi::BufferHandle vertexBuffer;
         rhi::BufferHandle indexBuffer;
         std::uint32_t indexCount = 0;
+        std::int32_t baseVertex = 0; // Mesh::vertexOffset
         TransparentMaterial material;
         glm::vec3 center{0.0f}; // monde
         std::uint32_t sequence = 0;
@@ -167,6 +168,25 @@ class TransparentFeature final : public RenderFeature
     bool frameTaken_ = false;  // dépôts triés et pris par la première passe exécutée
     std::vector<Entry> frame_; // dépôts de l'image en cours d'exécution
     std::vector<Entry> entries_;
+    // Pipelines déjà trouvés pour une sorte de dépôt de l'image (G1465) : mille vitres pareilles ne refont pas leur état.
+    static constexpr std::uint32_t kNoPbr = 0xFFFFFFFFu;
+    struct SubmitMemo
+    {
+        std::uint64_t generation = 0; // SceneRenderer::programGeneration
+        BlendMode mode{};
+        std::uint32_t features = 0; // variante du matériau PBR ; kNoPbr : aucun
+        rhi::CullMode cull{};
+        rhi::FrontFace frontFace{};
+        std::shared_ptr<const VertexLayouts> layouts;
+        rhi::PipelineHandle pipeline;
+        rhi::PipelineHandle revealagePipeline;
+        bool weightedBlended = false;
+        std::uint32_t pushSize = 0;
+    };
+    core::Result<> choosePipelines(SceneRenderer &scene, const Mesh &mesh, BlendMode mode, Entry &e);
+    std::vector<SubmitMemo> memos_;
+    const SceneRenderer *frameScene_ = nullptr; // renderer du premier dépôt de l'image, et ce qu'il en a lu
+    SceneDrawInfo frameInfo_;
     std::vector<std::uint32_t> lastOrder_;
     glm::vec3 cameraPosition_{0.0f};
     TransparentStats stats_;

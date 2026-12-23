@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <utility>
 
 namespace orosmo::renderer
 {
@@ -273,16 +274,10 @@ core::Result<std::shared_ptr<PbrDefaults>> PbrDefaults::create(rhi::Device &devi
     return out;
 }
 
-PbrMaterial::~PbrMaterial()
-{
-    if (device_ != nullptr)
-    {
-        device_->destroy(group_);
-    }
-}
+PbrMaterial::~PbrMaterial() = default; // le groupe part avec le dernier matériau qui le partage (Resources)
 
-core::Result<std::shared_ptr<PbrMaterial>> PbrMaterial::create(rhi::Device &device, PbrMaterialDesc desc,
-                                                               std::shared_ptr<const PbrDefaults> defaults, const ShadowFeature *shadows)
+core::Result<std::shared_ptr<PbrMaterial>> PbrMaterial::describe(rhi::Device &device, PbrMaterialDesc desc,
+                                                                 std::shared_ptr<const PbrDefaults> defaults)
 {
     if (!defaults)
     {
@@ -308,28 +303,88 @@ core::Result<std::shared_ptr<PbrMaterial>> PbrMaterial::create(rhi::Device &devi
                         "the thickness map is ignored (thicknessFactor alone ; G1162)");
         }
     }
-    const ParamsBlock block = packParams(material->desc_.params, material->features_);
-    rhi::BufferDesc bd;
-    bd.size = sizeof(ParamsBlock);
-    bd.usage = rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst;
-    bd.debugName = material->desc_.name + ".params";
-    auto buffer = GpuBuffer::create(device, bd, std::as_bytes(std::span(&block, 1)));
-    if (!buffer)
+    return material;
+}
+
+core::Result<std::shared_ptr<PbrMaterial>> PbrMaterial::create(rhi::Device &device, PbrMaterialDesc desc,
+                                                               std::shared_ptr<const PbrDefaults> defaults, const ShadowFeature *shadows)
+{
+    auto material = describe(device, std::move(desc), std::move(defaults));
+    if (!material)
     {
-        return std::unexpected(buffer.error());
+        return material;
     }
-    material->params_ = std::move(*buffer);
-    if (auto r = material->buildGroup(shadows); !r)
+    if (auto r = (*material)->createParams(); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    if (auto r = (*material)->buildGroup(shadows); !r)
     {
         return std::unexpected(r.error());
     }
     return material;
 }
 
-core::Result<> PbrMaterial::buildGroup(const ShadowFeature *shadows)
+core::Result<std::shared_ptr<PbrMaterial>> PbrMaterialPool::create(rhi::Device &device, PbrMaterialDesc desc,
+                                                                   std::shared_ptr<const PbrDefaults> defaults,
+                                                                   const ShadowFeature *shadows)
+{
+    auto described = PbrMaterial::describe(device, std::move(desc), std::move(defaults));
+    if (!described)
+    {
+        return described;
+    }
+    PbrMaterial &material = **described;
+    const ParamsBlock block = packParams(material.desc_.params, material.features_);
+    const std::vector<rhi::BindGroupEntry> entries = material.bindings(shadows);
+    std::erase_if(held_, [](const auto &resources) { return resources.expired(); });
+    for (const auto &held : held_)
+    {
+        const auto resources = held.lock();
+        // Les liaisons disent les textures et l'atlas d'ombres d'aujourd'hui : une carte rechargée ou un nouvel atlas en ont d'autres.
+        if (resources != nullptr && &resources->device == &device && std::memcmp(resources->block.data(), &block, sizeof block) == 0 &&
+            resources->entries == entries)
+        {
+            material.resources_ = resources;
+            material.shadows_ = shadows;
+            material.features_ |= shadows != nullptr ? static_cast<std::uint32_t>(kPbrShadows) : 0u;
+            return described;
+        }
+    }
+    if (auto r = material.createParams(); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    if (auto r = material.buildGroup(shadows); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    held_.push_back(material.resources_);
+    return described;
+}
+
+core::Result<> PbrMaterial::createParams()
+{
+    const ParamsBlock block = packParams(desc_.params, features_);
+    rhi::BufferDesc bd;
+    bd.size = sizeof(ParamsBlock);
+    bd.usage = rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst;
+    bd.debugName = desc_.name + ".params";
+    auto buffer = GpuBuffer::create(*device_, bd, std::as_bytes(std::span(&block, 1)));
+    if (!buffer)
+    {
+        return std::unexpected(buffer.error());
+    }
+    auto resources = std::make_shared<Resources>(*device_);
+    resources->params = std::move(*buffer);
+    std::memcpy(resources->block.data(), &block, sizeof block);
+    resources_ = std::move(resources);
+    return {};
+}
+
+std::vector<rhi::BindGroupEntry> PbrMaterial::bindings(const ShadowFeature *shadows) const
 {
     rhi::BindGroupDesc desc;
-    desc.debugName = desc_.name;
     for (std::size_t i = 0; i < kPbrCoreMapCount; ++i)
     {
         const Texture *texture = desc_.maps[i] && desc_.maps[i]->valid()          ? desc_.maps[i].get()
@@ -363,19 +418,40 @@ core::Result<> PbrMaterial::buildGroup(const ShadowFeature *shadows)
                                     .sampler = texture->sampler()});
         }
     }
-    desc.entries.push_back(
-        {.binding = kPbrParamsBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = params_.handle(), .size = sizeof(ParamsBlock)});
     if (shadows != nullptr)
     {
         shadows->appendReceiverBindings(desc);
     }
+    return std::move(desc.entries);
+}
+
+core::Result<> PbrMaterial::buildGroup(const ShadowFeature *shadows)
+{
+    const std::shared_ptr<Resources> before = resources_;
+    if (resources_.use_count() > 2) // partagé avec d'autres matériaux (`before` compris) : le sien d'abord
+    {
+        if (auto r = createParams(); !r)
+        {
+            return r;
+        }
+    }
+    rhi::BindGroupDesc desc;
+    desc.debugName = desc_.name;
+    desc.entries = bindings(shadows);
+    std::vector<rhi::BindGroupEntry> entries = desc.entries;
+    desc.entries.push_back({.binding = kPbrParamsBinding,
+                            .type = rhi::BindingType::kUniformBuffer,
+                            .buffer = resources_->params.handle(),
+                            .size = sizeof(ParamsBlock)});
     auto group = device_->createBindGroup(desc);
     if (!group)
     {
+        resources_ = before; // échec : l'ancien groupe reste
         return std::unexpected(group.error());
     }
-    device_->destroy(group_);
-    group_ = *group;
+    device_->destroy(resources_->group);
+    resources_->group = *group;
+    resources_->entries = std::move(entries);
     shadows_ = shadows;
     features_ = (features_ & ~kPbrShadows) | (shadows != nullptr ? kPbrShadows : 0u);
     return {};
@@ -389,11 +465,29 @@ core::Result<> PbrMaterial::setParams(const PbrParams &params)
     {
         return r;
     }
+    if (resources_.use_count() > 1)
+    {
+        // Partagé avec les copies : les siens d'abord, avec les nouvelles valeurs (leur groupe et leurs valeurs ne changent pas).
+        const PbrParams before = std::exchange(desc_.params, params);
+        const std::shared_ptr<Resources> shared = resources_;
+        auto own = createParams();
+        if (own)
+        {
+            own = buildGroup(shadows_);
+        }
+        if (!own)
+        {
+            desc_.params = before;
+            resources_ = shared;
+        }
+        return own;
+    }
     const ParamsBlock block = packParams(params, features_);
-    if (auto r = params_.update(0, std::as_bytes(std::span(&block, 1))); !r)
+    if (auto r = resources_->params.update(0, std::as_bytes(std::span(&block, 1))); !r)
     {
         return r;
     }
+    std::memcpy(resources_->block.data(), &block, sizeof block);
     desc_.params = params;
     return {};
 }

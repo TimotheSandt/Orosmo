@@ -54,8 +54,8 @@ Mise en place, dans cet ordre :
 Chaque image :
 
 1. `machine.update(dt)` : avance le temps et calcule la pose.
-2. `skinned.setPose(machine.pose())` : envoie les palettes d'os.
-3. `skinned.dispatch(*encoder)` : enregistre le compute, **avant** `renderer.beginFrame`, sur le même encodeur.
+2. `skinned.setPose(machine.pose())` : calcule les palettes d'os.
+3. `skinned.dispatch(*encoder)` : les envoie et enregistre le compute, **avant** `renderer.beginFrame`, sur le même encodeur.
 4. `renderer.beginFrame`, `renderer.setCamera`, `render.draw(renderer, camera)`, `renderer.endFrame`.
 
 ```cpp
@@ -153,6 +153,21 @@ Pièges :
 - `dispatch` enregistre du compute hors passe de rendu : il se place avant `renderer.beginFrame`, sur l'encodeur de l'image, et il est soumis avant les dessins du modèle.
 - Sans compute et sans tampons de stockage (`supportedBy` faux), `SkinnedModel::create` refuse (`kUnsupported`) et le modèle reste en pose de repos. Il n'y a pas de repli en vertex shader. `anim::skinVertices` fait le même calcul sur le CPU mais ne remplace pas le compute dans le dessin.
 - Le skinning agit sur les nœuds qui portent une peau : la transformation du nœud du maillage est ignorée (règle glTF). La position dans le monde se donne par `render->setRootTransform(...)`.
+
+## Plusieurs copies du même personnage
+
+Chargez-les avec le même `assets::ModelLoader` : les copies partagent alors les données du fichier, les sommets, les textures et
+les matériaux. Chacune garde sa pose, sa place et ses réglages, et reçoit son propre matériau dès qu'elle le change.
+`AnimatedModel::dispatchAll(encoder, modeles)` déforme toutes les copies en un seul calcul, et le renderer les dessine ensemble.
+
+```cpp
+auto loader = as::ModelLoader::create(context);
+for (int i = 0; i < 200; ++i)
+    heroes.push_back(std::move(*an::AnimatedModel::create(context, *loader, "hero.gltf")));
+```
+
+L'API simple le fait seule : `model("hero.gltf")` appelé deux cents fois ne lit et n'envoie le fichier qu'une fois. Au-delà de
+quelques centaines de personnages qui jouent tous un clip du fichier, une [foule](/guides/animation/foules/) coûte encore moins.
 
 ## Poses et clips
 

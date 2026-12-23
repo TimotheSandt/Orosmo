@@ -219,6 +219,9 @@ struct SceneRenderSystem::Impl
 
     // Modèles `kSingle` visibles (un par poignée), fixés par `update`.
     std::vector<core::Handle<anim::AnimatedModel>> singleModels;
+    std::vector<std::uint64_t> singleSeen; // par emplacement de la réserve : numéro du dernier `update` qui l'a pris
+    std::uint64_t updateSerial = 0;
+    std::vector<const anim::AnimatedModel *> skinnedModels; // travail de `dispatch`
 
     // Instanciation : un maillage et un matériau de l'InstanceRenderer par poignée.
     struct Instanced
@@ -377,6 +380,22 @@ struct SceneRenderSystem::Impl
     };
     std::unordered_map<std::uint64_t, MemberLevel> memberLevels;
     std::uint64_t drawFrame = 0;
+    // Emplacements d'historique (vecteurs de mouvement) déjà pris dans l'image, par emplacement de la réserve de maillages.
+    struct MeshDraws
+    {
+        std::uint64_t frame = 0;
+        std::uint32_t count = 0;
+    };
+    std::vector<MeshDraws> meshDraws;
+    std::uint32_t nextHistorySlot(core::Handle<renderer::Mesh> mesh)
+    {
+        if (mesh.index >= meshDraws.size())
+            meshDraws.resize(std::size_t{mesh.index} + 1);
+        MeshDraws &draws = meshDraws[mesh.index];
+        if (std::exchange(draws.frame, drawFrame) != drawFrame)
+            draws.count = 0;
+        return draws.count++;
+    }
 
     void dropCrowdShadow(Crowd &crowd)
     {
@@ -928,14 +947,15 @@ core::Result<> SceneRenderSystem::update(float dt)
     s.world->updateTransforms();
 
     s.singleModels.clear();
+    ++s.updateSerial;
     const auto play = [&s](core::Handle<anim::AnimatedModel> handle)
     {
         if (!s.resources->animatedModels.contains(handle))
             return;
-        for (const auto &h : s.singleModels)
-            if (h == handle)
-                return;
-        s.singleModels.push_back(handle);
+        if (handle.index >= s.singleSeen.size())
+            s.singleSeen.resize(std::size_t{handle.index} + 1, 0);
+        if (std::exchange(s.singleSeen[handle.index], s.updateSerial) != s.updateSerial)
+            s.singleModels.push_back(handle);
     };
     // API-40 : ce qui brille et sera dessiné (lueur propre, ou matériau qui émet), pour le bloom automatique.
     std::uint32_t glowing = 0;
@@ -1006,15 +1026,11 @@ bool SceneRenderSystem::applyCamera(renderer::Camera &camera) const
 core::Result<> SceneRenderSystem::dispatch(rhi::CommandEncoder &encoder)
 {
     Impl &s = *impl_;
+    s.skinnedModels.clear();
     for (const auto &handle : s.singleModels)
-    {
-        anim::AnimatedModel *model = s.resources->animatedModels.get(handle);
-        if (model == nullptr)
-            continue;
-        if (auto ok = model->dispatch(encoder); !ok)
-            return ok;
-    }
-    return {};
+        if (const anim::AnimatedModel *model = s.resources->animatedModels.get(handle); model != nullptr)
+            s.skinnedModels.push_back(model);
+    return anim::AnimatedModel::dispatchAll(encoder, s.skinnedModels); // G1461 : un dispatch pour les copies d'un personnage
 }
 
 core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &scene, const renderer::Camera &camera)
@@ -1033,7 +1049,6 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     s.prepareQueued(scene);
 
     core::Result<> failure;
-    std::unordered_map<const renderer::Mesh *, std::uint32_t> drawsOfMesh; // emplacements d'historique (vecteurs de mouvement)
     s.batches.clear();
     const renderer::TransformHistory motion = scene.motionHistory(); // M10 bis L10 : suivi des entités instanciées
 
@@ -1132,7 +1147,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                           s.lightmaps->assign(*mesh, c.lightmapIndex)))
                         mesh->clearLightmap();
                 }
-                mesh->setHistorySlot(drawsOfMesh[mesh]++);
+                mesh->setHistorySlot(s.nextHistorySlot(c.mesh));
                 mesh->setModelMatrix(model);
                 mesh->setReceivesShadows(c.receiveShadows); // par dessin : le maillage peut être partagé
                 mesh->setGlow(c.glow);                      // API-40 : de même

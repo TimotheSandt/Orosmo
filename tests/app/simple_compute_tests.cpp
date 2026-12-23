@@ -69,6 +69,7 @@ struct Probe42 : Scene
     }
     using Scene::addEffect;
     using Scene::ambientLight;
+    using Scene::areaLight;
     using Scene::compute;
     using Scene::computeAvailable;
     using Scene::gpuBuffer;
@@ -599,6 +600,87 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(topRaised);
             CHECK(topFlat == 0);
             CHECK(topRaised > 300);
+        }
+    }
+
+    TEST_CASE("G1463 heightPlane : its tiles cover the whole plane at any resolution ; out of the picture it is not drawn")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            Assets42 assets("plane-tiles");
+            assets.write("heights.comp", kHeights);
+            // One cell, one tile exactly, one tile and a cell, several tiles : the same plane seen from above, no hole.
+            const auto seen = [&](std::uint32_t resolution, bool away, bool lamp)
+            {
+                Driven42 d(backend, assets.root);
+                d.game.data<Steps42>().start = [&](Scene &scene)
+                {
+                    auto &s = static_cast<Probe42 &>(scene);
+                    const GpuImage heights = s.gpuImage(32, 32, GpuFormat::RGBA8); // all at 0 : flat, its height known to stay in [0, 1]
+                    const Entity e = s.heightPlane(heights, {.size = {6.0f, 3.0f, 6.0f}, .color = Color::red, .resolution = resolution});
+                    CHECK(!e.isNull());
+                    s.ambientLight(1.0f);
+                    if (lamp) // the program with the calculation of area lights
+                        s.areaLight({0.0f, 40.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.5f, 0.5f, Color::white, 0.01f, 5.0f);
+                    s.placeCamera({0.0f, 6.0f, 0.01f}, {0.0f, away ? 12.0f : 0.0f, 0.0f});
+                };
+                d.start();
+                d.frames(3);
+                CHECK(d.game.error().empty());
+                CHECK(d.validationErrors() == 0);
+                const auto picture = d.picture();
+                return reddish(picture, 0, picture.height);
+            };
+            const std::size_t whole = seen(2, false, false);
+            CHECK(whole > 1000);
+            for (const std::uint32_t resolution : {16u, 17u, 18u, 40u})
+            {
+                CAPTURE(resolution);
+                const std::size_t now = seen(resolution, false, false);
+                CHECK(now + 4 >= whole);
+                CHECK(now <= whole + 4);
+            }
+            const std::size_t lit = seen(18, false, true);
+            CHECK(lit + 4 >= whole);
+            CHECK(seen(17, true, false) == 0);
+        }
+    }
+
+    TEST_CASE("G1463 heightPlane far from the origin with a camera-relative drawing : what the picture shows is not left out")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            Assets42 assets("plane-far");
+            assets.write("heights.comp", kHeights);
+            const auto seen = [&](float far)
+            {
+                Driven42 d(backend, assets.root);
+                d.game.data<Steps42>().start = [&](Scene &scene)
+                {
+                    auto &s = static_cast<Probe42 &>(scene);
+                    const GpuImage heights = s.gpuImage(32, 32, GpuFormat::RGBA8);
+                    // Seen mostly along z. At a hundred million metres a float moves by 8 m : `position + direction` loses the direction's
+                    // z.
+                    const Entity e = s.heightPlane(
+                        heights,
+                        {.position = {16.0f, -16.0f, far + 48.0f}, .size = {16.0f, 1.0f, 16.0f}, .color = Color::red, .resolution = 16});
+                    CHECK(!e.isNull());
+                    s.ambientLight(1.0f);
+                    s.placeCamera({0.0f, 0.0f, far}, {16.0f, -16.0f, far + 48.0f});
+                };
+                d.start();
+                d.application->scene().setCameraRelative(true);
+                d.frames(3);
+                CHECK(d.game.error().empty());
+                CHECK(d.validationErrors() == 0);
+                const auto picture = d.picture();
+                return reddish(picture, 0, picture.height);
+            };
+            const std::size_t near = seen(0.0f);
+            CHECK(near > 100);
+            CHECK(seen(1.0e8f) == near);
         }
     }
 

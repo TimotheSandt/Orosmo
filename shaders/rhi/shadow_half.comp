@@ -77,7 +77,9 @@ void main()
                 continue;
             }
             const vec3 toLight = away / max(span, 1.0e-6);
-            if (type == 4 && outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
+            // Cônes inversés (intérieur plus large) : `spotCone` éclaire hors du cône extérieur, pas de rejet (comme light_clusters.comp).
+            if (type == 4 && lights.lights[light].innerCone >= lights.lights[light].outerCone &&
+                outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
             {
                 continue;
             }

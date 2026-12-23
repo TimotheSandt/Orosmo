@@ -106,6 +106,8 @@ Les erreurs de `loadGltf` : `kIo` (fichier illisible), `kParse` (contenu invalid
 | `sourceKey` | `std::string` | `"model"` | Nom du modèle dans le cache de textures et dans les noms de debug. Deux modèles différents doivent avoir deux clés. |
 | `scene` | `int` | `-1` | Scène à dessiner. `-1` : la scène par défaut, ou toutes les racines si le fichier n'en déclare pas. |
 | `skinnable` | `bool` | `false` | Les primitives qui ont des articulations reçoivent un tampon de sommets inscriptible par le compute de skinning. Nécessaire pour `anim::SkinnedModel`. |
+| `geometry` | `GeometryCache *` | `nullptr` | Partage sommets, index et matériaux entre les modèles identiques. `ModelLoader::createRenderModel` donne le sien. |
+| `shareVertices` | `bool` | `true` | Faux : ce modèle a ses propres sommets, pour les réécrire à chaque image. |
 
 ```cpp
 as::RenderModelOptions options;

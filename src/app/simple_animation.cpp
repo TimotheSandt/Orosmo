@@ -357,7 +357,7 @@ Animation Scene::startPlay(Entity entity, const std::string &clip, float fadeSec
     next.weight = weight;
     next.waiting = waiting;
     const std::uint64_t id = next.id;
-    detail::Play &slot = all.byId[id] = std::move(next);
+    detail::Play &slot = all.add(id, std::move(next));
     if (waiting)
     {
         // API-32 : made when the model arrives, with what the chain set meanwhile.
@@ -458,16 +458,17 @@ bool Scene::makePlay(detail::Play &play)
     follow(models, *lead);
     play.placed = layer;
     // The earlier plays of the model it takes the place of : said `Stopped` at the next delivery (unless its chain changes it).
-    for (auto &[id, other] : all.byId)
-    {
-        if (id >= play.id || other.replacedBy != 0 || other.waiting || keyOf(other.model) != keyOf(play.model))
-            continue;
-        if (other.placed == layer || (whole && other.placed >= 2 && !contains(play.keep, other.clip)))
-        {
-            other.replacedBy = play.id;
-            other.order = ++all.order;
-        }
-    }
+    all.each(keyOf(play.model),
+             [&](std::uint64_t id, detail::Play &other)
+             {
+                 if (id >= play.id || other.replacedBy != 0 || other.waiting)
+                     return;
+                 if (other.placed == layer || (whole && other.placed >= 2 && !contains(play.keep, other.clip)))
+                 {
+                     other.replacedBy = play.id;
+                     other.order = ++all.order;
+                 }
+             });
     return true;
 }
 
@@ -499,12 +500,15 @@ void Scene::redo(detail::Play &play, bool drop, const char *call)
     const std::uint64_t model = keyOf(play.model);
     const std::uint64_t from = play.id;
     // What this play and the later ones of its picture did to the others is undone ; the model shows what it showed before it.
-    for (auto &[id, other] : all.byId)
-        if (keyOf(other.model) == model && other.replacedBy >= from)
-        {
-            other.replacedBy = 0;
-            other.order = 0;
-        }
+    all.each(model,
+             [from](std::uint64_t, detail::Play &other)
+             {
+                 if (other.replacedBy >= from)
+                 {
+                     other.replacedBy = 0;
+                     other.order = 0;
+                 }
+             });
     const detail::Players models = players(play.model);
     an::AnimatedModel *lead = pick(models, play.clip);
     if (lead == nullptr)
@@ -513,9 +517,12 @@ void Scene::redo(detail::Play &play, bool drop, const char *call)
         LOG_WARNING(call, ": ", back.error().message);
     follow(models, *lead);
     std::vector<std::uint64_t> again;
-    for (const auto &[id, other] : all.byId)
-        if (id >= from && keyOf(other.model) == model && !other.waiting && freshPlay(other) && !(drop && id == from))
-            again.push_back(id);
+    all.each(model,
+             [&](std::uint64_t id, const detail::Play &other)
+             {
+                 if (id >= from && !other.waiting && freshPlay(other) && !(drop && id == from))
+                     again.push_back(id);
+             });
     if (drop)
     {
         all.stopped(play);
@@ -1222,7 +1229,7 @@ bool Scene::askRules(const std::function<bool()> &attached)
         next.rule = winner;
         next.fromRule = true;
         const std::uint64_t id = next.id;
-        detail::Play &slot = all.byId[id] = std::move(next);
+        detail::Play &slot = all.add(id, std::move(next));
         if (!makePlay(slot))
         {
             all.byId.erase(id);

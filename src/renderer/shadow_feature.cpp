@@ -43,6 +43,7 @@ bool sameColor(const Light &a, const Light &b) noexcept { return a.color == b.co
 void hashShape(ShadowHash &hash, const Mesh &mesh) noexcept
 {
     hash.value(mesh.vertexBuffer());
+    hash.value(mesh.vertexOffset()); // copies d'un personnage : même tampon, chacune sa place (G1461)
     hash.value(mesh.vertexRevision());
 }
 
@@ -2483,12 +2484,13 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
             return r;
         }
     }
-    else if (settings_.contactShadows && !contactHistory_.isNull())
+    else if (settings_.contactShadows && !(contactHistory_.isNull() && atlas_.isNull()))
     {
         // Un programme imposé, compilé avant le masque, déclare encore cette liaison : il la trouve, et ne la lit pas (`contact.w` à 2).
+        // Sans profondeur recopiée jusqu'ici, l'atlas en tient lieu : une texture de profondeur aussi, sans rien allouer.
         if (auto r = builder.addFrameBinding({.binding = kContactDepthBinding,
                                               .type = rhi::BindingType::kSampledTexture,
-                                              .texture = contactHistory_,
+                                              .texture = contactHistory_.isNull() ? atlas_ : contactHistory_,
                                               .sampler = pointSampler_});
             !r)
         {
@@ -2612,7 +2614,7 @@ core::Result<> ShadowFeature::drawCasters(rhi::CommandEncoder &e, const std::vec
             e.setVertexBuffer(1, instanceBuffer_.handle());
         }
         e.setIndexBuffer(d.mesh->indexBuffer(), rhi::IndexType::kUint32);
-        e.drawIndexed(d.mesh->indexCount(), d.instanceCount, 0, 0, d.instanced ? d.firstInstance : 0);
+        e.drawIndexed(d.mesh->indexCount(), d.instanceCount, 0, d.mesh->vertexOffset(), d.instanced ? d.firstInstance : 0);
         ++stats_.drawCalls;
         stats_.casterInstances += d.instanceCount;
     }

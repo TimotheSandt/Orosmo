@@ -116,7 +116,7 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     renderer::Aabb agentBounds(std::size_t agent) const;
     // M10 L8c : empreinte de l'agent `agent` du dernier `setAgents` (matrice et clip ramené dans sa durée, ou pose, ou palette) : même
     // valeur tant qu'il ne bouge pas. 0 hors limites.
-    std::uint64_t agentRevision(std::size_t agent) const noexcept { return agent < revisions_.size() ? revisions_[agent] : 0; }
+    std::uint64_t agentRevision(std::size_t agent) const noexcept;
 
     // renderer::ShadowCasterSource (M10 L8c) : appelés par ShadowFeature. `items` : numéros d'agents du dernier `setAgents`
     // (kOutOfRange au-delà) ; instances en monde dans un tampon propre aux ombres ; la variante profondeur seule est compilée au
@@ -127,6 +127,7 @@ class CrowdRenderer : public renderer::ShadowCasterSource
 
   private:
     CrowdRenderer(rhi::Device &device, renderer::PipelineCache &pipelines) : device_(device), pipelines_(pipelines) {}
+    core::Result<> agentPalette(const Pose &pose, std::span<core::Mat4> out, std::vector<core::Mat4> &nodes) const;
     core::Result<> setPoses(std::span<const core::Mat4> worlds, std::span<const Pose> poses);
     core::Result<> upload(std::span<const core::Mat4> worlds);
     core::Result<> ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name,
@@ -139,7 +140,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
         // G1420 : le même sans le calcul des lumières de surface, compilé au premier dessin dans une scène qui n'en a pas.
         std::shared_ptr<renderer::ShaderProgram> programWithoutAreaLights;
         std::vector<renderer::Define> defines; // ceux de `program`
-        rhi::BindGroupHandle material;
+        std::shared_ptr<renderer::PbrMaterial>
+            material; // son groupe, lu à chaque dessin (il change si les paramètres d'une copie changent)
         rhi::CullMode cull = rhi::CullMode::kNone;
         renderer::GpuBuffer influences; // uvec4 os (relatifs à la peau + début de la peau) + vec4 poids par sommet
     };
@@ -153,7 +155,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     std::unique_ptr<assets::RenderModel> ownedRender_; // A75.11 : modèle au repos propre à la foule (détruit après les lots)
     std::vector<Clip> clips_;                          // A75.11 : clips du modèle animé
     Pose rest_;
-    std::vector<Pose> poses_; // travail de setAgents(worlds, clips, times)
+    Pose pose_;                     // travail de setAgents(worlds, clips, times)
+    std::vector<core::Mat4> nodes_; // travail de setAgents, d'un agent au suivant
     std::vector<int> parents_;
     std::vector<assets::SkinData> skins_;
     std::vector<std::uint32_t> skinOffsets_; // premier os de chaque peau dans la palette d'un agent
@@ -170,6 +173,13 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     float minWeightSum_ = 1.0f;
     float maxWeightSum_ = 1.0f;
     std::vector<std::uint64_t> revisions_;
+    // Agents donnés par clips et temps : ce qui fixe leur pose. Leur empreinte n'est calculée que si on la demande (ombres).
+    struct ClipAgent
+    {
+        std::uint32_t clip = 0;
+        float time = 0.0f; // ramené dans le clip
+    };
+    std::vector<ClipAgent> clipAgents_;
     std::vector<CrowdGpuInstance> shadowScratch_;
     renderer::GpuBuffer shadowInstanceBuffer_;
     rhi::BindGroupHandle paletteGroup_;
