@@ -217,6 +217,10 @@ std::vector<Define> SceneRenderer::shaderDefines() const
             defines.emplace_back("OROSMO_HALF_FAST_EDGES", "1");
         }
     }
+    if (!areaLightPrograms_ && !activeLights().hadAreaLight()) // G1420
+    {
+        defines.emplace_back(kNoAreaLightsDefine, "1");
+    }
     // REN-35 (M10 bis, G1043) : vues « cascades » et « clusters » : elles passent par des macros des programmes de maillage
     // ordinaires (mesh.frag), pas par un programme de remplacement. Inertes sans ombres (OROSMO_SHADOWS) ni forward+
     // (OROSMO_FORWARD_PLUS) : le shader garde ses gardes `#ifdef`, l'image est inchangée.
@@ -236,23 +240,33 @@ bool SceneRenderer::drawsRealtimeShadows() const noexcept
     return std::ranges::any_of(features_, [](const std::unique_ptr<RenderFeature> &feature) { return feature->drawsRealtimeShadows(); });
 }
 
-bool SceneRenderer::wantsHalfAreaTile() const noexcept
+bool SceneRenderer::usesLightClusters() const noexcept
 {
-    if (!halfAreaLights_ || (halfAreaKept_ == 0 && !hasUnshadowedAreaLights()))
-    {
-        return false;
-    }
-    // En forward+, un pixel suit la liste de son cluster : aucun programme ne lirait la tuile.
-    return std::ranges::none_of(features_, [](const std::unique_ptr<RenderFeature> &feature) { return feature->usesLightClusters(); });
+    return std::ranges::any_of(features_, [](const std::unique_ptr<RenderFeature> &feature) { return feature->usesLightClusters(); });
 }
 
-std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
+std::uint32_t SceneRenderer::featureHalfTiles() const noexcept
 {
     std::uint32_t tiles = 0;
     for (const std::unique_ptr<RenderFeature> &feature : features_)
     {
         tiles |= feature->halfLightingTiles();
     }
+    return tiles;
+}
+
+bool SceneRenderer::halfAreaPays() const noexcept
+{
+    const std::uint32_t minimum = std::max(featureHalfTiles() != 0 ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
+    // Déjà faite : elle reste jusqu'à un quart sous le seuil, un nombre qui va et vient autour de lui ne change rien.
+    return activeLights().unshadowedAreaLightCount() >= (halfAreaKept_ != 0 ? minimum - minimum / 4 : minimum);
+}
+
+bool SceneRenderer::wantsHalfAreaTile() const noexcept { return halfAreaLights_ && (halfAreaKept_ != 0 || halfAreaPays()); }
+
+std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
+{
+    std::uint32_t tiles = featureHalfTiles();
     if (wantsHalfAreaTile())
     {
         tiles |= halfTileBit(kHalfAreaTile);
@@ -681,7 +695,11 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     RenderTargetInfo info;
     info.size = {static_cast<std::uint32_t>(frameWidth_), static_cast<std::uint32_t>(frameHeight_)};
     // Avant les AOV : la tuile décide des normales, donc de la place des autres cibles, la même pour les définitions de shader (G1380).
-    halfAreaKept_ = !halfAreaLights_ ? 0 : hasUnshadowedAreaLights() ? kHalfAreaKeptFrames : halfAreaKept_ - std::min(halfAreaKept_, 1u);
+    if (activeLights().hadAreaLight())
+    {
+        keepAreaLights(); // avant revision(), plus bas
+    }
+    halfAreaKept_ = !halfAreaLights_ ? 0 : halfAreaPays() ? kHalfAreaKeptFrames : halfAreaKept_ - std::min(halfAreaKept_, 1u);
     aovActive_ = activeAovs();
     if (aovActive_.count() + 1 > device_.capabilities().maxColorAttachments)
     {
@@ -752,12 +770,42 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         resolvedRevision_ = current;
         resolvedDefines_ = lastDefines_;
         resolvedLightmapDefines_ = lastLightmapDefines_;
-        pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
-        pbrLightmapPrograms_.clear();
-        defaultProgram_.reset();
-        defaultLightmapProgram_.reset();
+        clearResolvedPrograms();
     }
     return {};
+}
+
+void SceneRenderer::clearResolvedPrograms() noexcept
+{
+    pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
+    pbrLightmapPrograms_.clear();
+    defaultProgram_.reset();
+    defaultLightmapProgram_.reset();
+}
+
+void SceneRenderer::setLights(LightManager *lights)
+{
+    lights_ = lights;
+    if (activeLights().hadAreaLight())
+    {
+        keepAreaLights();
+    }
+}
+
+void SceneRenderer::keepAreaLights()
+{
+    if (areaLightPrograms_)
+    {
+        return;
+    }
+    areaLightPrograms_ = true;
+    if (frameOpen_) // les dessins qui suivent dans cette image les voient déjà ; les autres définitions restent celles de beginFrame
+    {
+        const auto dropped = [](const Define &define) { return define.first == kNoAreaLightsDefine; };
+        std::erase_if(resolvedDefines_, dropped);
+        std::erase_if(resolvedLightmapDefines_, dropped);
+        clearResolvedPrograms();
+    }
 }
 
 core::Result<> SceneRenderer::setCamera(Camera &camera)
@@ -1066,6 +1114,10 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     if (!mesh.valid() || (!resolve && mesh.program() == nullptr))
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
+    }
+    if (!areaLightPrograms_ && activeLights().hadAreaLight()) // ajoutée depuis beginFrame
+    {
+        keepAreaLights();
     }
     // M10 L7c-6 : variante avec lightmap, pour un dessin qui en porte une (page, UV2) quand un plugin de lightmaps est chargé. Un
     // mode de debug qui remplace le programme des maillages garde la variante ordinaire (pré-passe comprise).
@@ -1588,7 +1640,7 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.transmission = transmissionThisFrame_;
     if (halfTiles_ != 0)
     {
-        if (auto r = half_.ensure(device_, library_, shaderDirectory_, renderSize, halfTiles_); !r)
+        if (auto r = half_.ensure(device_, library_, shaderDirectory_, renderSize, halfTiles_, usesLightClusters()); !r)
         {
             return r;
         }

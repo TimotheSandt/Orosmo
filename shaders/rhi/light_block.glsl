@@ -14,6 +14,7 @@ struct LightStruct
     float halfDepth; // G1361 : pavé, demi-taille le long de `direction` (0 : lumière plate)
 
     vec3 position;
+    float reach; // G1421 : au-delà de cette distance de `position`, elle n'éclaire pas (portée + demi-diagonale ; ambiante, directionnelle : infinie)
     vec3 direction;
     vec3 color;
 

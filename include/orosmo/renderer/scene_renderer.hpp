@@ -181,7 +181,12 @@ class SceneRenderer
 
     // Lumières lues par les shaders ; sans appel, une lumière ambiante nulle. Peut être appelé après beginFrame : chaque dessin
     // enregistré utilise les lumières choisies au moment de son `drawMesh`.
-    void setLights(LightManager *lights) noexcept { lights_ = lights; }
+    void setLights(LightManager *lights);
+    // G1420 : tant qu'aucune lumière de surface n'a été ajoutée aux lumières de la scène (`LightManager::hadAreaLight`), les programmes de
+    // maillage sont compilés sans leur calcul (définition OROSMO_NO_AREA_LIGHTS de `shaderDefines()`) : moitié moins d'instructions. La
+    // première les fait recompiler, une fois pour toutes. `keepAreaLights()` avant la première image évite cette compilation à un jeu dont
+    // la première lumière de surface (ou le premier objet lumineux) n'apparaît qu'en cours de partie.
+    void keepAreaLights();
 
     // REN-04 : pré-passe de profondeur (docs/03 §9 : « pré-passe de profondeur -> clusters -> passe principale »). Activée, la passe
     // « depth-prepass » joue les maillages (`drawMesh`, hors fil de fer) sans écrire la couleur, puis la passe « scene » garde cette
@@ -210,6 +215,17 @@ class SceneRenderer
     void setHalfAreaLights(bool enabled) noexcept { halfAreaLights_ = enabled; }
     bool halfAreaLights() const noexcept { return halfAreaLights_; }
     static constexpr std::uint32_t kHalfAreaKeptFrames = 120;
+    // G1422 : la tuile n'est faite qu'à partir de ce nombre de lumières à y mettre (`LightManager::unshadowedAreaLightCount`) : en dessous,
+    // le calcul à chaque pixel coûte moins cher qu'elle. `shared` : une autre demi-résolution (éclairage global, ombres) a déjà payé la
+    // pré-passe avec normales et le repère. Une fois faite, elle reste tant que le nombre ne descend pas d'un quart sous le seuil, puis
+    // encore kHalfAreaKeptFrames images. Zéro : comme un.
+    struct HalfAreaMinimum
+    {
+        std::uint32_t alone = 8;
+        std::uint32_t shared = 3;
+    };
+    void setHalfAreaMinimum(const HalfAreaMinimum &minimum) noexcept { halfAreaMinimum_ = minimum; }
+    const HalfAreaMinimum &halfAreaMinimum() const noexcept { return halfAreaMinimum_; }
 
     // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
     // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
@@ -416,7 +432,11 @@ class SceneRenderer
     bool needsHistory() const noexcept;
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     bool wantsHalfAreaTile() const noexcept; // G1380
-    bool hasUnshadowedAreaLights() const noexcept { return (lights_ != nullptr ? *lights_ : defaultLights_).unshadowedAreaLights(); }
+    void clearResolvedPrograms() noexcept;   // les programmes sont résolus de nouveau au prochain dessin
+    const LightManager &activeLights() const noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
+    bool usesLightClusters() const noexcept;         // forward+
+    std::uint32_t featureHalfTiles() const noexcept; // tuiles demandées par les plugins
+    bool halfAreaPays() const noexcept;              // G1422 : assez de lumières de surface pour leur tuile
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
     RenderFeature *scenePresenter(const UpscaleTarget &output) const; // G1344
@@ -470,6 +490,7 @@ class SceneRenderer
     std::map<std::vector<Define>, std::shared_ptr<ShaderProgram>> defaultPrograms_; // gardés : les images en vol les référencent
     std::uint64_t resolvedRevision_ = 0;
     std::vector<Define> resolvedDefines_; // définitions de la révision résolue (beginFrame)
+    bool areaLightPrograms_ = false;      // G1420 : les programmes contiennent le calcul des lumières de surface
     // M10 L7c-6 : variantes des dessins avec lightmap (mêmes règles ; vides tant qu'aucun plugin n'en demande).
     std::vector<Define> resolvedLightmapDefines_; // `lightmapShaderDefines()` de la révision résolue ; vide : pas de variante
     std::map<std::uint32_t, std::shared_ptr<ShaderProgram>> pbrLightmapPrograms_;
@@ -638,8 +659,9 @@ class SceneRenderer
     std::vector<RenderFeature *> halfFeatures_;
     HalfLighting half_;
     HalfLightingEdges halfEdges_ = HalfLightingEdges::kExact;
-    bool halfAreaLights_ = false;    // G1380
-    std::uint32_t halfAreaKept_ = 0; // images pendant lesquelles la tuile est encore gardée sans lumière à y mettre
+    bool halfAreaLights_ = false;     // G1380
+    HalfAreaMinimum halfAreaMinimum_; // G1422
+    std::uint32_t halfAreaKept_ = 0;  // images pendant lesquelles la tuile est encore gardée sans lumière à y mettre
     bool cameraRelative_ = false;
     glm::vec3 cameraOrigin_{0.0f};
     bool depthAsTextureEnabled_ = false;

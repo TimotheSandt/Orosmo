@@ -102,45 +102,60 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
 #include "area_upsample.glsl" // G1380
 #endif
 
-vec4 directLight(vec3 lightDirection, vec3 lightColor, float lightIntensity)
-{
-    // lumière diffuse
-    vec3 norm = normalize(normal);
-    lightDirection = normalize(lightDirection);
-    float diffuse = saturate(dot(norm, lightDirection));
-
-    // lumière spéculaire
-    vec3 viexDirection = normalize(camera.position - crntPos);
-    vec3 reflectionDirection = reflect(-lightDirection, norm);
-    float specAmount = pow(saturate(dot(viexDirection, reflectionDirection)), 16);
-    float specularLight = 0.5f;
-    float specular = specAmount * specularLight;
-
-    return vec4(lightColor, 1.0f) * (diffuse + specular) * lightIntensity;
-}
-
 vec4 wireframeRender() { return vec4(0.0f); }
+
+#ifdef OROSMO_FORWARD_PLUS
+LightCluster cluster; // celui du pixel, posé au début de fillRender
+#endif
 
 #ifdef OROSMO_AREA_LIGHTS_APART
 vec3 areaLights()
 {
     vec3 sum = vec3(0.0f);
-    int end = lights.size;
+    bool inTile = false; // celles qui n'ont pas d'ombre sont dans la tuile
 #ifdef OROSMO_AREA_HALF
-    if (orosmoHalfAreaLights(sum))
-    {
-        end = lights.firstUnshadowedArea; // la fin de la chaîne est dans la tuile
-    }
+    inTile = orosmoHalfAreaLights(sum);
 #endif
+#ifdef OROSMO_FORWARD_PLUS
+    if (cluster.count == 0u || (clusterEntry(cluster.index, cluster.count - 1u) & OROSMO_CLUSTER_APART) == 0u)
+    {
+        return sum;
+    }
+#else
+    const int end = inTile ? lights.firstUnshadowedArea : lights.size; // elles finissent la chaîne
     if (OROSMO_LIGHTS_END == end)
     {
         return sum;
     }
+#endif
     const vec3 n = normalize(normal);
     const AreaView view = areaPhongView(n, normalize(camera.position - crntPos));
     const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-    for (int i = OROSMO_LIGHTS_END; i != end; i = lights.lights[i].next)
+#ifdef OROSMO_FORWARD_PLUS
+    for (uint k = cluster.count; k > 0u; --k)
     {
+        const uint entry = clusterEntry(cluster.index, k - 1u);
+        if ((entry & OROSMO_CLUSTER_APART) == 0u)
+        {
+            break;
+        }
+        if (inTile && (entry & kClusterUnshadowedBit) != 0u)
+        {
+            continue;
+        }
+        const int i = int(entry & kClusterRankMask);
+#else
+    for (int next = OROSMO_LIGHTS_END; next != end;)
+    {
+        const int i = next;
+        next = lights.lights[i].next;
+#endif
+        const vec3 toLight = lights.lights[i].position - offset - crntPos;
+        const float reach = lights.lights[i].reach;
+        if (dot(toLight, toLight) >= reach * reach)
+        {
+            continue; // hors de portée (G1421) : le reste de la lumière n'est pas lu
+        }
         vec3 radiance = areaPhongRadiance(lights.lights[i], offset, crntPos, view);
 #ifdef OROSMO_AREA_SHADOWS_READY
         radiance *= orosmoLightShadowUpsampled(i, crntPos, n, vec3(0.0f), camera.position); // déjà calculée : une voie à lire
@@ -151,54 +166,69 @@ vec3 areaLights()
 }
 #endif
 
-// Apport de la lumière i (même fonction en forward et en forward+ : même image). Un seul appel à orosmoLightShadow, à la fin : le
-// compilateur du pilote copie la fonction (grande avec les ombres douces, ponctuelles et dédiées) à chaque appel, et un programme
-// récepteur se compilait trois fois plus longtemps (G1155).
-vec4 lightContribution(int i)
+// Ce que la boucle des lumières lit du pixel, calculé une fois avant elle (G1421).
+struct LitPixel
 {
-    LightStruct lght = lights.lights[i];
-    if (lght.type == 1)
+    vec3 n;     // normale unitaire
+    vec3 toEye; // vers la caméra, unitaire
+    float nDotEye;
+    vec3 offset; // des coordonnées monde des lumières au repère des shaders (rendu relatif à la caméra, REN-02)
+};
+
+LitPixel litPixel()
+{
+    const vec3 n = normalize(normal);
+    const vec3 toEye = normalize(camera.position - crntPos);
+    return LitPixel(n, toEye, dot(n, toEye), (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz);
+}
+
+// Apport de la lumière i, dont la boucle a déjà lu le début (type, position) et vérifié la portée (même fonction en forward et en forward+ :
+// même image). Un seul appel à orosmoLightShadow, à la fin : le compilateur du pilote copie la fonction (grande avec les ombres douces,
+// ponctuelles et dédiées) à chaque appel, et un programme récepteur se compilait trois fois plus longtemps (G1155).
+vec3 lightContribution(int i, int type, vec3 toLight, float distance2, LitPixel pixel)
+{
+    vec3 radiance = lights.lights[i].color * lights.lights[i].strength;
+    if (type == 1)
     {
-        return vec4(lght.color * lght.strength, 1.0f);
+        return radiance;
     }
-    vec4 radiance;
-    vec3 toLight = vec3(0.0f); // directionnelle seulement
-    vec3 n = normalize(normal);
-    if (lght.type == 2)
-    {
-        radiance = directLight(lght.direction, lght.color, lght.strength);
-        toLight = normalize(lght.direction);
-    }
-    else if (lght.type == 3 || lght.type == 4)
-    {
-        // Positions des lumières en coordonnées monde, ramenées dans l'espace des shaders (rendu relatif à la caméra, REN-02).
-        vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        const bool spot = lght.type == 4;
-        // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
-        radiance = vec4(localLightRadianceInRange(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, lght.range, crntPos,
-                                                  normal, camera.position, spot ? 64.0f : 16.0f, lght.direction, lght.outerCone,
-                                                  lght.innerCone, spot),
-                        0.0f);
-    }
+    vec3 toSun = vec3(0.0f); // directionnelle seulement
 #ifdef OROSMO_AREA_LIGHTS_COMMON
-    else if (isAreaLight(lght.type))
+    if (type >= 5)
     {
-        vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        const AreaView view = areaPhongView(n, normalize(camera.position - crntPos));
-        radiance = vec4(areaPhongRadiance(lght, offset, crntPos, view), 0.0f); // ombre : projecteur au centre (ShadowFeature)
+        const AreaView view = areaPhongView(pixel.n, pixel.toEye);
+        radiance = areaPhongRadiance(lights.lights[i], pixel.offset, crntPos, view); // ombre : projecteur au centre (ShadowFeature)
     }
-#endif
     else
+#endif
     {
-        return vec4(0.0f);
+        vec3 l;
+        bool spot = false;
+        if (type == 2)
+        {
+            l = normalize(lights.lights[i].direction);
+            toSun = l;
+        }
+        else
+        {
+            spot = type == 4;
+            l = toLight * inversesqrt(max(distance2, 1.0e-12f));
+            radiance *= lightFalloff(distance2, lights.lights[i].a, lights.lights[i].b, lights.lights[i].range);
+            if (spot)
+            {
+                radiance *= spotCone(lights.lights[i].direction, l, lights.lights[i].outerCone, lights.lights[i].innerCone);
+            }
+        }
+        radiance *= phongLobes(dot(pixel.n, l), dot(pixel.toEye, l), pixel.nDotEye, spot);
     }
 #ifndef OROSMO_CASCADE_DEBUG // la vue « cascades » lit la cascade trouvée par orosmoLightShadow : toujours appelée
-    if (radiance.rgb == vec3(0.0f))
+    if (radiance == vec3(0.0f))
     {
-        return vec4(0.0f); // rien à ombrer : ni recherche ni filtre (G1306)
+        return vec3(0.0f); // rien à ombrer : ni recherche ni filtre (G1306)
     }
 #endif
-    return radiance * orosmoLightShadowUpsampled(i, crntPos, n, toLight, camera.position);
+    // REN-08, REN-09 : ombre (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
+    return radiance * orosmoLightShadowUpsampled(i, crntPos, pixel.n, toSun, camera.position);
 }
 
 #ifdef OROSMO_GI
@@ -221,6 +251,12 @@ vec3 giSurfaceReflection(vec3 base, vec3 n, vec3 toEye)
 
 vec4 fillRender()
 {
+#ifdef OROSMO_FORWARD_PLUS
+    cluster = clusterAt(crntPos);
+#ifdef OROSMO_CLUSTER_DEBUG
+    return vec4(clusterHeatColor(cluster.index), 1.0f);
+#endif
+#endif
 #ifdef OROSMO_AREA_HALF
     orosmoHalfPrepare(crntPos, normalize(normal));
 #endif
@@ -270,22 +306,32 @@ vec4 fillRender()
     }
 #endif
 #endif
+    const LitPixel pixel = litPixel();
 #ifdef OROSMO_FORWARD_PLUS
-    const uint cluster = clusterIndexAt(crntPos);
-#ifdef OROSMO_CLUSTER_DEBUG
-    return vec4(clusterHeatColor(cluster), 1.0f);
-#endif
-    const uint count = clusterLightCount(cluster);
-    for (uint k = 0u; k < count; k++)
+    for (uint k = 0u; k < cluster.count; k++)
     {
-        l += lightContribution(int(clusterLight(cluster, k)));
-    }
+        const uint entry = clusterEntry(cluster.index, k);
+        if ((entry & OROSMO_CLUSTER_APART) != 0u)
+        {
+            break; // la fin de la liste : areaLights
+        }
+        const int i = int(entry & kClusterRankMask);
 #else
-    for (int i = lights.first; i != OROSMO_LIGHTS_END; i = lights.lights[i].next)
+    const int end = OROSMO_LIGHTS_END; // lue une fois : dans la condition, elle l'était à chaque tour
+    for (int next = lights.first; next != end;)
     {
-        l += lightContribution(i);
-    }
+        const int i = next;
+        next = lights.lights[i].next;
 #endif
+        // G1421 : la portée d'abord, avec les seuls 32 premiers octets de la lumière ; le reste n'est lu que si elle atteint le pixel.
+        const vec3 toLight = lights.lights[i].position - pixel.offset - crntPos;
+        const float distance2 = dot(toLight, toLight);
+        const float reach = lights.lights[i].reach;
+        if (distance2 < reach * reach)
+        {
+            l.rgb += lightContribution(i, lights.lights[i].type, toLight, distance2, pixel);
+        }
+    }
 
     l.rgb += area;
 

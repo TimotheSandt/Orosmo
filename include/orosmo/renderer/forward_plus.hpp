@@ -66,6 +66,12 @@ struct ForwardPlusSettings
     std::uint32_t clusterCount() const noexcept { return gridX * gridY * gridZ; }
 };
 
+// Entrée de la liste d'un cluster (clusters.glsl) : rang de la lumière, et ces bits (G1423). Les lumières de surface sont à la fin de la
+// liste, celles qui n'ont pas d'ombre en dernier.
+inline constexpr std::uint32_t kClusterAreaBit = 0x80000000u;       // lumière de surface
+inline constexpr std::uint32_t kClusterUnshadowedBit = 0x40000000u; // et sans ombre en temps réel
+inline constexpr std::uint32_t kClusterRankMask = 0x3fffffffu;
+
 // En-tête du tampon de la grille (std430), suivi d'un `uint` par cluster. Même disposition que `ClusterGrid` (clusters.glsl).
 struct GpuClusterHeader
 {

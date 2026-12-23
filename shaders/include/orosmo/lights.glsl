@@ -54,6 +54,27 @@ float lightAttenuation(float d, float a, float b, float range)
     return window * window / (a * d * d + b * d + 1.0);
 }
 
+// La même, pour une distance au carré inférieure à la portée (G1421) : la distance ne sert qu'au terme linéaire.
+float lightFalloff(float distance2, float a, float b, float range)
+{
+    float x2 = distance2 / (range * range);
+    float window = 1.0 - x2 * x2;
+    return window * window / (a * distance2 + b * sqrt(distance2) + 1.0);
+}
+
+// Diffus + spéculaire (Phong, 0,5 × cos^16, ou cos^64 pour un projecteur) d'une lumière dans la direction l, d'après les produits scalaires
+// n · l, v · l et n · v (v vers l'œil). v · reflet(l) = 2 (n · l) (n · v) - v · l, et la puissance en multiplications : ni reflet, ni log, ni exp.
+float phongLobes(float nDotL, float vDotL, float nDotV, bool spot)
+{
+    float c = saturate(2.0 * nDotL * nDotV - vDotL);
+    c *= c;
+    c *= c;
+    c *= c;
+    c *= c;
+    float narrow = c * c;
+    return saturate(nDotL) + 0.5 * (spot ? narrow * narrow : c);
+}
+
 // Facteur du cône d'un projecteur : 1 dans le cône intérieur, 0 hors du cône extérieur (cosinus), linéaire entre les deux.
 // `beam` : sens du faisceau ; `toLight` : direction normalisée du point vers la lumière.
 float spotCone(vec3 beam, vec3 toLight, float outerCone, float innerCone)

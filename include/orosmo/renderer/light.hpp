@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -117,7 +118,8 @@ struct GpuLight
     float range;       // G1361 : lightRange
     float halfDepth;   // G1361 : pavé (kGpuBoxLight), demi-taille le long de `direction`
     float position[3];
-    float pad1;
+    float reach; // G1421 : distance à `position` au-delà de laquelle elle n'éclaire pas : portée + demi-diagonale (kGpuEndlessReach :
+                 // partout)
     float direction[3];
     float pad2;
     float color[3];
@@ -139,12 +141,21 @@ static_assert(offsetof(GpuLight, axis) == 80 && offsetof(GpuLight, halfWidth) ==
               "LightStruct std430 : axis (80), halfWidth (92), halfHeight (96), twoSided (100)");
 static_assert(offsetof(GpuLight, next) == 4 && offsetof(GpuLight, range) == 8 && offsetof(GpuLight, halfDepth) == 12,
               "LightStruct std430 : next (4), range (8), halfDepth (12), avant position");
+static_assert(offsetof(GpuLight, reach) == 28,
+              "LightStruct std430 : reach (28), juste après position : les 32 premiers octets rejettent une lumière");
 static_assert(offsetof(GpuLight, parts) == 104 && offsetof(GpuLight, boundingRadius) == 108,
               "LightStruct std430 : parts (104), boundingRadius (108), après twoSided");
 static_assert(offsetof(GpuLight, position) == 16 && offsetof(GpuLight, direction) == 32 && offsetof(GpuLight, color) == 48,
               "les vec3 de LightStruct sont alignés sur 16 octets");
 static_assert(offsetof(GpuLight, strength) == 60 && offsetof(GpuLight, outerCone) == 64 && offsetof(GpuLight, b) == 76,
               "strength suit color à l'offset 60 (std430), puis les quatre flottants des cônes");
+
+// G1420 : définition des programmes de maillage sans le calcul des lumières de surface (area_lights.glsl), donnée par
+// `SceneRenderer::shaderDefines()` tant qu'aucune n'a été ajoutée à la scène (`LightManager::hadAreaLight`).
+inline constexpr const char *kNoAreaLightsDefine = "OROSMO_NO_AREA_LIGHTS";
+
+// G1421 : `GpuLight::reach` d'une ambiante ou d'une directionnelle : son carré tient dans un float.
+inline constexpr float kGpuEndlessReach = 1.0e18f;
 
 struct GpuLightHeader
 {
@@ -216,10 +227,14 @@ class LightManager
     // Envoie les changements au GPU (agrandit le tampon au besoin ; le handle change alors : relire `buffer()`).
     core::Result<> upload();
 
+    // G1420 : une lumière de surface a été ajoutée au moins une fois (même retirée, éteinte ou cuite depuis) : les programmes de maillage
+    // contiennent leur calcul (SceneRenderer::shaderDefines). Ne redevient jamais faux : pas de recompilation à chaque aller-retour.
+    bool hadAreaLight() const noexcept { return hadAreaLight_; }
     // G1364 : une lumière de surface au moins a une ombre en temps réel (ShadowFeature::shaderDefines) ; une lumière cuite chargée : non.
     bool areaLightShadows() const noexcept;
-    // G1380 : une lumière de surface au moins éclaire en temps réel et n'a pas d'ombre (SceneRenderer::setHalfAreaLights).
-    bool unshadowedAreaLights() const noexcept;
+    // G1380 : lumières de surface qui éclairent en temps réel et n'ont pas d'ombre (SceneRenderer::setHalfAreaLights), comptées comme le
+    // GPU les parcourt : un pavé lumineux (six rectangles) compte pour une.
+    std::uint32_t unshadowedAreaLightCount() const noexcept;
     // G1400 : faux si aucun plugin d'ombres (ShadowFeature) ne lit ces lumières : une lumière qui demande une ombre est alors rangée avec
     // celles qui n'en ont pas. Vrai par défaut (prudent). Marque le tampon à renvoyer.
     void setRealtimeShadows(bool drawn) noexcept;
@@ -235,6 +250,8 @@ class LightManager
     BakedLightingState bakedLighting() const noexcept { return baked_; }
 
   private:
+    void changed() noexcept; // tampon à renvoyer, comptes à refaire
+
     std::vector<Light> lights_;
     Light ambient_ = ambientLight(glm::vec3(1.0f), 0.0f);
     GpuBuffer buffer_;
@@ -242,7 +259,9 @@ class LightManager
     bool dirty_ = true;
     bool tableWritten_ = false; // REN-42 : table LTC écrite dans ce tampon (une fois par tampon)
     BakedLightingState baked_ = BakedLightingState::kNone;
-    bool realtimeShadows_ = true; // G1400
+    bool realtimeShadows_ = true;                          // G1400
+    bool hadAreaLight_ = false;                            // G1420
+    mutable std::optional<std::uint32_t> unshadowedAreas_; // unshadowedAreaLightCount, tant que rien ne change
 };
 
 } // namespace orosmo::renderer
