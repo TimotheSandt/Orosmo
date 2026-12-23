@@ -340,8 +340,8 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
     // G1431 : sans netteté, la résolution écrit aussi la destination ; pas d'autre passe. Le framebuffer de fenêtre d'OpenGL, qui n'est
     // pas échantillonnable, refuse d'autres cibles à côté de lui : copie.
     const rhi::Capabilities &capabilities = device_.capabilities();
-    const bool toOutput = !settings_.sharpen && capabilities.maxColorAttachments >= 3 && destination->size.width == outputSize.width &&
-                          destination->size.height == outputSize.height &&
+    const bool toOutput = !settings_.sharpen && capabilities.maxColorAttachments >= 3 && output.output != input.color && // lue par la passe
+                          destination->size.width == outputSize.width && destination->size.height == outputSize.height &&
                           (capabilities.backend != rhi::Backend::kOpenGL || rhi::hasFlag(destination->usage, rhi::TextureUsage::kSampled));
     const auto program = resolveProgram(toOutput);
     if (!program)

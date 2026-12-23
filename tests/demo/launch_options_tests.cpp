@@ -264,6 +264,8 @@ TEST_SUITE("Demo launch options")
         CHECK(withDepth->taaSceneDepth);
         const char *alone[] = {"Orosmo", "--taa-scene-depth", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(3, alone).has_value());
+        const char *replaced[] = {"Orosmo", "--aa", "taa", "--upscale", "taau", "--taa-scene-depth", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(7, replaced).has_value()); // le TAAU remplace le TAA
         const char *badDepth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "maybe"};
         CHECK_FALSE(demo::parseLaunchOptions(5, badDepth).has_value());
         // G1495 : écrêtage stable, pour le TAA et pour le TAAU.
@@ -928,7 +930,8 @@ TEST_SUITE("Demo launch options")
         }
         Assert(effects, "the lighting effects are written in the report");
         const auto courtyard = demo::perfReportOptions(*parsed);
-        Assert(courtyard.size() == 25, "twenty-five courtyard settings (REN-20 : dynamicResolution, dof, motionBlur)");
+        Assert(courtyard.size() == 26,
+               "twenty-six courtyard settings (REN-20 : dynamicResolution, dof, motionBlur ; G1436 : taaSceneDepth)");
         // Revue de la PR #153 : deux lancements qui ne diffèrent que par un réglage passé au renderer ont des options différentes.
         const char *uncached[] = {"Orosmo", "--perf-report", "p.json", "--graph-cache", "off"};
         const auto noCache = demo::parseLaunchOptions(5, uncached);

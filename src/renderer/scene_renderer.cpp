@@ -790,6 +790,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
 
 void SceneRenderer::clearResolvedPrograms() noexcept
 {
+    ++programGeneration_;
     pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
     pbrLightmapPrograms_.clear();
     defaultProgram_.reset();
@@ -811,6 +812,12 @@ void SceneRenderer::followAreaLights()
     {
         keepAreaLights();
     }
+}
+
+std::uint64_t SceneRenderer::programGeneration()
+{
+    followAreaLights();
+    return programGeneration_;
 }
 
 void SceneRenderer::keepAreaLights()
@@ -984,7 +991,7 @@ const SceneRenderer::RecordMemo *SceneRenderer::findMemo(const Mesh &mesh, const
     for (std::size_t i = 0; i < count; ++i)
     {
         const RecordMemo &memo = recordMemos_[recordMemos_.size() - 1 - i];
-        if (memo.program == &program && memo.revision == program.revision() && memo.cull == mesh.cullMode() &&
+        if (memo.program == program.id() && memo.revision == program.revision() && memo.cull == mesh.cullMode() &&
             memo.frontFace == mesh.frontFace() && memo.material.blend == mesh.aovMaterial().blend &&
             memo.material.request == mesh.aovMaterial().request && sameVertexLayouts(memo.layouts, mesh))
         {
@@ -1093,7 +1100,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         pushSize = pipelines_.pushConstantSize(draw.pipeline);
         if (plain)
         {
-            recordMemos_.push_back({.program = &drawProgram,
+            recordMemos_.push_back({.program = drawProgram.id(),
                                     .revision = drawProgram.revision(),
                                     .cull = mesh.cullMode(),
                                     .frontFace = mesh.frontFace(),
@@ -1149,6 +1156,13 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
     draw.baseVertex = mesh.vertexOffset();
+    if (lightmapStream && draw.baseVertex != 0)
+    {
+        // Le premier sommet décalerait aussi les UV2, dont le tampon n'a que ceux du maillage (personnage dans un tampon commun, G1461) :
+        // c'est la liaison des sommets qui est décalée.
+        draw.vertexOffset = static_cast<std::uint64_t>(draw.baseVertex) * mesh.vertexBuffers().front().stride;
+        draw.baseVertex = 0;
+    }
     draw.instanceCount = mesh.instanceCount();
     // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
     if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
@@ -1534,7 +1548,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
         const std::uint32_t modelOffset = draw.modelOffset;
         e.setBindGroup(2, modelSliceGroup_, std::span(&modelOffset, 1)); // la tranche de CE dessin
         pushDrawConstants(e, draw, prepass);
-        e.setVertexBuffer(0, draw.vertexBuffer);
+        e.setVertexBuffer(0, draw.vertexBuffer, draw.vertexOffset);
         if (!draw.instanceBuffer.isNull())
         {
             e.setVertexBuffer(1, draw.instanceBuffer);

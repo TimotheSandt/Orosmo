@@ -1190,8 +1190,8 @@ void ComputeHub::drawPlanes(app::RenderFrame &frame)
         return;
     scn::World &world = app_.world();
     const orosmo::core::WorldPosition origin(glm::dvec3(info->cameraOrigin));
-    // The view of the picture, from the origin of the camera-relative drawing.
-    const glm::mat4 view = frame.camera.viewMatrix() * glm::translate(glm::mat4(1.0f), info->cameraOrigin);
+    // The view of the picture (SceneRenderer::setCamera) : far from the origin, `viewMatrix` has lost a part of the direction.
+    const glm::mat4 view = frame.scene.cameraRelative() ? frame.camera.relativeViewMatrix() : frame.camera.viewMatrix();
     const rd::Frustum frustum = rd::Frustum::fromMatrix(frame.camera.projectionMatrix() * view);
     const bool areaLights = std::ranges::any_of(app_.sceneSystem().lights().lights(), [](const rd::Light &light)
                                                 { return light.type == rd::LightType::kRect || light.type == rd::LightType::kDisk; });

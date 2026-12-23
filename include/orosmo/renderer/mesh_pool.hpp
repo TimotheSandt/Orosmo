@@ -52,6 +52,7 @@ class MeshPool
     };
     struct Family
     {
+        const rhi::Device *device = nullptr;   // les tampons sont à un seul périphérique
         std::vector<std::uint32_t> attributes; // flottants par attribut
         std::uint64_t vertexBytes = 0;         // par maillage
         std::uint64_t indexCount = 0;

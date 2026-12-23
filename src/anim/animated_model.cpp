@@ -86,7 +86,7 @@ assets::Model &AnimatedModel::ownModel()
     if (ownModel_ == nullptr)
     {
         ownModel_ = std::make_shared<assets::Model>(*model_);
-        model_ = ownModel_;
+        replacedModel_ = std::exchange(model_, ownModel_); // une référence déjà rendue par `model()` reste valable
     }
     return *ownModel_;
 }

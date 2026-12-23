@@ -800,6 +800,47 @@ TEST_SUITE("renderer/taau/gpu")
             }
             CHECK(worst <= 1);
             CHECK(brightest - darkest > 150); // une vraie image
+
+            // La même texture en entrée et en sortie (échelle 1) : jamais lue et écrite à la fois, même image qu'avec deux textures.
+            const auto native = [&](bool inPlace)
+            {
+                desc.format = Format::kRGBA8Unorm;
+                desc.usage = TextureUsage::kSampled | TextureUsage::kCopyDst | TextureUsage::kCopySrc | TextureUsage::kRenderTarget;
+                auto in = s.gpu->createTexture(desc);
+                auto out = s.gpu->createTexture(desc);
+                REQUIRE(in.has_value());
+                REQUIRE(out.has_value());
+                REQUIRE(s.gpu->updateTexture(*in, {}, std::as_bytes(std::span(pixels))).has_value());
+                auto mode = rd::TaauUpscaleMode::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir(), {.sharpen = false});
+                REQUIRE(mode.has_value());
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        rd::FrameContext context{*s.gpu.device, e, **blit};
+                        rd::UpscaleInput input;
+                        input.color = *in;
+                        input.motionVectors = *motion;
+                        input.renderResolution = {static_cast<float>(kRender.width), static_cast<float>(kRender.height)};
+                        input.outputResolution = input.renderResolution;
+                        rd::UpscaleOutput output;
+                        output.output = inPlace ? *in : *out;
+                        REQUIRE((*mode)->execute(context, input, output).has_value());
+                    });
+                auto raw = s.gpu->readTexture(inPlace ? *in : *out);
+                REQUIRE(raw.has_value());
+                s.gpu->destroy(*in);
+                s.gpu->destroy(*out);
+                return *raw;
+            };
+            const auto apart = native(false);
+            const auto inPlace = native(true);
+            REQUIRE(apart.size() == inPlace.size());
+            worst = 0;
+            for (std::size_t i = 0; i < apart.size(); ++i)
+            {
+                worst = std::max(worst, std::abs(std::to_integer<int>(apart[i]) - std::to_integer<int>(inPlace[i])));
+            }
+            CHECK(worst <= 1);
             s.gpu->destroy(*color);
             s.gpu->destroy(*motion);
             s.gpu.expectNoValidationErrors();

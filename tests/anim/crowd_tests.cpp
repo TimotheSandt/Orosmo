@@ -16,7 +16,9 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <atomic>
 #include <cstdlib>
+#include <thread>
 
 namespace fs = std::filesystem;
 namespace an = orosmo::anim;
@@ -371,5 +373,56 @@ TEST_SUITE("anim/crowd")
             }
             s.gpu.expectNoValidationErrors();
         }
+    }
+
+    TEST_CASE("agentPalette can be called from several threads at once: each gets the palette of its own pose")
+    {
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        CrowdScene s(backends.front());
+        const as::Model model = makeArm();
+        as::RenderModel render = s.model(model, false, "arm");
+        auto made = an::CrowdRenderer::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir(), model, render);
+        REQUIRE(made.has_value());
+        const an::CrowdRenderer &crowd = **made;
+        constexpr int kThreads = 4;
+        std::atomic<int> wrong{0};
+        std::atomic<int> ready{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t)
+        {
+            threads.emplace_back(
+                [&, t]
+                {
+                    const an::Pose pose = bent(model, 0.3f * static_cast<float>(t + 1));
+                    const auto world = an::worldMatrices(an::nodeParents(model), pose);
+                    if (!world)
+                    {
+                        ++wrong;
+                        ++ready;
+                        return;
+                    }
+                    const std::vector<Mat4> expected = an::jointPalette(model.skins[0], *world, -1);
+                    std::vector<Mat4> palette(2);
+                    ++ready;
+                    while (ready < kThreads) // tous ensemble
+                    {
+                        std::this_thread::yield();
+                    }
+                    for (int i = 0; i < 20000; ++i)
+                    {
+                        wrong += (!crowd.agentPalette(pose, palette) || palette != expected) ? 1 : 0;
+                    }
+                });
+        }
+        for (std::thread &thread : threads)
+        {
+            thread.join();
+        }
+        CHECK(wrong == 0);
     }
 }

@@ -60,19 +60,12 @@ core::Result<std::shared_ptr<const Model>> ModelLoader::loadShared(const std::fi
             return live;
         }
     }
-    // Le fichier est daté avant sa lecture : changé pendant qu'il est lu, il sera relu la prochaine fois (ses tampons, dont il donne
-    // les noms, sont datés juste après la leur).
+    // Le fichier et ses tampons sont datés avant leur lecture : changés pendant qu'ils sont lus, ils seront relus la prochaine fois.
     SharedFile file;
-    file.stamps.push_back(stampOf(path));
-    std::vector<std::filesystem::path> buffers;
-    auto loaded = loadGltf(path, buffers);
+    auto loaded = loadGltf(path, [&file](const std::filesystem::path &read) { file.stamps.push_back(stampOf(read)); });
     if (!loaded)
     {
         return core::makeError(loaded.error().code, "ModelLoader: loading " + path.string() + ": " + loaded.error().message);
-    }
-    for (const std::filesystem::path &buffer : buffers)
-    {
-        file.stamps.push_back(stampOf(buffer));
     }
     auto shared = std::make_shared<const Model>(std::move(*loaded));
     file.model = shared;
