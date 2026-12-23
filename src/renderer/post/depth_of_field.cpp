@@ -202,7 +202,19 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
     }
 
     RenderGraph &graph = builder.graph();
-    const RgTexture scene = builder.resources().sceneColor;
+    // L'effet filtre la couleur de la scène et s'y mélange : ni l'un ni l'autre n'est garanti sur RGBA32F (règle 11). Dans ce format, il
+    // travaille sur une copie RGBA16F, remise dans la scène à la fin.
+    const RgTexture sceneColor = builder.resources().sceneColor;
+    const bool onCopy = builder.resources().sceneFormat == rhi::Format::kRGBA32Float;
+    const RgTexture scene = onCopy ? graph.createTexture("post.dof.scene", {.format = kColorFormat, .size = size}) : sceneColor;
+    if (onCopy)
+    {
+        graph
+            .addPass("post.dof.scene", PassType::kRaster, [this, sceneColor](RenderPassContext &ctx)
+                     { return context_->blit().draw(ctx.encoder(), ctx.texture(sceneColor), context_->nearestSampler(), kColorFormat); })
+            .read(sceneColor)
+            .writeColor(scene, rhi::LoadOp::kDontCare);
+    }
     const rhi::Extent2D halfSize = divideUp(size, 2);
     const rhi::Extent2D tileSize = divideUp(halfSize, kTileSize);
     const RgTexture setup = graph.createTexture("post.dof.setup", {.format = kColorFormat, .size = halfSize});
@@ -285,6 +297,10 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
         .read(ownField)
         .read(classes)
         .writeColor(scene, rhi::LoadOp::kLoad);
+    if (onCopy)
+    {
+        declareCopyToScene(builder, "post.dof.copy", scene);
+    }
     return {};
 }
 
