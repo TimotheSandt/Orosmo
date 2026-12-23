@@ -219,7 +219,7 @@ glm::mat4 placed(int i, int count)
 
 } // namespace
 
-TEST_SUITE("anim/model-copies")
+TEST_SUITE("anim/model-copies/gpu")
 {
     TEST_CASE("G1460 ShaderLibrary::sharedCompute gives one program; variant adds a define once")
     {
