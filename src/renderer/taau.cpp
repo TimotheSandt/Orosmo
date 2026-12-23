@@ -1,6 +1,7 @@
 // REN-20c (M10 bis L13) : mode de mise à l'échelle temporel TAAU. Une passe de résolution à la taille de sortie
-// (`post/taau_resolve.frag`, deux cibles : couleur et information de l'historique), puis RCAS de FSR1 (`post/fsr1_rcas.frag`) ou
-// une copie de l'historique vers la destination. Algorithme : include/orosmo/renderer/taau.hpp.
+// (`post/taau_resolve.frag`, deux cibles : couleur et information de l'historique ; G1431 : et la destination, quand elle accepte d'autres
+// cibles à côté d'elle), puis RCAS de FSR1 (`post/fsr1_rcas.frag`) ou, sans cette troisième cible, une copie de l'historique vers la
+// destination. Algorithme : include/orosmo/renderer/taau.hpp.
 #include "orosmo/renderer/taau.hpp"
 
 #include "orosmo/renderer/fsr1.hpp"
@@ -30,6 +31,7 @@ constexpr rhi::Format kHistoryFormat = rhi::Format::kRGBA16Float;
 constexpr rhi::Format kInfoFormat = rhi::Format::kRGBA16Float;
 constexpr float kKernel = 2.29f;      // exp(−2,29 d²), comme taau_resolve.frag
 constexpr float kSmoothWeight = 0.1f; // ε de la reconstruction lissée (historique faible)
+constexpr float kSmoothTaps = 9.0f;   // ses lectures (taau_resolve.frag)
 
 template <typename T> std::span<const std::byte> asBytes(const T &value) { return std::as_bytes(std::span(&value, 1)); }
 
@@ -38,6 +40,8 @@ struct ResolvePush
     glm::vec4 sample0;
     glm::vec4 params;
     glm::vec4 flags;
+    glm::vec4 renderSize; // xy : taille, zw : inverse
+    glm::vec4 outputSize;
 };
 
 } // namespace
@@ -115,9 +119,12 @@ core::Result<std::unique_ptr<TaauUpscaleMode>> TaauUpscaleMode::create(rhi::Devi
     }
     std::unique_ptr<TaauUpscaleMode> mode(new TaauUpscaleMode(device, pipelines));
     mode->settings_ = settings;
-    for (auto [file, slot] : {std::pair{"taau_resolve.frag", &mode->resolve_}, std::pair{"fsr1_rcas.frag", &mode->rcas_}})
+    const std::vector<Define> withOutput{{"OROSMO_TAAU_OUTPUT", "1"}};
+    for (const auto &[file, slot, defines] : {std::tuple{"taau_resolve.frag", &mode->resolve_, std::vector<Define>{}},
+                                              std::tuple{"taau_resolve.frag", &mode->resolveToOutput_, withOutput},
+                                              std::tuple{"fsr1_rcas.frag", &mode->rcas_, std::vector<Define>{}}})
     {
-        auto program = library.loadGraphics(shaderDirectory / "blit.vert", shaderDirectory / "post" / file);
+        auto program = library.loadGraphics(shaderDirectory / "blit.vert", shaderDirectory / "post" / file, defines);
         if (!program)
         {
             return std::unexpected(program.error());
@@ -300,18 +307,41 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
         return std::unexpected(*failed);
     }
 
+    // Taille de la texture lue (textureSize du shader) plutôt que celle annoncée.
+    auto color = device_.textureDesc(input.color);
+    if (!color)
+    {
+        return std::unexpected(color.error());
+    }
+    const glm::vec2 renderPixels(static_cast<float>(color->size.width), static_cast<float>(color->size.height));
+    const glm::vec2 outputPixels(static_cast<float>(outputSize.width), static_cast<float>(outputSize.height));
     const glm::vec2 offset = taauSampleOffset(input.jitter, input.renderResolution);
-    const ResolvePush push{{offset.x, offset.y, 0.0f, 0.0f},
-                           {settings_.maxAccumulatedWeight, settings_.clipGamma, settings_.motionTolerancePixels, kSmoothWeight},
-                           {reset ? 1.0f : 0.0f, depthUsable ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f}};
+    const ResolvePush push{
+        {offset.x, offset.y, kSmoothTaps, 0.0f},
+        {settings_.maxAccumulatedWeight, settings_.clipGamma, 1.0f / std::max(settings_.motionTolerancePixels, 1e-3f), kSmoothWeight},
+        {reset ? 1.0f : 0.0f, depthUsable ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f},
+        {renderPixels, 1.0f / renderPixels},
+        {outputPixels, 1.0f / outputPixels}};
+
+    // G1431 : sans netteté, la résolution écrit aussi la destination ; pas d'autre passe. Le framebuffer de fenêtre d'OpenGL, qui n'est
+    // pas échantillonnable, refuse d'autres cibles à côté de lui : copie.
+    const rhi::Capabilities &capabilities = device_.capabilities();
+    const bool toOutput = !settings_.sharpen && capabilities.maxColorAttachments >= 3 && destination->size.width == outputSize.width &&
+                          destination->size.height == outputSize.height &&
+                          (capabilities.backend != rhi::Backend::kOpenGL || rhi::hasFlag(destination->usage, rhi::TextureUsage::kSampled));
+    const ShaderProgram &resolve = toOutput ? *resolveToOutput_ : *resolve_;
 
     rhi::CommandEncoder &encoder = context.encoder;
     {
         GraphicsState state;
         state.raster.cull = rhi::CullMode::kNone;
         state.colorTargets = {rhi::ColorTargetState{.format = kHistoryFormat}, rhi::ColorTargetState{.format = kInfoFormat}};
-        state.debugName = resolve_->name();
-        auto pipeline = pipelines_.graphics(*resolve_, state);
+        if (toOutput)
+        {
+            state.colorTargets.push_back(rhi::ColorTargetState{.format = destination->format});
+        }
+        state.debugName = resolve.name();
+        auto pipeline = pipelines_.graphics(resolve, state);
         if (!pipeline)
         {
             return std::unexpected(pipeline.error());
@@ -335,6 +365,10 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
         rhi::RenderPassDesc pass;
         pass.colors.push_back({.texture = color_[next], .load = rhi::LoadOp::kDontCare});
         pass.colors.push_back({.texture = info_[next], .load = rhi::LoadOp::kDontCare});
+        if (toOutput)
+        {
+            pass.colors.push_back({.texture = output.output, .load = rhi::LoadOp::kDontCare});
+        }
         pass.debugName = "upscale.taau.resolve";
         encoder.beginRenderPass(pass);
         encoder.setPipeline(*pipeline);
@@ -348,7 +382,7 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
         return std::unexpected(*encoder.error());
     }
 
-    if (!settings_.sharpen)
+    if (!settings_.sharpen && !toOutput)
     {
         if (auto copied = context.blit.copy(encoder, color_[next], nearest_, output.output, destination->format, "upscale.taau.copy");
             !copied)
@@ -356,7 +390,7 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
             return copied;
         }
     }
-    else
+    else if (settings_.sharpen)
     {
         GraphicsState state;
         state.raster.cull = rhi::CullMode::kNone;
