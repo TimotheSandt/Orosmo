@@ -802,6 +802,19 @@ Mille copies ajoutent maintenant environ 0,06 s aux 0,9 s de compilation du prem
 Essayé sans gain : retirer aux modèles le calcul des lampes de surface (G1420 pour les programmes imposés) : 1,89 ms dans les deux cas à 1000
 modèles, 1,09 contre 1,10 à dix.
 
+## Coût des effets (2026-12-23)
+
+Tableaux : page du site « Coût des effets » (`site/src/content/docs/guides/rendu-3d/cout-des-effets.mdx`). « Avant » : `e3faee37` (`dev` après
+#192). « Après » : `dev` avec les réglages choisis par l'auteur (#211, A165).
+
+- **Banc** écrit pour cette comparaison, hors du dépôt : une pièce fixe, neuf blocs, un soleil, un bloom, puis N exemplaires d'un effet (1, 10, 100 et 1000, ou
+  quatre nombres jusqu'à la limite du moteur). 225 configurations, Vulkan, release, sans fenêtre, 1430 × 1683.
+- **Temps retenu** : 10e centile du temps de GPU des images d'un lancement, puis le plus petit des lancements. Le coût d'un effet est l'écart avec la pièce seule.
+- **Témoin** : la passe `post.bloom.down0`, 0,167 ms au repos. Au-dessus, le GPU est ralenti et la mesure est refaite. Sans objet au-delà de 12 ms par image.
+- **Lumières limitées par le moteur** : 4 ponctuelles à ombre, 8 projecteurs ou lampes de surface à ombre, 8 sondes de réflexion, 32 lumières pour les objets
+  lumineux, 12 ombres dédiées dans l'atlas par défaut, 64 plans à relief mesurés.
+- **Non mesuré** : temps sous OpenGL et Metal, une autre carte graphique, les niveaux de détail, les effets écrits par un jeu.
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

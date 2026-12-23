@@ -240,6 +240,7 @@ Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Ombres](/guides/rendu-3d/ombres/)
 - [Éclairage d'environnement et sondes](/guides/rendu-3d/environnement-ibl/)
 - [Options de la démo](/reference/options-demo/)

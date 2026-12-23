@@ -268,6 +268,7 @@ Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Anticrénelage](/guides/rendu-3d/anticrenelage/)
 - [Textures](/guides/contenus/textures/)
 - [Options de la démo](/reference/options-demo/)

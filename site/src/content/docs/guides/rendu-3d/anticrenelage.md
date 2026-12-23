@@ -288,6 +288,7 @@ Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [HDR et post-traitement](/guides/rendu-3d/post-traitement/)
 - [Dessin et vues de debug](/guides/rendu-3d/debug-visuel/) (AOV)
 - [Instancing et culling](/guides/rendu-3d/instancing-culling/)

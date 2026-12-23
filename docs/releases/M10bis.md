@@ -80,6 +80,32 @@ corrections de validation (2026-12-13 et 2026-12-14) » ; journal : `/journal/m1
 | #191 | Éclairage global à demi-résolution (G1312) | un pixel sur quatre avant la scène, agrandi en suivant les surfaces ; lots d'instances dans la pré-passe de profondeur |
 | #192 | Ombres à demi-résolution (G1314) | un pixel sur quatre, bords nets calculés en entier ; `setShadowHalfResolution`, `--half-shadows` ; bords rapides en option (G1315, `setHalfResolutionEdges`) |
 
+## Performances (2026-12-21 au 2026-12-23)
+
+L'auteur a demandé de mesurer chaque effet, de tous les optimiser, puis de travailler leurs combinaisons. Scène `lighting`, en fenêtre : 63 → 160 images
+par seconde. Mesures : page du site « Coût des effets », `docs/PERF_BUDGETS.md`. Réglages changés par défaut : « Changements à connaître ».
+
+| PR | Sujet | Changement |
+| --- | --- | --- |
+| #191 à #193 | Demi-résolution | éclairage global et ombres calculés pour un pixel sur quatre, puis agrandis en suivant les surfaces |
+| #194 | Lampes de surface | un objet lumineux est une lumière au lieu de six ; calcul exact seulement de près |
+| #195 | Processeur | liaisons gardées d'une image à l'autre, plus de textes d'erreur fabriqués pour rien |
+| #196 | Réflexions écran | seules les zones qui reflètent sont calculées |
+| #197 | Fin d'image | plus de recopie entre effets ; copie de la scène limitée au verre |
+| #198 | Éclairage global | 14 captures de sondes au lieu de 72 après un changement |
+| #199 | Ombres | une seule boucle de lecture ; les vues inchangées sont gardées |
+| #200, #202 | Lampes et ombres | lampes de surface à demi-résolution ; une lampe à ombre ne ralentit plus les autres |
+| #201 | Verre et réflexions | verre trois fois moins cher ; deux images de travail au lieu de quatre |
+| #203 | Lumières ponctuelles | programmes sans le calcul des lampes de surface quand la scène n'en a pas |
+| #204 | Optique | profondeur de champ et flou limités à ce qui est flou ; exposition sur un échantillon de pixels |
+| #205 | Ombres de contact | cherchées seulement là où un contact est possible |
+| #206 | Anticrénelage | TAA, TAAU, SMAA et FXAA écrits droit dans l'image affichée |
+| #207 | Modèles | copies d'un modèle partagées ; dessins identiques regroupés ; plans à relief indexés |
+| #208 | Effets d'image | FSR 1 deux fois moins cher ; graphe gardé avec le TAA |
+| #209 | Beaucoup d'objets | boîte des personnages animés connue du renderer ; rejet hors champ |
+| #210 | Beaucoup de lumières | ponctuelles et projecteurs à demi-résolution ; bords calculés une fois |
+| #211 | Choix de l'auteur (A165) | réglages allumés par défaut ; réflexions sans colonnes manquantes |
+
 ## Captures
 
 Images avant / après de chaque lot, à la même caméra : journal du site (`/journal/m10bis/`), fichiers dans
