@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstring>
 #include <limits>
 
 namespace orosmo::renderer
@@ -744,10 +745,23 @@ std::uint64_t ShadowAtlasAllocator::freeArea() const noexcept
 
 void ShadowHash::bytes(std::span<const std::byte> data) noexcept
 {
-    for (const std::byte b : data)
+    // Par mots de 8 octets : des milliers de matrices par image.
+    const auto mix = [this](std::uint64_t word)
     {
-        state_ ^= static_cast<std::uint64_t>(b);
-        state_ *= 1099511628211ull;
+        state_ = (state_ ^ word) * 0x9E3779B97F4A7C15ull;
+        state_ ^= state_ >> 32;
+    };
+    for (; data.size() >= sizeof(std::uint64_t); data = data.subspan(sizeof(std::uint64_t)))
+    {
+        std::uint64_t word = 0;
+        std::memcpy(&word, data.data(), sizeof word);
+        mix(word);
+    }
+    if (!data.empty())
+    {
+        std::uint64_t word = 0;
+        std::memcpy(&word, data.data(), data.size());
+        mix(word);
     }
 }
 

@@ -580,8 +580,8 @@ struct SceneRenderSystem::Impl
         }
         if (fresh)
         {
-            // Boîte du maillage : chaque entité est rejetée des vues d'ombre qu'elle ne touche pas (comme les instances, API-26).
-            auto id = shadows->addMeshCaster(mesh, mesh.localBounds(), mobility);
+            // Boîte tenue par le maillage : chaque entité est rejetée des vues d'ombre qu'elle ne touche pas (comme les instances, API-26).
+            auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), mobility);
             if (!id)
             {
                 entityCasters.erase(it);

@@ -141,7 +141,8 @@ core::Result<std::shared_ptr<renderer::SkinnedGeometry::Output>> SharedPrimitive
     auto found = std::ranges::find_if(skins, [jointCount](const auto &skin) { return skin->jointCount() == jointCount; });
     if (found == skins.end())
     {
-        auto made = renderer::SkinnedGeometry::create(device, mesh.vertexStorage(), influences, jointCount, name);
+        auto made =
+            renderer::SkinnedGeometry::create(device, mesh.vertexStorage(), std::as_bytes(std::span(rest)), influences, jointCount, name);
         if (!made)
         {
             return std::unexpected(made.error());

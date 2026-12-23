@@ -19,6 +19,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/ibl.hpp"
 
 #include <glm/glm.hpp>
@@ -58,6 +59,10 @@ float captureTexelSolidAngle(std::uint32_t x, std::uint32_t y, std::uint32_t siz
 // Vue d'une face (repère des shaders) et projection 90 degrés, carrée, reverse-Z, plan lointain infini (camera.hpp).
 glm::mat4 captureFaceView(std::uint32_t face, const glm::vec3 &position) noexcept;
 glm::mat4 captureProjection(float nearPlane) noexcept;
+// G1481 : faces (bit f : face f) où un objet de boîte `box` peut écrire un texel, pour une capture de `size` texels de côté prise de
+// `position`. Une face écartée n'en reçoit aucun, quelle que soit la forme : la boîte est hors de sa pyramide, ou sa projection ne
+// contient le centre d'aucun texel (objet petit ou loin). L'image est donc la même sans ce dessin. `box` valide, repère de `position`.
+std::uint32_t captureFaceMask(const Aabb &box, const glm::vec3 &position, std::uint32_t size, float nearPlane) noexcept;
 
 // ── Grille d'irradiance ────────────────────────────────────────────────────────────────────────────────────────────
 struct IrradianceVolumeDesc

@@ -274,6 +274,7 @@ core::Result<Mesh> Mesh::share(const std::string &name) const
     out.indexCount_ = indexCount_;
     out.vertexRevision_ = vertexRevision_;
     out.localBounds_ = localBounds_;
+    out.deformedBounds_ = deformedBounds_;
     out.staticVertices_ = staticVertices_;
     out.localArea_ = localArea_;
     if (auto r = out.createModelBlock(name); !r)
@@ -289,6 +290,7 @@ void Mesh::setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t fi
     firstVertex_ = firstVertex;
     vertexOwner_ = std::move(owner);
     staticVertices_ = false;
+    deformedBounds_ = Aabb::empty();
     ++vertexRevision_;
 }
 
@@ -519,6 +521,7 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
         vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*own));
     }
     staticVertices_ = false;
+    deformedBounds_ = Aabb::empty();
     const std::uint64_t first = std::uint64_t{firstVertex_} * layouts_->buffers.front().stride;
     auto written = vertexBuffer_->update(first + offsetFloats * sizeof(float), std::as_bytes(data));
     vertexRevision_ += written ? 1u : 0u;
@@ -608,6 +611,7 @@ void Mesh::reset() noexcept
     instancedProgram_.reset();
     lightmapProgram_.reset();
     localBounds_ = Aabb::empty();
+    deformedBounds_ = Aabb::empty();
     staticVertices_ = true;
     localArea_ = 0.0f;
     material_.reset();
@@ -650,6 +654,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(instancedProgram_, other.instancedProgram_);
     std::swap(lightmapProgram_, other.lightmapProgram_);
     std::swap(localBounds_, other.localBounds_);
+    std::swap(deformedBounds_, other.deformedBounds_);
     std::swap(staticVertices_, other.staticVertices_);
     std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);

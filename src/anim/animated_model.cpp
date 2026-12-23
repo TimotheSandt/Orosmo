@@ -1055,6 +1055,13 @@ core::Result<> AnimatedModel::applyPose()
         {
             return r;
         }
+        renderer::Aabb box = renderer::Aabb::empty(); // G1480
+        for (std::size_t v = 0; v + renderer::kPbrVertexFloats <= skinned->size(); v += renderer::kPbrVertexFloats)
+        {
+            const glm::vec3 p((*skinned)[v], (*skinned)[v + 1], (*skinned)[v + 2]);
+            box.merge({p, p});
+        }
+        render_->mesh(e.mesh).setDeformedBounds(box);
     }
     return render_->setNodeMatrices(std::move(*world));
 }

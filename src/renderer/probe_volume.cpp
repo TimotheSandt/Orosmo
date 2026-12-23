@@ -243,6 +243,51 @@ glm::mat4 captureProjection(float nearPlane) noexcept
     return p;
 }
 
+std::uint32_t captureFaceMask(const Aabb &box, const glm::vec3 &position, std::uint32_t size, float nearPlane) noexcept
+{
+    // Marges : arrondi des positions calculées par le GPU (une trentaine d'unités du dernier chiffre), et accroche des sommets à la grille
+    // sous-pixel du rastériseur (1/256 de texel).
+    constexpr float kTexelSlack = 1.0f / 32.0f;
+    const glm::vec3 reach = glm::max(glm::abs(box.min), glm::abs(box.max)) + glm::abs(position);
+    const glm::vec3 slack(4e-6f * std::max({reach.x, reach.y, reach.z}));
+    const glm::vec3 lo = box.min - position - slack;
+    const glm::vec3 hi = box.max - position + slack;
+    const float half = 0.5f * static_cast<float>(size);
+    // Tranche [a, b] d'un axe de l'image, vue entre les profondeurs `from` et `to` : contient-elle le centre d'un texel ?
+    const auto coversCenter = [&](float a, float b, float from, float to)
+    {
+        if (a > to || b < -to)
+        {
+            return false; // hors de la pyramide à 90 degrés
+        }
+        const float low = (a >= 0.0f ? a / to : a / from) * half + half - kTexelSlack;
+        const float high = (b >= 0.0f ? b / from : b / to) * half + half + kTexelSlack;
+        const float first = std::max(std::ceil(low - 0.5f), 0.0f);
+        const float last = std::min(std::floor(high - 0.5f), static_cast<float>(size) - 1.0f);
+        return first <= last;
+    };
+    std::uint32_t mask = 0;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const int u = (axis + 1) % 3;
+        const int v = (axis + 2) % 3;
+        for (std::uint32_t side = 0; side < 2; ++side) // faces +axe puis -axe (captureFaceForward)
+        {
+            const float to = side == 0 ? hi[axis] : -lo[axis];
+            if (to < nearPlane)
+            {
+                continue; // derrière la face
+            }
+            const float from = std::max(side == 0 ? lo[axis] : -hi[axis], nearPlane);
+            if (coversCenter(lo[u], hi[u], from, to) && coversCenter(lo[v], hi[v], from, to))
+            {
+                mask |= 1u << (2u * static_cast<std::uint32_t>(axis) + side);
+            }
+        }
+    }
+    return mask;
+}
+
 // ── Grille ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 core::Result<IrradianceVolumeLayout> IrradianceVolumeLayout::create(const IrradianceVolumeDesc &desc)

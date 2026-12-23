@@ -187,11 +187,23 @@ core::Result<> SkinnedModel::setPose(const Pose &pose)
         if (&e != &first && e.skin == first.skin && e.node == first.node) // même peau, même nœud (primitives d'un maillage)
         {
             std::ranges::copy(first.output->palette(), palette.begin());
-            continue;
         }
-        jointPalette(skins_[static_cast<std::size_t>(e.skin)], world_, e.node, palette);
+        else
+        {
+            jointPalette(skins_[static_cast<std::size_t>(e.skin)], world_, e.node, palette);
+        }
+        e.output->palettePosed();
     }
+    followBounds();
     return render_->exchangeNodeMatrices(world_);
+}
+
+void SkinnedModel::followBounds() const noexcept
+{
+    for (const Entry &e : entries_)
+    {
+        render_->mesh(e.mesh).setDeformedBounds(e.output->bounds());
+    }
 }
 
 core::Result<> SkinnedModel::dispatch(rhi::CommandEncoder &encoder)
@@ -230,6 +242,10 @@ core::Result<> SkinnedModel::dispatchAll(rhi::CommandEncoder &encoder, std::span
         {
             return r;
         }
+    }
+    for (const SkinnedModel *model : models)
+    {
+        model->followBounds();
     }
     return {};
 }

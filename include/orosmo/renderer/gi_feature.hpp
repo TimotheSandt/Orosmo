@@ -48,12 +48,14 @@
 #include "orosmo/renderer/bind_group_cache.hpp"
 #include "orosmo/renderer/gi_cascade.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
+#include "orosmo/renderer/mesh.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/probe_scheduler.hpp"
 #include "orosmo/renderer/probe_volume.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/render_feature.hpp"
 #include "orosmo/renderer/shader_library.hpp"
+#include "orosmo/renderer/state_order.hpp"
 
 #include <glm/glm.hpp>
 
@@ -370,6 +372,7 @@ class GiFeature final : public RenderFeature
     // Pipeline de capture d'un dessin (nul : dessin que la capture ne sait pas rejouer, ignoré).
     core::Result<rhi::PipelineHandle> capturePipeline(const SceneGeometryDraw &draw);
     core::Result<> recordCapture(RenderPassContext &ctx, std::span<const glm::vec3> probes, std::uint32_t size);
+    core::Result<> collectCaptureDraws(const FrameResources &frame);
     core::Result<> recordProjection(RenderPassContext &ctx, RgTexture atlas);
     core::Result<> recordReflectionFilter(RenderPassContext &ctx, RgTexture atlas);
     core::Result<> writeHeader();
@@ -426,6 +429,42 @@ class GiFeature final : public RenderFeature
     std::shared_ptr<ShaderProgram> filterProgram_;
     std::array<std::shared_ptr<ShaderProgram>, 2> skyPrograms_; // [avec IBL]
     std::map<std::uint32_t, std::shared_ptr<ShaderProgram>> capturePrograms_;
+    // G1481 : dessins de l'image que les captures rejouent, rangés par état (pipeline, matériau, tampons), faits une fois par image.
+    struct CaptureState
+    {
+        rhi::PipelineHandle pipeline;
+        rhi::BindGroupHandle material;
+        rhi::BufferHandle vertices;
+        rhi::BufferHandle indices;
+        bool operator==(const CaptureState &) const = default;
+        std::size_t hash() const noexcept { return hashHandles({pipeline.index, material.index, vertices.index, indices.index}); }
+    };
+    struct CaptureDraw
+    {
+        Aabb bounds;
+        std::uint32_t state = 0; // dans captureStates_
+        std::uint32_t indexCount = 0;
+        std::int32_t baseVertex = 0;
+        std::uint32_t modelOffset = 0;
+    };
+    // Pipeline de capture déjà trouvé pour une sorte de dessin de l'image.
+    struct CaptureMemo
+    {
+        std::shared_ptr<const VertexLayouts> layouts;
+        bool albedoMap = false;
+        bool pbrMaterial = false;
+        bool shadows = false;
+        rhi::FrontFace frontFace{};
+        rhi::PipelineHandle pipeline;
+    };
+    bool captureCollected_ = false;
+    bool captureTable_ = false; // blocs des modèles lus en table (FrameResources::modelTable)
+    StateOrder<CaptureState> captureStates_;
+    std::vector<CaptureDraw> captureDraws_;
+    std::vector<CaptureDraw> captureUnsorted_;
+    std::vector<CaptureMemo> captureMemos_;
+    std::array<std::vector<std::uint32_t>, 6> captureFaces_; // par face de la sonde en cours : dessins qu'elle peut voir
+    GpuBuffer rowNumbers_;    // 0, 1, 2… : numéro de ligne, lu par instance (l'instance d'un dessin commence à sa ligne)
     bool iblPresent_ = false; // l'IBL a ajouté ses liaisons au groupe 0 avant ce plugin (variantes OROSMO_IBL)
     bool shadowAtlas_ = false;
 

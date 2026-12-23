@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstring>
+#include <limits>
 #include <utility>
 
 namespace orosmo::renderer
@@ -26,6 +29,37 @@ std::span<glm::mat4> SkinnedGeometry::Output::palette() const noexcept
     return std::span(block_->matrices).subspan(std::size_t{slot_} * geometry_->jointCount_, geometry_->jointCount_);
 }
 
+void SkinnedGeometry::Output::palettePosed() noexcept { block_->posed[slot_] = geometry_->deformedBounds(palette()); }
+
+Aabb SkinnedGeometry::Output::bounds() const noexcept
+{
+    const Aabb &drawn = block_->drawn[slot_];
+    const Aabb &posed = block_->posed[slot_];
+    if (!drawn.valid() || !posed.valid())
+    {
+        return Aabb::empty();
+    }
+    Aabb both = drawn;
+    both.merge(posed);
+    return both;
+}
+
+// Un sommet déformé est la somme de ses poids × un point de l'enveloppe de ses positions par os : il est dans la réunion des boîtes des os,
+// multipliée par cette somme.
+Aabb SkinnedGeometry::deformedBounds(std::span<const glm::mat4> palette) const noexcept
+{
+    Aabb hull = Aabb::empty();
+    for (const JointBox &j : jointBoxes_)
+    {
+        hull.merge(j.box.transformed(palette[j.joint]));
+    }
+    if (!hull.valid() || !glm::all(glm::lessThan(glm::abs(hull.min) + glm::abs(hull.max), glm::vec3(1e30f))))
+    {
+        return Aabb::empty(); // aucun os, ou pose non finie
+    }
+    return {glm::min(hull.min * minWeights_, hull.min * maxWeights_), glm::max(hull.max * minWeights_, hull.max * maxWeights_)};
+}
+
 SkinnedGeometry::Output::~Output()
 {
     block_->used[slot_] = false;
@@ -41,10 +75,12 @@ SkinnedGeometry::~SkinnedGeometry()
 }
 
 core::Result<std::shared_ptr<SkinnedGeometry>> SkinnedGeometry::create(rhi::Device &device, std::shared_ptr<GpuBuffer> rest,
+                                                                       std::span<const std::byte> restVertices,
                                                                        std::span<const SkinInfluence> influences, std::uint32_t jointCount,
                                                                        std::string name)
 {
-    if (rest == nullptr || !rest->valid() || influences.empty() || jointCount == 0 || rest->size() % influences.size() != 0)
+    if (rest == nullptr || !rest->valid() || influences.empty() || jointCount == 0 || rest->size() % influences.size() != 0 ||
+        restVertices.size() != rest->size() || rest->size() / influences.size() < sizeof(glm::vec3))
     {
         return makeError(ErrorCode::kInvalidArgument, "SkinnedGeometry: rest vertices, influences and joints do not match (" + name + ")");
     }
@@ -57,6 +93,37 @@ core::Result<std::shared_ptr<SkinnedGeometry>> SkinnedGeometry::create(rhi::Devi
     for (const SkinInfluence &i : influences)
     {
         out->maxJoint_ = std::max({out->maxJoint_, i.joints[0], i.joints[1], i.joints[2], i.joints[3]});
+    }
+    std::vector<Aabb> boxes(std::size_t{out->maxJoint_} + 1, Aabb::empty());
+    const std::size_t stride = restVertices.size() / influences.size();
+    bool bounded = out->maxJoint_ < jointCount;
+    out->minWeights_ = std::numeric_limits<float>::max();
+    out->maxWeights_ = 0.0f;
+    for (std::size_t v = 0; v < influences.size(); ++v)
+    {
+        glm::vec3 p;
+        std::memcpy(&p, restVertices.data() + v * stride, sizeof p);
+        out->restBounds_.merge({p, p});
+        float sum = 0.0f;
+        for (int k = 0; k < 4; ++k)
+        {
+            const float weight = influences[v].weights[k];
+            bounded = bounded && weight >= 0.0f && std::isfinite(weight);
+            sum += weight;
+            if (weight != 0.0f)
+            {
+                boxes[influences[v].joints[k]].merge({p, p});
+            }
+        }
+        out->minWeights_ = std::min(out->minWeights_, sum);
+        out->maxWeights_ = std::max(out->maxWeights_, sum);
+    }
+    for (std::uint32_t j = 0; bounded && j < boxes.size(); ++j)
+    {
+        if (boxes[j].valid())
+        {
+            out->jointBoxes_.push_back({j, boxes[j]});
+        }
     }
     rhi::BufferDesc desc;
     desc.size = influences.size_bytes();
@@ -123,6 +190,8 @@ core::Result<SkinnedGeometry::Block *> SkinnedGeometry::addBlock()
     }
     block->group = *made;
     block->used.assign(capacity, false);
+    block->drawn.assign(capacity, Aabb::empty());
+    block->posed.assign(capacity, Aabb::empty());
     block->free = capacity;
     blocks_.push_back(std::move(block));
     return blocks_.back().get();
@@ -161,6 +230,8 @@ core::Result<std::shared_ptr<SkinnedGeometry::Output>> SkinnedGeometry::acquire(
     --block->free;
     std::shared_ptr<Output> out(new Output(shared_from_this(), *block, slot));
     std::ranges::fill(out->palette(), glm::mat4(1.0f));
+    block->drawn[slot] = restBounds_;
+    out->palettePosed();
     return out;
 }
 
@@ -219,6 +290,7 @@ core::Result<> SkinnedGeometry::dispatch(rhi::CommandEncoder &encoder, PipelineC
                 const std::array<std::uint32_t, 2> range{first, geometry.jointCount_};
                 encoder.setPushConstants(std::as_bytes(std::span(range)));
                 encoder.dispatch((geometry.vertexCount_ + kSkinWorkgroupSize - 1) / kSkinWorkgroupSize, count, 1);
+                std::copy_n(block.posed.begin() + first, count, block.drawn.begin() + first);
             }
             first = last;
         }

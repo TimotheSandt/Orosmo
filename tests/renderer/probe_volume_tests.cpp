@@ -8,9 +8,12 @@
 
 #include <glm/gtc/packing.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <numbers>
+#include <random>
 
 namespace rd = orosmo::renderer;
 namespace core = orosmo::core;
@@ -391,5 +394,74 @@ TEST_SUITE("renderer/probe-volume")
         CHECK(close(rd::boxProjectedDirection(desc, {0, 1, 0}, {1, 0, 0}), {1, 0, 0}, 1e-5f));
         // Depuis (1, 1, 0) vers +Z : le rayon sort en (1, 1, 2), vu depuis (0, 1, 0) : (1, 0, 2) normalisé.
         CHECK(close(rd::boxProjectedDirection(desc, {1, 1, 0}, {0, 0, 1}), glm::normalize(glm::vec3(1, 0, 2)), 1e-5f));
+    }
+
+    TEST_CASE("G1481 captureFaceMask: a rejected face would not have received a single texel; most small or far boxes are rejected")
+    {
+        std::mt19937 random(1481); // mêmes tirages partout : `mt19937` est fixé par la norme, pas les distributions
+        const auto unit = [&] { return static_cast<float>(random() >> 8) / static_cast<float>(1u << 24); };
+        const auto within = [&](const glm::vec3 &lo, const glm::vec3 &hi) { return lo + (hi - lo) * glm::vec3(unit(), unit(), unit()); };
+        int wrong = 0;
+        std::uint32_t kept = 0;
+        std::uint32_t inFrustum = 0;
+        std::uint32_t tested = 0;
+        for (int k = 0; k < 6000; ++k)
+        {
+            const std::uint32_t size = k % 3 == 0 ? 4u : (k % 3 == 1 ? 16u : 21u);
+            const float nearPlane = 0.05f;
+            const glm::vec3 offset = k % 5 == 0 ? glm::vec3(900.0f, -40.0f, 700.0f) : glm::vec3(0.0f); // loin de l'origine
+            const glm::vec3 probe = offset + within(glm::vec3(-1.0f), glm::vec3(1.0f));
+            const glm::vec3 half = glm::vec3(0.01f) + (k % 2 == 0 ? 0.25f : 2.0f) * glm::vec3(unit(), unit(), unit());
+            const glm::vec3 center = offset + within(glm::vec3(-9.0f), glm::vec3(9.0f));
+            const rd::Aabb bounds{center - half, center + half};
+            const std::uint32_t mask = rd::captureFaceMask(bounds, probe, size, nearPlane);
+            for (std::uint32_t face = 0; face < rd::kCaptureFaces; ++face)
+            {
+                const glm::mat4 clip = rd::captureProjection(nearPlane) * rd::captureFaceView(face, probe);
+                const bool visible = (mask >> face & 1u) != 0;
+                ++tested;
+                kept += visible ? 1u : 0u;
+                inFrustum += rd::Frustum::fromMatrix(clip).test(bounds) != rd::CullResult::kOutside ? 1u : 0u;
+                if (visible)
+                {
+                    continue;
+                }
+                // Face écartée : aucun point de la boîte n'est derrière le centre d'un texel. Rayon de chaque texel contre la boîte (dalles),
+                // au-delà du plan proche.
+                for (std::uint32_t y = 0; y < size; ++y)
+                {
+                    for (std::uint32_t x = 0; x < size; ++x)
+                    {
+                        const glm::vec3 direction = rd::captureTexelDirection(face, x, y, size);
+                        const float toNear = nearPlane / glm::dot(direction, rd::captureFaceForward(face));
+                        float enter = toNear;
+                        float leave = 1e30f;
+                        for (int a = 0; a < 3; ++a)
+                        {
+                            if (std::abs(direction[a]) < 1e-12f)
+                            {
+                                leave = probe[a] < bounds.min[a] || probe[a] > bounds.max[a] ? -1.0f : leave;
+                                continue;
+                            }
+                            const float t0 = (bounds.min[a] - probe[a]) / direction[a];
+                            const float t1 = (bounds.max[a] - probe[a]) / direction[a];
+                            enter = std::max(enter, std::min(t0, t1));
+                            leave = std::min(leave, std::max(t0, t1));
+                        }
+                        wrong += enter < leave ? 1 : 0;
+                    }
+                }
+            }
+        }
+        CHECK(wrong == 0);
+        INFO(kept, " faces kept, ", inFrustum, " in the view frustum, of ", tested);
+        CHECK(kept < inFrustum);     // des boîtes visibles, mais entre les centres des texels
+        CHECK(kept > inFrustum / 4); // et rien d'écarté sans raison
+        // La sonde dans la boîte : toutes les faces ; une boîte derrière le mur d'une seule direction : cette face seule.
+        CHECK(rd::captureFaceMask({glm::vec3(-1.0f), glm::vec3(1.0f)}, glm::vec3(0.0f), 16, 0.05f) == 0x3Fu);
+        CHECK(rd::captureFaceMask({{3.0f, -1.0f, -1.0f}, {4.0f, 1.0f, 1.0f}}, glm::vec3(0.0f), 16, 0.05f) == 0x01u);
+        CHECK(rd::captureFaceMask({{-1.0f, -4.0f, -1.0f}, {1.0f, -3.0f, 1.0f}}, glm::vec3(0.0f), 16, 0.05f) == 0x08u);
+        // Petit objet à 8 m, entre deux centres de texels (le centre de l'image est un coin de texel) : rien.
+        CHECK(rd::captureFaceMask({{-0.1f, -0.1f, 7.9f}, {0.1f, 0.1f, 8.1f}}, glm::vec3(0.0f), 16, 0.05f) == 0u);
     }
 }

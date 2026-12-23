@@ -108,6 +108,11 @@ struct FrameResources
     // M10 L6 : dessins opaques de l'image (voir SceneGeometryDraw) ; nul si aucun plugin ne les demande
     // (`RenderFeature::wantsSceneGeometry`). Lu pendant l'exécution du graphe.
     const std::vector<SceneGeometryDraw> *geometry = nullptr;
+    // G1481 : les mêmes tranches en table (variante OROSMO_DRAW_TABLE des vertex shaders) : ligne = décalage / `modelRowBytes`, donnée par
+    // instance. Des dessins qui ne diffèrent que par leur tranche se suivent sans rien relier. Nul : pas de table sur ce périphérique, ou
+    // regroupement éteint (`SceneRenderer::setDrawMerging`).
+    rhi::BindGroupHandle modelTable;
+    std::uint32_t modelRowBytes = 0;
 };
 
 class RenderGraph;

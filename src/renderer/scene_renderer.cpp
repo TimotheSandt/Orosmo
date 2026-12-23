@@ -1158,12 +1158,12 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderPro
         geometry.modelOffset = modelOffset;
         geometry.materialGroup = draw.textureGroup;
         geometry.frontFace = mesh.frontFace();
-        if (mesh.staticVertices() && mesh.localBounds().valid()) // sinon : inconnue (skinning, sommets réécrits)
+        if (mesh.vertexBounds().valid()) // sinon : inconnue (sommets réécrits)
         {
             // Le modèle du bloc est celui que lisent les shaders (relatif à la caméra en rendu relatif), pour CE dessin.
             glm::mat4 model(1.0f);
             std::memcpy(&model, mesh.modelBlock().data(), sizeof model);
-            geometry.bounds = mesh.localBounds().transformed(model);
+            geometry.bounds = mesh.vertexBounds().transformed(model);
         }
         if (!geometry.materialGroup.isNull())
         {
@@ -1312,7 +1312,8 @@ core::Result<> SceneRenderer::uploadFrameRing()
         slot.modelBuffer = ring_.buffer();
     }
     modelSliceGroup_ = slot.model;
-    if (!mergedDraws_.empty() && (slot.table.isNull() || slot.tableBuffer != ring_.buffer()))
+    const bool replayedFromTable = mergeSupported_ && mergeDraws_ && !geometry_.empty(); // G1481
+    if ((!mergedDraws_.empty() || replayedFromTable) && (slot.table.isNull() || slot.tableBuffer != ring_.buffer()))
     {
         rhi::BindGroupDesc group;
         group.entries.push_back({.binding = 0, .type = rhi::BindingType::kStorageBuffer, .buffer = ring_.buffer()});
@@ -1328,6 +1329,8 @@ core::Result<> SceneRenderer::uploadFrameRing()
     }
     modelTableGroup_ = slot.table;
     frameResources_.modelGroup = modelSliceGroup_;
+    frameResources_.modelTable = replayedFromTable ? modelTableGroup_ : rhi::BindGroupHandle{};
+    frameResources_.modelRowBytes = static_cast<std::uint32_t>(modelSliceStride_);
     frameResources_.buffer = ring_.buffer();
     // Une seule écriture pour toute l'image, dans une zone que plus aucune image en vol ne lit.
     return ring_.write(0, std::span<const std::byte>(ringBytes_));

@@ -8,6 +8,7 @@
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/shader_library.hpp"
@@ -51,6 +52,11 @@ class SkinnedGeometry : public std::enable_shared_from_this<SkinnedGeometry>
         std::uint32_t firstVertex() const noexcept;
         // Matrices des os de ce personnage, à écrire avant `dispatch` (envoyées par lui).
         std::span<glm::mat4> palette() const noexcept;
+        // G1480 : boîte (repère du maillage) de ses sommets tels qu'un dessin de l'image les lit : ceux du dernier `dispatch` de sa place,
+        // et ceux de sa palette si elle a changé depuis (`palettePosed`, à appeler après l'avoir écrite). Non valide : inconnue (poids
+        // négatifs ou non finis).
+        void palettePosed() noexcept;
+        Aabb bounds() const noexcept;
         const SkinnedGeometry &geometry() const noexcept { return *geometry_; }
 
       private:
@@ -64,9 +70,10 @@ class SkinnedGeometry : public std::enable_shared_from_this<SkinnedGeometry>
         std::uint32_t slot_;
     };
 
-    // `rest` : sommets PBR au repos (usage kStorage), `influences` : un par sommet, `jointCount` : matrices par personnage.
-    // kInvalidArgument si les tailles ne concordent pas.
+    // `rest` : sommets PBR au repos (usage kStorage), `restVertices` : leurs octets, `influences` : un par sommet, `jointCount` :
+    // matrices par personnage. kInvalidArgument si les tailles ne concordent pas.
     static core::Result<std::shared_ptr<SkinnedGeometry>> create(rhi::Device &device, std::shared_ptr<GpuBuffer> rest,
+                                                                 std::span<const std::byte> restVertices,
                                                                  std::span<const SkinInfluence> influences, std::uint32_t jointCount,
                                                                  std::string name);
     ~SkinnedGeometry();
@@ -98,7 +105,10 @@ class SkinnedGeometry : public std::enable_shared_from_this<SkinnedGeometry>
         std::vector<bool> used;
         std::uint32_t free = 0;
         std::vector<char> wanted; // travail de `dispatch` : places demandées ; vide en dehors
+        std::vector<Aabb> drawn;  // G1480, par place : boîte des sommets du dernier dispatch, et celle de la palette
+        std::vector<Aabb> posed;
     };
+    Aabb deformedBounds(std::span<const glm::mat4> palette) const noexcept;
     SkinnedGeometry() = default;
     core::Result<Block *> addBlock();
 
@@ -109,6 +119,16 @@ class SkinnedGeometry : public std::enable_shared_from_this<SkinnedGeometry>
     std::uint32_t vertexCount_ = 0;
     std::uint32_t jointCount_ = 0;
     std::uint32_t maxJoint_ = 0;
+    // G1480 : boîte des sommets au repos que chaque os déplace, et bornes de la somme des poids d'un sommet.
+    struct JointBox
+    {
+        std::uint32_t joint = 0;
+        Aabb box;
+    };
+    std::vector<JointBox> jointBoxes_; // vide : boîte inconnue
+    float minWeights_ = 1.0f;
+    float maxWeights_ = 1.0f;
+    Aabb restBounds_ = Aabb::empty();
     std::vector<std::unique_ptr<Block>> blocks_;
 };
 
