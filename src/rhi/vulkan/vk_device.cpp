@@ -245,6 +245,8 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
 
     validationEnabled_ = false;
     bool validationFeatures = false;
+    const bool syncValidation = envFlag("ENGINE_VULKAN_SYNC_VALIDATION", desc.syncValidation);
+    const bool threadValidation = envFlag("ENGINE_VULKAN_THREAD_VALIDATION", desc.threadValidation); // G1374
     if (desc.validation)
     {
         if (hasInstanceLayer(kValidationLayer) && hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
@@ -253,7 +255,7 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             validationEnabled_ = true;
             debugUtils_ = true;
-            validationFeatures = envFlag("ENGINE_VULKAN_SYNC_VALIDATION", desc.syncValidation) &&
+            validationFeatures = (syncValidation || !threadValidation) &&
                                  hasExtension(instanceExtensions(kValidationLayer), VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
             if (validationFeatures)
                 extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
@@ -305,8 +307,11 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
 
     const VkValidationFeatureEnableEXT enables[] = {VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT};
     auto features = makeStruct<VkValidationFeaturesEXT>(VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT);
-    features.enabledValidationFeatureCount = 1;
+    features.enabledValidationFeatureCount = syncValidation ? 1 : 0;
     features.pEnabledValidationFeatures = enables;
+    const VkValidationFeatureDisableEXT disables[] = {VK_VALIDATION_FEATURE_DISABLE_THREAD_SAFETY_EXT};
+    features.disabledValidationFeatureCount = threadValidation ? 0 : 1;
+    features.pDisabledValidationFeatures = disables;
 
     auto info = makeStruct<VkInstanceCreateInfo>(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO);
     info.flags = flags;
