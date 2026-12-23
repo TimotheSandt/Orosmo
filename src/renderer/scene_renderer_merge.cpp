@@ -42,6 +42,7 @@ core::Result<> SceneRenderer::mergeDraws()
 {
     plays_.clear();
     mergedDraws_.clear();
+    baseVertices_.clear();
     mergedCount_ = 0;
     if (!mergeSupported_ || !mergeDraws_ || draws_.size() < kMergeFrom)
     {
@@ -167,29 +168,16 @@ core::Result<> SceneRenderer::mergeRun(std::size_t first, std::size_t last)
         merged->draw = group.lead;
         merged->count = group.count;
         std::vector<std::uint32_t> rows;
-        std::vector<rhi::DrawIndexedIndirectCommand> commands;
         rows.reserve(group.count);
-        commands.reserve(group.count);
-        bool sameVertices = true;
+        merged->firstBase = static_cast<std::uint32_t>(baseVertices_.size());
         for (std::uint32_t d = group.head; d != kEnd; d = next[d - first])
         {
             const SceneDraw &draw = draws_[d];
-            sameVertices = sameVertices && draw.baseVertex == lead.baseVertex;
-            commands.push_back({.indexCount = draw.count,
-                                .instanceCount = 1,
-                                .firstIndex = 0,
-                                .vertexOffset = draw.baseVertex,
-                                .firstInstance = static_cast<std::uint32_t>(rows.size())});
+            merged->sameVertices = merged->sameVertices && draw.baseVertex == lead.baseVertex;
+            baseVertices_.push_back(draw.baseVertex);
             rows.push_back(draw.modelOffset / static_cast<std::uint32_t>(modelSliceStride_));
         }
-        const rhi::Capabilities &caps = device_.capabilities();
-        if (!sameVertices && !(caps.multiDrawIndirect && caps.drawIndirectFirstInstance))
-        {
-            continue; // premiers sommets différents sans commandes indirectes : rien à gagner
-        }
         merged->rows = append<std::uint32_t>(ringBytes_, rows);
-        merged->commands = sameVertices ? 0 : append<rhi::DrawIndexedIndirectCommand>(ringBytes_, commands);
-        merged->baseVertex = lead.baseVertex;
         mergedCount_ += group.count;
         group.merged = static_cast<std::int32_t>(mergedDraws_.size());
         mergedDraws_.push_back(*merged);
@@ -284,13 +272,16 @@ void SceneRenderer::playMerged(rhi::CommandEncoder &e, const MergedDraws &merged
     }
     e.setVertexBuffer(kRowBinding, ring_.buffer(), merged.rows);
     e.setIndexBuffer(draw.indexBuffer, rhi::IndexType::kUint32);
-    if (merged.commands != 0)
+    if (merged.sameVertices)
     {
-        e.drawIndexedIndirect(ring_.buffer(), merged.commands, merged.count, sizeof(rhi::DrawIndexedIndirectCommand));
+        e.drawIndexed(draw.count, merged.count, 0, draw.baseVertex);
+        return;
     }
-    else
+    // Premiers sommets différents (personnages, formes d'une réserve) : une commande par dessin, sans rien relier entre elles. Pas de
+    // commandes indirectes : un GPU Intel (Xe-LPG, Mesa 26.1.6) s'est bloqué deux fois sur treize avec elles, cause non prouvée (G1462).
+    for (std::uint32_t i = 0; i < merged.count; ++i)
     {
-        e.drawIndexed(draw.count, merged.count, 0, merged.baseVertex);
+        e.drawIndexed(draw.count, 1, 0, baseVertices_[merged.firstBase + i], i);
     }
 }
 

@@ -349,7 +349,7 @@ class SceneRenderer
     // entier, même image).
     core::Result<> drawCustom(SceneDrawCallback draw, SceneDrawCallback prepass = {});
     // G1462 : regroupe les dessins identiques à leur bloc du modèle près (défaut : oui) : copies d'un modèle, personnages d'un même
-    // fichier, maillage dessiné plusieurs fois ; à partir de 8, un seul appel par passe. Même image ; dans une suite de dessins
+    // fichier, maillage dessiné plusieurs fois ; à partir de 8, sans rien relier entre eux. Même image ; dans une suite de dessins
     // opaques, les dessins d'un groupe sont joués ensemble, à la place du premier (deux surfaces exactement confondues peuvent
     // alors changer de vainqueur). Demande des tampons de stockage lus par le vertex
     // shader (`Capabilities::maxStorageBufferBindings` > 16), sinon sans effet. Un vertex shader qui n'est pas du moteur garde ses
@@ -416,16 +416,17 @@ class SceneRenderer
     };
 
     // G1462 : dessins regroupés. Un dessin par `drawMesh`, sauf ceux qui ne diffèrent que par leur bloc du modèle et leur premier
-    // sommet : ils font un seul appel (instances, ou commandes indirectes), leurs blocs lus dans la table de l'image.
+    // sommet : leurs blocs sont lus dans la table de l'image, et rien n'est relié entre eux. Mêmes sommets : un seul dessin à instances ;
+    // sinon une commande par dessin.
     struct MergedDraws
     {
         std::uint32_t draw = 0; // un des dessins : pipelines, groupes, tampons et constantes communs
         std::uint32_t count = 0;
         rhi::PipelineHandle pipeline{};
         rhi::PipelineHandle prepassPipeline{};
-        std::uint64_t rows = 0;     // octets dans l'anneau : ligne de chaque dessin
-        std::uint64_t commands = 0; // octets dans l'anneau : commandes indirectes (premiers sommets différents) ; 0 : instances
-        std::int32_t baseVertex = 0;
+        std::uint64_t rows = 0;      // octets dans l'anneau : ligne de chaque dessin
+        std::uint32_t firstBase = 0; // dans baseVertices_ : premier sommet de chaque dessin
+        bool sameVertices = true;    // les mêmes sommets pour tous : un seul dessin à instances
     };
     struct Play
     {
@@ -656,6 +657,7 @@ class SceneRenderer
     std::vector<RecordMemo> recordMemos_;
     std::vector<Play> plays_;
     std::vector<MergedDraws> mergedDraws_;
+    std::vector<std::int32_t> baseVertices_;
     std::unordered_map<PipelinePair, MergeSource, PipelinePairHash> mergeSources_;
     bool mergeSupported_ = false;
     bool mergeDraws_ = true;

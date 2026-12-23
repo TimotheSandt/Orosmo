@@ -142,11 +142,10 @@ core::Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(rhi::Device &
     // chacune alignée pour un tampon uniforme (décalages dynamiques du groupe 2).
     const std::uint64_t alignment = std::max<std::uint64_t>(device.capabilities().minUniformAlignment, 1);
     // G1462 : les dessins regroupés lisent ces tranches en table, une ligne de 256 octets chacune (ModelData de mesh.vert) depuis le
-    // début de l'anneau ; leurs lignes et leurs commandes y sont aussi.
+    // début de l'anneau ; leurs lignes y sont aussi.
     constexpr std::uint64_t kModelRow = 256;
     renderer->ring_ =
-        FrameRing(rhi::BufferUsage::kUniform | rhi::BufferUsage::kVertex | rhi::BufferUsage::kStorage | rhi::BufferUsage::kIndirect,
-                  "scene.frame-ring", framesInFlight);
+        FrameRing(rhi::BufferUsage::kUniform | rhi::BufferUsage::kVertex | rhi::BufferUsage::kStorage, "scene.frame-ring", framesInFlight);
     renderer->cameraOffset_ = alignUp(sizeof(FrameData), alignment);
     renderer->modelBase_ = alignUp(renderer->cameraOffset_ + sizeof(CameraData), std::max(alignment, kModelRow));
     renderer->modelSliceStride_ = alignUp(Mesh::kModelBlockSize, std::max(alignment, kModelRow));
@@ -2248,7 +2247,7 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     {
         return r;
     }
-    if (auto r = mergeDraws(); !r) // G1462 : ajoute ses lignes et ses commandes à l'anneau
+    if (auto r = mergeDraws(); !r) // G1462 : ajoute ses lignes à l'anneau
     {
         return r;
     }
