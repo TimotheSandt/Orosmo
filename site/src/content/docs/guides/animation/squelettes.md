@@ -255,7 +255,7 @@ Une transition commencée va à son terme : pendant un fondu, aucune autre trans
 Un modèle skinné peut recevoir des ombres, et d'après le code il peut aussi en projeter, mais ce second cas n'est couvert ni par un test ni par la démo (`--scene anim` n'active pas les ombres).
 
 - Recevoir : créer la `ShadowFeature` avant le modèle, puis `options.shadows = shadowFeature` dans `RenderModelOptions` (le matériau PBR prend alors sa variante réceptrice ; aucune définition de shader supplémentaire n'est obligatoire, `extraDefines` ne sert qu'au forward+ ou à l'IBL). Après un `ShadowFeature::setSettings`, appeler `render->rebuildMaterials(shadowFeature, pbr)` entre deux images.
-- Projeter : déclarer chaque maillage GPU du modèle comme caster. Le caster dessine le tampon de sommets du maillage, que le compute de skinning réécrit, avec la matrice que `RenderModel::draw` pose chaque image. Une boîte vide (`Aabb::empty()`) désactive le culling de ce caster, ce qui convient à un maillage qui se déforme.
+- Projeter : déclarer chaque maillage GPU du modèle comme caster. Le caster dessine le tampon de sommets du maillage, que le compute de skinning réécrit, avec la matrice que `RenderModel::draw` pose chaque image. Avec une boîte vide (`Aabb::empty()`), le moteur prend celle de la pose actuelle : le personnage n'est dessiné que dans les vues d'ombre qu'il touche.
 
 ```cpp
 for (std::size_t i = 0; i < h.render->meshCount(); ++i) {

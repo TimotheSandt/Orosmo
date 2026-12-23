@@ -20,7 +20,7 @@ lequel. Le tableau dit combien de draw calls chaque chemin émet et ce qu'il fai
 
 | Chemin | Convient à | Draw calls émis | Culling | LOD |
 |---|---|---|---|---|
-| `Mesh` + `SceneRenderer::drawMesh` | Peu d'objets différents : décor unique, personnage, objets de jeu. | Un par `drawMesh`, donc un par objet (un par nœud pour un `RenderModel`). | Aucun : tout ce qu'on dessine est soumis. | Aucun : l'application choisit le maillage. |
+| `Mesh` + `SceneRenderer::drawMesh` | Peu d'objets différents : décor unique, personnage, objets de jeu. | Un par `drawMesh`, donc un par objet (un par nœud pour un `RenderModel`) ; à partir de 8 copies du même maillage, un appel pour toutes. | Caméra : un objet hors champ n'est pas dessiné (voir plus bas). | Aucun : l'application choisit le maillage. |
 | `Mesh` avec `MeshData::instances` | Un même maillage répété avec ses propres données d'instance, shader écrit par vous. | Un par `drawMesh`, pour toutes les instances du maillage. | Aucun. | Aucun. |
 | `InstanceRenderer` + `ObjectSet` | Des centaines à des dizaines de milliers d'objets, avec peu de maillages et de matériaux différents. | Un par couple (maillage, matériau) présent dans la vue : 4 pour 10 000 objets dans la démo. | CPU : pyramide de vue, BVH, taille à l'écran, distance. | Par distance, avec fondu tramé. |
 | `CrowdRenderer` (module `anim`) | Une foule d'agents animés qui partagent un modèle skinné. | Un par primitive skinnée du modèle, pour tous les agents. | Aucun : tout le lot est dessiné. | Aucun (voir [LOD](/guides/rendu-3d/lod/)). |
@@ -39,6 +39,22 @@ Pour décider :
   100 000 objets. Mesurez avant de le choisir. Voir [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/).
 
 Les lignes « Mesh » du tableau ne passent pas par cette page : voir [Dessiner une scène](/guides/rendu-3d/scene/) pour `drawMesh`, et la section suivante pour `MeshData::instances`. Le nombre de draw calls se lit dans `InstanceDrawStats::drawCalls` (chemin CPU) et `GpuDrawStats::indirectCalls` (chemin GPU).
+
+## Les objets hors champ
+
+`SceneRenderer` ne dessine pas un maillage dont la boîte (*bounding box*) est hors du champ de la caméra. C'est automatique, et l'image est la
+même. La boîte vient de `Mesh::create`, ou de la pose pour un personnage animé.
+
+Un objet hors champ projette toujours son ombre et éclaire toujours les sondes de l'éclairage global. Trois cas ne sont jamais écartés : un
+maillage dont vous réécrivez les sommets (`updateVertices`), un maillage à instances, et un vertex shader à vous, qui peut déplacer les sommets.
+Si vous réécrivez les sommets et connaissez leur boîte, donnez-la :
+
+```cpp
+(void)mesh.updateVertices(vertices);
+mesh.setDeformedBounds({lowest, highest});  // repère du maillage ; oubliée au prochain updateVertices
+renderer.setFrustumCulling(false);          // pour comparer
+LOG_INFO(renderer.culledDrawCount(), " objets hors champ");
+```
 
 ## Un maillage avec ses propres instances
 

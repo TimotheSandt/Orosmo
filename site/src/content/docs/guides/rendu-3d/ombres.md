@@ -55,8 +55,9 @@ for (std::size_t i = 0; i < levelRender->meshCount(); ++i) {
 ```
 
 À chaque image, rien de plus : `levelRender->draw(renderer, camera)` entre `setCamera` et `endFrame`, comme sans ombres.
-`rd::Aabb::empty()` est une boîte invalide : le maillage est dessiné dans toutes les vues d'ombre, sans culling. Pour un
-grand niveau, passez la boîte locale du maillage (le culling par vue d'ombre en profite).
+`rd::Aabb::empty()` laisse le moteur prendre la boîte que le maillage connaît (`Mesh::vertexBounds`), suivie à chaque image : elle vaut aussi
+pour un personnage animé. Le maillage n'est dessiné que dans les vues d'ombre qu'il touche. Si ses sommets sont réécrits par votre code, sa
+boîte est inconnue et il est dessiné dans toutes les vues.
 
 Recevoir et projeter sont indépendants : un sol peut recevoir sans être caster, un objet peut projeter sans recevoir. Les
 casters ne sont pas possédés : appelez `shadows->removeCaster(id)` avant de détruire le modèle.
@@ -298,7 +299,7 @@ programmes compilés avec les définitions de la scène (`renderer.shaderDefines
 Avec les ombres à demi-résolution (`halfResolution`), le moteur fait cette marche avant de dessiner la scène, dans la profondeur de l'image
 en cours : plus de retard, et `setDepthAsTextureEnabled` n'est plus nécessaire. Il saute aussi les carrés de l'image où aucun objet ne
 dépasse sur le chemin de la lumière : un sol nu ne coûte presque rien. Une foule ou des objets pilotés par le GPU, absents de la pré-passe
-de profondeur, ramènent l'ancienne méthode.
+de profondeur, ramènent l'ancienne méthode ; pour une foule, [`setDepthPrepass`](/guides/animation/foules/#foule-et-ombres-de-contact) l'évite.
 
 **Définitions qui changent pendant le jeu.** `renderer.shaderDefines()` change quand la scène reçoit sa première lumière de surface, ou quand un plugin s'allume ou s'éteint (éclairage
 global, ombres de contact, sorties auxiliaires). Un programme imposé par `setProgram` garde les définitions de sa compilation :
