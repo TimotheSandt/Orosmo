@@ -641,8 +641,10 @@ pilote logiciel, qui ne dépendent pas de la charge.
 | 100 personnages, ombres et GI | 14,9 | **3,1** | 50 → 6,5 M | 51 933 → 3 223 |
 | 1000 cubes séparés, ombres et GI | 7,3 | **3,2** | 41 → 13 M | 19 743 → 4 503 |
 | 1000 personnages, ni ombres ni GI | 4,7 | 4,1 | 17 à 19 M des deux côtés | 4 712 → 4 710 |
+| Tout × 100 (***) | 32,0 | **15,3** | 36 → 27 M | 9 555 → 5 039 |
 | Tout × 1000, image de 357 × 420 (**) | 66 | **21** | 254 → 124 M | 74 267 → 24 244 |
 
+(***) GPU inchangé (61,2 et 61,7) : ce sont les lampes. Instructions et appels avec 10 lampes de surface au lieu de 100.
 (**) Mesuré juste avant les dernières économies par objet ; instructions et appels avec 10 lampes de surface au lieu de 1000.
 
 Foule de 1000 membres dans la pré-passe (`CrowdRenderer::setDepthPrepass`, G1484, éteinte par défaut), un ou deux tours :
