@@ -1016,6 +1016,9 @@ void start() override
 - Avec `game.enableShadows()`, elle projette l'ombre d'un projecteur placé en son centre (75° autour de l'axe) : un bord net,
   rien derrière une lumière double face. `setShadow`, `setShadowResolution`, `setShadowPriority` et `setActive` marchent
   comme pour les autres lumières.
+- Plusieurs lampes de ce genre (ou des objets lumineux qui éclairent) coûtent cher au GPU : `game.setAreaLightHalfResolution(true)` calcule
+  celles **sans ombre** pour un pixel sur quatre, puis agrandit le résultat en suivant les surfaces (*half resolution*), sans différence visible.
+  Éteint par défaut. Une lampe a une ombre d'office avec `enableShadows()` : `lampe.setShadow(Shadow::NoCast)` si elle n'en a pas besoin.
 
 ## Réflexions (M10 L3)
 
