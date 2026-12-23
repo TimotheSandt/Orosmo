@@ -275,6 +275,8 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
                          static_cast<float>(std::min(settings_.maxDiagonalSearchSteps, 20u)),
                          std::clamp(settings_.cornerRounding, 0.0f, 1.0f), 0.0f},
                         {texelSize(size), 0.0f, 0.0f}};
+    SmaaPush blendPush = push; // les carrés du mélange comptent leurs voisins (smaa_tiles.vert)
+    blendPush.params.w = 1.0f;
     lastFramePredicated_ = false;
 
     auto edgePass =
@@ -319,15 +321,15 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
     // reste de la scène n'est ni lu ni écrit.
     const RgTexture blended = graph.createTexture("aa.smaa.blended", {.format = kOutFormat, .size = size});
     graph
-        .addPass("aa.smaa.blend", PassType::kRaster, [this, scene, weights, tiles, push](RenderPassContext &ctx)
-                 { return draw(ctx, *blend_, kOutFormat, {scene, weights}, asBytes(push), "aa.smaa.blend", tiles); })
+        .addPass("aa.smaa.blend", PassType::kRaster, [this, scene, weights, tiles, blendPush](RenderPassContext &ctx)
+                 { return draw(ctx, *blend_, kOutFormat, {scene, weights}, asBytes(blendPush), "aa.smaa.blend", tiles); })
         .read(scene)
         .read(weights)
         .read(tiles)
         .writeColor(blended, rhi::LoadOp::kDontCare);
     graph
-        .addPass("aa.smaa.copy", PassType::kRaster, [this, scene, blended, tiles, push](RenderPassContext &ctx)
-                 { return draw(ctx, *copy_, ctx.desc(scene).format, {blended}, asBytes(push), "aa.smaa.copy", tiles); })
+        .addPass("aa.smaa.copy", PassType::kRaster, [this, scene, blended, tiles, blendPush](RenderPassContext &ctx)
+                 { return draw(ctx, *copy_, ctx.desc(scene).format, {blended}, asBytes(blendPush), "aa.smaa.copy", tiles); })
         .read(blended)
         .read(tiles)
         .writeColor(scene, rhi::LoadOp::kLoad);

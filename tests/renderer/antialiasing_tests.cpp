@@ -671,24 +671,31 @@ TEST_SUITE("renderer/aa")
                     s.fx.tonemap = static_cast<rd::TonemapFeature *>(*again);
                 }
                 rd::Mesh triangle = s.mesh(slantedTriangle());
+                // Sans boucle d'images du périphérique (Device::beginFrame), rien ne retient le CPU : attendre le GPU, sinon une image
+                // peut lire les constantes (jitter) d'une image suivante.
+                const auto frame = [&]
+                {
+                    s.frame({&triangle});
+                    s.gpu->waitIdle();
+                };
                 REQUIRE(s.aa.select(rd::AntiAliasingMode::kTaa).has_value());
                 s.fx.tonemap->setEnabled(true);
                 for (int i = 0; i < 10; ++i)
                 {
-                    s.frame({&triangle});
+                    frame();
                 }
                 if (plugin != nullptr && later > 0.0f)
                 {
                     plugin->value = later; // une image entière remplie sur place...
-                    s.frame({&triangle});
+                    frame();
                     CHECK(countBetween(s.image(), 0.0f, 1.0f) == 48 * 48);
                     plugin->value = 0.0f; // ... ne laisse rien dans la suivante
                 }
                 else
                 {
-                    s.frame({&triangle});
+                    frame();
                 }
-                s.frame({&triangle});
+                frame();
                 order = s.renderer->renderGraph().executionOrder();
                 CHECK(s.aa.taa->historyValid());
                 s.gpu.expectNoValidationErrors();
@@ -699,7 +706,7 @@ TEST_SUITE("renderer/aa")
             CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end());
             const auto written = run(0.0f, 0.0f, order);
             CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end());
-            CHECK(worstStep(handed, written) <= 1);          // deux variantes du shader, compilées à part : arrondis
+            CHECK(worstStep(handed, written) <= 1);          // deux variantes du shader : arrondis
             CHECK(countBetween(handed, 0.02f, 0.98f) >= 30); // contours lissés : l'historique sert
             CHECK(run(0.0f, 0.5f, order) == written);
         }
