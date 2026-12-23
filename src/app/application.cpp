@@ -1455,6 +1455,7 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     impl->scene->setLights(&impl->system->lights());
     if (impl->shadows != nullptr)
         impl->shadows->setLights(&impl->system->lights());
+    impl->system->lights().setRealtimeShadows(impl->scene->drawsRealtimeShadows()); // G1400 : puis relu à chaque image
 
     impl->camera.setPosition({0.0f, 2.0f, 5.0f});
     impl->camera.lookAt({0.0f, 0.0f, 0.0f});
