@@ -1,6 +1,6 @@
 // G1450 : ombres de contact calculées avant la scène (ShadowFeature, passes « shadow.contact.tiles », « shadow.contact.reach » et
-// « shadow.contact »). Un carré (tile) couvre 16 × 16 pixels de la pré-passe ; il garde un plan de profondeur qui majore tous ses pixels. La profondeur (reverse-Z) est
-// affine à l'écran sur un plan : deux carrés de la même surface plane ont le même plan, à l'arrondi près.
+// « shadow.contact »). Un carré (tile) couvre 16 × 16 pixels de la pré-passe ; il garde un plan de profondeur qui majore tous ses pixels.
+// La profondeur (reverse-Z) est affine à l'écran sur un plan : deux carrés de la même surface plane ont le même plan, à l'arrondi près.
 #ifndef OROSMO_CONTACT_COMMON_GLSL
 #define OROSMO_CONTACT_COMMON_GLSL
 
