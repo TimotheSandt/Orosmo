@@ -286,7 +286,7 @@ bool SceneRenderer::wantsHalfAreaTile() const noexcept { return halfAreaLights_ 
 
 bool SceneRenderer::halfAreaEdgesPay() const noexcept
 {
-    const std::uint64_t minimum = std::max(halfAreaMinimum_.edges, 1u);
+    const std::uint64_t minimum = std::max(usesLightClusters() ? halfAreaMinimum_.edgesClustered : halfAreaMinimum_.edges, 1u);
     return activeLights().unshadowedAreaLightCount() >= (halfEdgesKept_ != 0 ? minimum - minimum / 4 : minimum);
 }
 

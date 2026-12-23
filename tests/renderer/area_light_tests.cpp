@@ -1598,11 +1598,19 @@ TEST_SUITE("renderer/area-light")
             CHECK(diff->outOfTolerance == 0);
             fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
             REQUIRE(fp.has_value());
-            f.renderer->setHalfAreaMinimum({.alone = 2, .localsAlone = 8, .edges = 2});
+            f.renderer->setHalfAreaMinimum({.alone = 2, .localsAlone = 8, .edgesClustered = 2});
             diff = rd::compareImages(apart, f.render(nullptr), 1);
+            CHECK(f.renderer->halfLightingTiles() == (rd::halfTileBit(rd::kHalfAreaTile) | rd::halfTileBit(rd::kHalfEdgeTiles)));
             REQUIRE(diff.has_value());
             CHECK(diff->outOfTolerance == 0);
             CHECK(passes() == 1);
+            // Jamais à part en forward+, par défaut (tuile éteinte puis rallumée : sinon la passe reste encore un moment).
+            f.renderer->setHalfAreaLights(false);
+            (void)f.render(nullptr);
+            f.renderer->setHalfAreaLights(true);
+            f.renderer->setHalfAreaMinimum({.alone = 2, .localsAlone = 8, .edges = 2});
+            (void)f.render(nullptr);
+            CHECK(f.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
             rd::disableForwardPlus(*f.renderer);
             f.gpu.expectNoValidationErrors();
         }

@@ -1804,7 +1804,7 @@ masque non nul dans `halfLightingTiles()` (ni `setHalfAreaLights`, étape 6) : n
    lumières du cluster de chaque pixel (G1423), et les seuils doublent.
 7. À partir de 32 lumières de surface (`HalfAreaMinimum::edges`, G1471), ces pixels sont calculés par une passe à part, « area.edges »
    (`area_edges.comp`), dans une seconde rangée de tuiles (`kHalfEdgeTiles`) : une fois par pixel et regroupés, au lieu de l'être par chaque
-   petit triangle qui les touche. Les seuils d'acceptation sont dans `half_match.glsl`, communs aux deux.
+   petit triangle qui les touche. Pas en forward+ (`HalfAreaMinimum::edgesClustered`). Les seuils d'acceptation sont dans `half_match.glsl`, communs aux deux.
 8. Un pixel auxiliaire (hors du triangle, là pour les dérivées) ne refait jamais le calcul entier (`orosmoHalfHelper`, G1471).
 
 Une texture RGBA16F à la liaison 13 du groupe 0 (`kHalfLightingBinding`), en tuiles côte à côte (repère, éclairage global, ombres, lumières

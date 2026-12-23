@@ -696,6 +696,8 @@ sortir du programme : c'est la tuile.
 **Bords** : ce que coûte le calcul entier des lampes aux bords, mesuré en le retirant : 3,5 ms sur 100 lampes et 100 miroirs. Les pixels
 auxiliaires en faisaient 2,6 (mesuré avec la passe des bords : les deux ne s'additionnent pas). Une fois écartés, calculer les bords à part (« area.edges ») gagne encore 2,1 ms avec 100 lampes et 100 miroirs, et
 coûte plus qu'il ne rapporte avec 10 lampes ou moins (+0,24), ou avec 100 lampes et presque aucun objet (+0,24) : d'où le seuil de 32 lampes, qui ne voit pas le nombre d'objets.
+En forward+, un pixel de bord ne calcule que les lumières de son cluster : 100 lampes seules 5,69 → 6,32 ms avec la passe, 100 lampes et 100 miroirs 10,2 → 9,3 (GPU plus
+ou moins ralenti, environ −0,5 à fréquence égale). Elle y est donc éteinte par défaut (`HalfAreaMinimum::edgesClustered`).
 
 **Seuils de la tuile** pour les ponctuelles (portée 6 m), total calibré en ms :
 

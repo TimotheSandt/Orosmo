@@ -31,6 +31,7 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -235,6 +236,9 @@ class SceneRenderer
         // G1471 : lumières de surface à partir desquelles les pixels que la tuile ne sait pas agrandir sont calculés à part, une fois pour
         // toutes (passe « area.edges ») : en dessous, elle coûte plus que le calcul entier dans la scène.
         std::uint32_t edges = 32;
+        // En forward+ : jamais. Un pixel de bord n'y calcule que les lumières de son cluster : la passe fait gagner peu avec beaucoup
+        // d'objets, et perd autant avec peu d'objets.
+        std::uint32_t edgesClustered = std::numeric_limits<std::uint32_t>::max();
     };
     void setHalfAreaMinimum(const HalfAreaMinimum &minimum) noexcept { halfAreaMinimum_ = minimum; }
     const HalfAreaMinimum &halfAreaMinimum() const noexcept { return halfAreaMinimum_; }
