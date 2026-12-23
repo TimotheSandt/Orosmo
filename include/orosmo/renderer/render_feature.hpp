@@ -275,6 +275,14 @@ struct SceneSignature
     friend bool operator==(const SceneSignature &, const SceneSignature &) noexcept = default;
 };
 
+// G1450 : pré-passe de profondeur d'une image (`RenderFeature::observePrepass`).
+struct PrepassContent
+{
+    bool halfLighting =
+        false;             // l'éclairage à demi-résolution de l'image existe : `declareHalfLighting` est appelé (si le graphe est refait)
+    bool complete = false; // tous les dessins opaques de la passe de scène y sont (aucun `drawCustom` sans second rappel)
+};
+
 class RenderFeature
 {
   public:
@@ -345,6 +353,8 @@ class RenderFeature
         (void)format;
         return core::makeError(core::ErrorCode::kUnsupported, "RenderFeature::presentScene: " + name() + " does not present the scene");
     }
+    // G1450 : ce que la pré-passe de profondeur de cette image donne aux plugins, avant `prepare`. Rien par défaut.
+    virtual void observePrepass(const PrepassContent &content) noexcept { (void)content; }
     // Données de l'image (caméra, temps, lumière principale), avant `declarePasses`. Un plugin peut y lire ce qu'il prépare
     // côté CPU (culling, mises à jour de tampons).
     virtual core::Result<> prepare(const FrameData &frame)
