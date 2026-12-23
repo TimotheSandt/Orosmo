@@ -1323,6 +1323,9 @@ TEST_SUITE("renderer/area-light")
             // La tuile, en forward+ puis en forward : la même image, à peu de chose près.
             f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1});
             f.renderer->setHalfAreaLights(true);
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 0); // six lampes, en forward+ il en faut le double
+            f.renderer->setHalfAreaMinimum({.alone = 3, .shared = 1});
             const rd::Image tile = f.render(nullptr);
             CHECK(passes(rd::kHalfAreaPass) == 1);
             diff = rd::compareImages(clustered, tile, 2);
@@ -1334,6 +1337,7 @@ TEST_SUITE("renderer/area-light")
             REQUIRE(diff.has_value());
             CHECK(diff->outOfTolerance > 0); // elle est bien lue
             rd::disableForwardPlus(*f.renderer);
+            f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1});
             const rd::Image tileForward = f.render(nullptr);
             CHECK(passes(rd::kHalfAreaPass) == 1);
             diff = rd::compareImages(tile, tileForward, 1);

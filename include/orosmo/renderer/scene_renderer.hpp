@@ -217,11 +217,11 @@ class SceneRenderer
     static constexpr std::uint32_t kHalfAreaKeptFrames = 120;
     // G1422 : la tuile n'est faite qu'à partir de ce nombre de lumières à y mettre (`LightManager::unshadowedAreaLightCount`) : en dessous,
     // le calcul à chaque pixel coûte moins cher qu'elle. `shared` : une autre demi-résolution (éclairage global, ombres) a déjà payé la
-    // pré-passe avec normales et le repère. Une fois faite, elle reste tant que le nombre ne descend pas d'un quart sous le seuil, puis
-    // encore kHalfAreaKeptFrames images. Zéro : comme un.
+    // pré-passe avec normales et le repère. En forward+, le double : un pixel n'y calcule que les lampes de son cluster. Une fois faite,
+    // elle reste tant que le nombre ne descend pas d'un quart sous le seuil, puis encore kHalfAreaKeptFrames images. Zéro : comme un.
     struct HalfAreaMinimum
     {
-        std::uint32_t alone = 8;
+        std::uint32_t alone = 10;
         std::uint32_t shared = 3;
     };
     void setHalfAreaMinimum(const HalfAreaMinimum &minimum) noexcept { halfAreaMinimum_ = minimum; }
