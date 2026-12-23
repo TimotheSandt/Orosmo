@@ -130,7 +130,7 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 | `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), pénombre variable (PCSS, `softShadows` : moyenne des bloqueurs lue dans l'atlas, lié deux fois au groupe 1 des matériaux, liaison 6 avec comparaison et liaison 8 sans, M10 L4b), ombres dédiées par objet sous chaque lumière ombrée (M10 L8), ombres des transparents ; M10 bis L11 : cache des cascades qui suit la caméra par recopie décalée (`cascadeCacheTexels`), fondu entre cascades (`cascadeBlend`), ombres de contact (`contactShadows` : profondeur de l'image précédente recopiée par la passe `shadow.contact.depth`, liaison 15 du groupe 0, définition `OROSMO_CONTACT_SHADOWS`) |
 | `IblFeature` | éclairage par l'environnement et sondes |
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
-| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x complet (diagonales, coins arrondis, seuil prédiqué par la profondeur ; aires calculées dans le shader, sans les tables de la référence), TAA (jitter de Halton) |
+| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x complet (diagonales, coins arrondis, seuil prédiqué par la profondeur ; aires calculées dans le shader, sans les tables de la référence ; seuls les carrés de 32 pixels qui ont un contour sont traités), TAA (jitter de Halton ; son historique devient la couleur de scène, sans copie : `RenderFeature::sceneColorUse`) |
 | `GpuDrivenFeature` | rendu piloté par le GPU : scène GPU persistante, culling en calcul, occlusion Hi-Z, multi-draw indirect |
 | `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) ; OIT pondéré en option (`SceneRenderer::setTransparencyMode`, `oit.hpp`, M10 bis L5) : accumulation RGBA16F + révélation R16F, composition plein écran (`oit_resolve.frag`), repli en deux passes sans `Capabilities::independentBlend` |
 | `Layer2DFeature`, `ViewsFeature` | 2D du monde (superposition ou texture), plusieurs vues |
@@ -334,8 +334,9 @@ tonemapping et anticrénelage : l'ordre recommandé par AMD sans rien changer au
 `TaauUpscaleMode` (`taau.hpp`, M10 bis L13) est un `IAdvancedUpscaleMode` nommé « taau » : la passe `upscale` lui donne la
 couleur, la profondeur (si elle est échantillonnable), les vecteurs de mouvement et le jitter de l'image. Il garde son historique
 (couleur RGBA16F et information RGBA16F : poids accumulé, mouvement), en double tampon **à la taille de sortie**, et enregistre
-deux passes : `post/taau_resolve.frag` (une invocation par pixel de sortie, deux cibles) puis RCAS (`post/fsr1_rcas.frag`,
-réutilisé) ou une copie vers la destination. La résolution prend les 3 × 3 pixels de rendu autour du pixel de sortie ; chaque
+une passe, `post/taau_resolve.frag` (une invocation par pixel de sortie ; trois cibles : l'historique et la destination), ou
+deux avec la netteté : la résolution puis RCAS (`post/fsr1_rcas.frag`, réutilisé). Le framebuffer de fenêtre d'OpenGL refuse
+d'autres cibles à côté de lui : l'historique y est copié. La résolution prend les 3 × 3 pixels de rendu autour du pixel de sortie ; chaque
 échantillon, au centre de son pixel décalé du jitter (`taauSampleOffset`), pèse exp(−2,29 d²) avec d en pixels de sortie
 (`taauSampleWeight`) ; l'historique est reprojeté par le mouvement du pixel le plus proche de la caméra, lu en Catmull-Rom,
 écarté si le mouvement diffère du sien, puis écrêté dans la boîte de variance YCoCg du voisinage ; le résultat est la moyenne
