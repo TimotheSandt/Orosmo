@@ -90,6 +90,7 @@ Un AOV est une cible couleur de plus dans la passe de scène. Rien n'est alloué
 | `kLinearDepth` | Distance le long de l'axe de la vue ; 0 : pas de géométrie. |
 | `kEmission` | Lumière émise. |
 | `kAlbedo` | Couleur de base avant éclairage. |
+| `kReflectance` | Ce qu'un reflet lit du matériau, en une cible : racine carrée du reflet de face (F0) en rgb, rugosité en a ; (0, 0, 0, 1) sans géométrie. |
 
 `releaseAov` retire la demande, `activeAovs()` donne l'ensemble effectif. Le programme de maillage s'écrit pour les AOV actifs
 avec `aovShaderDefines()`, à recharger si l'ensemble change (voir [Shaders](/guides/avance/shaders/)). Un matériau

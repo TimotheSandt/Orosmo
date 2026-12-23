@@ -170,7 +170,7 @@ floor.setSurface(0.05f, 1.0f);                                  // maillage par 
 
 Un rayon qui sort de l'image, va trop loin ou ne touche rien laisse le pixel tel quel : avec l'IBL, le matériau garde le reflet de
 l'environnement. Désactivé (`setEnabled(false)`), l'effet ne déclare aucune passe et l'image ne change pas ; tant qu'il est
-enregistré, la scène écrit les quatre sorties auxiliaires qu'il lit (normales, matériau, profondeur linéaire, albédo).
+enregistré, la scène écrit les deux sorties auxiliaires qu'il lit (normales, réflectance) ; il lit aussi la profondeur de la scène.
 La couleur touchée est lue en bilinéaire et moyennée sur le cône du reflet (`ssrConeRadius` : rugosité² × longueur du rayon à
 l'écran, au plus 8 pixels, neuf lectures fixes, sans bruit) ; la confiance s'efface aussi quand le rayon revient vers la caméra
 (`ssrTowardCameraFade`). Seul ce qui est à l'image est reflété ; ce qu'il peut et ne peut pas refléter :

@@ -328,6 +328,44 @@ du report, la pyramide y coûte autant qu'avant (0,06).
 Image par défaut : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus. Avec les guides : 13 pixels de plus
 d'un niveau d'écart avec elle, 18/255 au plus.
 
+### Cibles de la scène, verre et marche des réflexions (2026-12-22, G1381, G1410 à G1417)
+
+Scène `lighting`, tous les effets, release, 1430 × 1683, sans fenêtre, 10e centile GPU de 300 images, cinq tours (OpenGL : trois) dont l'ordre
+s'inverse, machine calme. « Après / avant » : médiane des rapports du même tour, corrigés de la fréquence du GPU par cinq passes que le lot ne
+touche pas (`shadow.half`, `gi.half`, `post.bloom.down0` et `down1`, `gi.reflection.capture`) ; entre parenthèses, le plus petit et le plus
+grand. « Avant » comprend les six branches de performance du même jour.
+
+| Passe | Vulkan, avant | Après / avant | OpenGL, avant | Après / avant | Ce qui change |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `depth-prepass` | 0,337 ms | **0,80** (0,77 à 0,80) | 0,452 ms | **0,76** | trois cibles au lieu de cinq, une seule effacée |
+| `scene` | 2,682 ms | 1,00 (0,93 à 1,01) | 3,518 ms | **0,93** (0,91 à 0,95) | 16 octets écrits par pixel au lieu de 22 |
+| `transmission` | 0,418 ms | **0,36** (0,34 à 0,36) | 0,462 ms | **0,36** | verre : ni demi-résolution, ni ombre, sonde ou lampe qui ne se voient pas |
+| `post.ssr.hiz` | 0,186 ms | 1,09 (1,05 à 1,32) | 0,632 ms | 1,11 (1,00 à 1,13) | la rugosité est lue dans une cible RGBA8 au lieu de RG8 |
+| `post.ssr.trace` | 1,043 ms | **0,92** (0,88 à 0,93) | 1,207 ms | **0,92** | marche en deux boucles |
+| **Total des passes** | 6,94 ms | **0,941** (0,916 à 0,945) | 8,44 ms | **0,920** (0,917 à 0,925) | −0,4 et −0,7 ms |
+
+Image : 1/255 d'écart au plus, aucun pixel au-delà.
+
+**À retenir** : sous Vulkan, la passe `scene` est limitée par le calcul de l'éclairage, pas par ce qu'elle écrit. Lui retirer deux cibles ne
+change pas son temps ; le gain des cibles est dans la pré-passe (0,07 ms), et la pyramide des réflexions en reprend 0,02.
+
+Où part le temps de `post.ssr.trace` (par élimination) : marche 74 %, points touchés 16 % (dont le reflet des sondes, 2 %, et le cône de neuf
+lectures, 4 %), préparation des rayons 10 %. Réunir le reflet des sondes du matériau et celui des réflexions rapporterait 0,02 ms : à laisser.
+
+Où partait le temps du verre (`transmission`, essais de shader par élimination, part de la passe) : ombres 33 %, lampes de surface 32 %,
+sondes 18 %, reste de la boucle des lumières 9 % ; scène réfractée, reflet des sondes et écriture, moins de 10 %.
+
+**Essayé sans le garder** :
+
+| Essai | Résultat |
+| --- | --- |
+| La scène garde les normales de la pré-passe au lieu de les réécrire (G1412) | `scene` 1,007 (0,977 à 1,029) : rien |
+| Bloom réduit en neuf lectures au lieu de treize (G1414) | `post.bloom.down0` 0,62, `down1` 0,70 : environ −1 % du total, mais 2 365 pixels changent de plus d'un niveau, 148 de plus de 8, 56 au plus |
+| Repère de demi-résolution calculé sans matrice (`half.guide`) | 1,04 (1,01 à 1,09) : rien |
+| Marche des réflexions sans le choix perspective ou orthographique ; profondeur du texel sans branche | `post.ssr.trace` 1,01 et 1,02 : rien |
+
+**Budget proposé** : `transmission` ≤ 0,2 ms pour un verre de 53 000 pixels à cette taille.
+
 ### Travail du processeur (2026-12-22, G1370 à G1374)
 
 Scène `lighting`, tous les effets. Le temps du processeur dépend de la charge et du cœur où tombe le fil ; les comptes ci-dessous n'en

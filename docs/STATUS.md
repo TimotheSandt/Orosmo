@@ -82,6 +82,22 @@ l'auteur).
   « SSR guide rays » (deux cas), « SSR Hi-Z and linear give the same picture on an odd-sized target ».
   Commande : `cd apps/demo && ./bin/tests/tests -ts="renderer/ssr*"`. Démo : `make run ARGS="--scene lighting"` (touche 3).
 
+## M10 bis, performances : cibles de la scène, verre et réflexions (`fix/M10bis-perf2-image`, G1381, G1410 à G1417)
+
+Branche `fix/M10bis-perf2-image` (2026-12-22), sur la pile des six branches de performance. L'état des identifiants de `docs/02` ne change pas.
+- **Réflexions écran** (G1410, G1411) : deux AOV au lieu de quatre (normales, `Aov::kReflectance`), profondeur de la scène lue directement
+  (`RenderFeature::samplesSceneDepth`, `ssrDepthTerms`) ; la scène écrit 16 octets par pixel au lieu de 22, dans trois cibles au lieu de cinq.
+- **Marche des réflexions** (G1417) : deux boucles au lieu d'une dans `ssr.frag`, mêmes cases dans le même ordre.
+- **Pré-passe** (G1381) : elle n'efface plus les cibles qu'elle n'écrit pas.
+- **Verre** (G1413, variante `OROSMO_PBR_TRANSMISSION` de `mesh_pbr.frag`) : ni demi-résolution, ni ombre d'une lumière négligeable, ni sondes
+  ni lampes hors du reflet quand il ne diffuse rien.
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : total GPU de l'image × 0,941 sous Vulkan (6,94 → 6,5 ms), × 0,920 sous OpenGL ; `transmission` × 0,36, pré-passe
+  × 0,80, `post.ssr.trace` × 0,92.
+- **Image** : 1/255 d'écart au plus, aucun pixel au-delà.
+- **Essayé, non gardé** : normales de la pré-passe gardées par la scène (G1412), bloom en neuf lectures (G1414 : image changée).
+- **Tests** : cas « G1410 », « G1411 », « G1413 » (`tests/renderer/aov_tests.cpp`, `ssr_tests.cpp`, `transmission_tests.cpp`), OpenGL et
+  Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="*G1410*,*G1411*,*G1413*"`. Démo : `make run ARGS="--scene lighting"`.
+
 ## M10 bis, performances : travail du processeur (`fix/M10bis-perf-cpu`, G1370 à G1374)
 
 Branche `fix/M10bis-perf-cpu` (2026-12-22). Demande de l'auteur : chercher tous les gains possibles, partie par partie.

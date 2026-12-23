@@ -200,8 +200,9 @@ historique par emplacement (`gpu_cull.comp`, liaison 7). En 2D : `Renderer2D` (l
 
 ## Réflexions écran
 
-`SsrFeature` (`post.ssr`, M10 L3) est un effet de post-traitement comme le bloom : il demande les AOV normales, matériau,
-profondeur linéaire et albédo (`requiredAovs`, tant qu'il est enregistré), lie le groupe 0 de l'image (FrameData, et l'IBL si un
+`SsrFeature` (`post.ssr`, M10 L3) est un effet de post-traitement comme le bloom : il demande les AOV normales et réflectance (F0 et
+rugosité en une cible RGBA8 ; `requiredAovs`, tant qu'il est enregistré), lit la profondeur de la scène (`samplesSceneDepth`), lie le
+groupe 0 de l'image (FrameData, et l'IBL si un
 plugin déclaré avant lui l'y a mis : `RenderGraphBuilder::hasFrameBinding`) et déclare ces passes :
 
 - `post.ssr.hiz` (compute, seulement en Hi-Z) : pyramide de la profondeur la plus proche et la plus lointaine, et carrés de
@@ -212,7 +213,7 @@ plugin déclaré avant lui l'y a mis : `RenderGraphBuilder::hasFrameBinding`) et
 
 Les trois dernières ne dessinent que les carrés marqués (plein écran en marche linéaire) : une scène sans surface lisse ne paie presque
 que la pyramide. Les marches ont une référence CPU (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR
-donnent leur rugosité et leur métal par `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
+donnent leur rugosité et leur métal par `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour les AOV matériau et réflectance).
 
 ## Transparence indépendante de l'ordre
 
@@ -264,10 +265,14 @@ de `scene.color` dans la texture importée `scene.transmission`, même format, c
 liaison 12 (`kTransmissionColorBinding`), par `featureFrameBindings_`, comme une entrée de plugin. Sans verre : ni texture, ni
 passe, ni liaison (même signature de graphe).
 
-Dans `mesh_pbr.frag`, un seul appel à `transmittedLight` (fonctions de `shaders/include/orosmo/transmission.glsl`) après la boucle
+Dans `mesh_pbr.frag`, un seul appel à `transmittedLight` (fonctions de `shaders/include/orosmo/transmission.glsl`) avant la boucle
 des lumières : rayon réfracté × épaisseur × échelle du modèle (sortie plate de `mesh_pbr.vert`), projection du point de sortie,
 lecture de la copie au mip `log2(largeur) × rugosité × clamp(2·ior − 2, 0, 1)`, Beer-Lambert, pondération `t (1 − M)(1 − envBrdf)`.
 Références CPU : `transmission.hpp` / `transmission.cpp`, comparées au GLSL par `tests/renderer/transmission_tests.cpp`.
+
+Un verre ne diffuse presque rien : ce qui l'éclaire ne compte que là où il se reflète. Cette variante ne lit donc pas la demi-résolution
+(le verre n'est pas dans la pré-passe), n'ombre pas une lumière sous 1/4096 de la couleur déjà calculée, et, quand `transmission` vaut 1, ne
+lit pas les sondes et saute les lumières de surface hors du cône du reflet (`areaLightOffMirror`, G1413).
 
 OIT des matériaux PBR (G1101) : en `kWeightedBlended`, `drawMeshWith` confie un maillage PBR `kBlend` / `kPremultiplied` à la
 première `TransparentFeature` (`dynamic_cast` sur les plugins) ; `TransparentFeature::submit` prend alors le programme PBR de la
