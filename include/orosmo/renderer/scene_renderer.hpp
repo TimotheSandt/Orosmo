@@ -37,6 +37,7 @@
 #include <optional>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace orosmo::renderer
@@ -347,6 +348,14 @@ class SceneRenderer
     // (`SceneDrawInfo::prepassFlag`). Sans lui, le dessin n'est pas dans la pré-passe : il n'a pas l'éclairage à demi-résolution (calcul
     // entier, même image).
     core::Result<> drawCustom(SceneDrawCallback draw, SceneDrawCallback prepass = {});
+    // G1462 : regroupe les dessins identiques à leur bloc du modèle près (défaut : oui) : copies d'un modèle, personnages d'un même
+    // fichier, maillage dessiné plusieurs fois ; à partir de 8, un seul appel par passe. Même image ; dans une suite de dessins
+    // opaques, les dessins d'un groupe sont joués ensemble, à la place du premier. Demande des tampons de stockage lus par le vertex
+    // shader (`Capabilities::maxStorageBufferBindings` > 16), sinon sans effet. Un vertex shader qui n'est pas du moteur garde ses
+    // dessins un par un. `mergedDrawCount` : dessins regroupés de la dernière image.
+    void setDrawMerging(bool enabled) noexcept { mergeDraws_ = enabled; }
+    bool drawMerging() const noexcept { return mergeDraws_ && mergeSupported_; }
+    std::uint32_t mergedDrawCount() const noexcept { return mergedCount_; }
     // Copie le bloc du modèle de `mesh` (celui de son dernier `prepareTransform` / `uploadTransform`) dans une tranche propre à un dessin
     // de l'image et rend son décalage dynamique dans `FrameResources::modelGroup` (groupe 2). Chaque dessin garde ainsi SA transformation
     // jusqu'à sa lecture par le GPU, même si le maillage est redessiné ailleurs dans l'image. Entre beginFrame et endFrame.
@@ -393,6 +402,7 @@ class SceneRenderer
         std::int32_t baseVertex = 0;    // premier sommet du maillage dans son tampon (`Mesh::vertexOffset`)
         std::uint64_t vertexOffset = 0; // octets, depuis le début des lignes de debug de l'image (dans l'anneau)
         bool debugLines = false;
+        bool mergeable = false;    // opaque, sans rien que `MergedDraws` ne sache rejouer (G1462)
         bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
         float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
         // G1340 : boîte d'un dessin transmissif (repère de la caméra de l'image) et plus grande échelle de sa matrice, pour ne copier
@@ -402,6 +412,73 @@ class SceneRenderer
         SceneDrawCallback custom;        // dessin externe (drawCustom) : tout le reste est ignoré
         SceneDrawCallback customPrepass; // le même dans la pré-passe (vide : absent de la pré-passe)
     };
+
+    // G1462 : dessins regroupés. Un dessin par `drawMesh`, sauf ceux qui ne diffèrent que par leur bloc du modèle et leur premier
+    // sommet : ils font un seul appel (instances, ou commandes indirectes), leurs blocs lus dans la table de l'image.
+    struct MergedDraws
+    {
+        std::uint32_t draw = 0; // un des dessins : pipelines, groupes, tampons et constantes communs
+        std::uint32_t count = 0;
+        rhi::PipelineHandle pipeline{};
+        rhi::PipelineHandle prepassPipeline{};
+        std::uint64_t rows = 0;     // octets dans l'anneau : ligne de chaque dessin
+        std::uint64_t commands = 0; // octets dans l'anneau : commandes indirectes (premiers sommets différents) ; 0 : instances
+        std::int32_t baseVertex = 0;
+    };
+    struct Play
+    {
+        std::uint32_t draw = 0;   // dans draws_
+        std::int32_t merged = -1; // dans mergedDraws_ (alors `draw` est ignoré)
+    };
+    // De quoi construire les pipelines regroupés d'un dessin, par paire de ses pipelines (scène, pré-passe).
+    struct MergeSource
+    {
+        std::shared_ptr<ShaderProgram> program{};
+        GraphicsState state{};
+        GraphicsState prepassState{};
+        bool refused = false; // le vertex shader ne lit pas la table (shader d'un jeu), ou la variante ne se compile pas
+    };
+    struct PipelinePair
+    {
+        rhi::PipelineHandle pipeline;
+        rhi::PipelineHandle prepassPipeline;
+        bool operator==(const PipelinePair &) const = default;
+    };
+    struct PipelinePairHash
+    {
+        std::size_t operator()(const PipelinePair &p) const noexcept
+        {
+            return std::hash<std::uint64_t>{}(((std::uint64_t{p.pipeline.index} << 32) | p.pipeline.generation) * 0x9E3779B97F4A7C15ull ^
+                                              ((std::uint64_t{p.prepassPipeline.index} << 32) | p.prepassPipeline.generation));
+        }
+    };
+    // Pipelines du dernier dessin de chaque sorte dans l'image : les copies d'un modèle, l'une après l'autre, ne refont pas leur état
+    // (tableaux, clé de recherche) à chaque dessin. Vidé à chaque image et à chaque changement de mode de debug.
+    struct RecordMemo
+    {
+        const ShaderProgram *program = nullptr;
+        std::uint64_t revision = 0;
+        rhi::CullMode cull{};
+        rhi::FrontFace frontFace{};
+        AovMaterial material{};
+        std::vector<rhi::VertexBufferLayout> vertexBuffers{};
+        std::vector<rhi::VertexAttribute> vertexAttributes{};
+        rhi::PipelineHandle pipeline{};
+        rhi::PipelineHandle prepassPipeline{};
+        std::uint32_t pushSize = 0;
+        bool mergeable = false;
+    };
+    const RecordMemo *findMemo(const Mesh &mesh, const ShaderProgram &program) const;
+    // Pipelines d'un dessin (scène, pré-passe) et de quoi le regrouper.
+    core::Result<> recordPipelines(const Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram, const ShaderProgram &program,
+                                   bool lines, bool lightmapStream, SceneDraw &draw);
+    core::Result<> mergeDraws();
+    core::Result<> mergeRun(std::size_t first, std::size_t last); // dessins [first, last) sans dessin externe ni transparent entre eux
+    void playMerged(rhi::CommandEncoder &encoder, const MergedDraws &merged, bool prepass);
+    // Après la construction des pipelines d'un dessin opaque : il pourra être regroupé.
+    void noteMergeSource(SceneDraw &draw, const std::shared_ptr<ShaderProgram> &program, const GraphicsState &state);
+    // Constantes poussées d'un dessin, avec le drapeau de la pré-passe.
+    void pushDrawConstants(rhi::CommandEncoder &encoder, const SceneDraw &draw, bool prepass) const;
 
     SceneRenderer(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines)
         : device_(device), library_(library), pipelines_(pipelines), graph_(device)
@@ -422,7 +499,8 @@ class SceneRenderer
     bool outputSampled(rhi::TextureHandle texture) const;
     RenderFeature *scenePresenter(const UpscaleTarget &output) const; // G1344
     // `lightmapped` (M10 L7c-6) : `meshProgram` lit l'UV2 (variante OROSMO_LIGHTMAP) : le second flux de sommets est ajouté.
-    core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset, bool lightmapped);
+    core::Result<> record(Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram, bool lines, std::uint32_t modelOffset,
+                          bool lightmapped);
     core::Result<> drawMeshWith(Mesh &mesh, bool wireframe, bool resolve);
     // A75.3 : programme du dessin (imposé, du matériau, ou par défaut), compilé avec `shaderDefines()` de la révision courante.
     // `lightmapped` (M10 L7c-6) : en entrée, le dessin veut la variante avec lightmap ; en sortie, le programme rendu la lit.
@@ -498,6 +576,8 @@ class SceneRenderer
         std::vector<rhi::BindGroupEntry> features;
         rhi::BindGroupHandle model; // groupe 2 (tranches, décalage dynamique)
         rhi::BufferHandle modelBuffer;
+        rhi::BindGroupHandle table; // groupe 2 des dessins regroupés : tout l'anneau, une ligne par tranche (G1462)
+        rhi::BufferHandle tableBuffer;
     };
     std::vector<SlotGroups> slotGroups_;
     LightManager defaultLights_;
@@ -569,6 +649,14 @@ class SceneRenderer
     std::vector<std::string> pendingRemovals_;     // removeFeature pendant une image : appliqués à sa fin
     std::vector<std::string> pendingPostRemovals_; // removePostProcessPass pendant endFrame : appliqués à sa fin
     std::vector<SceneDraw> draws_;
+    // G1462 : ordre joué quand des dessins sont regroupés ; vide : `draws_` dans l'ordre d'enregistrement.
+    std::vector<RecordMemo> recordMemos_;
+    std::vector<Play> plays_;
+    std::vector<MergedDraws> mergedDraws_;
+    std::unordered_map<PipelinePair, MergeSource, PipelinePairHash> mergeSources_;
+    bool mergeSupported_ = false;
+    bool mergeDraws_ = true;
+    std::uint32_t mergedCount_ = 0;
     std::vector<SceneGeometryDraw> geometry_; // M10 L6 : dessins opaques rejouables (si un plugin les demande)
     bool geometryWanted_ = false;             // un plugin demande la géométrie (lu au beginFrame)
     std::uint64_t geometrySignature_ = 0;     // M10 L6b : résumé des dessins de geometry_ (SceneSignature::geometry)
@@ -586,6 +674,7 @@ class SceneRenderer
     // enregistré, copiée à l'enregistrement), envoyé une fois à endFrame.
     std::vector<std::byte> ringBytes_;
     rhi::BindGroupHandle modelSliceGroup_; // groupe 2 de la zone courante
+    rhi::BindGroupHandle modelTableGroup_; // le même contenu en table, pour les dessins regroupés
     std::uint64_t modelSliceStride_ = 0;
 
     FrameData frameData_;

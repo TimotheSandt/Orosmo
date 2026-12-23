@@ -20,6 +20,7 @@ namespace orosmo::renderer
 {
 
 class ShaderLibrary;
+using Define = std::pair<std::string, std::string>;
 
 // Étages d'un programme et leur réflexion fusionnée. Créé par `ShaderLibrary`, partagé (`shared_ptr`). Le périphérique doit
 // survivre au programme.
@@ -65,9 +66,8 @@ class ShaderProgram
     rhi::ShaderHandle compute_;
     std::array<rhi::ShaderReflection, 3> stageReflection_{}; // indexé par rhi::ShaderStage
     rhi::ShaderReflection reflection_;
+    std::vector<std::pair<Define, std::shared_ptr<ShaderProgram>>> variants_; // ShaderLibrary::variant
 };
-
-using Define = std::pair<std::string, std::string>;
 
 struct ShaderLibraryConfig
 {
@@ -94,6 +94,9 @@ class ShaderLibrary
     // une surveillance de fichier à chaque appel, environ 90 ms.
     core::Result<std::shared_ptr<ShaderProgram>> sharedCompute(const std::filesystem::path &computeFile,
                                                                const std::vector<Define> &defines = {});
+    // G1462 : `program` (chargé par `loadGraphics`) compilé avec une définition de plus : le même à chaque appel, gardé par `program`,
+    // surveillé comme lui. kInvalidArgument pour un programme de calcul ou sans fichiers (`graphicsFromSource`).
+    core::Result<std::shared_ptr<ShaderProgram>> variant(const std::shared_ptr<ShaderProgram> &program, const Define &define);
     // Sources en mémoire (pas de rechargement).
     core::Result<std::shared_ptr<ShaderProgram>> graphicsFromSource(const std::string &name, std::string_view vertexSource,
                                                                     std::string_view fragmentSource,

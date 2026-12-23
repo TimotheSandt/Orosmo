@@ -52,6 +52,15 @@ struct TextureBinding
 
 // Historique pour les vecteurs de mouvement (REN-21) : `TransformHistory`, `TransformTrack` (transform_history.hpp).
 
+// Place d'un maillage dans des tampons communs, déjà écrits ; `owner` la garde tant que le maillage vit.
+struct MeshPlacement
+{
+    std::shared_ptr<GpuBuffer> vertices;
+    std::uint32_t firstVertex = 0;
+    std::shared_ptr<GpuBuffer> indices;
+    std::shared_ptr<const void> owner;
+};
+
 class Mesh
 {
   public:
@@ -70,7 +79,9 @@ class Mesh
         return *this;
     }
 
-    static core::Result<Mesh> create(rhi::Device &device, const MeshData &data);
+    static core::Result<Mesh> create(rhi::Device &device, const MeshData &data) { return create(device, data, nullptr); }
+    // G1464 : `placement` non nul : les sommets et les index sont déjà dans des tampons communs à d'autres maillages (`MeshPool`).
+    static core::Result<Mesh> create(rhi::Device &device, const MeshData &data, const MeshPlacement *placement);
     // G1461 : un autre objet de la même géométrie : les mêmes tampons (sommets, index, instances exclues), sans copie ni envoi ; sa
     // transformation, son programme, son matériau et ses réglages sont à lui (ceux d'un maillage neuf). Les tampons vivent tant qu'un
     // des maillages les garde ; `updateVertices` sur l'un d'eux lui donne d'abord ses propres sommets. kInvalidArgument : maillage
@@ -238,9 +249,9 @@ class Mesh
     bool instanced() const noexcept { return instanceCount_ > 1 || !instanceSizes_.empty(); }
     const std::vector<rhi::VertexBufferLayout> &vertexBuffers() const noexcept { return layouts_; }
     const std::vector<rhi::VertexAttribute> &vertexAttributes() const noexcept { return attributes_; }
-    // Tampon des sommets et premier sommet de CE maillage dedans : 0, sauf un personnage animé (`setVertexSource`) dont les copies
-    // partagent un tampon. Tout dessin donne `vertexOffset()` à `drawIndexed` (décalage de sommet) ; toute lecture part de
-    // `vertexOffset() × stride`.
+    // Tampon des sommets et premier sommet de CE maillage dedans : 0 pour `create`, sa place dans un tampon commun pour un personnage
+    // animé (`setVertexSource`) ou un maillage d'une réserve (`MeshPool`). Tout dessin donne `vertexOffset()` à `drawIndexed` (décalage de
+    // sommet) ; toute lecture part de `vertexOffset() × stride`.
     rhi::BufferHandle vertexBuffer() const noexcept { return vertexBuffer_ ? vertexBuffer_->handle() : rhi::BufferHandle{}; }
     std::int32_t vertexOffset() const noexcept { return static_cast<std::int32_t>(firstVertex_); }
     std::uint64_t vertexBufferSize() const noexcept { return vertexBytes_; } // octets de ses sommets (copie dans un pool, REN-29)
@@ -326,5 +337,9 @@ class Mesh
     AovMaterial aovMaterial_;
     std::array<std::byte, kModelBlockSize> modelBlock_{};
 };
+
+// Vrai si `buffers` et `attributes` sont la disposition de `mesh` (pipelines déjà trouvés, G1465).
+bool sameVertexLayouts(std::span<const rhi::VertexBufferLayout> buffers, std::span<const rhi::VertexAttribute> attributes,
+                       const Mesh &mesh) noexcept;
 
 } // namespace orosmo::renderer

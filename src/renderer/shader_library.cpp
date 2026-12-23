@@ -320,6 +320,38 @@ core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::sharedCompute(const 
     return program;
 }
 
+core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::variant(const std::shared_ptr<ShaderProgram> &program, const Define &define)
+{
+    if (program == nullptr)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "ShaderLibrary::variant: no program");
+    }
+    for (const auto &[made, variant] : program->variants_)
+    {
+        if (made == define)
+        {
+            return variant;
+        }
+    }
+    const auto tracked = std::ranges::find_if(programs_, [&](const Tracked &t) { return t.id == program->id(); });
+    if (tracked == programs_.end() || tracked->sources.size() != 2 || tracked->sources[0].stage != rhi::ShaderStage::kVertex)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "ShaderLibrary::variant: '" + program->name() + "' was not loaded from a vertex and a fragment file");
+    }
+    // Copiés : `loadGraphics` ajoute à `programs_`.
+    const std::filesystem::path vertex = tracked->sources[0].file;
+    const std::filesystem::path fragment = tracked->sources[1].file;
+    std::vector<Define> defines = tracked->sources[0].defines;
+    defines.push_back(define);
+    auto made = loadGraphics(vertex, fragment, defines);
+    if (made)
+    {
+        program->variants_.emplace_back(define, *made);
+    }
+    return made;
+}
+
 core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::graphicsFromSource(const std::string &name, std::string_view vertexSource,
                                                                                std::string_view fragmentSource,
                                                                                const std::vector<Define> &defines)

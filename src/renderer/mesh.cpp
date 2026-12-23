@@ -85,7 +85,7 @@ core::Result<> addAttributes(const std::vector<std::uint32_t> &sizes, std::uint3
 }
 } // namespace
 
-core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
+core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data, const MeshPlacement *placement)
 {
     if (data.vertices.empty() || data.indices.empty() || data.attributeSizes.empty())
     {
@@ -140,15 +140,25 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         d.debugName = data.name + suffix;
         return GpuBuffer::create(device, d, bytes);
     };
-    auto vb = makeBuffer(rhi::BufferUsage::kVertex | data.extraVertexUsage, std::as_bytes(std::span(data.vertices)), ".vertices");
-    auto ib = makeBuffer(rhi::BufferUsage::kIndex, std::as_bytes(std::span(data.indices)), ".indices");
-    if (!vb || !ib)
+    if (placement != nullptr)
     {
-        return std::unexpected(!vb ? vb.error() : ib.error());
+        mesh.vertexBuffer_ = placement->vertices;
+        mesh.vertexOwner_ = placement->owner;
+        mesh.firstVertex_ = placement->firstVertex;
+        mesh.indexBuffer_ = placement->indices;
     }
-    mesh.vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*vb));
-    mesh.vertexBytes_ = mesh.vertexBuffer_->size();
-    mesh.indexBuffer_ = std::make_shared<GpuBuffer>(std::move(*ib));
+    else
+    {
+        auto vb = makeBuffer(rhi::BufferUsage::kVertex | data.extraVertexUsage, std::as_bytes(std::span(data.vertices)), ".vertices");
+        auto ib = makeBuffer(rhi::BufferUsage::kIndex, std::as_bytes(std::span(data.indices)), ".indices");
+        if (!vb || !ib)
+        {
+            return std::unexpected(!vb ? vb.error() : ib.error());
+        }
+        mesh.vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*vb));
+        mesh.indexBuffer_ = std::make_shared<GpuBuffer>(std::move(*ib));
+    }
+    mesh.vertexBytes_ = data.vertices.size() * sizeof(float);
     if (!data.instanceAttributeSizes.empty())
     {
         auto inst = makeBuffer(rhi::BufferUsage::kVertex, std::as_bytes(std::span(data.instances)), ".instances");
@@ -278,6 +288,16 @@ void Mesh::setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t fi
     vertexOwner_ = std::move(owner);
     staticVertices_ = false;
     ++vertexRevision_;
+}
+
+bool sameVertexLayouts(std::span<const rhi::VertexBufferLayout> buffers, std::span<const rhi::VertexAttribute> attributes,
+                       const Mesh &mesh) noexcept
+{
+    return std::ranges::equal(buffers, mesh.vertexBuffers(), [](const rhi::VertexBufferLayout &a, const rhi::VertexBufferLayout &b)
+                              { return a.binding == b.binding && a.stride == b.stride && a.stepRate == b.stepRate; }) &&
+           std::ranges::equal(
+               attributes, mesh.vertexAttributes(), [](const rhi::VertexAttribute &a, const rhi::VertexAttribute &b)
+               { return a.location == b.location && a.binding == b.binding && a.format == b.format && a.offset == b.offset; });
 }
 
 rhi::VertexBufferLayout Mesh::lightmapUvLayout() noexcept
