@@ -257,7 +257,9 @@ core::Result<> GpuDrivenFeature::ensurePools()
             const MeshSlot &slot = slots[meshId];
             copies.push_back({mesh.vertexBuffer(),
                               pool.vertices.handle(),
-                              {.srcOffset = 0, .dstOffset = std::uint64_t(slot.vertexOffset) * stride, .size = mesh.vertexBufferSize()}});
+                              {.srcOffset = static_cast<std::uint64_t>(mesh.vertexOffset()) * stride,
+                               .dstOffset = std::uint64_t(slot.vertexOffset) * stride,
+                               .size = mesh.vertexBufferSize()}});
             copies.push_back({mesh.indexBuffer(),
                               pool.indices.handle(),
                               {.srcOffset = 0,

@@ -145,36 +145,9 @@ core::Result<> TransparentFeature::receiveTransparent(SceneRenderer &scene, Mesh
     return submitted ? core::Result<>{} : core::Result<>{std::unexpected(submitted.error())};
 }
 
-core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mesh &mesh, const TransparentMaterial &material)
+core::Result<> TransparentFeature::choosePipelines(SceneRenderer &scene, const Mesh &mesh, BlendMode mode, Entry &e)
 {
-    if (!mesh.valid())
-    {
-        return makeError(ErrorCode::kInvalidArgument, "TransparentFeature::submit: empty mesh");
-    }
-    auto info = scene.sceneDrawInfo();
-    if (!info)
-    {
-        return std::unexpected(info.error());
-    }
-    if (auto r = mesh.prepareTransform(info->cameraOrigin); !r) // la tranche de l'image porte le bloc au GPU (anneau)
-    {
-        return std::unexpected(r.error());
-    }
-    // Transformation de CE dépôt, copiée maintenant dans une tranche de l'image (groupe 2 à décalage dynamique) : elle reste celle
-    // du dépôt jusqu'à l'exécution différée à endFrame, même si le maillage est déplacé ou redéposé entre-temps.
-    auto slice = scene.recordModelSlice(mesh);
-    if (!slice)
-    {
-        return std::unexpected(slice.error());
-    }
-    // REN-40 : mode et organisation de l'OIT lus au premier dépôt de l'image, gardés pour tous ses dépôts.
-    if (!frameStarted_)
-    {
-        frameStarted_ = true;
-        frameWeighted_ = scene.transparencyMode() == TransparencyMode::kWeightedBlended;
-        frameOitPasses_ = oitPassesFor(device_->capabilities(), oitPassesRequested_);
-    }
-    const BlendModeState state = blendModeState(material.mode);
+    const BlendModeState state = blendModeState(mode);
     // M10 bis L9 (G1101) : un matériau PBR garde son programme (variante de mesh_pbr.frag aux définitions de l'image).
     const std::shared_ptr<PbrMaterial> pbr = mesh.material();
     const auto pbrVariant = [&](const char *oit) -> core::Result<std::shared_ptr<ShaderProgram>>
@@ -192,10 +165,9 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
     gs.raster.cull = pbr != nullptr ? mesh.cullMode() : rhi::CullMode::kNone; // PBR : face arrière éliminée sauf double face
     gs.raster.frontFace = mesh.frontFace();                                   // gl_FrontFacing juste sous un miroir (matériaux double face)
     gs.depth = {true, state.depthWrite, rhi::CompareOp::kGreater};            // reverse-Z
-    gs.depthFormat = info->depthFormat;
+    gs.depthFormat = frameInfo_.depthFormat;
     gs.colorTargets.clear(); // le défaut de GraphicsState contient déjà une cible
-    Entry e;
-    if (frameWeighted_ && groupOf(material.mode) == 1)
+    if (frameWeighted_ && groupOf(mode) == 1)
     {
         // REN-40 : accumulation (RGBA16F, ONE + ONE) et révélation (R16F, produit des 1 − alpha), sans écriture de profondeur.
         const rhi::BlendState accumulate{.enabled = true,
@@ -221,7 +193,7 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         {
             gs.colorTargets.push_back(revealageTarget);
         }
-        gs.debugName = "transparent.oit." + std::string(blendModeName(material.mode));
+        gs.debugName = "transparent.oit." + std::string(blendModeName(mode));
         auto pipeline = pipelines_->graphics(**program, gs);
         if (!pipeline)
         {
@@ -236,7 +208,7 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
                 return std::unexpected(revealProgram.error());
             }
             gs.colorTargets.assign(1, revealageTarget);
-            gs.debugName = "transparent.oit.revealage." + std::string(blendModeName(material.mode));
+            gs.debugName = "transparent.oit.revealage." + std::string(blendModeName(mode));
             auto revealPipeline = pipelines_->graphics(**revealProgram, gs);
             if (!revealPipeline)
             {
@@ -248,10 +220,10 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
     }
     else
     {
-        for (std::size_t i = 0; i < info->colorFormats.size(); ++i)
+        for (std::size_t i = 0; i < frameInfo_.colorFormats.size(); ++i)
         {
             rhi::ColorTargetState t;
-            t.format = info->colorFormats[i];
+            t.format = frameInfo_.colorFormats[i];
             t.writeMask = i == 0 ? rhi::ColorWriteMask::kAll : rhi::ColorWriteMask::kNone; // vecteurs de mouvement intacts
             if (i == 0)
             {
@@ -259,7 +231,7 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
             }
             gs.colorTargets.push_back(t);
         }
-        gs.debugName = "transparent." + std::string(blendModeName(material.mode));
+        gs.debugName = "transparent." + std::string(blendModeName(mode));
         auto program = pbr != nullptr ? pbrVariant(nullptr) : core::Result<std::shared_ptr<ShaderProgram>>(program_);
         if (!program)
         {
@@ -275,12 +247,75 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
     e.pushSize = pbr != nullptr
                      ? std::min<std::uint32_t>(static_cast<std::uint32_t>(sizeof(Push)), pipelines_->pushConstantSize(e.pipeline))
                      : static_cast<std::uint32_t>(sizeof(Push));
-    e.pbr = pbr;
+    return {};
+}
+
+core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mesh &mesh, const TransparentMaterial &material)
+{
+    if (!mesh.valid())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "TransparentFeature::submit: empty mesh");
+    }
+    if (!frameStarted_ || frameScene_ != &scene) // lu une fois par image : sa copie (formats, définitions) coûtait plus que le dépôt
+    {
+        auto info = scene.sceneDrawInfo();
+        if (!info)
+        {
+            return std::unexpected(info.error());
+        }
+        frameInfo_ = std::move(*info);
+        frameScene_ = &scene;
+        memos_.clear();
+    }
+    if (auto r = mesh.prepareTransform(frameInfo_.cameraOrigin); !r) // la tranche de l'image porte le bloc au GPU (anneau)
+    {
+        return std::unexpected(r.error());
+    }
+    // Transformation de CE dépôt, copiée maintenant dans une tranche de l'image (groupe 2 à décalage dynamique) : elle reste celle
+    // du dépôt jusqu'à l'exécution différée à endFrame, même si le maillage est déplacé ou redéposé entre-temps.
+    auto slice = scene.recordModelSlice(mesh);
+    if (!slice)
+    {
+        return std::unexpected(slice.error());
+    }
+    // REN-40 : mode et organisation de l'OIT lus au premier dépôt de l'image, gardés pour tous ses dépôts.
+    if (!frameStarted_)
+    {
+        frameStarted_ = true;
+        frameWeighted_ = scene.transparencyMode() == TransparencyMode::kWeightedBlended;
+        frameOitPasses_ = oitPassesFor(device_->capabilities(), oitPassesRequested_);
+    }
+    Entry e;
+    const std::uint32_t features = mesh.material() != nullptr ? mesh.material()->features() : kNoPbr;
+    const auto same = [&](const SubmitMemo &memo)
+    {
+        return memo.mode == material.mode && memo.features == features && memo.cull == mesh.cullMode() &&
+               memo.frontFace == mesh.frontFace() && sameVertexLayouts(memo.layouts, mesh);
+    };
+    const auto recent = memos_.size() > 8 ? memos_.end() - 8 : memos_.begin();
+    if (const auto memo = std::find_if(recent, memos_.end(), same); memo != memos_.end())
+    {
+        e.pipeline = memo->pipeline;
+        e.revealagePipeline = memo->revealagePipeline;
+        e.weightedBlended = memo->weightedBlended;
+        e.pushSize = memo->pushSize;
+    }
+    else
+    {
+        if (auto r = choosePipelines(scene, mesh, material.mode, e); !r)
+        {
+            return std::unexpected(r.error());
+        }
+        memos_.push_back({material.mode, features, mesh.cullMode(), mesh.frontFace(), mesh.layouts(), e.pipeline, e.revealagePipeline,
+                          e.weightedBlended, e.pushSize});
+    }
+    e.pbr = mesh.material();
     e.modelOffset = *slice;
     e.textureGroup = mesh.textureGroup();
     e.vertexBuffer = mesh.vertexBuffer();
     e.indexBuffer = mesh.indexBuffer();
     e.indexCount = mesh.indexCount();
+    e.baseVertex = mesh.vertexOffset();
     e.material = material;
     e.center = mesh.position() + material.centerOffset;
     e.sequence = static_cast<std::uint32_t>(entries_.size());
@@ -367,6 +402,8 @@ void TransparentFeature::frameEnded() noexcept
     frame_.clear();
     frameTaken_ = false;
     frameStarted_ = false;
+    frameScene_ = nullptr;
+    memos_.clear();
     frameWeighted_ = false;
 }
 
@@ -451,7 +488,7 @@ core::Result<> TransparentFeature::play(RenderPassContext &ctx, Draws draws)
         }
         e.setVertexBuffer(0, entry.vertexBuffer);
         e.setIndexBuffer(entry.indexBuffer, rhi::IndexType::kUint32);
-        e.drawIndexed(entry.indexCount, 1);
+        e.drawIndexed(entry.indexCount, 1, 0, entry.baseVertex);
         ++stats_.drawCalls;
     }
     return {};

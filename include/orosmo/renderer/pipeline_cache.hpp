@@ -40,6 +40,7 @@ class PipelineCache
     // Détruit tous les pipelines (les handles rendus deviennent périmés).
     void clear();
 
+    rhi::Device &device() const noexcept { return device_; }
     std::size_t size() const noexcept { return entries_.size(); }
     std::size_t hits() const noexcept { return hits_; }
     std::size_t misses() const noexcept { return misses_; }

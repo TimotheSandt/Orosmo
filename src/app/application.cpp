@@ -6,6 +6,7 @@
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
+#include <orosmo/renderer/mesh_pool.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/parse.hpp>
 #include <orosmo/core/paths.hpp>
@@ -482,6 +483,7 @@ struct Application::Impl
     std::optional<renderer::DynamicResolution> dynamic;
     bool restoreScale = false; // résolution dynamique éteinte : l'échelle de `setUpscaler` revient à la prochaine image
     std::unique_ptr<assets::ModelLoader> loader;
+    renderer::MeshPool meshPool; // G1464 : sommets et index communs des formes de même topologie (`addMesh`)
     SceneResources resources;
     // G1295 : maillages dont les programmes imposés suivent les définitions de la scène (`followSceneDefines`), et la révision de
     // ces définitions (`SceneRenderer::revision`) pour laquelle ils sont à jour (0 : jamais vue). Chacun garde les programmes que
@@ -2464,7 +2466,7 @@ core::Handle<renderer::Mesh> Application::addMesh(renderer::Mesh mesh)
 
 core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshData &data)
 {
-    auto mesh = renderer::Mesh::create(*impl_->device, data);
+    auto mesh = impl_->meshPool.create(*impl_->device, data);
     if (!mesh)
         return std::unexpected(mesh.error());
     return addMesh(std::move(*mesh));
@@ -2472,7 +2474,10 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
 
 core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshBuilder &builder)
 {
-    auto mesh = builder.create(*impl_->device);
+    auto data = builder.build();
+    if (!data)
+        return std::unexpected(data.error());
+    auto mesh = impl_->meshPool.create(*impl_->device, *data); // G1464 : les formes de même topologie se dessinent ensemble
     if (!mesh)
         return std::unexpected(mesh.error());
     const core::Handle<renderer::Mesh> handle = addMesh(std::move(*mesh));
@@ -2493,10 +2498,17 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
 {
     if (builder.layout() != renderer::MeshLayout::kPbr)
         return makeError(ErrorCode::kInvalidArgument, "Application::addMesh: a material needs the PBR layout (MeshLayout::kPbr)");
-    auto created = createMaterial(material);
+    auto loader = modelLoader();
+    if (!loader)
+        return std::unexpected(loader.error());
+    // G1461 : le groupe d'un matériau identique est partagé tant qu'aucun ne change (le maillage suit son matériau).
+    auto created = (*loader)->geometry().materials().create(*impl_->device, material, (*loader)->defaults(), impl_->shadows);
     if (!created)
         return std::unexpected(created.error());
-    auto mesh = builder.create(*impl_->device);
+    auto data = builder.build();
+    if (!data)
+        return std::unexpected(data.error());
+    auto mesh = impl_->meshPool.create(*impl_->device, *data); // G1464 : les formes de même topologie se dessinent ensemble
     if (!mesh)
         return std::unexpected(mesh.error());
     mesh->setMaterial(std::move(*created));
@@ -2564,6 +2576,11 @@ core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(c
 }
 
 core::Result<core::Handle<anim::AnimatedModel>> Application::addAnimatedModel(assets::Model model)
+{
+    return addAnimatedModel(std::make_shared<const assets::Model>(std::move(model)));
+}
+
+core::Result<core::Handle<anim::AnimatedModel>> Application::addAnimatedModel(std::shared_ptr<const assets::Model> model)
 {
     auto loader = modelLoader();
     if (!loader)

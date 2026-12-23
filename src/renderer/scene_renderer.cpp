@@ -61,6 +61,7 @@ std::uint64_t mixFloats(std::uint64_t seed, std::span<const float> values) noexc
 std::uint64_t captureSignature(const Mesh &mesh, rhi::BindGroupHandle group) noexcept
 {
     std::uint64_t s = mixPassSignature(0, mesh.vertexBuffer());
+    s = mixPassSignature(s, static_cast<std::uint64_t>(mesh.vertexOffset())); // copies d'un personnage : même tampon (G1461)
     s = mixPassSignature(s, mesh.indexBuffer());
     s = mixPassSignature(s, std::uint64_t{mesh.indexCount()});
     s = mixPassSignature(s, group);
@@ -140,10 +141,15 @@ core::Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(rhi::Device &
     // Anneau des données par image : FrameData à 0 (FrameResources::buffer la lit là), la caméra et les tranches du modèle après,
     // chacune alignée pour un tampon uniforme (décalages dynamiques du groupe 2).
     const std::uint64_t alignment = std::max<std::uint64_t>(device.capabilities().minUniformAlignment, 1);
-    renderer->ring_ = FrameRing(rhi::BufferUsage::kUniform | rhi::BufferUsage::kVertex, "scene.frame-ring", framesInFlight);
+    // G1462 : les dessins regroupés lisent ces tranches en table, une ligne de 256 octets chacune (ModelData de mesh.vert) depuis le
+    // début de l'anneau ; leurs lignes y sont aussi.
+    constexpr std::uint64_t kModelRow = 256;
+    renderer->ring_ =
+        FrameRing(rhi::BufferUsage::kUniform | rhi::BufferUsage::kVertex | rhi::BufferUsage::kStorage, "scene.frame-ring", framesInFlight);
     renderer->cameraOffset_ = alignUp(sizeof(FrameData), alignment);
-    renderer->modelBase_ = alignUp(renderer->cameraOffset_ + sizeof(CameraData), alignment);
-    renderer->modelSliceStride_ = alignUp(Mesh::kModelBlockSize, alignment);
+    renderer->modelBase_ = alignUp(renderer->cameraOffset_ + sizeof(CameraData), std::max(alignment, kModelRow));
+    renderer->modelSliceStride_ = alignUp(Mesh::kModelBlockSize, std::max(alignment, kModelRow));
+    renderer->mergeSupported_ = renderer->modelSliceStride_ == kModelRow && device.capabilities().maxStorageBufferBindings > 2 * 8;
     renderer->slotGroups_.resize(renderer->ring_.framesInFlight());
     renderer->frameResources_.data = &renderer->frameData_;
     renderer->graph_.setFrameResources(&renderer->frameResources_);
@@ -183,6 +189,7 @@ SceneRenderer::~SceneRenderer()
     {
         device_.destroy(groups.frame);
         device_.destroy(groups.model);
+        device_.destroy(groups.table);
     }
 }
 
@@ -759,6 +766,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     frameOptions_ = options;
     prepassThisFrame_ = depthPrepass_ || halfTiles_ != 0;
     draws_.clear();
+    recordMemos_.clear();
+    pushBytes_.clear();
     geometry_.clear();
     geometrySignature_ = 0;
     geometryWanted_ = std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsSceneGeometry(); });
@@ -968,8 +977,27 @@ SceneRenderer::TransmissionRead SceneRenderer::transmissionRead() const
     return read;
 }
 
-core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset, bool lightmapped)
+const SceneRenderer::RecordMemo *SceneRenderer::findMemo(const Mesh &mesh, const ShaderProgram &program) const
 {
+    constexpr std::size_t kRecent = 8; // les sortes de dessins d'un modèle ; au-delà, la recherche ordinaire
+    const std::size_t count = std::min(recordMemos_.size(), kRecent);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const RecordMemo &memo = recordMemos_[recordMemos_.size() - 1 - i];
+        if (memo.program == &program && memo.revision == program.revision() && memo.cull == mesh.cullMode() &&
+            memo.frontFace == mesh.frontFace() && memo.material.blend == mesh.aovMaterial().blend &&
+            memo.material.request == mesh.aovMaterial().request && sameVertexLayouts(memo.layouts, mesh))
+        {
+            return &memo;
+        }
+    }
+    return nullptr;
+}
+
+core::Result<> SceneRenderer::recordPipelines(const Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram,
+                                              const ShaderProgram &program, bool lines, bool lightmapStream, SceneDraw &draw)
+{
+    const ShaderProgram &drawProgram = *meshProgram;
     GraphicsState state;
     state.vertexBuffers = mesh.vertexBuffers();
     state.vertexAttributes = mesh.vertexAttributes();
@@ -988,20 +1016,6 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         state.depth = kAfterPrepassDepth;
     }
     state.depthFormat = rhi::Format::kD32Float;
-    // Mode de debug (REN-35) : un maillage texturé (uv à l'emplacement 2, groupe 1 de textures) prend la variante texturée.
-    const bool textured = !mesh.textureGroup().isNull() &&
-                          std::ranges::any_of(mesh.vertexAttributes(), [](const rhi::VertexAttribute &a)
-                                              { return a.location == 2 && a.binding == 0 && a.format == rhi::VertexFormat::kFloat2; });
-    // M10 L7c-1 : vue des UV2, variante qui lit le second flux pour un maillage qui en a un.
-    const bool lightmapView = debugView_ == DebugView::kLightmapUv && mesh.hasLightmapUvs() && debugViewLightmapProgram_;
-    const ShaderProgram &program = !replacesMeshProgram() || !debugViewProgram_ ? drawProgram
-                                   : lightmapView && textured                   ? *debugViewLightmapTexturedProgram_
-                                   : lightmapView                               ? *debugViewLightmapProgram_
-                                   : textured && debugViewTexturedProgram_      ? *debugViewTexturedProgram_
-                                                                                : *debugViewProgram_;
-    // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
-    // M10 L7c-6 : la variante avec lightmap du dessin (`lightmapped`) le lit aussi.
-    const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
     if (lightmapStream)
     {
         state.vertexBuffers.push_back(Mesh::lightmapUvLayout());
@@ -1018,7 +1032,6 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     {
         return std::unexpected(pipeline.error());
     }
-    SceneDraw draw;
     draw.pipeline = *pipeline;
     if (prepass)
     {
@@ -1032,21 +1045,82 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         }
         draw.prepassPipeline = *prepassPipeline;
     }
-    // Taille de la révision qui a construit CE pipeline (après un rechargement qui ne se lie pas, c'est l'ancienne). Les valeurs
-    // sont celles de CE dessin : copiées maintenant.
-    const std::uint32_t pushSize = pipelines_.pushConstantSize(*pipeline);
+    if (mergeSupported_ && mergeDraws_ && !lines && &program == &drawProgram && debugView_ == DebugView::kNone && !mesh.instanced())
+    {
+        if (const BlendModeState blend = blendModeState(mesh.aovMaterial().blend); blend.depthWrite && !blend.readsSceneColor)
+        {
+            noteMergeSource(draw, meshProgram, state);
+        }
+    }
+    return {};
+}
+
+core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram, bool lines, std::uint32_t modelOffset,
+                                     bool lightmapped)
+{
+    const ShaderProgram &drawProgram = *meshProgram;
+    // Mode de debug (REN-35) : un maillage texturé (uv à l'emplacement 2, groupe 1 de textures) prend la variante texturée.
+    const bool textured = replacesMeshProgram() && !mesh.textureGroup().isNull() &&
+                          std::ranges::any_of(mesh.vertexAttributes(), [](const rhi::VertexAttribute &a)
+                                              { return a.location == 2 && a.binding == 0 && a.format == rhi::VertexFormat::kFloat2; });
+    // M10 L7c-1 : vue des UV2, variante qui lit le second flux pour un maillage qui en a un.
+    const bool lightmapView = debugView_ == DebugView::kLightmapUv && mesh.hasLightmapUvs() && debugViewLightmapProgram_;
+    const ShaderProgram &program = !replacesMeshProgram() || !debugViewProgram_ ? drawProgram
+                                   : lightmapView && textured                   ? *debugViewLightmapTexturedProgram_
+                                   : lightmapView                               ? *debugViewLightmapProgram_
+                                   : textured && debugViewTexturedProgram_      ? *debugViewTexturedProgram_
+                                                                                : *debugViewProgram_;
+    // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
+    // M10 L7c-6 : la variante avec lightmap du dessin (`lightmapped`) le lit aussi.
+    const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
+    SceneDraw draw;
+    std::uint32_t pushSize = 0;
+    const bool plain = !lines && debugView_ == DebugView::kNone && !lightmapStream && !mesh.instanced();
+    if (const RecordMemo *memo = plain ? findMemo(mesh, drawProgram) : nullptr; memo != nullptr)
+    {
+        draw.pipeline = memo->pipeline;
+        draw.prepassPipeline = memo->prepassPipeline;
+        draw.mergeable = memo->mergeable;
+        pushSize = memo->pushSize;
+    }
+    else
+    {
+        if (auto r = recordPipelines(mesh, meshProgram, program, lines, lightmapStream, draw); !r)
+        {
+            return r;
+        }
+        // Taille de la révision qui a construit CE pipeline (après un rechargement qui ne se lie pas, c'est l'ancienne).
+        pushSize = pipelines_.pushConstantSize(draw.pipeline);
+        if (plain)
+        {
+            recordMemos_.push_back({.program = &drawProgram,
+                                    .revision = drawProgram.revision(),
+                                    .cull = mesh.cullMode(),
+                                    .frontFace = mesh.frontFace(),
+                                    .material = mesh.aovMaterial(),
+                                    .layouts = mesh.layouts(),
+                                    .pipeline = draw.pipeline,
+                                    .prepassPipeline = draw.prepassPipeline,
+                                    .pushSize = pushSize,
+                                    .mergeable = draw.mergeable});
+        }
+    }
+    // Les valeurs sont celles de CE dessin : copiées maintenant.
     if (pushSize > 0)
     {
-        draw.pushConstants.assign(pushSize, std::byte{0});
+        draw.pushOffset = static_cast<std::uint32_t>(pushBytes_.size());
+        draw.pushSize = pushSize;
+        pushBytes_.resize(pushBytes_.size() + pushSize, std::byte{0});
+        std::byte *constants = pushBytes_.data() + draw.pushOffset;
         if (const std::size_t n = std::min<std::size_t>(pushSize, mesh.pushConstants().size());
             n > 0) // memcpy(…, nullptr, 0) est un comportement indéfini
         {
-            std::memcpy(draw.pushConstants.data(), mesh.pushConstants().data(), n);
+            std::memcpy(constants, mesh.pushConstants().data(), n);
         }
         if (pushSize >= sizeof(std::int32_t))
         {
             const std::int32_t flag = lines ? 1 : 0; // convention mesh.frag : premier entier = fil de fer
-            std::memcpy(draw.pushConstants.data(), &flag, sizeof flag);
+            std::memcpy(constants, &flag, sizeof flag);
         }
     }
     draw.lights = &activeLights(); // les lumières choisies au moment du dessin, comme avant l'enregistrement différé
@@ -1074,6 +1148,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     draw.lightmapUvBuffer = lightmapStream ? mesh.lightmapUvBuffer() : rhi::BufferHandle{};
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
+    draw.baseVertex = mesh.vertexOffset();
     draw.instanceCount = mesh.instanceCount();
     // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
     if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
@@ -1173,11 +1248,11 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return std::unexpected(slice.error());
     }
-    if (auto r = record(mesh, **program, false, *slice, lightmapped); !r)
+    if (auto r = record(mesh, *program, false, *slice, lightmapped); !r)
     {
         return r;
     }
-    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, **program, true, *slice, lightmapped) : core::Result<>{};
+    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, *program, true, *slice, lightmapped) : core::Result<>{};
 }
 
 core::Result<std::uint32_t> SceneRenderer::recordModelSlice(const Mesh &mesh)
@@ -1237,6 +1312,21 @@ core::Result<> SceneRenderer::uploadFrameRing()
         slot.modelBuffer = ring_.buffer();
     }
     modelSliceGroup_ = slot.model;
+    if (!mergedDraws_.empty() && (slot.table.isNull() || slot.tableBuffer != ring_.buffer()))
+    {
+        rhi::BindGroupDesc group;
+        group.entries.push_back({.binding = 0, .type = rhi::BindingType::kStorageBuffer, .buffer = ring_.buffer()});
+        group.debugName = "scene.model-table[" + std::to_string(ring_.slot()) + "]";
+        auto created = device_.createBindGroup(group);
+        if (!created)
+        {
+            return std::unexpected(created.error());
+        }
+        device_.destroy(slot.table);
+        slot.table = *created;
+        slot.tableBuffer = ring_.buffer();
+    }
+    modelTableGroup_ = slot.table;
     frameResources_.modelGroup = modelSliceGroup_;
     frameResources_.buffer = ring_.buffer();
     // Une seule écriture pour toute l'image, dans une zone que plus aucune image en vol ne lit.
@@ -1365,6 +1455,24 @@ core::Result<> SceneRenderer::drawDebug(const DebugDraw &debug)
     return {};
 }
 
+void SceneRenderer::pushDrawConstants(rhi::CommandEncoder &e, const SceneDraw &draw, bool prepass) const
+{
+    const std::span<const std::byte> values = std::span(pushBytes_).subspan(draw.pushOffset, draw.pushSize);
+    if (prepass && values.size() >= sizeof(std::int32_t))
+    {
+        // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage), 3 si elle
+        // écrit aussi les normales (G1312).
+        std::vector<std::byte> constants(values.begin(), values.end());
+        const std::int32_t flag = prepassFlag();
+        std::memcpy(constants.data(), &flag, sizeof flag);
+        e.setPushConstants(constants);
+    }
+    else if (!values.empty())
+    {
+        e.setPushConstants(values);
+    }
+}
+
 core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bool transmission)
 {
     // M10 bis L9 : la passe « transmission » joue les dessins transmissifs de l'arrière vers l'avant (égalité : ordre d'enregistrement).
@@ -1380,10 +1488,11 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
         }
         std::ranges::stable_sort(order, [this](std::uint32_t a, std::uint32_t b) { return draws_[a].distance2 > draws_[b].distance2; });
     }
-    const std::size_t count = transmission ? order.size() : draws_.size();
+    const bool merged = !transmission && !plays_.empty(); // G1462
+    const std::size_t count = transmission ? order.size() : merged ? plays_.size() : draws_.size();
     for (std::size_t k = 0; k < count; ++k)
     {
-        const SceneDraw &draw = draws_[transmission ? order[k] : k];
+        const SceneDraw &draw = draws_[transmission ? order[k] : merged ? plays_[k].draw : k];
         if (prepass && draw.prepassPipeline.isNull() && !draw.customPrepass)
         {
             continue; // dessin externe, lignes, fil de fer : seulement dans la passe de scène
@@ -1405,6 +1514,11 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
             }
             continue;
         }
+        if (merged && plays_[k].merged >= 0)
+        {
+            playMerged(e, mergedDraws_[static_cast<std::size_t>(plays_[k].merged)], prepass);
+            continue;
+        }
         e.setPipeline(prepass ? draw.prepassPipeline : draw.pipeline);
         e.setBindGroup(0, frameGroup_);
         if (draw.debugLines)
@@ -1419,19 +1533,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
         }
         const std::uint32_t modelOffset = draw.modelOffset;
         e.setBindGroup(2, modelSliceGroup_, std::span(&modelOffset, 1)); // la tranche de CE dessin
-        if (prepass && draw.pushConstants.size() >= sizeof(std::int32_t))
-        {
-            // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage), 3 si elle
-            // écrit aussi les normales (G1312).
-            std::vector<std::byte> constants = draw.pushConstants;
-            const std::int32_t flag = prepassFlag();
-            std::memcpy(constants.data(), &flag, sizeof flag);
-            e.setPushConstants(constants);
-        }
-        else if (!draw.pushConstants.empty())
-        {
-            e.setPushConstants(draw.pushConstants);
-        }
+        pushDrawConstants(e, draw, prepass);
         e.setVertexBuffer(0, draw.vertexBuffer);
         if (!draw.instanceBuffer.isNull())
         {
@@ -1442,7 +1544,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
             e.setVertexBuffer(Mesh::kLightmapUvBinding, draw.lightmapUvBuffer);
         }
         e.setIndexBuffer(draw.indexBuffer, rhi::IndexType::kUint32);
-        e.drawIndexed(draw.count, draw.instanceCount);
+        e.drawIndexed(draw.count, draw.instanceCount, 0, draw.baseVertex);
     }
     return {};
 }
@@ -2240,6 +2342,8 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
         ~EndOfFrame()
         {
             self.draws_.clear();
+            self.plays_.clear();
+            self.mergedDraws_.clear();
             self.geometry_.clear();
             self.debugVertices_.clear();
             self.ringBytes_.clear();
@@ -2270,6 +2374,10 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::endFrame: the output texture is null or unknown");
     }
     if (auto r = updateFrameData(); !r)
+    {
+        return r;
+    }
+    if (auto r = mergeDraws(); !r) // G1462 : ajoute ses lignes à l'anneau
     {
         return r;
     }

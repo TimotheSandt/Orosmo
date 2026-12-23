@@ -158,7 +158,7 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         batch.mesh = &render.mesh(item.mesh);
         batch.program = *program;
         batch.defines = std::move(defines);
-        batch.material = material->group();
+        batch.material = material;
         batch.cull = material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack;
         batch.influences = std::move(*buffer);
         out->batches_.push_back(std::move(batch));
@@ -205,15 +205,14 @@ core::Result<> CrowdRenderer::agentPalette(const Pose &pose, std::span<core::Mat
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::agentPalette: expected " + std::to_string(jointCount_) + " matrices");
     }
-    auto world = worldMatrices(parents_, pose);
-    if (!world)
+    if (auto r = worldMatrices(parents_, pose, nodes_); !r)
     {
-        return std::unexpected(world.error());
+        return r;
     }
     for (std::size_t s = 0; s < skins_.size(); ++s)
     {
-        const std::vector<core::Mat4> palette = jointPalette(skins_[s], *world, -1);
-        std::copy(palette.begin(), palette.end(), out.begin() + skinOffsets_[s]);
+        const std::span<core::Mat4> palette = out.subspan(skinOffsets_[s], skins_[s].joints.size());
+        jointPalette(skins_[s], nodes_, -1, palette);
     }
     return {};
 }
@@ -230,8 +229,6 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: one clip and one time per agent");
     }
-    poses_.resize(worlds.size(), rest_);
-    revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
         if (clips[a] >= clips_.size())
@@ -244,24 +241,43 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
             return makeError(ErrorCode::kInvalidArgument,
                              "CrowdRenderer::setAgents: agent " + std::to_string(a) + " has a non-finite time");
         }
+    }
+    palettes_.resize(worlds.size() * jointCount_);
+    revisions_.clear();
+    clipAgents_.resize(worlds.size());
+    for (std::size_t a = 0; a < worlds.size(); ++a)
+    {
         const Clip &clip = clips_[clips[a]];
         float t = clip.duration() > 0.0f ? std::fmod(times[a], clip.duration()) : 0.0f;
         if (t < 0.0f)
         {
             t += clip.duration();
         }
-        poses_[a] = rest_;
-        if (auto r = clip.sample(t, poses_[a]); !r)
+        clipAgents_[a] = {clips[a], t};
+        pose_ = rest_;
+        if (auto r = clip.sample(t, pose_); !r)
         {
             return r;
         }
-        core::Fnv1a hash; // M10 L8c : la pose est fixée par le clip et le temps (ramené dans le clip)
-        hashMatrix(hash, worlds[a]);
-        hash.u64(clips[a]);
-        hash.f32(t);
-        revisions_[a] = hash.value();
+        if (auto r = agentPalette(pose_, std::span(palettes_).subspan(a * jointCount_, jointCount_)); !r)
+        {
+            return r;
+        }
     }
-    return setPoses(worlds, poses_);
+    return upload(worlds);
+}
+
+std::uint64_t CrowdRenderer::agentRevision(std::size_t agent) const noexcept
+{
+    if (agent < clipAgents_.size() && agent < worlds_.size())
+    {
+        core::Fnv1a hash; // M10 L8c : la pose est fixée par le clip et le temps (ramené dans le clip)
+        hashMatrix(hash, worlds_[agent]);
+        hash.u64(clipAgents_[agent].clip);
+        hash.f32(clipAgents_[agent].time);
+        return hash.value();
+    }
+    return agent < revisions_.size() ? revisions_[agent] : 0;
 }
 
 core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std::span<const Pose> poses)
@@ -270,6 +286,7 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: one pose per agent");
     }
+    clipAgents_.clear();
     revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
@@ -335,6 +352,7 @@ core::Result<> CrowdRenderer::setAgentPalettes(std::span<const core::Mat4> world
         return makeError(ErrorCode::kInvalidArgument,
                          "CrowdRenderer::setAgentPalettes: expected " + std::to_string(worlds.size() * jointCount_) + " palette matrices");
     }
+    clipAgents_.clear();
     revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
@@ -485,7 +503,7 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
             }
             Command c;
             c.pipeline = *pipeline;
-            c.material = batch.material;
+            c.material = batch.material->group();
             c.pushConstants = renderer::instancedPushConstants(pipelines_, *pipeline, renderer::InstanceMaterial{}, lines);
             c.vertices = batch.mesh->vertexBuffer();
             c.influences = batch.influences.handle();

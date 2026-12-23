@@ -483,6 +483,46 @@ double en *forward+*, où un pixel ne calcule que les lampes de sa zone).
 
 L'image ne change pas : un niveau sur 255 au plus.
 
+## Mille personnages au lieu de cent
+
+Un même fichier affiché mille fois était traité comme mille fichiers différents. Chaque copie relisait le glTF, renvoyait ses sommets, recréait
+ses matériaux et compilait son propre programme de déformation (*skinning*) : 90 ms par copie, une minute et demie pour mille.
+
+Les copies partagent maintenant tout ce qui ne change pas. Chacune garde sa pose, sa place et ses réglages ; si l'une change de couleur, elle
+reçoit son propre matériau et les autres ne bougent pas. Côté image, trois regroupements :
+
+- les os de tous les personnages partent en **un envoi**, et une seule passe de calcul déforme tous les corps ;
+- les objets qui ne diffèrent que par leur place sont dessinés en **un appel** (*instancing*) ; ceux qui ont chacun leurs sommets, comme des
+  personnages en mouvement, gardent un appel chacun, mais sans rien rebrancher entre deux ;
+- les formes de même espèce (tous les cubes, toutes les sphères) rangent leurs sommets dans les mêmes tampons, pour profiter du même
+  regroupement.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, banc d'une pièce avec mille exemplaires ; GPU : somme des passes, 10e centile, rapportée à une passe témoin du même lancement ; processeur : fil principal, le plus petit des tours ; un à trois tours entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Mille exemplaires, temps par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Personnages animés, processeur | 22,6 | 3,0 |
+| Personnages animés, GPU | 4,4 | 1,8 |
+| Modèles PBR, processeur | 11,2 | 1,0 |
+| Modèles PBR, GPU | 4,0 | 1,8 |
+| Formes dessinées seules, processeur | 3,5 | 1,1 |
+| Soixante-quatre plans à relief, GPU | 13,4 | 5,3 |
+
+</Mesures>
+
+Le portable était partagé avec d'autres calculs pendant ces mesures : chaque ligne se compare de gauche à droite, pas d'une ligne à l'autre. Les
+temps « après » comptent aussi la nouvelle boucle des lumières.
+
+Une piste a été abandonnée en route : confier la liste des dessins au GPU en une commande (*multi-draw indirect*). Elle n'allait pas plus vite, et
+le GPU s'est bloqué deux fois sur treize lancements, sans que la cause soit établie. Les dessins restent donc commandés un par un.
+
+Il n'y a rien à changer dans un jeu : `model("hero.gltf")` appelé mille fois suffit. L'image est la même, à
+l'octet près, sans lampe de surface. Une limite : deux surfaces d'objets différents exactement au même endroit peuvent changer d'ordre,
+puisque les copies sont dessinées ensemble.
+
+Les **plans à relief** (`heightPlane`) y gagnent aussi : chaque sommet de la grille était calculé six fois, une fois par triangle qui le touche.
+La grille est maintenant découpée en tuiles qui partagent leurs sommets.
+
 ## Tout le code formaté d'un coup
 
 Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603

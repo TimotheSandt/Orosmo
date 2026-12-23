@@ -1,7 +1,8 @@
 #version 450
 // API-42 : plan subdivisé déplacé par une image du GPU (oro::Scene::heightPlane). Aucun sommet en mémoire : la grille de n x n
-// sommets vient de gl_VertexIndex ((n - 1)² x 6 sommets, deux triangles par case). La hauteur est lue texel par texel (canal r),
-// la normale par différences centrées. Groupe 0 : image de la scène (caméra) ; groupe 1 : hauteurs (0) et couleurs (1).
+// sommets est couverte de tuiles de 16 x 16 cases, une instance par tuile (gl_InstanceIndex), dont les 17 x 17 sommets sont indexés
+// (gl_VertexIndex) : un sommet partagé par six triangles n'est calculé qu'une fois (G1463). La hauteur est lue texel par texel (canal
+// r), la normale par différences centrées. Groupe 0 : image de la scène (caméra) ; groupe 1 : hauteurs (0) et couleurs (1).
 layout(set = 0, binding = 0, std140) uniform CamBlock
 {
     vec3 position;
@@ -24,6 +25,8 @@ layout(location = 0) out vec3 normal;
 layout(location = 1) out vec3 crntPos;
 layout(location = 2) out vec3 color;
 
+const int kTile = 16; // cases par côté d'une tuile (simple_compute.cpp, kPlaneTile)
+
 float heightAt(ivec2 texel, ivec2 last)
 {
     return texelFetch(heights, clamp(texel, ivec2(0), last), 0).r;
@@ -32,10 +35,11 @@ float heightAt(ivec2 texel, ivec2 last)
 void main()
 {
     const int n = int(pc.size.w);
-    const int quad = gl_VertexIndex / 6;
-    const int corner = gl_VertexIndex % 6;
-    const ivec2 offsets[6] = ivec2[6](ivec2(0, 0), ivec2(0, 1), ivec2(1, 0), ivec2(1, 0), ivec2(0, 1), ivec2(1, 1));
-    const ivec2 cell = ivec2(quad % (n - 1), quad / (n - 1)) + offsets[corner];
+    const int tilesPerSide = (n - 1 + kTile - 1) / kTile;
+    const ivec2 tile = ivec2(gl_InstanceIndex % tilesPerSide, gl_InstanceIndex / tilesPerSide);
+    const ivec2 corner = ivec2(gl_VertexIndex % (kTile + 1), gl_VertexIndex / (kTile + 1));
+    // Dernière tuile d'une grille qui n'est pas un multiple de 16 : ses cases de trop sont aplaties sur le bord (aucun pixel).
+    const ivec2 cell = min(tile * kTile + corner, ivec2(n - 1));
     const vec2 uv = vec2(cell) / float(n - 1);
 
     const ivec2 texels = textureSize(heights, 0);

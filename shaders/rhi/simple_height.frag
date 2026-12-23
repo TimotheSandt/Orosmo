@@ -5,7 +5,9 @@
 #include "../include/orosmo/lights.glsl"
 #include "frame_data.glsl"
 #include "light_block.glsl"
+#ifndef OROSMO_NO_AREA_LIGHTS // aucune lampe de surface dans la scène : son calcul alourdit tout le programme, même jamais atteint
 #include "area_lights.glsl"
+#endif
 
 layout(location = 0) in vec3 normal;
 layout(location = 1) in vec3 crntPos;
@@ -53,11 +55,13 @@ void main()
             l += localLightRadianceInRange(light.position - offset, light.color, light.strength, light.a, light.b, light.range, crntPos, n,
                                            camera.position, spot ? 64.0 : 16.0, light.direction, light.outerCone, light.innerCone, spot);
         }
+#ifndef OROSMO_NO_AREA_LIGHTS
         else if (isAreaLight(light.type))
         {
             const vec3 center = light.position - offset;
             l += light.color * light.strength * areaLightWindow(light, center, crntPos) * areaLightFormFactor(light, center, crntPos, n);
         }
+#endif
     }
     FragColor = vec4(color * l, pc.color.a);
 }

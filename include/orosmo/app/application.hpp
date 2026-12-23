@@ -563,6 +563,8 @@ class Application
     core::Result<core::Handle<anim::AnimatedModel>> loadAnimatedModel(const std::filesystem::path &path,
                                                                       const anim::AnimatedModelOptions &options);
     core::Result<core::Handle<anim::AnimatedModel>> addAnimatedModel(assets::Model model);
+    // G1461 : des données partagées avec d'autres copies, sans les recopier.
+    core::Result<core::Handle<anim::AnimatedModel>> addAnimatedModel(std::shared_ptr<const assets::Model> model);
     anim::AnimatedModel *animatedModel(core::Handle<anim::AnimatedModel> handle) noexcept;
     SceneResources &resources() noexcept;
     // Chemin d'une ressource : `resourceDirectory / relative`.

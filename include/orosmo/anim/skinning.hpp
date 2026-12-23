@@ -17,6 +17,7 @@
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/shader_library.hpp"
+#include "orosmo/renderer/skinned_geometry.hpp"
 #include "orosmo/rhi/device.hpp"
 
 #include <filesystem>
@@ -28,10 +29,12 @@ namespace orosmo::anim
 {
 
 inline constexpr std::uint32_t kMaxJointsPerVertex = 4;
-inline constexpr std::uint32_t kSkinWorkgroupSize = 64;
+inline constexpr std::uint32_t kSkinWorkgroupSize = renderer::kSkinWorkgroupSize;
 
 // Palette d'une peau pour un maillage porté par `meshNode` (voir le repère ci-dessus). `world` : matrices monde de tous les nœuds.
 std::vector<core::Mat4> jointPalette(const assets::SkinData &skin, std::span<const core::Mat4> world, int meshNode);
+// Même calcul, écrit dans `palette` (une matrice par os de la peau).
+void jointPalette(const assets::SkinData &skin, std::span<const core::Mat4> world, int meshNode, std::span<core::Mat4> palette);
 
 // Référence CPU du compute (tests, outils) : sommets PBR entrelacés (`renderer::kPbrVertexFloats` flottants) déformés.
 // kInvalidArgument si les tailles ne concordent pas ou si un indice d'os dépasse la palette.
@@ -56,19 +59,20 @@ class SkinnedModel
         return create(context.device(), context.library(), context.pipelines(), context.shaderDirectory(), model, render);
     }
 
-    // Pose (une transformation par nœud du modèle) → matrices monde du `RenderModel` et palettes envoyées (copie ordonnée : la
-    // prochaine soumission les voit).
+    // Pose (une transformation par nœud du modèle) → matrices monde du `RenderModel` et palettes, envoyées par `dispatch`.
     core::Result<> setPose(const Pose &pose);
-    // Enregistre les dispatchs (hors passe de rendu), à soumettre avant les dessins du modèle.
+    // Envoie les palettes et enregistre les dispatchs (hors passe de rendu), à soumettre avant les dessins du modèle.
     core::Result<> dispatch(rhi::CommandEncoder &encoder);
+    // G1461 : `dispatch` de plusieurs modèles : un envoi et un dispatch pour toutes les copies d'une même primitive.
+    static core::Result<> dispatchAll(rhi::CommandEncoder &encoder, std::span<const SkinnedModel *const> models);
 
     std::size_t skinnedMeshCount() const noexcept { return entries_.size(); }
     // Total des sommets déformés par `dispatch`.
     std::size_t skinnedVertexCount() const noexcept;
 
     SkinnedModel(SkinnedModel &&) noexcept = default;
-    SkinnedModel &operator=(SkinnedModel &&) = delete; // l'objet remplacé garderait ses groupes
-    ~SkinnedModel();
+    SkinnedModel &operator=(SkinnedModel &&) = delete;
+    ~SkinnedModel() = default;
 
   private:
     SkinnedModel() = default;
@@ -77,19 +81,15 @@ class SkinnedModel
         std::size_t mesh = 0; // maillage GPU du RenderModel
         int node = -1;        // nœud qui le porte
         int skin = -1;
-        std::uint32_t vertexCount = 0;
-        renderer::GpuBuffer rest;       // sommets au repos (kPbrVertexFloats flottants)
-        renderer::GpuBuffer influences; // uvec4 os + vec4 poids par sommet
-        renderer::GpuBuffer palette;    // mat4 par os
-        rhi::BindGroupHandle group;
+        std::shared_ptr<renderer::SkinnedGeometry::Output> output; // sa place dans la sortie commune aux copies
     };
-    rhi::Device *device_ = nullptr;
     renderer::PipelineCache *pipelines_ = nullptr;
     std::shared_ptr<renderer::ShaderProgram> program_;
     assets::RenderModel *render_ = nullptr;
     std::vector<int> parents_;
     std::vector<assets::SkinData> skins_;
     std::vector<Entry> entries_;
+    std::vector<core::Mat4> world_; // travail de `setPose`
 };
 
 } // namespace orosmo::anim
