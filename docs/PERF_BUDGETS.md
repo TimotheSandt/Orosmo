@@ -262,6 +262,29 @@ Compilateur Intel (Mesa 26.1.6) : `shadow_half.comp` 3 868 instructions et 62 bo
 Essais non gardés : lire le repère à demi-résolution au lieu de la profondeur pleine (−0,03 ms) ; ne plus lire le tampon des lumières
 dans « shadow.half » (dans le bruit) ; moyenne des bloqueurs en distance, comme avant (image à 1/255 près, mais « shadow.half » +0,3 ms).
 
+### Ombres de contact et lumières à ombre (2026-12-23, G1450, G1451, G1453)
+
+Banc : une pièce, neuf blocs, soleil et ombres douces à demi-résolution, plus l'effet nommé ; release, 1430 × 1683, Vulkan, sans fenêtre, 10e
+centile, médiane de deux tours entrelacés. La fréquence du GPU changeait d'un lancement à l'autre (machine partagée) : chaque temps est rapporté
+à une passe témoin du même lancement (`post.tonemap`, 0,22 ms au repos). À comparer entre colonnes. Images identiques à l'octet partout.
+
+| Ajouté à la pièce | Image entière, avant | Après | | Passes concernées |
+| --- | ---: | ---: | ---: | --- |
+| Ombres de contact | 4,43 ms | **3,21 ms** | −28 % | `scene` 2,62 → 1,21, recopie de la profondeur 0,29 → 0, `shadow.contact*` 0 → 0,47 |
+| Ombres de contact, 100 cubes | 5,17 ms | **3,93 ms** | −24 % | `scene` 3,23 → 1,43, recopie 0,29 → 0, `shadow.contact*` 0 → 0,93 |
+| 1 lampe ponctuelle à ombre | 3,19 ms | 3,03 ms | −5 % | `shadow.half` 0,62 → 0,43 |
+| 4 lampes ponctuelles à ombre | 4,90 ms | **4,33 ms** | −12 % | `shadow.half` 1,11 → 0,52 |
+| 2 projecteurs à ombre | 2,79 ms | 2,62 ms | −6 % | `shadow.half` 0,54 → 0,37 |
+| 8 projecteurs à ombre | 5,01 ms | 4,79 et 5,57 ms | bruit | `shadow.half` 0,64 → 0,43 ; cinq projecteurs restent calculés dans la scène |
+| 2 lampes de surface à ombre | 2,87 ms | 2,65 ms | −8 % | `shadow.half` 0,61 → 0,38 |
+| 8 lampes de surface à ombre | 6,07 ms | 5,68 ms | −6 % | `shadow.half` 0,74 → 0,40 |
+| 1 lampe ponctuelle qui bouge, 1 000 cubes | 4,85 à 5,93 ms | 4,40 à 4,59 ms | −10 % environ | `shadow.half` 0,73 → 0,47, `shadow.atlas` 0,17 → 0,13, 1 129 → 576 appels de dessin dans les ombres |
+| Rien (contrôle) | 2,17 à 2,46 ms | 2,20 ms | bruit | |
+
+Essais non gardés (ombres de contact, 100 cubes, coût des passes de contact rapporté au témoin) : carrés de 8 pixels au lieu de 16 (0,88 contre
+0,93, dans le bruit, et plus cher sur un sol nu) ; second test pour chaque bloc de 2 × 2 pixels (−3 %) ; marche limitée aux pas où un
+objet peut se trouver (aucun effet). Boucle des vues : rejet avant les autres calculs (G1452), `shadow.half` 30 % plus lent.
+
 ### Sondes de l'éclairage global (2026-12-22, G1330 à G1332)
 
 Même scène et même taille, Vulkan, trois tours entrelacés, médianes ; chaque passe est rapportée à `post.bloom.composite` du même lancement
