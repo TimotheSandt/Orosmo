@@ -11,7 +11,9 @@
 #include <orosmo/app/render_components.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/system.hpp>
+#include <orosmo/renderer/culling.hpp>
 #include <orosmo/renderer/gpu_buffer.hpp>
+#include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
@@ -24,9 +26,11 @@
 #include <orosmo/scene/transform.hpp>
 #include <orosmo/scene/world.hpp>
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -101,6 +105,7 @@ namespace
 
 constexpr std::uint32_t kSlots = rhi::kLowBindingsPerGroup; // set 0 only, slots 0 to 7
 constexpr std::uint32_t kMaxPlaneResolution = 1024;
+constexpr std::uint32_t kPlaneTile = 16; // cells per side of a tile of a height plane (simple_height.vert, kTile)
 constexpr std::size_t kMaxCachedGroups = 512;
 
 rhi::Format rhiFormat(GpuFormat format) noexcept
@@ -707,7 +712,8 @@ class ComputeHub
     }
     void execute(Command &command, rhi::CommandEncoder &encoder, std::uint64_t frame);
     void drawPlanes(app::RenderFrame &frame);
-    std::shared_ptr<rd::ShaderProgram> planeProgram();
+    std::shared_ptr<rd::ShaderProgram> planeProgram(bool areaLights);
+    bool planeIndices(); // made once ; false : failed (logged)
     void dropCommand(Command &command)
     {
         device_.destroy(command.staging);
@@ -728,7 +734,9 @@ class ComputeHub
     std::vector<PendingRead> pending_;
     std::map<std::vector<std::uint64_t>, rhi::BindGroupHandle> groups_;
     rd::RenderFeature *feature_ = nullptr;
-    std::shared_ptr<rd::ShaderProgram> planeProgram_; // simple_height.vert / .frag
+    // simple_height.vert / .frag : without, then with the calculation of area lights (loaded when a scene has one, G1463)
+    std::array<std::shared_ptr<rd::ShaderProgram>, 2> planePrograms_;
+    rd::GpuBuffer planeIndices_; // one tile, the same for every plane (G1463)
     bool planeFailed_ = false;
 };
 
@@ -1107,7 +1115,8 @@ void ComputeHub::releaseAll()
         feature_ = nullptr;
     }
     pipelines_->clear();
-    planeProgram_.reset();
+    planePrograms_ = {};
+    planeIndices_.reset();
 }
 
 // ── Height planes ────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -1125,20 +1134,51 @@ struct HeightPush
 static_assert(sizeof(HeightPush) == 112);
 } // namespace
 
-std::shared_ptr<rd::ShaderProgram> ComputeHub::planeProgram()
+std::shared_ptr<rd::ShaderProgram> ComputeHub::planeProgram(bool areaLights)
 {
-    if (planeProgram_ || planeFailed_)
-        return planeProgram_;
+    std::shared_ptr<rd::ShaderProgram> &program = planePrograms_[areaLights ? 1 : 0];
+    if (program || planeFailed_)
+        return program;
+    const std::vector<rd::Define> defines =
+        areaLights ? std::vector<rd::Define>{} : std::vector<rd::Define>{{"OROSMO_NO_AREA_LIGHTS", "1"}};
     const fs::path dir = app_.renderContext().shaderDirectory();
-    auto loaded = app_.renderContext().library().loadGraphics(dir / "simple_height.vert", dir / "simple_height.frag");
+    auto loaded = app_.renderContext().library().loadGraphics(dir / "simple_height.vert", dir / "simple_height.frag", defines);
     if (!loaded)
     {
         planeFailed_ = true;
         LOG_ERROR(1, "heightPlane: " + loaded.error().message);
         return nullptr;
     }
-    planeProgram_ = *loaded;
-    return planeProgram_;
+    program = *loaded;
+    return program;
+}
+
+// The two triangles of each cell of one tile, row by row : a vertex is computed once for the six triangles around it.
+bool ComputeHub::planeIndices()
+{
+    if (planeIndices_.valid())
+        return true;
+    std::vector<std::uint16_t> indices;
+    indices.reserve(std::size_t{kPlaneTile} * kPlaneTile * 6);
+    const auto at = [](std::uint32_t x, std::uint32_t z) { return static_cast<std::uint16_t>(z * (kPlaneTile + 1) + x); };
+    for (std::uint32_t z = 0; z < kPlaneTile; ++z)
+        for (std::uint32_t x = 0; x < kPlaneTile; ++x)
+            for (const std::uint16_t i : {at(x, z), at(x, z + 1), at(x + 1, z), at(x + 1, z), at(x, z + 1), at(x + 1, z + 1)})
+                indices.push_back(i);
+    rhi::BufferDesc desc;
+    desc.size = indices.size() * sizeof(std::uint16_t);
+    desc.usage = rhi::BufferUsage::kIndex;
+    desc.debugName = "oro.heightPlane.indices";
+    auto made = rd::GpuBuffer::create(device_, desc, std::as_bytes(std::span(indices)));
+    if (!made)
+    {
+        planeFailed_ = true;
+        planePrograms_ = {};
+        LOG_ERROR(1, "heightPlane: " + made.error().message);
+        return false;
+    }
+    planeIndices_ = std::move(*made);
+    return true;
 }
 
 void ComputeHub::drawPlanes(app::RenderFrame &frame)
@@ -1150,13 +1190,28 @@ void ComputeHub::drawPlanes(app::RenderFrame &frame)
         return;
     scn::World &world = app_.world();
     const orosmo::core::WorldPosition origin(glm::dvec3(info->cameraOrigin));
+    // The view of the picture, from the origin of the camera-relative drawing.
+    const glm::mat4 view = frame.camera.viewMatrix() * glm::translate(glm::mat4(1.0f), info->cameraOrigin);
+    const rd::Frustum frustum = rd::Frustum::fromMatrix(frame.camera.projectionMatrix() * view);
+    const bool areaLights = std::ranges::any_of(app_.sceneSystem().lights().lights(), [](const rd::Light &light)
+                                                { return light.type == rd::LightType::kRect || light.type == rd::LightType::kDisk; });
     for (Plane &plane : planes_)
     {
         const scn::Transform *transform = world.alive(plane.entity) ? world.transform(plane.entity) : nullptr;
         if (transform == nullptr || plane.heights->hub == nullptr)
             continue;
-        const std::shared_ptr<rd::ShaderProgram> program = planeProgram();
-        if (!program)
+        const glm::mat4 model = scn::relativeMatrix(*transform, origin);
+        // Out of the picture : known only for heights in [0, 1] (a float image may hold anything).
+        if (plane.heights->format == GpuFormat::RGBA8)
+        {
+            const glm::vec3 half{0.5f * std::abs(plane.desc.size.x), 0.0f, 0.5f * std::abs(plane.desc.size.z)};
+            const float top = plane.desc.size.y;
+            const rd::Aabb box{{-half.x, std::min(top, 0.0f), -half.z}, {half.x, std::max(top, 0.0f), half.z}};
+            if (frustum.test(box.transformed(model)) == rd::CullResult::kOutside)
+                continue;
+        }
+        const std::shared_ptr<rd::ShaderProgram> program = planeProgram(areaLights);
+        if (!program || !planeIndices())
             return;
         rd::GraphicsState state;
         state.raster.cull = rhi::CullMode::kNone;
@@ -1176,7 +1231,7 @@ void ComputeHub::drawPlanes(app::RenderFrame &frame)
         {
             LOG_ERROR(1, "heightPlane: " + pipeline.error().message);
             planeFailed_ = true;
-            planeProgram_.reset();
+            planePrograms_ = {};
             return;
         }
         const bool colored = plane.colors && plane.colors->hub != nullptr;
@@ -1191,20 +1246,23 @@ void ComputeHub::drawPlanes(app::RenderFrame &frame)
         std::uint32_t n = plane.desc.resolution != 0 ? plane.desc.resolution : std::min(plane.heights->width, kMaxPlaneResolution);
         n = std::clamp(n, 2u, kMaxPlaneResolution);
         HeightPush push{};
-        push.model = scn::relativeMatrix(*transform, origin);
+        push.model = model;
         push.size = {plane.desc.size.x, plane.desc.size.y, plane.desc.size.z, static_cast<float>(n)};
         push.color = {plane.desc.color.r, plane.desc.color.g, plane.desc.color.b, plane.desc.color.a};
         push.flags = {colored ? 1 : 0, 0, 0, 0};
-        const std::uint32_t vertices = (n - 1) * (n - 1) * 6;
+        const std::uint32_t side = (n - 1 + kPlaneTile - 1) / kPlaneTile;
+        const std::uint32_t tiles = side * side;
+        const rhi::BufferHandle indices = planeIndices_.handle();
         const rhi::PipelineHandle handle = *pipeline;
         auto recorded = frame.scene.drawCustom(
-            [handle, group, push, vertices](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
+            [handle, group, push, indices, tiles](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
             {
                 e.setPipeline(handle);
                 e.setBindGroup(0, frameGroup);
                 e.setBindGroup(1, group);
                 e.setPushConstants(std::as_bytes(std::span(&push, 1)));
-                e.draw(vertices);
+                e.setIndexBuffer(indices, rhi::IndexType::kUint16);
+                e.drawIndexed(kPlaneTile * kPlaneTile * 6, tiles);
                 return {};
             });
         if (!recorded)
