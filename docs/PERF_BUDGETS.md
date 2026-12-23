@@ -471,21 +471,27 @@ les deux agrandissements, les témoins tournent sur une image plus petite, donc 
 | TAA : `aa.taa.resolve` | 1,29 ms | **0,91 ms** |
 | TAA : `aa.taa.copy` | 0,19 ms | 0 |
 | TAA : total de l'image | 2,75 ms | 2,17 ms |
-| TAAU à 0,67 : passe `upscale` | 1 | **0,55** |
-| TAAU à 0,67 : total de l'image | 1 | 0,65 |
+| TAAU à 0,67 : passe `upscale` | 1 | **0,61** |
+| TAAU à 0,67 : total de l'image (temps bruts, GPU stable) | 2,84 ms | 1,98 ms |
 | SMAA : ses passes ensemble | 0,59 ms | **0,46 ms** |
 | SMAA : dont marquage des carrés, poids, mélange et retour | 0 ; 0,19 ; 0,23 ms | 0,05 ; 0,13 ; 0,10 ms |
 | SMAA : total de l'image | 1,64 ms | 1,53 ms |
 | FSR 1 à 0,67 : passe `upscale` | 1 | 0,97 |
 
 Compilateur Intel (Mesa 26.1.6) : `taa_resolve.frag` 675 instructions et 34 lectures ou écritures → 561 et 24, en SIMD16 ; `taau_resolve.frag`
-735 et 29 en SIMD8 → 622 et 23 en SIMD16 ; EASU 442 et 14 en SIMD8 → 443 et 13 en SIMD16.
+735 et 29 en SIMD8 → 737 et 26 en SIMD16 ; EASU 442 et 14 en SIMD8 → 443 et 13 en SIMD16.
 
-Image, après le même nombre d'images : SMAA, FXAA et FSR 1 identiques à l'octet, Vulkan et OpenGL. TAA et TAAU : des pixels isolés changent (arrondis). Image de mesure
-(2,4 millions de pixels) : TAA 4 pixels au-delà d'un niveau, 2/255 au plus ; TAAU 41 pixels, 10/255 au plus. Seconde image, plus chargée
-(605 000 pixels) : TAA 20 pixels sous Vulkan et 70 sous OpenGL, 6/255 au plus ; TAAU 71 et 74 pixels, 24/255 au plus.
+Avec la démo (`--post hdr`, trois tours, temps ramenés à la même passe `scene`), où le dernier effet écrit maintenant la sortie lui-même : sans
+anticrénelage 0,80 → 0,56 ms, FXAA 1,08 → 0,87 ms, SMAA 1,50 → 1,30 ms. SMAA par carrés dans la cour de la démo, pleine de contours : aucun gain.
 
-Essais non gardés : couleurs du TAA en demi-flottants (`float16_t` : 602 instructions au lieu de 561, non mesuré en temps) ; marquage du SMAA par
+Image, après le même nombre d'images. SMAA, FXAA et FSR 1 : identiques à l'octet, Vulkan et OpenGL. TAAU : 4 pixels sur 2,4 millions au-delà d'un
+niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA, scène fixe : 4 pixels, 2/255. **TAA, foule animée : 507 pixels
+au-delà d'un niveau, 41 au-delà de 8, 103/255 au plus**, surtout dans la foule, dont il voit maintenant la profondeur (elle n'écrit pas les AOV).
+Face à une image suréchantillonnée 4 × 4, l'erreur quadratique de ces pixels baisse de 11,7 à 10,3.
+
+Essais non gardés : TAAU avec encore moins de calculs (622 instructions, passe × 0,55, soit 0,12 ms de moins), car l'historique est sensible aux
+arrondis : 1 641 pixels des contours changeaient dans la foule animée, 45/255 au plus, sans être plus près de la référence (6,867 contre 6,865) ;
+couleurs du TAA en demi-flottants (`float16_t` : 602 instructions au lieu de 561, non mesuré en temps) ; marquage du SMAA par
 carrés de 32 pixels, 289 lectures chacun (0,15 ms : trop peu de fils, qui attendent leurs lectures ; 0,09 ms avec 25 lectures par carré de 8, 0,05
 avec 16).
 

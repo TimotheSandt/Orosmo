@@ -386,8 +386,12 @@ toutes font moins de travail :
 
 </Mesures>
 
-L'agrandissement TAAU, lui, prend 45 % de temps en moins. L'image reste la même : identique à l'octet pour SMAA, FXAA et FSR 1 ;
-quelques dizaines de pixels isolés, sur plus d'un demi-million, bougent un peu pour le TAA et le TAAU.
+L'agrandissement TAAU, lui, prend 39 % de temps en moins. Dans la démo, tout effet qui passe en dernier fait gagner 0,2 ms de plus, sans la
+copie finale.
+
+L'image est identique à l'octet pour SMAA, FXAA et FSR 1, et à quelques pixels près pour le TAAU. Le TAA change un peu dans une foule
+animée : il voit maintenant la profondeur des personnages au lieu de celle du décor derrière eux, et s'approche davantage d'une image calculée
+seize fois plus finement.
 
 ## Tout le code formaté d'un coup
 
