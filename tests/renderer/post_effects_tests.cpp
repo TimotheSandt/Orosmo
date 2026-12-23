@@ -539,6 +539,63 @@ void main()
         }
     }
 
+    TEST_CASE("G1440 auto exposure on a large picture: one pixel out of histogramStep squared, same exposure as every pixel")
+    {
+        CHECK(rd::histogramStep(40, 24) == 1u);
+        CHECK(rd::histogramStep(1920, 511) == 1u); // tous les pixels jusqu'à 511 de petit côté
+        CHECK(rd::histogramStep(1430, 1683) == 5u);
+        CHECK(rd::histogramStep(1920, 1080) == 4u);
+        // Image difficile : dégradé, colonnes claires d'un pixel tous les quatre pixels (le pas de cette taille), damier d'un pixel, lampe.
+        const Extent2D size{1100, 1030};
+        REQUIRE(rd::histogramStep(size.width, size.height) == 4u);
+        std::vector<glm::vec4> pixels;
+        pixels.reserve(std::size_t{size.width} * size.height);
+        for (std::uint32_t y = 0; y < size.height; ++y)
+        {
+            for (std::uint32_t x = 0; x < size.width; ++x)
+            {
+                float v = 0.02f + 0.6f * static_cast<float>(x) / static_cast<float>(size.width);
+                v = y < 300 && x % 4 == 0 ? 6.0f : v;
+                v = y > 700 && (x + y) % 2 == 0 ? 0.01f : v;
+                v = x > 900 && x < 960 && y > 400 && y < 460 ? 30.0f : v;
+                pixels.push_back({v, v * 0.9f, v * 0.7f, 1.0f});
+            }
+        }
+        FOR_EACH_BACKEND(backend)
+        {
+            PostGpu g(backend);
+            REQUIRE(g.gpu.device);
+            if (!rd::AutoExposureFeature::supportedBy(g.gpu->capabilities()))
+            {
+                MESSAGE("no compute: auto exposure skipped");
+                continue;
+            }
+            const auto feature = tests::valueOf(rd::AutoExposureFeature::create(g.context));
+            const rd::AutoExposureSettings s = feature->settings();
+            std::vector<std::uint32_t> every(rd::kHistogramBins, 0);
+            for (const glm::vec4 &c : pixels)
+            {
+                ++every[rd::histogramBin(rd::luminance(glm::vec3(roundHalf(c))), s.minLog2, s.maxLog2)];
+            }
+            const TextureHandle scene = hdrTexture(g.gpu, size, pixels);
+            runEffects(g, {feature.get()}, scene, Format::kRGBA16Float, size);
+            const auto bins = tests::valueOf(feature->readHistogram());
+            std::uint64_t counted = 0;
+            for (const std::uint32_t n : bins)
+            {
+                counted += n;
+            }
+            CHECK(counted > size.width * size.height / 16 - size.width); // les carrés entamés du bord n'ont pas toujours leur pixel
+            CHECK(counted <= (size.width / 4 + 1) * (size.height / 4 + 1));
+            const float exact = rd::targetExposure(rd::histogramAverageLuminance(every, s.minLog2, s.maxLog2), s.key, s.minEv, s.maxEv);
+            const auto state = tests::valueOf(feature->readExposure());
+            MESSAGE(std::string(tests::backendName(backend)), ": exposure ", state.target, ", every pixel ", exact);
+            CHECK(state.target == doctest::Approx(exact).epsilon(0.005));
+            g.gpu->destroy(scene);
+            g.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("color grading: an identity LUT leaves the image unchanged, a channel-rotating LUT is sampled on the right axes")
     {
         // Image LDR (RGBA8) avec les 256 niveaux par canal : identité = octets identiques.

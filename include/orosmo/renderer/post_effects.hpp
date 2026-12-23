@@ -143,7 +143,7 @@ class AutoExposureFeature final : public PostEffect
   public:
     static constexpr const char *kName = "post.auto-exposure";
     static constexpr const char *kExposureBuffer = "post.exposure";   // tampon (vec4) lu par le tonemapping
-    static constexpr const char *kHistogramBuffer = "post.histogram"; // 256 uint
+    static constexpr const char *kHistogramBuffer = "post.histogram"; // 256 uint, un pixel compté sur histogramStep()² (G1440)
     static core::Result<std::unique_ptr<AutoExposureFeature>> create(std::shared_ptr<PostContext> context);
     ~AutoExposureFeature() override;
 
@@ -163,6 +163,8 @@ class AutoExposureFeature final : public PostEffect
   private:
     explicit AutoExposureFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    std::optional<std::uint64_t> declareSignature() const override;
+    core::Result<> run(RenderPassContext &ctx, rhi::TextureHandle scene, rhi::Extent2D size);
 
     AutoExposureSettings settings_;
     std::shared_ptr<ShaderProgram> clear_;
