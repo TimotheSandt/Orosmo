@@ -262,6 +262,30 @@ Compilateur Intel (Mesa 26.1.6) : `shadow_half.comp` 3 868 instructions et 62 bo
 Essais non gardés : lire le repère à demi-résolution au lieu de la profondeur pleine (−0,03 ms) ; ne plus lire le tampon des lumières
 dans « shadow.half » (dans le bruit) ; moyenne des bloqueurs en distance, comme avant (image à 1/255 près, mais « shadow.half » +0,3 ms).
 
+### Ombres de contact et lumières à ombre (2026-12-23, G1450, G1451, G1453)
+
+Banc : une pièce, neuf blocs, soleil et ombres douces à demi-résolution, plus l'effet nommé ; release, 1430 × 1683, Vulkan, sans fenêtre, 10e
+centile, médiane de deux tours entrelacés. La fréquence du GPU changeait d'un lancement à l'autre (machine partagée) : chaque temps est rapporté
+à une passe témoin du même lancement (`post.tonemap`, 0,22 ms au repos). À comparer entre colonnes. Images identiques à l'octet partout
+(ombres de contact avec le TAA : 117 pixels sur 800 000 au-delà d'un niveau, 14/255 au plus).
+
+| Ajouté à la pièce | Image entière, avant | Après | | Passes concernées |
+| --- | ---: | ---: | ---: | --- |
+| Ombres de contact | 4,43 ms | **3,21 ms** | −28 % | `scene` 2,62 → 1,21, recopie de la profondeur 0,29 → 0, `shadow.contact*` 0 → 0,47 |
+| Ombres de contact, 100 cubes | 5,17 ms | **3,93 ms** | −24 % | `scene` 3,23 → 1,43, recopie 0,29 → 0, `shadow.contact*` 0 → 0,93 |
+| 1 lampe ponctuelle à ombre | 3,19 ms | 3,03 ms | −5 % | `shadow.half` 0,62 → 0,43 |
+| 4 lampes ponctuelles à ombre | 4,90 ms | **4,33 ms** | −12 % | `shadow.half` 1,11 → 0,52 |
+| 2 projecteurs à ombre | 2,79 ms | 2,62 ms | −6 % | `shadow.half` 0,54 → 0,37 |
+| 8 projecteurs à ombre | 5,01 ms | 4,79 et 5,57 ms | bruit | `shadow.half` 0,64 → 0,43 ; cinq projecteurs restent calculés dans la scène |
+| 2 lampes de surface à ombre | 2,87 ms | 2,65 ms | −8 % | `shadow.half` 0,61 → 0,38 |
+| 8 lampes de surface à ombre | 6,07 ms | 5,68 ms | −6 % | `shadow.half` 0,74 → 0,40 |
+| 1 lampe ponctuelle qui bouge, 1 000 cubes | 4,85 à 5,93 ms | 4,40 à 4,59 ms | −10 % environ | `shadow.half` 0,73 → 0,47, `shadow.atlas` 0,17 → 0,13, 1 129 → 576 appels de dessin dans les ombres |
+| Rien (contrôle) | 2,17 à 2,46 ms | 2,20 ms | bruit | |
+
+Essais non gardés (ombres de contact, 100 cubes, coût des passes de contact rapporté au témoin) : carrés de 8 pixels au lieu de 16 (0,88 contre
+0,93, dans le bruit, et plus cher sur un sol nu) ; second test pour chaque bloc de 2 × 2 pixels (−3 %) ; marche limitée aux pas où un
+objet peut se trouver (aucun effet). Boucle des vues : rejet avant les autres calculs (G1452), `shadow.half` 30 % plus lent.
+
 ### Sondes de l'éclairage global (2026-12-22, G1330 à G1332)
 
 Même scène et même taille, Vulkan, trois tours entrelacés, médianes ; chaque passe est rapportée à `post.bloom.composite` du même lancement
@@ -496,6 +520,47 @@ Ce qui reste dans la passe `scene` avec la demi-résolution (1,8 ms), par élimi
 Essais non gardés : deux boucles à part, les lampes ombrées après les ombres (44,6 contre 44,4) ; ombres en pleine résolution calculées
 d'avance (58,2 contre 57,9) ; repli de la tuile à 25 ou 12 % d'écart entre voisins au lieu de 6 (38,3 partout, plus de pixels changés) ;
 passe `area.half` en deux temps, de loin puis de près (le compilateur reste en SIMD8).
+
+### Anticrénelage et mise à l'échelle (2026-12-23, G1430 à G1436)
+
+Banc de comparaison hors du dépôt (une pièce fixe, bloom et tonemapping), release, 1430 × 1683, Vulkan, 10e centile de 80 images, médiane de trois ou
+quatre tours en ordre alterné. La machine était partagée et la fréquence du GPU changeait d'un lancement à l'autre : chaque lancement est
+ramené à la même durée de deux passes témoins (`post.tonemap` + `post.bloom.down0`, 0,39 ms). À comparer entre colonnes seulement ; pour
+les deux agrandissements, les témoins tournent sur une image plus petite, donc seul le rapport compte.
+
+| | Avant | Après |
+| --- | ---: | ---: |
+| TAA : `aa.taa.resolve` | 1,29 ms | **1,05 ms** |
+| TAA : `aa.taa.copy` | 0,19 ms | 0 |
+| TAA : total de l'image, dont 0,14 ms gagnées par les lampes (G1420) | 2,75 ms | 2,17 ms |
+| TAA avec `TaaSettings::sceneDepth` (option, G1436) : total | | 2,06 ms (contre 2,16 éteinte, même série) |
+| TAAU à 0,67 : passe `upscale` | 1 | **0,61** |
+| TAAU à 0,67 : total de l'image (temps bruts, GPU stable) | 2,84 ms | 1,98 ms |
+| SMAA : ses passes ensemble | 0,59 ms | **0,46 ms** |
+| SMAA : dont marquage des carrés, poids, mélange et retour | 0 ; 0,19 ; 0,23 ms | 0,05 ; 0,13 ; 0,10 ms |
+| SMAA : total de l'image | 1,64 ms | 1,53 ms |
+| FSR 1 à 0,67 : passe `upscale` | 1 | 0,97 |
+
+Compilateur Intel (Mesa 26.1.6) : `taa_resolve.frag` 675 instructions et 34 lectures ou écritures → 619 et 24, en SIMD16 ; `taau_resolve.frag`
+735 et 29 en SIMD8 → 737 et 26 en SIMD16 ; EASU 442 et 14 en SIMD8 → 443 et 13 en SIMD16.
+
+Avec la démo (`--post hdr`, trois tours, temps ramenés à la même passe `scene`), où le dernier effet écrit maintenant la sortie lui-même : sans
+anticrénelage 0,80 → 0,56 ms, FXAA 1,08 → 0,87 ms, SMAA 1,50 → 1,30 ms. SMAA par carrés dans la cour de la démo, pleine de contours : aucun gain.
+
+Image, après le même nombre d'images. SMAA, FXAA et FSR 1 : identiques à l'octet, Vulkan et OpenGL. TAAU : 4 pixels sur 2,4 millions au-delà d'un
+niveau, 8/255 au plus ; foule animée (691 000 pixels), 48 pixels, 13/255. TAA : identique à l'octet sur l'image de mesure ; foule animée,
+1 pixel à 2/255 sous Vulkan, 1/255 au plus sous OpenGL.
+
+**Option `TaaSettings::sceneDepth`** (`--taa-scene-depth on`, G1436) : environ 0,10 ms par image sur 2,16 (−4 %, six tours : 0,06 dans la passe du TAA, 0,03 dans la scène et sa pré-passe). Foule animée : 73 pixels sur 691 000 au-delà d'un niveau, 36 au-delà de 8, 103/255 au plus. Tout vient de la foule, qui n'écrit
+pas les AOV et que le TAA voit alors à sa vraie profondeur : avec l'AOV, l'écart tombe à 1/255. Face à une image suréchantillonnée 4 × 4, l'erreur
+quadratique des pixels changés baisse (28,1 → 23,7).
+
+Essais non gardés : TAAU avec encore moins de calculs (622 instructions, passe × 0,55, soit 0,12 ms de moins), car l'historique est sensible aux
+arrondis : 1 641 pixels des contours changeaient dans la foule animée, 45/255 au plus, sans être plus près de la référence (6,867 contre 6,865) ;
+TAA à 561 instructions (facteurs du passage en YCoCg réunis, centre compté en premier) : environ 0,1 ms de moins, mais 436 pixels de contours changés dans
+la foule animée, 18/255 au plus ; couleurs du TAA en demi-flottants (`float16_t` : 602 instructions au lieu de 561, non mesuré en temps) ; marquage du SMAA par
+carrés de 32 pixels, 289 lectures chacun (0,15 ms : trop peu de fils, qui attendent leurs lectures ; 0,09 ms avec 25 lectures par carré de 8, 0,05
+avec 16).
 
 ### Boucle des lumières (2026-12-23, G1420 à G1423)
 

@@ -33,6 +33,36 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, performances : anticrénelage et mise à l'échelle (`fix/M10bis-perf3-temporel`, G1430 à G1436)
+
+Branche `fix/M10bis-perf3-temporel` (2026-12-23), depuis `dev`. L'état des identifiants de `docs/02` ne change pas.
+- **TAA** (G1430) : l'historique devient la couleur de scène, sans copie (`RenderFeature::sceneColorUse`, `RenderGraphBuilder::handOffSceneColor`) ;
+  information sur 8 octets au lieu de 16 ; `taa_resolve.frag` allégé, mêmes étapes, même image.
+- **Option** (G1436, éteinte) : `TaaSettings::sceneDepth`, `--taa-scene-depth on` : profondeur de la scène au lieu d'un AOV ; l'image change dans une foule.
+- **TAAU** (G1431) : SIMD16 au lieu de SIMD8 sur Intel, sortie écrite par la passe de résolution.
+- **FSR 1** (G1432) : EASU en SIMD16, mêmes texels.
+- **FXAA et SMAA** (G1433) : derniers effets de l'image, ils écrivent droit dans la sortie ; graphe gardé d'une image à l'autre.
+- **SMAA** (G1434) : poids et mélange seulement dans les carrés qui ont un contour (`smaa_tiles.*`).
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : TAA 1,29 → 1,05 ms et plus de copie ; passe du TAAU × 0,61 ; SMAA 0,59 → 0,46 ms ; démo avec post-traitement −0,2 ms (plus de copie finale).
+- **Image** : SMAA, FXAA et FSR 1 identiques à l'octet ; TAA identique dans une scène fixe, un pixel à 2/255 dans une foule animée ; TAAU, quelques pixels isolés.
+- **Tests** : « G1430 », « G1433 », « G1434 », « G1436 » (`tests/renderer/antialiasing_tests.cpp`, `camera_effects_tests.cpp`), « G1431 » (`taau_tests.cpp`), OpenGL et Vulkan. Commande :
+  `cd apps/demo && ./bin/tests/tests -tc="G143*"`. Démo : `make run ARGS="--post full --aa taa"`.
+
+## M10 bis, performances : ombres de contact et lumières à ombre (`fix/M10bis-perf3-ombres`, G1450, G1451, G1453)
+
+Branche `fix/M10bis-perf3-ombres` (2026-12-23), vers `dev`.
+- **Ombres de contact** (G1450) : avec les ombres à demi-résolution, marche faite avant la scène dans la profondeur de la pré-passe, seulement
+  dans les carrés de 16 × 16 pixels où quelque chose dépasse sur le chemin des rayons (`shadow_contact_tiles.comp`,
+  `shadow_contact_reach.comp`, `shadow_contact.comp`) ; le matériau lit un bit par pixel (`OROSMO_CONTACT_MASK`). Plus de recopie de la
+  profondeur ni de retard d'une image. Repli automatique quand un dessin opaque manque à la pré-passe (`RenderFeature::observePrepass`).
+- **Lampes à ombre** : « shadow.half » s'arrête à la portée et au cône de la lumière (G1451) ; ses vues ne dessinent que les objets à sa
+  portée (`ShadowFeature`, G1453).
+- **Mesuré** : `docs/PERF_BUDGETS.md`, « Ombres de contact et lumières à ombre ».
+- **Image** : identique à l'octet dans le banc (Vulkan et OpenGL, verre et objets mélangés compris), sauf avec le TAA (117 pixels sur 800 000
+  au-delà d'un niveau, 14/255 au plus) ; dans le test, 0 à 2 pixels sur 77 760 par vue.
+- **Tests** : « G1450 contact shadows before the scene… » (cinq caméras, dont une orthographique, comparées à l'ancienne marche ; aucun retard ;
+  repli), « G1450 …, with a glass and a blended object… » (`simple_light_tests.cpp`) et « G1453 a local light draws only the casters it can light… », OpenGL et Vulkan.
+
 ## M10 bis, performances : boucle des lumières, lampes de surface en forward+ (`fix/M10bis-perf3-lampes`, G1420 à G1423)
 
 Branche `fix/M10bis-perf3-lampes` (2026-12-23), sur `dev` (#202).

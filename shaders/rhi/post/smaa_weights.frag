@@ -23,6 +23,7 @@ layout(set = 1, binding = 0) uniform sampler2D edgesTexture;
 layout(push_constant) uniform Push
 {
     vec4 params; // x : pas de recherche orthogonale, y : pas de recherche diagonale (0 : pas de diagonales), z : arrondi des coins
+    vec4 target; // smaa_tiles.vert
 } pc;
 
 layout(location = 0) in vec2 uv;

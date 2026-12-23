@@ -395,6 +395,64 @@ moteur (`game.setAreaLightHalfResolution(true)` pour l'allumer), et allumé dans
 Une lampe qui projette une ombre reste calculée pour chaque pixel, mais elle ne ralentit plus les autres : avant, une seule lampe ombrée
 ramenait toutes les lampes dans la boucle la plus lente du shader.
 
+## Un anticrénelage moins cher
+
+Quatre techniques lissent les bords en escalier (*anti-aliasing*) ou agrandissent une image rendue plus petite. Aucune ne change de recette,
+toutes font moins de travail :
+
+- **TAA** : il mélange l'image avec les précédentes, qu'il doit donc garder. Il écrivait son résultat, puis le recopiait pour les effets
+  suivants. Ils lisent maintenant directement l'image gardée. Ce qu'il retient de chaque pixel prend aussi deux fois moins de place.
+- **TAAU** : le même principe, à la taille de l'écran. Son programme gardait trop de valeurs à la fois pour que la carte Intel traite seize
+  pixels ensemble (*SIMD16*) ; elle n'en traitait que huit. Relire neuf pixels dans un cas rare, au lieu de les garder tout le temps,
+  suffit à débloquer les seize.
+- **SMAA** : après avoir cherché les bords, il parcourait et réécrivait l'image entière. Il ne touche plus qu'aux carrés de 32 pixels qui
+  ont un bord : un sur dix dans la scène de mesure.
+- **FXAA et SMAA**, quand ils passent en dernier, écrivent droit dans l'image affichée : une copie plein écran de moins.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre ; 10e centile de 80 images, médiane de trois ou quatre tours en ordre alterné, temps ramenés à la même fréquence du GPU par deux passes témoins" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| TAA, copie comprise | 1,48 | 1,05 |
+| SMAA | 0,59 | 0,46 |
+
+</Mesures>
+
+L'agrandissement TAAU, lui, prend 39 % de temps en moins. Dans la démo, tout effet qui passe en dernier fait gagner 0,2 ms de plus, sans la
+copie finale.
+
+L'image est identique à l'octet pour SMAA, FXAA et FSR 1, et à quelques pixels près pour le TAA et le TAAU.
+
+En option, le TAA peut lire la profondeur de la scène au lieu d'en demander une deuxième (`TaaSettings::sceneDepth`, `--taa-scene-depth on`
+dans la démo) : environ 0,1 ms de moins par image. Il voit alors les personnages d'une foule à leur vraie place, et leurs pixels changent un peu. C'est éteint par défaut.
+
+## Des ombres de contact qui ne cherchent que là où il y a un contact
+
+L'ombre de contact (*contact shadow*) noircit le pied d'un objet posé au sol. Pour chaque pixel éclairé par le soleil, le shader avançait de
+douze petits pas vers la lumière en regardant, à chaque pas, si un objet cachait le chemin. Sur un sol nu, douze lectures pour rien.
+
+Le moteur découpe maintenant l'image en carrés de 16 pixels de côté et se demande d'abord si quelque chose **dépasse** du sol sur le chemin
+de la lumière. Rien ne dépasse : aucun pixel du carré ne peut être caché, et la recherche est sautée. Ce n'est pas une approximation :
+l'image est la même, à l'octet près (avec l'anticrénelage temporel, une centaine de pixels sur 800 000 bougent). La recherche se fait aussi avant de dessiner la scène, dans la profondeur de l'image en cours : l'ombre
+d'un objet qui bouge n'a plus une image de retard.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, ombres douces à demi-résolution, 10e centile, médiane de deux tours entrelacés, temps rapportés à une passe témoin du même lancement" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Ombres de contact, une pièce et neuf blocs | 1,70 | 0,47 |
+| Ombres de contact, 100 cubes de plus | 2,09 | 0,93 |
+| Image entière, une pièce et neuf blocs | 4,4 | 3,2 |
+
+</Mesures>
+
+Il faut les ombres à demi-résolution (`game.setShadowHalfResolution(true)`) ; sans elles, rien ne change. Une foule n'est pas dans la
+profondeur calculée d'avance : dès qu'il y en a une, le moteur reprend l'ancienne méthode.
+
+Même idée pour les lampes à ombre : le moteur calculait l'ombre d'une lampe jusqu'à 30 mètres, alors qu'elle n'éclairait plus rien à six. Il
+s'arrête maintenant à sa portée, et au bord du cône d'un projecteur. Avec quatre lampes ponctuelles, la passe des ombres prend 0,52 ms au
+lieu de 1,11. Une lampe ne dessine plus non plus, dans ses images d'ombre, les objets trop loin pour être éclairés. L'image est la même.
+
 ## Cent lumières trois fois moins chères
 
 Dans une scène sans aucun néon ni panneau lumineux, le programme qui colore chaque pixel contenait quand même tout leur calcul. Il ne

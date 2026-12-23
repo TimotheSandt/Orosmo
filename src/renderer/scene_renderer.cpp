@@ -219,6 +219,9 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     if (const std::uint32_t tiles = halfLightingTiles(); tiles != 0) // G1312 : nombre de tuiles de la texture
     {
         defines.emplace_back("OROSMO_HALF_LIGHTING", std::to_string(halfTileCount(tiles)));
+        // G1450 : la texture est liée, même pour un programme qui renonce à l'éclairage à demi-résolution (verre, G1413 : il retire la
+        // définition d'au-dessus).
+        defines.emplace_back("OROSMO_HALF_BOUND", "1");
         if ((tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380
         {
             defines.emplace_back("OROSMO_AREA_HALF", "1");
@@ -1747,8 +1750,12 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     }
 
     // ── Plugins : préparation de l'image (toujours), avant de décider si le graphe resert ─────────────────────────────
+    const PrepassContent prepassContent{
+        .halfLighting = halfTiles_ != 0 && prepassThisFrame_ && !sceneTarget_.depth().isNull(),
+        .complete = prepassThisFrame_ && std::ranges::none_of(draws_, [](const SceneDraw &d) { return d.custom && !d.customPrepass; })};
     for (const auto &feature : features_)
     {
+        feature->observePrepass(prepassContent); // G1450
         if (auto r = feature->prepare(frameData_); !r)
         {
             return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
@@ -1864,6 +1871,33 @@ core::Result<> SceneRenderer::refreshGraphImports(const UpscaleTarget &output)
         return r;
     }
     return in.nextHistory.valid() ? set(in.nextHistory, history_[passNextHistory_].color(0)) : core::Result<>{};
+}
+
+bool SceneRenderer::acceptsAdditionAfter(std::size_t feature) const noexcept
+{
+    return feature + 1 < features_.size() && features_[feature + 1]->acceptsSceneAddition();
+}
+
+bool SceneRenderer::sceneReplacedAfter(std::size_t feature) const noexcept
+{
+    for (std::size_t i = feature + 1; i < features_.size(); ++i)
+    {
+        if (std::ranges::find(stages_, features_[i].get()) != stages_.end())
+        {
+            continue; // appliqué par l'effet d'avant (G1442) : aucune passe
+        }
+        switch (features_[i]->sceneColorUse(acceptsAdditionAfter(i)))
+        {
+            case SceneColorUse::kNone:
+            case SceneColorUse::kReads:
+                break;
+            case SceneColorUse::kReplaces:
+                return true;
+            case SceneColorUse::kModifies:
+                return false;
+        }
+    }
+    return false; // la mise à l'échelle et les post-traitements lisent la cible du renderer
 }
 
 core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool intoOutput)
@@ -2212,7 +2246,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     builder.setPixelStages(stageHost_, stages_); // G1442
     for (std::size_t i = 0; i < features_.size(); ++i)
     {
-        builder.setAdditionAccepted(i + 1 < features_.size() && features_[i + 1]->acceptsSceneAddition()); // G1343
+        builder.setAdditionAccepted(acceptsAdditionAfter(i));       // G1343
+        builder.setSceneColorHandOffAllowed(sceneReplacedAfter(i)); // G1430
         if (auto r = features_[i]->declarePasses(builder); !r)
         {
             return makeError(r.error().code, "feature '" + features_[i]->name() + "': " + r.error().message, r.error().where);

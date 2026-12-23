@@ -64,6 +64,10 @@ inline constexpr std::uint32_t kShadowDepthBinding = 8;
 // M10 bis L11 : liaison du groupe 0 de l'image (`RenderGraphBuilder::addFrameBinding`) qui porte la profondeur de la scène de l'image
 // précédente, lue par les ombres de contact (variante OROSMO_CONTACT_SHADOWS des récepteurs, `ShadowFeature::shaderDefines`).
 inline constexpr std::uint32_t kContactDepthBinding = 15;
+// G1450 : liaison du groupe 0 du masque des ombres de contact calculées avant la scène (variante OROSMO_CONTACT_MASK), et côté (pixels) des
+// carrés que son calcul saute d'un coup (OROSMO_CONTACT_TILE, shaders/rhi/contact_common.glsl).
+inline constexpr std::uint32_t kContactMaskBinding = 14;
+inline constexpr std::uint32_t kContactTile = 16;
 
 // Une tuile de plus lue par le récepteur : images des casters mobiles (deux résolutions) et ombres dédiées.
 struct alignas(16) ShadowTileData
@@ -304,7 +308,10 @@ struct ShadowStats
 class ShadowFeature : public RenderFeature
 {
   public:
-    static constexpr const char *kHalfPass = "shadow.half"; // G1312
+    static constexpr const char *kHalfPass = "shadow.half";                  // G1312
+    static constexpr const char *kContactTilesPass = "shadow.contact.tiles"; // G1450
+    static constexpr const char *kContactReachPass = "shadow.contact.reach";
+    static constexpr const char *kContactPass = "shadow.contact";
     using CasterId = std::uint32_t;
 
     // `shaderDirectory` : shaders/rhi (shadow_*.vert/frag, mesh.vert/frag pour les variantes réceptrices).
@@ -323,6 +330,7 @@ class ShadowFeature : public RenderFeature
     std::string name() const override { return "shadows"; }
     bool drawsRealtimeShadows() const noexcept override { return true; }
     bool leavesSceneColor() const noexcept override { return true; }
+    void observePrepass(const PrepassContent &content) noexcept override;
     core::Result<> prepare(const FrameData &frame) override;
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     std::uint32_t halfLightingTiles() const noexcept override; // G1312
@@ -577,6 +585,10 @@ class ShadowFeature : public RenderFeature
     core::Result<> recordAtlas(RenderPassContext &ctx);
     core::Result<> recordContactDepth(RenderPassContext &ctx, RgTexture sceneDepth);
     core::Result<> ensureContactHistory(rhi::Extent2D size);
+    // G1450 : ombres de contact calculées avant la scène, dans la profondeur de la pré-passe.
+    bool contactMaskWanted() const noexcept;
+    core::Result<> ensureContactMask(rhi::Extent2D size);
+    core::Result<> declareContactMask(RenderGraphBuilder &builder, const HalfLightingTargets &targets);
     void updateContactView(const FrameData &frame);
     core::Result<> drawCasters(rhi::CommandEncoder &e, const std::vector<CasterDraw> &draws);
     core::Result<rhi::PipelineHandle> casterPipeline(const Mesh &mesh, bool instanced, bool alphaTest);
@@ -648,6 +660,19 @@ class ShadowFeature : public RenderFeature
     rhi::TextureHandle contactSource_;
     std::uint64_t contactWritten_ = 0; // image (frame_) dont la profondeur est dans contactHistory_ (0 : aucune)
     bool contactCopyDeclared_ = false;
+    // G1450 : masque (un texel pour 2 × 2 pixels) et carrés. `contactOutside_` : un dessin opaque absent de la pré-passe a été vu depuis le
+    // dernier setSettings (foule, objets pilotés par le GPU) : son ombre de contact demande la profondeur de l'image précédente (collant :
+    // une recompilation au plus).
+    bool contactOutside_ = false;
+    bool contactMaskFrame_ = false; // cette image calcule le masque
+    std::shared_ptr<ShaderProgram> contactTilesProgram_;
+    std::shared_ptr<ShaderProgram> contactReachProgram_;
+    std::shared_ptr<ShaderProgram> contactProgram_;
+    rhi::TextureHandle contactMask_;
+    rhi::TextureHandle contactTiles_;
+    rhi::TextureHandle contactReach_;
+    rhi::Extent2D contactMaskSize_{}; // taille de la scène pour laquelle ils sont faits
+    RgTexture contactMaskRead_;       // masque dans le graphe en cours de déclaration
     bool contactWarned_ = false;
     struct ContactView
     {

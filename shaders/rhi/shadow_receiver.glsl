@@ -50,7 +50,7 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     vec4 soft;       // M10 L4 (PCSS) : x : échantillons du filtre (0 : éteinte), y : de la recherche, z : rayon maximal (texels), w : 1 si tourné
     vec4 owners[4];  // index de la lumière de chaque rang (-1 : aucune), la directionnelle au rang 0
     mat4 contactMatrix; // M10 bis L11 : repère des shaders -> clip de l'image précédente (profondeur relue des ombres de contact)
-    vec4 contact;       // x : longueur (m), y : pas, z : épaisseur (m), w : 1 si la profondeur relue est valide
+    vec4 contact;       // x : longueur (m), y : pas, z : épaisseur (m), w : 1 : profondeur relue valide, 2 : masque de cette image, 0 : aucune
     vec4 contactDepth;  // x : A = P[2][2], y : B = P[3][2] de l'image précédente, z : 1 si orthographique
     vec4 faces[OROSMO_SHADOW_FACES]; // centre (uv), demi-côté (uv ; 0 : pas dessinée), texel à 1 m (m)
     vec4 disk[OROSMO_SHADOW_DISK]; // disque de Vogel de rayon 1, deux échantillons par vec4 : 32 de la recherche, puis 64 du filtre
@@ -66,10 +66,27 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
 #define OROSMO_SHADOW_PIXEL gl_FragCoord.xy
 #endif
 
-// M10 bis L11 : profondeur (reverse-Z) de la scène de l'image précédente, recopiée par ShadowFeature (kContactDepthBinding du groupe 0,
-// seulement avec OROSMO_CONTACT_SHADOWS, que ShadowFeature::shaderDefines donne quand les ombres de contact sont allumées).
+// Ombres de contact (OROSMO_CONTACT_SHADOWS, que ShadowFeature::shaderDefines donne quand elles sont allumées), trois lectures :
+// - G1450, OROSMO_CONTACT_MASK et éclairage à demi-résolution (OROSMO_HALF_BOUND : sa texture est liée) : déjà calculées avant la scène
+//   (shadow_contact.comp), un bit par pixel de la pré-passe (kContactMaskBinding du groupe 0) ;
+// - même image, dessin mélangé ou transmissif (absent de la pré-passe) : marche dans la profondeur linéaire du repère (half_lighting.glsl) ;
+// - sinon (M10 bis L11) : marche dans la profondeur (reverse-Z) de la scène de l'image précédente, recopiée par ShadowFeature
+//   (kContactDepthBinding du groupe 0).
 #ifdef OROSMO_CONTACT_SHADOWS
+#if defined(OROSMO_CONTACT_MASK) && defined(OROSMO_HALF_BOUND)
+#if defined(OROSMO_TRANSPARENT) || defined(OROSMO_PBR_ALPHA_BLEND) || defined(OROSMO_PBR_TRANSMISSION)
+#define OROSMO_CONTACT_GUIDE 1
+#ifndef OROSMO_HALF_LIGHTING_GLSL // le verre n'inclut pas half_lighting.glsl (G1413)
+layout(set = 0, binding = 13) uniform sampler2D orosmoHalfLighting;
+#endif
+#include "frame_data.glsl"
+#else
+#define OROSMO_CONTACT_BITS 1
+layout(set = 0, binding = 14) uniform usampler2D orosmoContactMask;
+#endif
+#else
 layout(set = 0, binding = 15) uniform sampler2D orosmoContactDepth;
+#endif
 #endif
 
 float orosmoFade(float distanceToEye, float fadeStart, float fadeEnd)
@@ -103,7 +120,18 @@ float orosmoPcssNoise(vec2 pixel)
 // Marche de `contact.y` pas sur `contact.x` m vers la lumière dans la profondeur de la scène de l'image précédente (reprojection
 // exacte pour la caméra ; un objet mobile y est vu une image en retard, G1147) : un pas est caché si la scène y est devant lui de moins
 // de `contact.z` m (au-delà : objet mince devant, la lumière passe derrière). Départ décalé par pixel (bruit lissé par le TAA).
-#ifdef OROSMO_CONTACT_SHADOWS
+#ifdef OROSMO_CONTACT_BITS
+float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
+{
+    if (orosmoShadows.contact.w < 2.0)
+    {
+        return 1.0; // programme d'avant : cette image n'a pas de masque
+    }
+    const uvec2 pixel = uvec2(gl_FragCoord.xy);
+    const uint bits = texelFetch(orosmoContactMask, ivec2(pixel >> 1u), 0).r;
+    return ((bits >> ((pixel.x & 1u) + 2u * (pixel.y & 1u))) & 1u) != 0u ? 0.0 : 1.0;
+}
+#elif defined(OROSMO_CONTACT_SHADOWS)
 float orosmoContactDistance(float depth)
 {
     const vec4 d = orosmoShadows.contactDepth;
@@ -113,7 +141,12 @@ float orosmoContactDistance(float depth)
 float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
 {
     const vec4 c = orosmoShadows.contact;
-    if (c.w == 0.0 || dot(n, toLight) <= 0.0)
+#ifdef OROSMO_CONTACT_GUIDE
+    const float wanted = 2.0;
+#else
+    const float wanted = 1.0;
+#endif
+    if (c.w != wanted || dot(n, toLight) <= 0.0)
     {
         return 1.0;
     }
@@ -129,7 +162,11 @@ float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
     // Le clip est linéaire en la position : premier pas projeté une fois, puis un incrément par pas (pas de matrice dans la boucle).
     const vec4 first = orosmoShadows.contactMatrix * vec4(position + n * (2.0 * pixel) + toLight * (stepLength * start), 1.0);
     const vec4 increment = orosmoShadows.contactMatrix * vec4(toLight * stepLength, 0.0);
+#ifdef OROSMO_CONTACT_GUIDE
+    const ivec2 size = ivec2(frame.viewport.xy + 1.0) / 2; // la tuile du repère est la première (halfTileSize)
+#else
     const ivec2 size = textureSize(orosmoContactDepth, 0);
+#endif
     // Quatre pas par tour : les quatre lectures partent ensemble (latence masquée), puis un seul test. Un pas hors de l'image, derrière
     // la caméra ou au-delà de `steps` compte pour « rien touché » (rayon et scène à 0).
     for (int i = 0; i < steps; i += 4)
@@ -142,11 +179,16 @@ float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
             const vec3 ndc = clip.xyz / max(clip.w, 1e-6);
             const vec2 uv = vec2(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y); // y = +1 en haut de l'image (A26)
             const ivec2 texel = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
-            const float stored = texelFetch(orosmoContactDepth, texel, 0).r;
+#ifdef OROSMO_CONTACT_GUIDE
+            const float linear = texelFetch(orosmoHalfLighting, texel, 0).z; // 0 : rien
+            const float stored = linear > 0.0 ? linear : 1.0e30;
+#else
+            const float stored = orosmoContactDistance(texelFetch(orosmoContactDepth, texel, 0).r);
+#endif
             if (i + k < steps && clip.w > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))))
             {
                 ray[k] = orosmoContactDistance(ndc.z);
-                scene[k] = orosmoContactDistance(stored);
+                scene[k] = stored;
             }
         }
         const vec4 delta = ray - scene;

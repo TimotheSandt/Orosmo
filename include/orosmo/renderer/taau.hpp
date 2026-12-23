@@ -14,7 +14,8 @@
 //   4. accumulation : moyenne pondérée de l'historique (poids accumulé, borné à `maxAccumulatedWeight`) et des échantillons du
 //      pas 1 ; tant que l'historique est faible (première image, rejet), une reconstruction lissée (gaussienne en pixels de rendu)
 //      comble les pixels de sortie éloignés de tout échantillon ;
-//   5. netteté optionnelle : RCAS de FSR1 (`fsr1_rcas.frag`, port du code d'AMD) de l'historique vers la destination ; sinon copie.
+//   5. netteté optionnelle : RCAS de FSR1 (`fsr1_rcas.frag`, port du code d'AMD) de l'historique vers la destination ; sinon la
+//      passe de résolution écrit elle-même la destination (G1431), ou l'historique y est copié si elle refuse une autre cible à côté.
 //
 // Historique : couleur RGBA16F (alpha de la scène) et information RGBA16F (poids accumulé, mouvement) en double tampon, à la taille
 // de sortie : un changement d'échelle (résolution dynamique) ne le remet PAS à zéro (G1052) ; seul un changement de la taille de
@@ -158,6 +159,7 @@ class TaauUpscaleMode final : public IAdvancedUpscaleMode
     TaauSettings settings_;
     UpscaleModeDesc desc_;
     std::shared_ptr<ShaderProgram> resolve_;
+    std::shared_ptr<ShaderProgram> resolveToOutput_; // écrit aussi la destination (G1431)
     std::shared_ptr<ShaderProgram> rcas_;
     rhi::SamplerHandle linear_;
     rhi::SamplerHandle nearest_;

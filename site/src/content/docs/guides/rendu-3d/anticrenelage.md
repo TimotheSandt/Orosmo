@@ -114,6 +114,7 @@ tout seul à la première image, après un changement de taille et après une im
 | `clampHistory` | `bool` | `true` | Faux : aucun écrêtage (debug). |
 | `depthTolerance` | `float` | `0.1` | Écart relatif de profondeur toléré avant de rejeter l'historique. |
 | `motionTolerancePixels` | `float` | `2` | Écart de mouvement (pixels) au-delà duquel l'historique est rejeté progressivement. |
+| `sceneDepth` | `bool` | `false` | Vrai : lit la profondeur de la scène au lieu de l'AOV `kLinearDepth`, qui n'est plus demandé. Un peu moins cher ; l'image change dans une foule, que l'AOV ne voit pas. À régler avant de charger les programmes de maillage. Démo : `--taa-scene-depth on`. |
 
 Chaque plugin expose `settings()` en référence : `aa.smaa->settings().threshold = 0.05f;`.
 

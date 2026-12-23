@@ -169,8 +169,8 @@ plugins d'avant M8), une image en échec, `setRenderGraphCaching(false)` (`Scene
 reconstruit. `prepare` de chaque plugin est appelé à chaque image, tous avant les `declarePasses` d'une reconstruction. Plugins du
 moteur avec signature : ombres, forward+, IBL, éclairage global, couche 2D, transparents, vue de debug des AOV, bloom, tonemap,
 étalonnage, vignettage, réflexions écran (`PostEffect::declareSignature` : tout ce que `declare` copie dans ses passes), et tout effet
-éteint ; sans (reconstruit à chaque image tant qu'il est allumé, G340) : exposition automatique, anticrénelage, TAA, profondeur de
-champ, flou de mouvement, GPU-driven, vues. Compteurs : `graphBuildCount()`, `graphReused()`, `RenderGraph::compileCount()`.
+éteint ; aussi FXAA et SMAA (G1433), exposition automatique, profondeur de champ et flou de mouvement (G1440, G1441, G1444) ; sans
+(reconstruit à chaque image tant qu'il est allumé, G340) : TAA, GPU-driven, vues. Compteurs : `graphBuildCount()`, `graphReused()`, `RenderGraph::compileCount()`.
 Tests : `tests/renderer/graph_cache_tests.cpp` (suites `renderer/graph-cache`, `renderer/frames-in-flight`) et le cas A61 C de
 `render_graph_tests.cpp`.
 
@@ -198,7 +198,7 @@ de mode, d'historique, de génération d'images, de post-traitement ni d'AOV, so
 dit si la dernière image l'a fait. Pas sur le framebuffer de fenêtre OpenGL (il refuse la profondeur de la scène). La démo l'active
 en Vulkan et sans fenêtre, hors capture ; `app::Application` toujours, sauf pour l'image de `--capture`. **Dernier effet droit dans la
 sortie** (G1344) : avec un post-traitement et la même option, le dernier effet écrit la sortie lui-même, à la place de `upscale`, s'il
-sait le faire (`RenderFeature::canPresentScene`, `presentScene` ; aujourd'hui `TonemapFeature`). Le renderer déclare pour lui une passe
+sait le faire (`RenderFeature::canPresentScene`, `presentScene` ; aujourd'hui `TonemapFeature`, `FxaaFeature`, `SmaaFeature`). Le renderer déclare pour lui une passe
 raster à son nom, avant les plugins (les superpositions passent donc après), et l'effet y ajoute ses lectures
 (`RenderGraphBuilder::presentPass`). Mêmes conditions que ci-dessus, mais tout format de sortie et AOV permis, et aucun plugin enregistré
 après l'effet ne touche à la scène (`RenderFeature::leavesSceneColor`, faux par défaut : prudent). **Étapes par pixel** (G1442) : un effet
@@ -1062,9 +1062,15 @@ désactivés). `AntiAliasing::select(mode)` active l'un et désactive les autres
 
 | Plugin | Passes | Entrées → sorties |
 | --- | --- | --- |
-| `TaaFeature` (`aa.taa`) | `aa.taa.resolve` (raster, deux sorties), `aa.taa.copy` | scène + AOV `motion` et `linear-depth` (`requiredAovs`) + historique importé `aa.taa.history` / `aa.taa.info` (image précédente) → historique suivant (RGBA16F : couleur ; RGBA32F : profondeur, mouvement, images accumulées) → scène |
-| `FxaaFeature` (`aa.fxaa`) | `aa.fxaa`, `aa.fxaa.copy` | scène (échantillonnage linéaire) → `aa.fxaa.out` → scène |
-| `SmaaFeature` (`aa.smaa`) | `aa.smaa.edges`, `aa.smaa.weights`, `aa.smaa.blend`, `aa.smaa.copy` | scène → `aa.smaa.edges` (RG8) → `aa.smaa.weights` (RGBA8) → `aa.smaa.out` (+ scène) → scène |
+| `TaaFeature` (`aa.taa`) | `aa.taa.resolve` (raster, deux ou trois sorties) | scène + AOV `motion` et `linear-depth` (`requiredAovs`), ou profondeur de la scène au lieu du second (`TaaSettings::sceneDepth`, G1436) + historique importé `aa.taa.history` / `aa.taa.info` (image précédente) → historique suivant (RGBA16F : couleur ; RGBA16F : profondeur gardée, mouvement, images accumulées), qui devient la couleur de scène (G1430) |
+| `FxaaFeature` (`aa.fxaa`) | `aa.fxaa` | scène (échantillonnage linéaire) → scène remplacée, ou sortie (G1433) |
+| `SmaaFeature` (`aa.smaa`) | `aa.smaa.edges`, `aa.smaa.tiles`, `aa.smaa.weights`, `aa.smaa.blend`, `aa.smaa.copy` | scène → `aa.smaa.edges` (RG8) → `aa.smaa.tiles` (R8, un texel par carré de 8 pixels) → `aa.smaa.weights` (RGBA8) → `aa.smaa.blended` → scène ; à partir des poids, seulement les carrés qui ont un contour (G1434). Dernier effet : contours, poids, puis `aa.smaa` écrit toute la sortie ; pas de carrés (G1433) |
+
+**La couleur de scène passe d'un effet à l'autre sans copie** (G1341, G1430). `RenderFeature::sceneColorUse` dit ce qu'un plugin en fait :
+rien, la lire, la remplacer (`nextSceneColor`), ou l'écrire sur place (défaut, prudent). Le TAA garde son résultat pour l'image
+suivante : si la suite ne fait que le lire puis le remplace (bloom puis tonemapping), il donne sa texture telle quelle
+(`RenderGraphBuilder::handOffSceneColor`) ; sinon la même passe l'écrit une seconde fois, dans la couleur de rechange du renderer. Une
+passe de copie (`aa.*.copy`) ne reste que si la scène n'a pas de couleur de rechange au bon format.
 
 **Ordre** (test « graph order ») : `scene` (+ transparents, 2D monde) → `aa.taa.*` → `post.auto-exposure` → `post.bloom.*` →
 `post.tonemap` → `post.color-grading` → `aa.fxaa` / `aa.smaa.*` → `upscale` → superpositions. Choix retenu : le TAA travaille en
@@ -1413,7 +1419,7 @@ in mesh.frag` (forward et forward+), `Wide spot shadow`, `Point light shadows: a
 
 Limites : pas d'ombres de contact (écran ; il faudrait une pré-passe de profondeur) ; pas de fondu entre cascades (bascule nette) ;
 une seule directionnelle ombrée ; ponctuelles : une seule image par face (pas de deux résolutions, `splitMoving` sans effet), au plus
-quatre, et les plans `spotNear` / `spotRange` ne suivent pas la portée de la lumière (G922) ; `Baked` sans cuisson (REN-16) ;
+quatre, et les plans `spotNear` / `spotRange` ne suivent pas la portée de la lumière (G922) : les objets au-delà de la portée ne sont toutefois pas dessinés dans ses vues (G1453), ni leur ombre lue à demi-résolution (G1451) ; `Baked` sans cuisson (REN-16) ;
 le cache d'une cascade est redessiné dès que la caméra se déplace d'un texel (pas de défilement de la tuile) ; casters des deux faces
 (pas de biais matériel : le RHI n'a pas de `depthBias`), biais dans le récepteur ; les casters `Mesh` à données d'instance propres sont
 refusées ; LOD : les deux niveaux d'un fondu sont dessinés dans l'ombre (pas de tramage).
@@ -1494,6 +1500,20 @@ la recopie après la passe de scène (lecture de `sceneDepth`, qui doit être é
 `SceneRenderer::setDepthAsTextureEnabled(true)`, sinon un avertissement et rien), et `contactMatrix` reprojette le point de cette
 image dans le clip de la précédente (origine du rendu relatif à la caméra comprise). `ShadowStats::contactShadows` dit si elles
 étaient actives. Limites : G1147, G1148 ; choix et proposition d'accès à la profondeur du prépassage : A152.
+
+**Ombres de contact avant la scène (G1450).** Avec les ombres à demi-résolution (`halfResolution`), la marche se fait dans la profondeur de la
+pré-passe de l'image en cours, avant la passe de scène, et le matériau n'en lit que le résultat (définition `OROSMO_CONTACT_MASK`) :
+1. « shadow.contact.tiles » (`shadow_contact_tiles.comp`) : un texel par carré de `kContactTile` pixels, un plan de profondeur qui majore tous
+   ses pixels. La profondeur reverse-Z est affine à l'écran sur un plan : deux carrés du même sol ont le même plan.
+2. « shadow.contact.reach » (`shadow_contact_reach.comp`) : un carré plan dont rien ne dépasse, là où ses rayons passent, n'a aucun pixel
+   caché. Un point qui cache un rayon est devant lui de plus du biais de la marche, et le rayon est devant le plan : ce point dépasse donc du
+   plan de plus du biais. La marche y est sautée sans changer l'image.
+3. « shadow.contact » (`shadow_contact.comp`) : la marche de `orosmoContactShadow` dans les autres carrés. Résultat : `shadow.contact.mask`, un bit par pixel, liaison `kContactMaskBinding` = 14 du groupe 0.
+
+Plus de recopie de la profondeur, ni de retard d'une image. Un dessin mélangé ou transmissif, absent de la pré-passe, marche dans la
+profondeur linéaire du repère à demi-résolution. Un dessin **opaque** absent de la pré-passe (`drawCustom` sans second rappel : foules,
+objets pilotés par le GPU) n'y ferait pas d'ombre : dès qu'une image en contient un (`RenderFeature::observePrepass`), le plugin revient à
+la profondeur de l'image précédente jusqu'au prochain `setSettings`.
 
 Tests : `tests/renderer/shadow_cascade_contact_tests.cpp` (suites `renderer/shadow-cascades`, sans GPU, et
 `renderer/shadow-cascades/gpu`, OpenGL et Vulkan). Démo : `--contact-shadows on`, `--cascade-blend 0.1`. Coût mesuré :

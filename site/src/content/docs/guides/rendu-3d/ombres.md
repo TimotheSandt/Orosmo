@@ -295,6 +295,11 @@ objet rapide) ; il faut `setDepthAsTextureEnabled(true)`, sinon le journal reço
 programmes compilés avec les définitions de la scène (`renderer.shaderDefines()`, ce que fait `drawMesh` sans programme ou
 `shadows->receiverProgramWith(renderer.shaderDefines())`) les reçoivent. `stats().contactShadows` dit si elles étaient actives.
 
+Avec les ombres à demi-résolution (`halfResolution`), le moteur fait cette marche avant de dessiner la scène, dans la profondeur de l'image
+en cours : plus de retard, et `setDepthAsTextureEnabled` n'est plus nécessaire. Il saute aussi les carrés de l'image où aucun objet ne
+dépasse sur le chemin de la lumière : un sol nu ne coûte presque rien. Une foule ou des objets pilotés par le GPU, absents de la pré-passe
+de profondeur, ramènent l'ancienne méthode.
+
 **Définitions qui changent pendant le jeu.** `renderer.shaderDefines()` change quand la scène reçoit sa première lumière de surface, ou quand un plugin s'allume ou s'éteint (éclairage
 global, ombres de contact, sorties auxiliaires). Un programme imposé par `setProgram` garde les définitions de sa compilation :
 compilé avec `OROSMO_GI`, il lit la liaison 8 du groupe 0, que l'éclairage global éteint ne fournit plus, et le dessin est refusé.
@@ -396,7 +401,8 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 
 ## Limites
 
-- Ombres de contact : profondeur de l'image précédente (une image de retard, rien dans une zone qui vient d'apparaître),
+- Ombres de contact : profondeur de l'image précédente (une image de retard, rien dans une zone qui vient d'apparaître), sauf avec
+  `halfResolution` (profondeur de l'image en cours) ;
   soleil seulement, rien pour un objet hors de l'écran ou transparent ; fondu entre cascades : deux lectures dans la zone ; cache
   des cascades : redessiné quand la caméra sort de sa cellule (G1145 à G1148).
 - Une seule lumière directionnelle ombrée ; pas d'ombres d'horizon (aucun terrain du moteur ne les utilise).

@@ -256,6 +256,16 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "unknown anti-aliasing mode is refused");
         const char *missing[] = {"Orosmo", "--aa"};
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--aa needs a value");
+        // G1436 : profondeur du TAA.
+        CHECK_FALSE(parsed->taaSceneDepth);
+        const char *depth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "on"};
+        const auto withDepth = demo::parseLaunchOptions(5, depth);
+        REQUIRE(withDepth.has_value());
+        CHECK(withDepth->taaSceneDepth);
+        const char *alone[] = {"Orosmo", "--taa-scene-depth", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(3, alone).has_value());
+        const char *badDepth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "maybe"};
+        CHECK_FALSE(demo::parseLaunchOptions(5, badDepth).has_value());
     }
 
     TEST_CASE("launch options parse --instances; none by default (REN-28)")
@@ -905,7 +915,8 @@ TEST_SUITE("Demo launch options")
         }
         Assert(effects, "the lighting effects are written in the report");
         const auto courtyard = demo::perfReportOptions(*parsed);
-        Assert(courtyard.size() == 25, "twenty-five courtyard settings (REN-20 : dynamicResolution, dof, motionBlur)");
+        Assert(courtyard.size() == 26,
+               "twenty-six courtyard settings (REN-20 : dynamicResolution, dof, motionBlur ; G1436 : taaSceneDepth)");
         // Revue de la PR #153 : deux lancements qui ne diffèrent que par un réglage passé au renderer ont des options différentes.
         const char *uncached[] = {"Orosmo", "--perf-report", "p.json", "--graph-cache", "off"};
         const auto noCache = demo::parseLaunchOptions(5, uncached);

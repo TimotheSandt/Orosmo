@@ -269,6 +269,7 @@ struct L11Scene
     TextureHandle out;
     std::uint32_t width = 0;
     std::uint32_t height = 0;
+    bool outsidePrepass = false; // un dessin externe absent de la pré-passe (il ne dessine rien) à chaque image
 
     L11Scene(Backend backend, const rd::ShadowSettings &settings, std::uint32_t w, std::uint32_t h) : gpu(backend), width(w), height(h)
     {
@@ -353,6 +354,12 @@ struct L11Scene
                 for (rd::Mesh &m : receivers)
                 {
                     REQUIRE(renderer->drawMesh(m, camera).has_value());
+                }
+                if (outsidePrepass)
+                {
+                    REQUIRE(renderer
+                                ->drawCustom([](CommandEncoder &, BindGroupHandle) -> orosmo::core::Result<> { return {}; })
+                                .has_value());
                 }
                 auto r = renderer->endFrame({out, Format::kRGBA8Unorm, {width, height}});
                 INFO((r ? std::string() : r.error().message));
@@ -664,6 +671,158 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
             {
                 CHECK(std::abs(withoutDepth[i] - off[i]) <= 1); // sans profondeur lisible : refusées proprement, rien ne change
             }
+        }
+    }
+
+    TEST_CASE(
+        "G1450 contact shadows before the scene: the picture of the march in the scene, in the frame itself; a draw outside the depth "
+        "prepass brings the old march back")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            const glm::vec3 toLight = glm::normalize(glm::vec3(0.35f, 0.9f, -1.0f));
+            const auto prepare = [&](L11Scene &scene, bool outside)
+            {
+                REQUIRE(scene.gpu.device);
+                scene.renderer->setDepthAsTextureEnabled(true);
+                scene.outsidePrepass = outside;
+                scene.sun(toLight, rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+                auto program = scene.shadows->receiverProgramWith(scene.renderer->shaderDefines());
+                REQUIRE(program.has_value());
+                auto g = rd::Mesh::create(*scene.gpu.device, quadData(-6, -6, 6, 6, 0.0f, 0.8f, "ground"));
+                REQUIRE(g.has_value());
+                scene.addReceiver(std::move(*g), *program);
+                // Dessinés mais pas casters : toute ombre vue est une ombre de contact. Pavés de toutes tailles, un penché, une sphère.
+                rd::MeshBuilder builder(rd::MeshLayout::kColored);
+                const glm::vec4 grey(0.8f, 0.8f, 0.8f, 1.0f);
+                for (int i = 0; i < 24; ++i)
+                {
+                    const float side = 0.03f + 0.012f * static_cast<float>(i % 9);
+                    const float x = -1.5f + 0.6f * static_cast<float>(i % 6);
+                    const float z = -1.6f + 0.7f * static_cast<float>(i / 6);
+                    builder.addBox(glm::vec3(side, side * (1.0f + static_cast<float>(i % 3)), side), grey,
+                                   glm::vec3(x, side * (1.0f + static_cast<float>(i % 3)), z));
+                }
+                auto boxes = builder.create(*scene.gpu.device);
+                REQUIRE(boxes.has_value());
+                scene.addReceiver(std::move(*boxes), *program);
+                rd::MeshBuilder round(rd::MeshLayout::kColored);
+                round.addSphere(glm::vec3(0.25f), grey, glm::vec3(0.5f, 0.24f, 0.9f));
+                auto sphere = round.create(*scene.gpu.device);
+                REQUIRE(sphere.has_value());
+                scene.addReceiver(std::move(*sphere), *program);
+            };
+            // Les programmes suivent les définitions du renderer, comme ceux d'une application (`shaderDefines` après l'image).
+            const auto settle = [](L11Scene &scene)
+            {
+                for (int i = 0; i < 2; ++i)
+                {
+                    auto program = scene.shadows->receiverProgramWith(scene.renderer->shaderDefines());
+                    REQUIRE(program.has_value());
+                    for (rd::Mesh &m : scene.receivers)
+                    {
+                        m.setProgram(*program);
+                    }
+                    scene.frame();
+                }
+                return scene.frame();
+            };
+            const auto passes = [](const L11Scene &scene, const char *name)
+            { return std::ranges::count(scene.renderer->renderGraph().executionOrder(), name); };
+            struct View
+            {
+                glm::vec3 eye;
+                glm::vec3 target;
+                bool orthographic = false;
+            };
+            const std::array<View, 5> views{{{{0.0f, 1.5f, 2.5f}, {0.0f, 0.0f, 0.0f}},
+                                             {{0.3f, 0.35f, 2.2f}, {0.0f, 0.1f, 0.0f}},
+                                             {{-1.2f, 0.25f, 0.4f}, {0.5f, 0.0f, 0.2f}},
+                                             {{0.0f, 5.0f, 0.01f}, {0.0f, 0.0f, 0.0f}},
+                                             {{2.0f, 2.0f, 2.0f}, {0.0f, 0.0f, 0.0f}, true}}};
+            rd::ShadowSettings settings = baseSettings();
+            settings.contactShadows = true;
+            settings.halfResolution = true;
+            const auto look = [&](L11Scene &scene, const View &view)
+            {
+                if (view.orthographic)
+                {
+                    scene.camera.setOrthographic(3.0f);
+                }
+                scene.camera.setPosition(view.eye);
+                scene.camera.setOrientation(glm::normalize(view.target - view.eye));
+            };
+            // Une scène à la fois : un seul contexte OpenGL est actif par fil.
+            std::vector<std::vector<int>> without;
+            {
+                rd::ShadowSettings none = settings;
+                none.contactShadows = false;
+                L11Scene scene(backend, none, 320, 243);
+                prepare(scene, false);
+                for (const View &view : views)
+                {
+                    look(scene, view);
+                    settle(scene);
+                    without.push_back(scene.image());
+                }
+                scene.gpu.expectNoValidationErrors();
+            }
+            std::vector<std::vector<int>> old;
+            {
+                L11Scene scene(backend, settings, 320, 243);
+                prepare(scene, true);
+                for (const View &view : views)
+                {
+                    look(scene, view);
+                    CHECK(settle(scene).contactShadows);
+                    CHECK(passes(scene, "shadow.contact.depth") == 1);
+                    CHECK(passes(scene, "shadow.contact") == 0);
+                    old.push_back(scene.image());
+                }
+                scene.gpu.expectNoValidationErrors();
+            }
+            L11Scene mask(backend, settings, 320, 243);
+            prepare(mask, false);
+            for (std::size_t v = 0; v < views.size(); ++v)
+            {
+                INFO("view ", v);
+                look(mask, views[v]);
+                CHECK(mask.frame().contactShadows);
+                const std::vector<int> now = mask.image();
+                CHECK(passes(mask, "shadow.contact.tiles") == 1);
+                CHECK(passes(mask, "shadow.contact") == 1);
+                CHECK(passes(mask, "shadow.contact.depth") == 0); // plus de recopie de la profondeur
+                std::size_t apart = 0;
+                std::size_t dark = 0;
+                for (std::size_t i = 0; i < now.size(); ++i)
+                {
+                    apart += std::abs(now[i] - old[v][i]) > 2 ? 1u : 0u;
+                    dark += without[v][i] - old[v][i] > 10 ? 1u : 0u;
+                }
+                MESSAGE(std::string(tests::backendName(backend)), " view ", v, ": ", dark, " pixels in a contact shadow, ", apart,
+                        " differ from the march in the scene");
+                CHECK(dark > 100); // la vue contient des ombres de contact
+                CHECK(apart <= 8); // départ et normale arrondis autrement : quelques pixels au seuil d'un pas
+                // Pas de retard : la première image de cette vue est celle d'une image de plus.
+                mask.frame();
+                CHECK(mask.image() == now);
+            }
+
+            // Le premier dessin absent de la pré-passe : cette image garde le masque et recopie la profondeur, la suivante la relit.
+            const auto has = [&](const char *name)
+            { return std::ranges::any_of(mask.shadows->shaderDefines(), [&](const rd::Define &d) { return d.first == name; }); };
+            CHECK(has("OROSMO_CONTACT_MASK"));
+            mask.outsidePrepass = true;
+            CHECK(mask.frame().contactShadows);
+            CHECK(passes(mask, "shadow.contact") == 1);
+            CHECK(passes(mask, "shadow.contact.depth") == 1);
+            CHECK_FALSE(has("OROSMO_CONTACT_MASK"));
+            CHECK(has("OROSMO_CONTACT_SHADOWS"));
+            mask.frame(); // programmes d'avant : aucun masque à lire, pas d'erreur
+            CHECK(settle(mask).contactShadows);
+            CHECK(passes(mask, "shadow.contact") == 0);
+            CHECK(mask.image() == old.back());
+            mask.gpu.expectNoValidationErrors();
         }
     }
 
