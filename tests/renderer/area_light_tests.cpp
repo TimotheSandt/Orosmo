@@ -22,6 +22,8 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -538,6 +540,38 @@ TEST_SUITE("renderer/area-light")
         CHECK(header.firstLocal == header.firstArea);
         rd::packLights({}, rd::BakedLightingState::kNone, true, header, packed);
         CHECK(header.firstLocal == 0);
+
+        // G1473 : les mêmes par groupes de quatre, à la suite des lumières : position, carré de la portée, rang ; places vides à zéro.
+        lights.clear();
+        for (int i = 0; i < 6; ++i)
+        {
+            lights.push_back(local(i % 2 == 1, i == 2 ? rd::ShadowMode::kDynamic : rd::ShadowMode::kNone));
+            lights.back().position = {static_cast<float>(i), 1.0f, 2.0f};
+        }
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        rd::appendLightGroups(header, packed);
+        REQUIRE(header.localGroups == 2);
+        REQUIRE(packed.size() == lights.size() + 2);
+        const auto group = std::bit_cast<rd::GpuLightGroup>(packed[6]);
+        const std::array ranks{0, 1, 3, 4};
+        const std::array bounds{group.bounds0, group.bounds1, group.bounds2, group.bounds3};
+        for (std::size_t k = 0; k < 4; ++k)
+        {
+            const auto rank = static_cast<std::size_t>(ranks[k]);
+            CHECK(group.ranks[k] == static_cast<float>(ranks[k]));
+            CHECK(bounds[k][0] == lights[rank].position.x);
+            CHECK(bounds[k][2] == 2.0f);
+            CHECK(bounds[k][3] == doctest::Approx(packed[rank].reach * packed[rank].reach));
+        }
+        const auto last = std::bit_cast<rd::GpuLightGroup>(packed[7]);
+        CHECK(last.ranks[0] == 5.0f);
+        CHECK(last.bounds0[3] > 0.0f);
+        CHECK(last.bounds1[3] == 0.0f);
+        CHECK(last.bounds3[3] == 0.0f);
+        rd::packLights({}, rd::BakedLightingState::kNone, true, header, packed);
+        rd::appendLightGroups(header, packed);
+        CHECK(header.localGroups == 0);
+        CHECK(packed.empty());
 
         rd::LightManager counted;
         counted.addLight(local(false, rd::ShadowMode::kNone));

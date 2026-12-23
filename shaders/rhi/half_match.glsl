@@ -25,7 +25,7 @@ bool halfSameSurface(vec4 guide, float expected, vec2 encoded)
 bool halfLightEdge(vec3 lowest, vec3 highest) { return any(greaterThan(highest - lowest, kHalfAreaEdge * highest + vec3(0.01))); }
 
 // Lumières locales : `error`, écart estimé entre leur somme `light` et une ligne droite entre deux texels (localSharpness).
-bool halfTooSharp(vec3 light, float error) { return error > 0.02 * max(light.r, max(light.g, light.b)) + 0.002; }
+bool halfTooSharp(vec3 light, float error) { return error > 0.01 * max(light.r, max(light.g, light.b)) + 0.001; }
 
 // Alpha de la première tuile des bords (G1471) : profondeur linéaire du pixel (2x + 1, 2y), dont les trois derniers bits du flottant de 16 bits
 // disent quels pixels du bloc ont été calculés (bit 0 : (1, 0), 1 : (0, 1), 2 : (1, 1)). Précision restante : 0,8 %.

@@ -19,6 +19,15 @@ LitPixel litPixelAt(vec3 position, vec3 n, vec3 eye)
     return LitPixel(position, n, toEye, dot(n, toEye), (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz);
 }
 
+// G1470 : OROSMO_LOCAL_LIGHT_SHARPNESS (tuile à demi-résolution) : à quelle vitesse la somme change d'un point à l'autre, pour savoir ce qu'on
+// perdrait en ligne droite entre deux points de la tuile, même si le sommet d'un reflet tombe entre les deux.
+// x : apport de chaque lumière sur le carré de sa distance, quatre fois plus pour un projecteur, au reflet deux fois plus étroit ; à
+//     multiplier par le carré d'un pas sur la surface.
+// y : reflets seuls ; à multiplier par le carré de l'angle dont la normale tourne d'un point à l'autre (petit objet rond).
+#ifdef OROSMO_LOCAL_LIGHT_SHARPNESS
+vec2 localSharpness = vec2(0.0);
+#endif
+
 // `toLight` : du point à la lumière i, `distance2` son carré, sous le carré de sa portée (déjà vérifié : les 32 premiers octets suffisent).
 vec3 localLightPhong(int i, vec3 toLight, float distance2, LitPixel pixel)
 {
@@ -30,25 +39,43 @@ vec3 localLightPhong(int i, vec3 toLight, float distance2, LitPixel pixel)
     {
         radiance *= spotCone(lights.lights[i].direction, l, lights.lights[i].outerCone, lights.lights[i].innerCone);
     }
-    return radiance * phongLobes(dot(pixel.n, l), dot(pixel.toEye, l), pixel.nDotEye, spot);
+    const float nDotL = dot(pixel.n, l);
+    const float lobes = phongLobes(nDotL, dot(pixel.toEye, l), pixel.nDotEye, spot);
+#ifdef OROSMO_LOCAL_LIGHT_SHARPNESS
+    const float peak = max(radiance.r, max(radiance.g, radiance.b)) * (spot ? 4.0 : 1.0);
+    localSharpness += peak * vec2(lobes / max(distance2, 1.0e-6), 8.0 * (lobes - saturate(nDotL)));
+#endif
+    return radiance * lobes;
 }
 
-// G1470 : OROSMO_LOCAL_LIGHT_SHARPNESS (tuile à demi-résolution) : à quelle vitesse la somme change d'un point à l'autre : apport de chaque
-// lumière sur le carré de sa distance, quatre fois plus pour un projecteur, au reflet deux fois plus étroit. Multipliée par le carré d'un pas,
-// c'est l'erreur qu'on fait en ligne droite entre deux points de la tuile, même si le sommet d'un reflet tombe entre les deux.
-#ifdef OROSMO_LOCAL_LIGHT_SHARPNESS
-float localSharpness = 0.0;
-#endif
+// G1473 : lumières du groupe `g` (quatre lumières, light_block.glsl) dont la portée atteint le point, un bit chacune ; rang de la k-ième. La
+// plupart des lumières n'atteignent pas le pixel : suivre la chaîne pour les écarter une à une coûtait autant que calculer les autres.
+uint localGroupInReach(int g, vec3 position, vec3 offset)
+{
+    const vec3 d0 = lights.lights[g].position - offset - position;
+    const vec3 d1 = lights.lights[g].direction - offset - position;
+    const vec3 d2 = lights.lights[g].color - offset - position;
+    const vec3 d3 = lights.lights[g].axis - offset - position;
+    return (dot(d0, d0) < lights.lights[g].reach ? 1u : 0u) | (dot(d1, d1) < lights.lights[g].pad2 ? 2u : 0u) |
+           (dot(d2, d2) < lights.lights[g].strength ? 4u : 0u) | (dot(d3, d3) < lights.lights[g].halfWidth ? 8u : 0u);
+}
+int localGroupRank(int g, int k)
+{
+    return int(k < 2 ? (k == 0 ? lights.lights[g].outerCone : lights.lights[g].innerCone) : (k == 2 ? lights.lights[g].a : lights.lights[g].b));
+}
 
-// Somme des ponctuelles et projecteurs sans ombre : la suite `firstLocal`..`firstArea` de la chaîne, ou en forward+ celles du cluster.
+// Apport d'une lumière à portée.
+vec3 localLightHere(int i, LitPixel pixel)
+{
+    const vec3 toLight = lights.lights[i].position - pixel.offset - pixel.position;
+    return localLightPhong(i, toLight, dot(toLight, toLight), pixel);
+}
+
+// Somme des ponctuelles et projecteurs sans ombre : leurs groupes, ou en forward+ ceux de la liste du cluster.
 #ifdef OROSMO_FORWARD_PLUS
 vec3 unshadowedLocalLights(LitPixel pixel, LightCluster cluster)
-#else
-vec3 unshadowedLocalLights(LitPixel pixel)
-#endif
 {
     vec3 sum = vec3(0.0);
-#ifdef OROSMO_FORWARD_PLUS
     for (uint k = 0u; k < cluster.count; ++k)
     {
         const uint entry = clusterEntry(cluster.index, k);
@@ -61,27 +88,33 @@ vec3 unshadowedLocalLights(LitPixel pixel)
             continue;
         }
         const int i = int(entry & kClusterRankMask);
-#else
-    const int end = lights.firstArea;
-    for (int next = lights.firstLocal; next != end;)
-    {
-        const int i = next;
-        next = lights.lights[i].next;
-#endif
         const vec3 toLight = lights.lights[i].position - pixel.offset - pixel.position;
-        const float distance2 = dot(toLight, toLight);
         const float reach = lights.lights[i].reach;
-        if (distance2 < reach * reach) // G1421 : hors de portée, le reste de la lumière n'est pas lu
+        if (dot(toLight, toLight) < reach * reach) // G1421 : hors de portée, le reste de la lumière n'est pas lu
         {
-            const vec3 radiance = localLightPhong(i, toLight, distance2, pixel);
-            sum += radiance;
-#ifdef OROSMO_LOCAL_LIGHT_SHARPNESS
-            const float peak = max(radiance.r, max(radiance.g, radiance.b));
-            localSharpness += peak * (lights.lights[i].type == 4 ? 4.0 : 1.0) / max(distance2, 1.0e-6);
-#endif
+            sum += localLightHere(i, pixel);
         }
     }
     return sum;
 }
+#else
+vec3 unshadowedLocalLights(LitPixel pixel)
+{
+    vec3 sum = vec3(0.0);
+    const int end = lights.size + lights.localGroups;
+    for (int g = lights.size; g < end; ++g)
+    {
+        const uint near = localGroupInReach(g, pixel.position, pixel.offset);
+        for (int k = 0; k < 4 && (near >> k) != 0u; ++k)
+        {
+            if ((near & (1u << k)) != 0u)
+            {
+                sum += localLightHere(localGroupRank(g, k), pixel);
+            }
+        }
+    }
+    return sum;
+}
+#endif
 
 #endif

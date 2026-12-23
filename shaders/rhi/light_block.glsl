@@ -16,6 +16,7 @@ struct LightStruct
     vec3 position;
     float reach; // G1421 : au-delà de cette distance de `position`, elle n'éclaire pas (portée + demi-diagonale ; ambiante, directionnelle : infinie)
     vec3 direction;
+    float pad2;
     vec3 color;
 
     float strength;
@@ -50,6 +51,10 @@ layout(set = 0, binding = 1, std430) readonly buffer LightBlock
     vec4 AmbientLightColor;
     float AmbientLightStrength;
     int firstLocal; // G1470 : ponctuelles et projecteurs sans ombre : de `firstLocal` à `firstArea` exclu (égaux : aucun)
+    // G1473 : les mêmes, quatre par quatre (appendLightGroups) : cases `size` à `size + localGroups` exclu de `lights` (GpuLightGroup, light.hpp) : position et
+    // carré de `reach` de chacune dans (position, reach), (direction, pad2), (color, strength) et (axis, halfWidth) ; rangs dans outerCone,
+    // innerCone, a et b ; carré nul : place vide.
+    int localGroups;
 
     vec4 ltcTable[OROSMO_LTC_TABLE_SIZE * OROSMO_LTC_TABLE_SIZE * 2]; // offset 48 (kLightTableOffset)
     LightStruct lights[];                                               // kLightArrayOffset

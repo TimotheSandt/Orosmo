@@ -7,6 +7,7 @@
 #include <glm/trigonometric.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstring>
@@ -324,6 +325,31 @@ void packLights(std::span<const Light> lights, BakedLightingState baked, bool sh
     header.first = chain(header.firstLocal, Part::kOther);
 }
 
+void appendLightGroups(GpuLightHeader &header, std::vector<GpuLight> &lights)
+{
+    std::vector<GpuLightGroup> groups;
+    std::size_t used = 4;
+    for (std::int32_t i = header.firstLocal; i != header.firstArea; i = lights[static_cast<std::size_t>(i)].next)
+    {
+        if (used == 4)
+        {
+            groups.push_back({});
+            used = 0;
+        }
+        const GpuLight &l = lights[static_cast<std::size_t>(i)];
+        GpuLightGroup &group = groups.back();
+        float *const bounds = std::array{group.bounds0, group.bounds1, group.bounds2, group.bounds3}[used];
+        std::copy_n(l.position, 3, bounds);
+        bounds[3] = l.reach * l.reach;
+        group.ranks[used++] = static_cast<float>(i);
+    }
+    header.localGroups = static_cast<std::int32_t>(groups.size());
+    for (const GpuLightGroup &group : groups)
+    {
+        lights.push_back(std::bit_cast<GpuLight>(group));
+    }
+}
+
 core::Result<LightManager> LightManager::create(rhi::Device &device, std::uint32_t initialCapacity)
 {
     LightManager out;
@@ -493,10 +519,14 @@ core::Result<> LightManager::upload()
     {
         return {};
     }
-    if (lights_.size() > capacity_)
+    std::vector<GpuLight> array;
+    GpuLightHeader header{};
+    packLights(lights_, baked_, realtimeShadows_, header, array);
+    appendLightGroups(header, array);
+    if (array.size() > capacity_)
     {
         std::uint32_t grown = capacity_;
-        while (grown < lights_.size())
+        while (grown < array.size())
         {
             grown *= 2;
         }
@@ -516,9 +546,6 @@ core::Result<> LightManager::upload()
         tableWritten_ = true;
     }
     std::vector<std::byte> bytes(sizeof(GpuLightHeader));
-    std::vector<GpuLight> array;
-    GpuLightHeader header{};
-    packLights(lights_, baked_, realtimeShadows_, header, array);
     header.ambientColor[0] = ambient_.color.x;
     header.ambientColor[1] = ambient_.color.y;
     header.ambientColor[2] = ambient_.color.z;

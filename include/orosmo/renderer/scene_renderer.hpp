@@ -207,12 +207,14 @@ class SceneRenderer
     // OROSMO_OUTSIDE_PREPASS (calcul entier), comme les foules et `GpuScene`.
     void setHalfLightingEdges(HalfLightingEdges edges) noexcept { halfEdges_ = edges; }
     HalfLightingEdges halfLightingEdges() const noexcept { return halfEdges_; }
-    // G1380 : lumières de surface sans ombre calculées à demi-résolution (tuile `kHalfAreaTile`, passe « area.half ») pour mesh.frag ; faux
-    // par défaut. Calcul entier aux bords d'objets et là où la tuile change trop entre voisins (pied d'une lampe posée sur une surface),
-    // pour celles qui ont une ombre, et pour les matériaux PBR (leur lobe dépend de la rugosité du pixel). Sans effet en forward+ et sans
-    // lumière de surface sans ombre (la tuile reste kHalfAreaKeptFrames images après la dernière : une lampe qui clignote ne fait pas
-    // recompiler les programmes). Comme la demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant, et
-    // un seul LightManager par image tant que la tuile existe (`endFrame` refuse sinon, kUnsupported : elle est faite de ses lumières).
+    // G1380, G1470 : lumières locales sans ombre (lumières de surface, ponctuelles, projecteurs) calculées à demi-résolution (tuile
+    // `kHalfAreaTile`, passe « area.half ») pour mesh.frag ; faux par défaut. Calcul entier aux bords d'objets et là où leur somme change
+    // trop vite pour être agrandie (pied d'une lampe posée sur une surface, reflet étroit), pour celles qui ont une ombre, et pour les
+    // matériaux PBR (leur lobe dépend de la rugosité du pixel). Sans effet tant qu'il n'y en a pas assez (`setHalfAreaMinimum` ; la tuile
+    // reste kHalfAreaKeptFrames images après la dernière : une lampe qui clignote ne fait pas recompiler les programmes). Comme la
+    // demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant, et un seul LightManager par image tant
+    // que la tuile existe
+    // (`endFrame` refuse sinon, kUnsupported : elle est faite de ses lumières).
     void setHalfAreaLights(bool enabled) noexcept { halfAreaLights_ = enabled; }
     bool halfAreaLights() const noexcept { return halfAreaLights_; }
     static constexpr std::uint32_t kHalfAreaKeptFrames = 120;

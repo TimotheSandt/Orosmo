@@ -165,19 +165,40 @@ struct GpuLightHeader
     std::int32_t firstUnshadowedArea; // G1400 : première lumière de surface sans ombre : elles ferment la suite (`size` : aucune)
     float ambientColor[4];
     float ambientStrength;
-    std::int32_t firstLocal; // G1470 : première ponctuelle ou projecteur sans ombre de la suite, juste avant `firstArea` (égal : aucune)
-    float pad1[2];
+    std::int32_t firstLocal;  // G1470 : première ponctuelle ou projecteur sans ombre de la suite, juste avant `firstArea` (égal : aucune)
+    std::int32_t localGroups; // G1473 : groupes de quatre de ces lumières (GpuLightGroup), rangés après la dernière lumière
+    float pad1;
 };
 static_assert(sizeof(GpuLightHeader) == 48, "la table LTC (REN-42), puis le tableau de lumières, commencent à l'offset 48");
 static_assert(offsetof(GpuLightHeader, first) == 4 && offsetof(GpuLightHeader, firstArea) == 8 &&
                   offsetof(GpuLightHeader, firstUnshadowedArea) == 12 && offsetof(GpuLightHeader, ambientColor) == 16 &&
-                  offsetof(GpuLightHeader, ambientStrength) == 32 && offsetof(GpuLightHeader, firstLocal) == 36,
+                  offsetof(GpuLightHeader, ambientStrength) == 32 && offsetof(GpuLightHeader, firstLocal) == 36 &&
+                  offsetof(GpuLightHeader, localGroups) == 40,
               "LightBlock std430 : int size (0), first (4), firstArea (8), firstUnshadowedArea (12), vec4 AmbientLightColor (16), float "
-              "AmbientLightStrength (32), int firstLocal (36)");
+              "AmbientLightStrength (32), int firstLocal (36), int localGroups (40)");
 static_assert(sizeof(GpuLightHeader) % 16 == 0 && sizeof(GpuLight) % 16 == 0,
               "std430 : le tableau de LightStruct (alignement 16, celui de ses vec3) commence et avance par multiples de 16");
 static_assert(offsetof(GpuLight, type) == 0 && offsetof(GpuLight, innerCone) == 68 && offsetof(GpuLight, a) == 72,
               "LightStruct std430 : type (0), cônes (64, 68), atténuation a (72), b (76)");
+
+// G1473 : quatre lumières locales à tester d'un coup : leur position et le carré de leur `reach`, sans lire les lumières. Mêmes octets
+// qu'une case du tableau des lumières (LightStruct), où les shaders la lisent, aux rangs `size` et suivants.
+struct GpuLightGroup
+{
+    float pad0[4];
+    float bounds0[4]; // position, reach² (0 : place vide) ; LightStruct : position, reach
+    float bounds1[4]; // direction, pad2
+    float bounds2[4]; // color, strength
+    float ranks[4];   // rang de chaque lumière, exact en flottant sous 2^24 ; outerCone, innerCone, a, b
+    float bounds3[4]; // axis, halfWidth
+    float pad1[4];
+};
+static_assert(sizeof(GpuLightGroup) == sizeof(GpuLight) && offsetof(GpuLightGroup, bounds0) == offsetof(GpuLight, position) &&
+                  offsetof(GpuLightGroup, bounds1) == offsetof(GpuLight, direction) &&
+                  offsetof(GpuLightGroup, bounds2) == offsetof(GpuLight, color) &&
+                  offsetof(GpuLightGroup, ranks) == offsetof(GpuLight, outerCone) &&
+                  offsetof(GpuLightGroup, bounds3) == offsetof(GpuLight, axis),
+              "un groupe de quatre lumières se lit avec les champs d'une LightStruct");
 
 // REN-42 : table LTC des lumières de surface (area_light.hpp), entre l'en-tête et le tableau des lumières : `ltcTable` de
 // light_block.glsl, kLtcTableSize² cases de deux vec4. Le tableau des lumières commence à kLightArrayOffset.
@@ -199,6 +220,9 @@ bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept;
 // (G1470), puis les lumières de surface ombrées, puis celles sans ombre (G1400) ; `header` : seulement `size` et les rangs `first*`.
 // `shadows` : des ombres en temps réel sont dessinées (LightManager::setRealtimeShadows) ; sinon aucune lumière n'en a.
 void packLights(std::span<const Light> lights, BakedLightingState baked, bool shadows, GpuLightHeader &header, std::vector<GpuLight> &out);
+// G1473 : ajoute à la suite de `lights` (packLights) des groupes de quatre (GpuLightGroup) des ponctuelles et projecteurs sans ombre, dans
+// l'ordre de la chaîne, et écrit leur nombre dans `header.localGroups`.
+void appendLightGroups(GpuLightHeader &header, std::vector<GpuLight> &lights);
 
 class LightManager
 {

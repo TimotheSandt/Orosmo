@@ -2463,11 +2463,11 @@ class Game
     // the main thread, with `enableShadows` ; off by default. Needs compute shaders (without them : no effect).
     Game &setShadowHalfResolution(bool on);
     bool shadowHalfResolution() const noexcept { return shadowHalf_; }
-    // G1380 : the area lights (`Scene::areaLight`, `diskLight`, the glow of a shape) computed for one pixel out of four, then enlarged
-    // along the surfaces : cheaper in a scene lit by several of them, no visible difference (the edges of the objects, and what is close to
-    // a light, are computed whole). Only those without a shadow (`setShadow(Shadow::NoCast)`, or a game without `enableShadows`), and only
-    // when there are enough of them for it to pay (G1422 : 10, 3 with another half resolution, twice that in forward+, see
-    // `renderer::SceneRenderer::setHalfAreaMinimum`) : below, each pixel is computed.
+    // G1380, G1470 : the lights without a shadow (`Scene::areaLight`, `diskLight`, the glow of a shape, `pointLight`, `spotLight`) computed
+    // for one pixel out of four, then enlarged along the surfaces : cheaper in a scene lit by many of them, no visible difference (the
+    // edges of the objects, and what is close to a light, are computed whole). Without a shadow : `setShadow(Shadow::NoCast)`, or a game
+    // without `enableShadows`. Only when there are enough of them for it to pay (10 area lights or 24 point and spot lights, 3 or 6 with
+    // another half resolution, twice that in forward+, see `renderer::SceneRenderer::setHalfAreaMinimum`) : below, each pixel is computed.
     // Any time, from the main thread ; off by default. Needs compute shaders (without them : no effect).
     Game &setAreaLightHalfResolution(bool on);
     bool areaLightHalfResolution() const noexcept { return areaHalf_; }
