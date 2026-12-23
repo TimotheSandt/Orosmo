@@ -286,8 +286,9 @@ std::uint32_t captureFaceMask(const Aabb &box, const glm::vec3 &position, std::u
         for (std::uint32_t side = 0; side < 2; ++side) // faces +axe puis -axe (captureFaceForward)
         {
             const float to = side == 0 ? hi[axis] : -lo[axis];
-            // Derrière la face, ou hors de sa pyramide à 90 degrés.
-            if ((to < nearPlane) | (lo[u] > to) | (hi[u] < -to) | (lo[v] > to) | (hi[v] < -to)) // sans branche : imprévisible
+            // Derrière la face, ou hors de sa pyramide à 90 degrés ; comptés sans branche : imprévisible.
+            const int outside = int{to < nearPlane} + int{lo[u] > to} + int{hi[u] < -to} + int{lo[v] > to} + int{hi[v] < -to};
+            if (outside != 0)
             {
                 continue;
             }
