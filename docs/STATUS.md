@@ -33,6 +33,21 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, performances : effets d'image ensemble (`fix/M10bis-perf4-image`, G1490 à G1496)
+
+Branche `fix/M10bis-perf4-image` (2026-12-23), depuis `fix/M10bis-perf4-base`. L'état des identifiants de `docs/02` ne change pas.
+- **FSR 1** (G1494) : EASU s'arrête après quatre texels quand ils sont presque égaux (murs, ciel, dégradés doux). Moitié moins cher dans le banc et la cour.
+- **SMAA** (G1491), option `SmaaSettings::onOutput` éteinte par défaut : l'effet d'avant écrit la sortie, le SMAA y corrige les seuls carrés qui
+  ont un contour (`RenderFeature::refinesOutput`, `leavesOutput`).
+- **TAA** : graphe de passes gardé d'une image à l'autre (G1490, `RenderFeature::refreshPasses`) ; enregistré en dernier, il écrit la sortie
+  lui-même (G1492, Vulkan).
+- **Option** (G1495, éteinte) : `TaaSettings::stableClip`, `TaauSettings::stableClip`, `--taa-stable-clip on` : contours plus proches d'une image de
+  référence, et passe moins chère : TAA −17 % dans le banc, −7 % dans la vallée ; TAAU −23 et −11 %. **À l'auteur de décider** si elle devient le défaut : des pixels de contours changent.
+- **Mesuré** (`docs/PERF_BUDGETS.md`) : FSR 1 0,99 → 0,49 ms ; SMAA avec `onOutput`, total de l'image −8 à −11 % ; processeur, tous les effets ensemble, −14 % d'instructions.
+- **Image** : TAA et TAAU par défaut identiques à l'octet, FSR 1 et TAA en dernier à 1/255 au plus ; SMAA inchangé par défaut, un contour au seuil bascule avec `onOutput` (72 pixels).
+- **Tests** : « G1491 », « G1492 » (avec G1490) dans `tests/renderer/antialiasing_tests.cpp`, « G1494 », « G1495 » dans `uniform_area_tests.cpp`,
+  OpenGL et Vulkan. Commande : `cd apps/demo && ./bin/tests/tests -tc="G149*"`. Démo : `make run ARGS="--scene valley --post hdr --upscale taau --render-scale 0.67 --taa-stable-clip on"`.
+
 ## M10 bis, performances : anticrénelage et mise à l'échelle (`fix/M10bis-perf3-temporel`, G1430 à G1436)
 
 Branche `fix/M10bis-perf3-temporel` (2026-12-23), depuis `dev`. L'état des identifiants de `docs/02` ne change pas.

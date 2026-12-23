@@ -239,6 +239,7 @@ orosmo::core::Result<> Game::createPostEffects()
         }
         this->antiAliasing.taa = *taa;
         (*taa)->settings().sceneDepth = this->taaSceneDepth;
+        (*taa)->settings().stableClip = this->taaStableClip;
     }
     if (cameraOn) // REN-20 : après le TAA, avant l'exposition, le bloom et le tonemapping (camera_effects.hpp)
     {
@@ -264,6 +265,7 @@ orosmo::core::Result<> Game::createPostEffects()
             return orosmo::core::makeError(edge.error().code, "Failed to create the anti-aliasing: " + edge.error().message);
         }
         this->antiAliasing = *edge;
+        this->antiAliasing.smaa->settings().onOutput = this->smaaOnOutput;
     }
     if (auto r = this->registerOverlay(); !r)
     {
@@ -412,7 +414,9 @@ orosmo::core::Result<> Game::init()
     }
     else if (this->upscaleChoice == demo::UpscaleChoice::kTaau)
     {
-        if (auto taau = rd::enableTaau(*this->sceneRenderer, *this->device, *this->shaders, *this->pipelines, kShaderDirectory); !taau)
+        rd::TaauSettings settings;
+        settings.stableClip = this->taaStableClip;
+        if (auto taau = rd::enableTaau(*this->sceneRenderer, *this->device, *this->shaders, *this->pipelines, kShaderDirectory, settings); !taau)
         {
             return orosmo::core::makeError(taau.error().code, "Failed to create the TAAU upscaling: " + taau.error().message);
         }

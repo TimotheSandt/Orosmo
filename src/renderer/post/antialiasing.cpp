@@ -347,10 +347,12 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
         .writeColor(weights, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f}); // hors des carrés : aucun poids
     // Les carrés mélangés passent par une texture à part (le mélange lit les voisins de la scène), puis reviennent à leur place : le
     // reste de la scène n'est ni lu ni écrit.
-    const RgTexture blended = graph.createTexture("aa.smaa.blended", {.format = kOutFormat, .size = size});
+    // G1491 : la scène est la sortie quand l'effet d'avant l'a écrite, ou quand il n'y en a pas ; quatre octets suffisent alors.
+    const rhi::Format blendedFormat = builder.resources().sceneFormat == rhi::Format::kRGBA8Unorm ? rhi::Format::kRGBA8Unorm : kOutFormat;
+    const RgTexture blended = graph.createTexture("aa.smaa.blended", {.format = blendedFormat, .size = size});
     graph
-        .addPass("aa.smaa.blend", PassType::kRaster, [this, scene, weights, tiles, blendPush](RenderPassContext &ctx)
-                 { return draw(ctx, *blend_, kOutFormat, {scene, weights}, asBytes(blendPush), "aa.smaa.blend", tiles); })
+        .addPass("aa.smaa.blend", PassType::kRaster, [this, scene, weights, tiles, blendPush, blendedFormat](RenderPassContext &ctx)
+                 { return draw(ctx, *blend_, blendedFormat, {scene, weights}, asBytes(blendPush), "aa.smaa.blend", tiles); })
         .read(scene)
         .read(weights)
         .read(tiles)

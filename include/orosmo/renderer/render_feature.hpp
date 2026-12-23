@@ -226,6 +226,17 @@ class RenderGraphBuilder
         return presenter_ == &feature ? presentPass_ : std::nullopt;
     }
 
+    // G1491 : l'image finie est dans la sortie, au format `format` ; les plugins suivants la corrigent sur place : leur couleur de scène
+    // est la sortie, sans couleur de rechange. Appelé par le renderer après le plugin qui l'a écrite (`RenderFeature::refinesOutput`).
+    void continueOnOutput(rhi::Format format)
+    {
+        resources_.sceneColor = resources_.output;
+        resources_.sceneFormat = format;
+        primaryScene_ = resources_.output;
+        alternateScene_ = {};
+        nextSceneProvider_ = {};
+    }
+
     // G1442 : effets qui suivent `host` et qu'il applique dans sa passe (`RenderFeature::takesPixelStages`), choisis par le renderer.
     void setPixelStages(const RenderFeature *host, std::span<RenderFeature *const> stages) noexcept
     {
@@ -398,6 +409,14 @@ class RenderFeature
         (void)format;
         return core::makeError(core::ErrorCode::kUnsupported, "RenderFeature::presentScene: " + name() + " does not present the scene");
     }
+    // G1491 : vrai si cet effet, à cette image, sait corriger sur place une image déjà affichable (`resources().sceneColor` est alors la
+    // sortie, en RGBA8 échantillonnable), en n'y écrivant que ce qu'il change. L'effet d'avant peut alors écrire lui-même la sortie
+    // (`canPresentScene`). Faux par défaut.
+    virtual bool refinesOutput() const noexcept { return false; }
+    // G1491 : vrai si ce plugin n'écrit jamais `resources().output` hors de `presentScene`. Enregistré entre deux tels effets, un plugin
+    // qui répond faux (défaut, prudent : une superposition, par exemple) les garde séparés, sinon le second corrigerait aussi ce qu'il
+    // dessine.
+    virtual bool leavesOutput() const noexcept { return false; }
     // G1450 : ce que la pré-passe de profondeur de cette image donne aux plugins, avant `prepare`. Rien par défaut.
     virtual void observePrepass(const PrepassContent &content) noexcept { (void)content; }
     // Données de l'image (caméra, temps, lumière principale), avant `declarePasses`. Un plugin peut y lire ce qu'il prépare
@@ -429,6 +448,14 @@ class RenderFeature
     // fait aucun travail par image (envoi, création d'un groupe : dans `prepare` ou dans la passe). `std::nullopt` (défaut, plugins d'avant
     // M8) : pas de cache, le graphe entier est reconstruit à chaque image. Voir `mixPassSignature`.
     virtual std::optional<std::uint64_t> passSignature() const { return std::nullopt; }
+    // G1490 : appelée à la place de `declarePasses` quand le graphe est gardé, pour un plugin qui importe des ressources à lui dont la
+    // ressource GPU change d'une image à l'autre (historique en double tampon) : il les remet par `RenderGraph::setImportedTexture` et
+    // `setImportedBuffer`, et prépare ce que ses passes liront à l'exécution. Rien par défaut.
+    virtual core::Result<> refreshPasses(RenderGraph &graph)
+    {
+        (void)graph;
+        return {};
+    }
     // M10 bis L20 (A153 point 4) : « receveur de transparents » (transparent receiver ; la file « Transparent » d'Unity, la passe
     // « Translucency » d'Unreal). Vrai : le renderer peut confier à ce plugin, par `receiveTransparent`, un maillage mélangé qu'il ne
     // dessine pas lui-même dans la passe de scène : aujourd'hui, en `TransparencyMode::kWeightedBlended`, un maillage à matériau PBR

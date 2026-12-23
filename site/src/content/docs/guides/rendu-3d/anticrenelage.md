@@ -106,6 +106,7 @@ tout seul à la première image, après un changement de taille et après une im
 | `predicationThreshold` | `float` | `0.01` | Écart relatif de profondeur qui fait un contour géométrique. |
 | `predicationScale` | `float` | `2` | Seuil hors contour géométrique : `threshold × predicationScale`. |
 | `predicationStrength` | `float` | `0.4` | Sur un contour géométrique : seuil × `predicationScale` × (1 - `predicationStrength`). |
+| `onOutput` | `bool` | `false` | Vrai, et dernier effet de l'image : corrige sur place l'image déjà affichable, seulement là où il y a un contour. Moins cher ; un contour dont le contraste tombe juste au seuil peut basculer. |
 
 | Option (`TaaSettings`) | Type | Défaut | Effet |
 |---|---|---|---|
@@ -115,6 +116,7 @@ tout seul à la première image, après un changement de taille et après une im
 | `depthTolerance` | `float` | `0.1` | Écart relatif de profondeur toléré avant de rejeter l'historique. |
 | `motionTolerancePixels` | `float` | `2` | Écart de mouvement (pixels) au-delà duquel l'historique est rejeté progressivement. |
 | `sceneDepth` | `bool` | `false` | Vrai : lit la profondeur de la scène au lieu de l'AOV `kLinearDepth`, qui n'est plus demandé. Un peu moins cher ; l'image change dans une foule, que l'AOV ne voit pas. À régler avant de charger les programmes de maillage. Démo : `--taa-scene-depth on`. |
+| `stableClip` | `bool` | `false` | Vrai : l'arrondi de l'historique ne trouble plus l'écrêtage. Bords mieux lissés, un peu moins cher sur les surfaces unies ; des pixels de bord changent. Démo : `--taa-stable-clip on`. |
 
 Chaque plugin expose `settings()` en référence : `aa.smaa->settings().threshold = 0.05f;`.
 
@@ -258,6 +260,7 @@ renderer résout lui-même suivent tout seuls.
 | `clampHistory` | `bool` | `true` | Faux : pas de ramenage (debug). |
 | `motionTolerancePixels` | `float` | `2` | Écart de mouvement (pixels de l'écran) au-delà duquel l'historique est écarté (désocclusion). |
 | `sharpen` / `sharpness` | `bool` / `float` | `false` / `0.5` | Renfort de netteté RCAS après l'accumulation, en *stops* comme FSR1. |
+| `stableClip` | `bool` | `false` | Comme `TaaSettings::stableClip`. |
 | `baseJitterPhases` / `maxJitterPhases` | `uint32_t` | `8` / `64` | Longueur de la suite de jitter : 8 / échelle², bornée (32 à 50 %). |
 
 L'historique est gardé à la taille de l'écran : un changement d'échelle (résolution dynamique) ne le remet pas à zéro. À

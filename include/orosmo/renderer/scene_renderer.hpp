@@ -130,6 +130,8 @@ class SceneRenderer
     // (`RenderFeature::canPresentScene` : tonemapping), écrit la sortie lui-même au lieu de la scène, sans copie « upscale » : mêmes
     // conditions, tout format de sortie, AOV permis, et aucun plugin enregistré après lui ne touche à la scène
     // (`leavesSceneColor`). La cible de scène garde alors l'image d'avant cet effet.
+    // G1491 : un effet qui sait corriger la sortie sur place (`RenderFeature::refinesOutput` : SMAA) laisse celui d'avant l'écrire, si elle
+    // est en RGBA8 échantillonnable.
     void setRenderIntoOutput(bool enabled) noexcept { renderIntoOutput_ = enabled; }
     bool renderIntoOutput() const noexcept { return renderIntoOutput_; }
     // Vrai si la dernière image construite par endFrame a dessiné la scène, ou son dernier effet, dans la sortie (sans copie).
@@ -529,6 +531,7 @@ class SceneRenderer
     bool halfAreaPays() const noexcept;              // G1422 : assez de lumières de surface pour leur tuile
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
+    bool outputRefinable(const UpscaleTarget &output) const; // G1491 : un effet peut la relire et la corriger sur place
     // Le plugin d'après ajoute-t-il à la scène ce que celui-ci lui laisse (G1343) ? La scène n'est-elle que lue après ce plugin, jusqu'à
     // un effet qui la remplace (G1430) ?
     bool acceptsAdditionAfter(std::size_t feature) const noexcept;
@@ -641,6 +644,7 @@ class SceneRenderer
         bool intoOutput = false;
         const RenderFeature *presenter = nullptr; // G1344
         std::vector<RenderFeature *> stages;      // G1442 : effets appliqués par celui d'avant
+        std::vector<bool> handOffs;               // G1490 : par plugin, la couleur de scène peut être donnée (`sceneReplacedAfter`)
         bool prepass = false;
         bool clearDepth = true;
         std::array<float, 4> clearColor{};

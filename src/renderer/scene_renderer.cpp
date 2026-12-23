@@ -1649,6 +1649,11 @@ bool SceneRenderer::outputSampled(rhi::TextureHandle texture) const
     return desc && rhi::hasFlag(desc->usage, rhi::TextureUsage::kSampled);
 }
 
+bool SceneRenderer::outputRefinable(const UpscaleTarget &output) const
+{
+    return output.format == rhi::Format::kRGBA8Unorm && outputSampled(output.texture);
+}
+
 void SceneRenderer::setRenderGraphCaching(bool enabled) noexcept
 {
     graphCaching_ = enabled;
@@ -1690,18 +1695,29 @@ RenderFeature *SceneRenderer::scenePresenter(const UpscaleTarget &output) const
     {
         return nullptr;
     }
+    // G1491 : l'effet qui corrige la sortie sur place laisse un effet d'avant l'écrire ; sans lui, il l'écrit lui-même.
+    const bool refinable = outputRefinable(output);
+    RenderFeature *presenter = nullptr;
     for (auto it = features_.rbegin(); it != features_.rend(); ++it)
     {
         if ((*it)->canPresentScene())
         {
-            return it->get();
+            if (!refinable || !(*it)->refinesOutput())
+            {
+                return it->get();
+            }
+            presenter = presenter == nullptr ? it->get() : presenter;
         }
-        if (!(*it)->leavesSceneColor() && std::ranges::find(stages_, it->get()) == stages_.end())
+        else if (!(*it)->leavesSceneColor() && std::ranges::find(stages_, it->get()) == stages_.end())
         {
-            return nullptr; // ce plugin écrit dans la scène (ou la lit) après l'effet
+            break; // ce plugin écrit dans la scène (ou la lit) après l'effet
+        }
+        if (presenter != nullptr && !(*it)->leavesOutput())
+        {
+            break; // une superposition avant la correction : elle n'en fait pas partie
         }
     }
-    return nullptr;
+    return presenter;
 }
 
 core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHistory)
@@ -1811,6 +1827,11 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     }
     key.halfTiles = halfTiles_;
     key.halfTexture = halfTiles_ != 0 ? half_.texture() : rhi::TextureHandle{};
+    key.handOffs.clear();
+    for (std::size_t i = 0; i < features_.size(); ++i)
+    {
+        key.handOffs.push_back(sceneReplacedAfter(i));
+    }
     key.signatures.clear();
     bool cacheable = graphCaching_;
     for (const auto &feature : features_)
@@ -1824,6 +1845,14 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
         {
             graphValid_ = false;
             return r;
+        }
+        for (const auto &feature : features_) // G1490
+        {
+            if (auto r = feature->refreshPasses(graph_); !r)
+            {
+                graphValid_ = false;
+                return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            }
         }
         featureFrameBindings_ = graphFrameBindings_; // liaisons du groupe 0 déclarées avec le graphe
         graphReused_ = true;
@@ -2261,13 +2290,21 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     for (std::size_t i = 0; i < features_.size(); ++i)
     {
         builder.setAdditionAccepted(acceptsAdditionAfter(i));       // G1343
-        builder.setSceneColorHandOffAllowed(sceneReplacedAfter(i)); // G1430
+        builder.setSceneColorHandOffAllowed(sceneReplacedAfter(i)); // G1430 ; dans la clé du graphe
         if (auto r = features_[i]->declarePasses(builder); !r)
         {
             return makeError(r.error().code, "feature '" + features_[i]->name() + "': " + r.error().message, r.error().where);
         }
+        if (features_[i].get() == presenter_) // G1491
+        {
+            graphImports_.sceneReplaced = builder.sceneReplaced();
+            builder.continueOnOutput(output.format);
+        }
     }
-    graphImports_.sceneReplaced = builder.sceneReplaced();
+    if (presenter_ == nullptr)
+    {
+        graphImports_.sceneReplaced = builder.sceneReplaced();
+    }
     if (!graphImports_.nextScene.valid())
     {
         sceneTarget_.releaseAlternateColor(); // plus aucun effet ne remplace la scène : sa mémoire est rendue
