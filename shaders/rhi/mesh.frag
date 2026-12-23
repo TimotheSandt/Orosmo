@@ -118,37 +118,20 @@ vec4 directLight(vec3 lightDirection, vec3 lightColor, float lightIntensity)
 
 vec4 wireframeRender() { return vec4(0.0f); }
 
-// REN-42 : apport d'une lumière de surface, sans son ombre : diffus exact (facteur de forme) + spéculaire de Phong 0,5 cos^16 intégré sur la
-// surface, approché par le lobe GGX de même largeur (rugosité 0,58) : 1 / 17 de l'intégrale LTC normalisée.
-vec3 areaLightRadiance(LightStruct lght, vec3 offset, AreaView view)
-{
-    vec3 center = lght.position - offset;
-    float window = areaLightWindow(lght, center, crntPos);
-    if (window <= 0.0f || areaLightFacesAway(lght, center, crntPos))
-    {
-        return vec3(0.0f);
-    }
-    float formFactor;
-    float specular;
-    areaLightLobes(lght, center, crntPos, view, OROSMO_LOBE_POINT, formFactor, specular);
-    return lght.color * lght.strength * window * (formFactor + specular / 17.0f);
-}
-
-AreaView areaLightView(vec3 n)
-{
-    vec3 v = normalize(camera.position - crntPos);
-    return areaView(n, v, ltcInversePhong16(dot(n, v)));
-}
-
 #ifdef OROSMO_AREA_LIGHTS_APART
 vec3 areaLights()
 {
-    const AreaView view = areaLightView(normalize(normal));
-    const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
     vec3 sum = vec3(0.0f);
-    for (int i = lights.firstArea; i < lights.size; i = lights.lights[i].next)
+    const vec3 n = normalize(normal);
+    const AreaView view = areaPhongView(n, normalize(camera.position - crntPos));
+    const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
+    for (int i = OROSMO_LIGHTS_END; i < lights.size; i = lights.lights[i].next)
     {
-        sum += areaLightRadiance(lights.lights[i], offset, view);
+        vec3 radiance = areaPhongRadiance(lights.lights[i], offset, crntPos, view);
+#ifdef OROSMO_AREA_SHADOWS_READY
+        radiance *= orosmoLightShadowUpsampled(i, crntPos, n, vec3(0.0f), camera.position); // déjà calculée : une voie à lire
+#endif
+        sum += radiance;
     }
     return sum;
 }
@@ -183,11 +166,12 @@ vec4 lightContribution(int i)
                                                   lght.innerCone, spot),
                         0.0f);
     }
-#ifndef OROSMO_AREA_LIGHTS_APART
+#ifdef OROSMO_AREA_LIGHTS_COMMON
     else if (isAreaLight(lght.type))
     {
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        radiance = vec4(areaLightRadiance(lght, offset, areaLightView(n)), 0.0f); // ombre : projecteur au centre (ShadowFeature)
+        const AreaView view = areaPhongView(n, normalize(camera.position - crntPos));
+        radiance = vec4(areaPhongRadiance(lght, offset, crntPos, view), 0.0f); // ombre : projecteur au centre (ShadowFeature)
     }
 #endif
     else
@@ -223,16 +207,17 @@ vec3 giSurfaceReflection(vec3 base, vec3 n, vec3 toEye)
 
 vec4 fillRender()
 {
-#ifdef OROSMO_AREA_LIGHTS_APART
-    const vec3 area = areaLights();
-    const int lightsEnd = lights.firstArea;
-#else
+#if !defined(OROSMO_AREA_LIGHTS_APART)
     const vec3 area = vec3(0.0f);
-    const int lightsEnd = lights.size;
+#elif !defined(OROSMO_AREA_SHADOWS_READY)
+    const vec3 area = areaLights();
 #endif
 #ifdef OROSMO_HALF_LIGHTING
     orosmoHalfPrepare(crntPos, normalize(normal));
+#endif
     orosmoHalfShadowPrepare(crntPos, normalize(normal), camera.position);
+#ifdef OROSMO_AREA_SHADOWS_READY
+    const vec3 area = areaLights();
 #endif
 #ifdef OROSMO_GI
     // Dans la grille, l'ambiante est remplacée par la lumière indirecte captée par les sondes (fondu vers l'ambiante au bord).
@@ -279,7 +264,7 @@ vec4 fillRender()
         l += lightContribution(int(clusterLight(cluster, k)));
     }
 #else
-    for (int i = lights.first; i != lightsEnd; i = lights.lights[i].next)
+    for (int i = lights.first; i != OROSMO_LIGHTS_END; i = lights.lights[i].next)
     {
         l += lightContribution(i);
     }

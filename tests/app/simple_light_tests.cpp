@@ -955,7 +955,9 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("G1364 area lights are computed in their own loop when none has a shadow : same picture as in the common loop")
+    TEST_CASE(
+        "G1364 area lights without a shadow are computed in their own loop : same picture as in the common loop, where a shadowed one "
+        "stays (G1400)")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -985,7 +987,7 @@ TEST_SUITE("app/simple/gpu")
                 return std::ranges::any_of(d.application->scene().shaderDefines(),
                                            [](const auto &define) { return define.first == "OROSMO_AREA_LIGHTS_UNSHADOWED"; });
             };
-            const auto common = d.picture(); // the panel asks for a shadow : one loop for every light
+            const auto common = d.picture(); // the panel asks for a shadow : it stays in the loop of the other lights
             CHECK_FALSE(apart());
             panel.setShadow(Shadow::NoCast);
             const auto alone = d.picture();
@@ -998,6 +1000,77 @@ TEST_SUITE("app/simple/gpu")
             panel.setShadow(Shadow::Cast);
             CHECK(largestDifference(d.picture(), common) == 0);
             CHECK_FALSE(apart());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("G1400 a shadowed area light beside others that have none : its shadow is seen, the same with half-resolution shadows (its "
+              "own channel) and beyond four shadowed lights")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows().setSoftShadows();
+            Entity panel{};
+            d.steps().start = [&](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey});
+                s.cube({.position = {-1.0f, 0.8f, 0.0f}, .size = {1.2f, 0.2f, 1.2f}, .color = Color::white}); // under the panel
+                panel = s.areaLight({-1.0f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.6f, 0.4f, Color::white, 14.0f, 40.0f);
+                s.diskLight({2.5f, 2.0f, -1.5f}, {0.0f, -1.0f, 0.0f}, 0.4f, Color::blue, 8.0f, 40.0f).setShadow(Shadow::NoCast);
+                s.areaLight({2.0f, 1.5f, 2.0f}, {0.0f, -1.0f, 0.2f}, 2.0f, 0.2f, Color::red, 5.0f, 40.0f).setShadow(Shadow::NoCast);
+                s.ambientLight(0.02f);
+                s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::SceneRenderer &renderer = d.application->scene();
+            const auto defined = [&](const char *name)
+            { return std::ranges::any_of(renderer.shaderDefines(), [name](const auto &define) { return define.first == name; }); };
+            const auto farApart = [](const auto &a, const auto &b, int limit)
+            {
+                std::size_t count = 0;
+                for (std::size_t i = 0; i < a.rgba.size(); i += 4)
+                    count += std::abs(int{a.rgba[i]} - int{b.rgba[i]}) > limit ||
+                                     std::abs(int{a.rgba[i + 1]} - int{b.rgba[i + 1]}) > limit ||
+                                     std::abs(int{a.rgba[i + 2]} - int{b.rgba[i + 2]}) > limit
+                                 ? 1u
+                                 : 0u;
+                return count;
+            };
+            const auto whole = d.picture(); // the panel in the common loop, the two others in their own
+            const std::size_t pixels = whole.rgba.size() / 4;
+            CHECK(d.shadowViews() >= 1);
+            CHECK_FALSE(defined("OROSMO_AREA_LIGHTS_UNSHADOWED"));
+            panel.setShadow(Shadow::NoCast);
+            const auto noShadow = d.picture();
+            CHECK(defined("OROSMO_AREA_LIGHTS_UNSHADOWED"));
+            CHECK(farApart(whole, noShadow, 10) > pixels / 100); // the shadow of the slab
+            panel.setShadow(Shadow::Cast);
+
+            // Half-resolution shadows : every area light in one loop, the shadow of the panel read in its channel.
+            d.game.setShadowHalfResolution(true);
+            const auto half = d.picture();
+            CHECK(defined("OROSMO_SHADOW_HALF_ALL"));
+            INFO("half-resolution shadows: largest difference ", largestDifference(whole, half),
+                 ", more than 24/255 apart: ", farApart(whole, half, 24));
+            CHECK(farApart(whole, half, 24) < pixels / 100);
+            CHECK(farApart(half, noShadow, 10) > pixels / 100);
+
+            d.game.setShadowHalfResolution(false);
+            CHECK(largestDifference(d.picture(), whole) == 0);
+
+            // Five shadowed lights : more than the channels, the panel goes back to the common loop. Unlit spots : the same picture.
+            for (const float x : {-1.5f, -0.5f, 0.5f, 1.5f})
+                d.scene().spotLight({x, 3.0f, 2.0f}, {0.0f, -1.0f, 0.0f}, 30.0f, Color::black, 1.0f, 12.0f).setShadow(Shadow::Cast);
+            d.game.setShadowHalfResolution(true);
+            const auto five = d.picture();
+            CHECK_FALSE(defined("OROSMO_SHADOW_HALF_ALL"));
+            CHECK(farApart(whole, five, 24) < pixels / 100);
+            CHECK(farApart(five, noShadow, 10) > pixels / 100);
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

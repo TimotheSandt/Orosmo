@@ -99,6 +99,7 @@ struct LightingEffects
     bool halfGi = true;      // --half-gi : éclairage global à demi-résolution (G1312) ; off : pour chaque pixel
     bool halfShadows = true; // --half-shadows : ombres à demi-résolution (G1312) ; off : pour chaque pixel
     bool halfExactEdges = true; // --half-exact-edges : contours calculés en entier (G1315) ; off : bords rapides
+    bool areaShadows = false; // --area-shadows : le disque projette l'ombre du tabouret (G1400 ; mesure d'une lumière de surface ombrée)
     bool glass = true;       // --glass : la boule de verre (transmission) ; off : ni elle ni son socle (mesure du transparent)
 };
 

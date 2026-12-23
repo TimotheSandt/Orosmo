@@ -13,11 +13,31 @@
 const float kDiskPolygonScale = 1.0130015; // rayon circonscrit du polygone de même aire que le disque
 
 // Lumières de surface dans leur propre boucle (OROSMO_AREA_LIGHTS_APART), avant l'éclairage global et les ombres : leur calcul ne partage
-// alors pas les registres avec eux, et le pilote ne range plus rien en mémoire (G1311, G1364). Seulement si aucune n'a d'ombre
-// (définition OROSMO_AREA_LIGHTS_UNSHADOWED, ShadowFeature ; ou programme sans ombres) : l'ombre d'une lumière se lit dans la boucle commune,
-// où il n'y a qu'une copie de orosmoLightShadow (G1155). Le forward+ suit la liste de son cluster, en une boucle.
-#if !defined(OROSMO_FORWARD_PLUS) && !defined(OROSMO_CASCADE_DEBUG) && (!defined(OROSMO_SHADOWS) || defined(OROSMO_AREA_LIGHTS_UNSHADOWED))
+// alors pas les registres avec eux, et le pilote ne range plus rien en mémoire (G1311, G1364). Le forward+ suit la liste de son cluster, en
+// une boucle. Celles qui ont une ombre (G1400 ; aucune : définition OROSMO_AREA_LIGHTS_UNSHADOWED, ShadowFeature, ou programme sans ombres) :
+// - ombres de toutes les lumières déjà calculées par orosmoHalfShadowPrepare (OROSMO_SHADOW_HALF_ALL) : même boucle, juste après elle
+//   (OROSMO_AREA_SHADOWS_READY) ;
+// - sinon : dans la boucle commune (OROSMO_AREA_LIGHTS_COMMON), où il n'y a qu'une copie de orosmoLightShadow (G1155).
+#if !defined(OROSMO_FORWARD_PLUS) && !defined(OROSMO_CASCADE_DEBUG)
 #define OROSMO_AREA_LIGHTS_APART 1
+#if defined(OROSMO_SHADOWS) && !defined(OROSMO_AREA_LIGHTS_UNSHADOWED)
+#if defined(OROSMO_SHADOW_HALF_ALL) && defined(OROSMO_HALF_LIGHTING)
+#define OROSMO_AREA_SHADOWS_READY 1
+#else
+#define OROSMO_AREA_LIGHTS_COMMON 1
+#endif
+#endif
+#else
+#define OROSMO_AREA_LIGHTS_COMMON 1
+#endif
+
+// Bornes des deux boucles : la commune va de `lights.first` à OROSMO_LIGHTS_END exclu, la boucle à part de là à la fin de la chaîne.
+#if !defined(OROSMO_AREA_LIGHTS_APART)
+#define OROSMO_LIGHTS_END lights.size
+#elif defined(OROSMO_AREA_LIGHTS_COMMON)
+#define OROSMO_LIGHTS_END lights.firstUnshadowedArea
+#else
+#define OROSMO_LIGHTS_END lights.firstArea
 #endif
 
 bool isAreaLight(int type) { return type >= 5 && type <= 7; }
@@ -410,6 +430,25 @@ void areaLightLobes(LightStruct l, vec3 center, vec3 p, AreaView view, int lobe,
         areaLightNear(l, center, p, view.n, view.v, inverse, formFactor, specular);
     }
 }
+
+// Apport d'une lumière de surface à mesh.frag, sans son ombre : diffus exact (facteur de forme) +
+// spéculaire de Phong 0,5 cos^16 intégré sur la surface, approché par le lobe GGX de même largeur (rugosité 0,58) : 1 / 17 de l'intégrale
+// LTC normalisée. `offset` : des coordonnées monde au repère des shaders ; `view` : areaPhongView.
+vec3 areaPhongRadiance(LightStruct l, vec3 offset, vec3 p, AreaView view)
+{
+    vec3 center = l.position - offset;
+    float window = areaLightWindow(l, center, p);
+    if (window <= 0.0 || areaLightFacesAway(l, center, p))
+    {
+        return vec3(0.0);
+    }
+    float formFactor;
+    float specular;
+    areaLightLobes(l, center, p, view, OROSMO_LOBE_POINT, formFactor, specular);
+    return l.color * l.strength * window * (formFactor + specular / 17.0);
+}
+
+AreaView areaPhongView(vec3 n, vec3 v) { return areaView(n, v, ltcInversePhong16(dot(n, v))); }
 
 // Les mêmes pour le lobe GGX de rugosité `roughness` ; `magnitude` : norme et Fresnel de la table.
 void areaLightIntegrals(LightStruct l, vec3 center, vec3 p, vec3 n, vec3 v, float roughness, out float formFactor, out float specular,

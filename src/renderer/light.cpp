@@ -258,7 +258,7 @@ bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept
     return true;
 }
 
-void packLights(std::span<const Light> lights, BakedLightingState baked, GpuLightHeader &header, std::vector<GpuLight> &out)
+void packLights(std::span<const Light> lights, BakedLightingState baked, bool shadows, GpuLightHeader &header, std::vector<GpuLight> &out)
 {
     // M10 L7 : une lumière qui n'éclaire pas en temps réel (Baked chargée, ou non cuite pendant la cuisson) part comme une lumière vide
     // (type 0) : les shaders l'ignorent, son rang ne change pas (ombres, index).
@@ -280,13 +280,27 @@ void packLights(std::span<const Light> lights, BakedLightingState baked, GpuLigh
         out[i] = gpuLight(lights[i]);
     }
     header.size = static_cast<std::int32_t>(lights.size());
-    // Chaîne faite à l'envers : les lumières de surface d'abord (la fin), puis les autres.
-    const auto chain = [&out](std::int32_t next, bool area)
+    // Chaîne faite à l'envers : les lumières de surface sans ombre d'abord (la fin), celles qui en ont une, puis les autres (G1400).
+    enum class Part : std::uint8_t
+    {
+        kOther,
+        kShadowedArea,
+        kUnshadowedArea,
+    };
+    const auto partOf = [&](std::size_t i)
+    {
+        if (out[i].type < static_cast<std::int32_t>(LightType::kRect))
+        {
+            return Part::kOther;
+        }
+        const Light &l = lights[i]; // un pavé réuni : sa première face, sans ombre comme les cinq autres (boxLightFromFaces)
+        return shadows && resolveShadowBehavior(l.mobility, l.shadowMode, baked).realtime ? Part::kShadowedArea : Part::kUnshadowedArea;
+    };
+    const auto chain = [&](std::int32_t next, Part part)
     {
         for (std::size_t i = out.size(); i-- > 0;)
         {
-            const bool isArea = out[i].type >= static_cast<std::int32_t>(LightType::kRect);
-            if (out[i].type != 0 && isArea == area)
+            if (out[i].type != 0 && partOf(i) == part)
             {
                 out[i].next = next;
                 next = out[i].range > 0.0f ? static_cast<std::int32_t>(i) : next;
@@ -294,8 +308,9 @@ void packLights(std::span<const Light> lights, BakedLightingState baked, GpuLigh
         }
         return next;
     };
-    header.firstArea = chain(header.size, true);
-    header.first = chain(header.firstArea, false);
+    header.firstUnshadowedArea = chain(header.size, Part::kUnshadowedArea);
+    header.firstArea = chain(header.firstUnshadowedArea, Part::kShadowedArea);
+    header.first = chain(header.firstArea, Part::kOther);
 }
 
 core::Result<LightManager> LightManager::create(rhi::Device &device, std::uint32_t initialCapacity)
@@ -378,9 +393,19 @@ void LightManager::setBakedLighting(BakedLightingState state) noexcept
     }
 }
 
+void LightManager::setRealtimeShadows(bool drawn) noexcept
+{
+    if (drawn != realtimeShadows_)
+    {
+        realtimeShadows_ = drawn;
+        dirty_ = true;
+    }
+}
+
 bool LightManager::areaLightShadows() const noexcept
 {
-    return std::ranges::any_of(lights_, [this](const Light &l)
+    return realtimeShadows_ &&
+           std::ranges::any_of(lights_, [this](const Light &l)
                                { return isAreaLight(l.type) && resolveShadowBehavior(l.mobility, l.shadowMode, baked_).realtime; });
 }
 
@@ -419,7 +444,7 @@ core::Result<> LightManager::upload()
     std::vector<std::byte> bytes(sizeof(GpuLightHeader));
     std::vector<GpuLight> array;
     GpuLightHeader header{};
-    packLights(lights_, baked_, header, array);
+    packLights(lights_, baked_, realtimeShadows_, header, array);
     header.ambientColor[0] = ambient_.color.x;
     header.ambientColor[1] = ambient_.color.y;
     header.ambientColor[2] = ambient_.color.z;

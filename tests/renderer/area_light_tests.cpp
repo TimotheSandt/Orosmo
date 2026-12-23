@@ -360,7 +360,7 @@ TEST_SUITE("renderer/area-light")
             }
             return out;
         };
-        rd::packLights(lights, rd::BakedLightingState::kNone, header, packed);
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
         REQUIRE(packed.size() == lights.size());
         CHECK(header.size == static_cast<std::int32_t>(lights.size()));
         CHECK(packed[2].type == rd::kGpuBoxLight);
@@ -374,10 +374,10 @@ TEST_SUITE("renderer/area-light")
         // Lumières cuites (Baked, données chargées) : vides et hors de la chaîne.
         lights[1].mobility = rd::LightMobility::kStatic;
         lights[1].shadowMode = rd::ShadowMode::kBaked;
-        rd::packLights(lights, rd::BakedLightingState::kLoaded, header, packed);
+        rd::packLights(lights, rd::BakedLightingState::kLoaded, true, header, packed);
         CHECK(packed[1].type == 0);
         CHECK(chain() == std::vector<int>{9, 0, 2, 10});
-        rd::packLights({}, rd::BakedLightingState::kNone, header, packed);
+        rd::packLights({}, rd::BakedLightingState::kNone, true, header, packed);
         CHECK(chain().empty());
         CHECK(header.firstArea == 0);
 
@@ -402,6 +402,50 @@ TEST_SUITE("renderer/area-light")
         glm::mat4 sheared(1.0f);
         sheared[1][0] = 0.4f; // parallélépipède penché : ses faces ne sont pas des rectangles
         CHECK_FALSE(merges(glowingBox(sheared, half, glm::vec3(1.0f))));
+    }
+
+    TEST_CASE("G1400 packLights: the area lights with a real-time shadow come before those without one, at the end of the chain")
+    {
+        const auto disk = [](rd::ShadowMode mode)
+        {
+            rd::Light l = rd::diskLight({.position = {0, 2, 0}});
+            l.shadowMode = mode;
+            return l;
+        };
+        std::vector<rd::Light> lights = {disk(rd::ShadowMode::kNone), disk(rd::ShadowMode::kDynamic),
+                                         rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f), disk(rd::ShadowMode::kNone),
+                                         disk(rd::ShadowMode::kDynamic)};
+        rd::GpuLightHeader header{};
+        std::vector<rd::GpuLight> packed;
+        const auto chain = [&]
+        {
+            std::vector<int> out;
+            for (std::int32_t i = header.first; i != header.size; i = packed[static_cast<std::size_t>(i)].next)
+            {
+                REQUIRE(out.size() < packed.size());
+                out.push_back(i);
+            }
+            return out;
+        };
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(chain() == std::vector<int>{2, 1, 4, 0, 3});
+        CHECK(header.firstArea == 1);
+        CHECK(header.firstUnshadowedArea == 0);
+
+        // Aucun plugin d'ombres : aucune n'en a, dans l'ordre des rangs.
+        rd::packLights(lights, rd::BakedLightingState::kNone, false, header, packed);
+        CHECK(chain() == std::vector<int>{2, 0, 1, 3, 4});
+        CHECK(header.firstArea == 0);
+        CHECK(header.firstUnshadowedArea == 0);
+
+        // Toutes ombrées : la dernière partie est vide ; une cuite chargée n'éclaire plus, ni ici ni là.
+        lights[0] = lights[3] = lights[1];
+        lights[4].mobility = rd::LightMobility::kStatic;
+        lights[4].shadowMode = rd::ShadowMode::kBaked;
+        rd::packLights(lights, rd::BakedLightingState::kLoaded, true, header, packed);
+        CHECK(chain() == std::vector<int>{2, 0, 1, 3});
+        CHECK(header.firstArea == 0);
+        CHECK(header.firstUnshadowedArea == header.size);
     }
 
     TEST_CASE("REN-42 rectLight / diskLight descriptors: readable units, orthonormal frame, range as for a point light")
