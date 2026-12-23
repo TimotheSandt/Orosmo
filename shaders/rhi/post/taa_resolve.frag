@@ -1,6 +1,6 @@
 #version 450
 // REN-19 : TAA, résolution d'une image. Entrées : scène courante (jitter de Halton, HDR ou LDR), vecteurs de mouvement (AOV, REN-21),
-// profondeur de la scène (reverse-Z), historique de l'image précédente (couleur accumulée et information). Étapes :
+// profondeur (AOV linéaire, ou celle de la scène : G1436), historique de l'image précédente (couleur accumulée et information). Étapes :
 //   1. voisinage 3×3 de la scène : moments dans l'espace YCoCg des couleurs compressées c / (1 + L) (poids anti-lucioles,
 //      réversible : l'accumulation reste en HDR), et texel le plus proche (profondeur minimale) dont on prend le mouvement ;
 //   2. reprojection : uv précédent = uv - mouvement (le mouvement est (NDC courant - NDC précédent) / 2, sans jitter ; v descend
@@ -14,11 +14,13 @@
 // G1430 : ce sont les calculs qui coûtent, plus que les lectures. D'où : profondeurs 3×3 par quatre textureGather, dans l'ordre d'avant (à
 // profondeur égale, le premier texel gagne) ; celles de l'historique seulement si le texel reprojeté ne suffit pas (« au moins une des
 // 9 » est décidé par la première qui convient) ; bords bornés par l'échantillonneur ; divisions faites une fois par l'application.
+// ATTENTION : l'historique relu à chaque image est sensible aux arrondis. Écrire autrement le passage en YCoCg (facteurs réunis, axes à une
+// autre échelle) ou l'ordre des sommes du voisinage changeait 380 à 450 pixels des contours dans `--scene anim`, jusqu'à 18/255.
 #include "post_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D scene; // échantillonneurs au plus proche, bords bornés, sauf historyColor
 layout(set = 1, binding = 1) uniform sampler2D motionTexture;
-layout(set = 1, binding = 2) uniform sampler2D depthTexture; // profondeur de la scène, z inversé : 0 sans géométrie
+layout(set = 1, binding = 2) uniform sampler2D depthTexture; // profondeur de la scène, ou AOV de profondeur linéaire (voir plus bas)
 layout(set = 1, binding = 3) uniform sampler2D historyColor; // échantillonneur linéaire
 layout(set = 1, binding = 4) uniform sampler2D historyInfo;
 
@@ -26,7 +28,7 @@ layout(push_constant) uniform Push
 {
     vec4 params; // x : images accumulées au plus, y : gamma de l'écrêtage, z : inverse de la tolérance de mouvement (px), w : inutilisé
     vec4 flags;  // x : 1 = historique ignoré (réinitialisation), y : 1 = écrêtage
-    vec4 depth;  // profondeur gardée d'une profondeur de scène d : x + y d ; zw : bornes tolérées, en facteurs de cette valeur (taa.cpp)
+    vec4 depth;  // xy : profondeur gardée d'une profondeur lue (packDepth) ; zw : bornes tolérées, en facteurs de cette valeur (taa.cpp)
     vec4 size;   // xy : taille de la scène, zw : son inverse
 } pc;
 
@@ -37,20 +39,17 @@ layout(location = 1) out vec4 outInfo;
 layout(location = 2) out vec4 outScene;
 #endif
 
-// Couleur compressée c / (1 + L), en YCoCg à l'échelle (4, 2, 4) : la boîte ne dépend pas de l'échelle de ses axes, et ces entiers
-// évitent des multiplications pour chacun des dix échantillons.
+// Couleur compressée c / (1 + L), en YCoCg.
 vec3 encode(vec3 color)
 {
-    const vec3 c = max(color, vec3(0.0));
-    const float k = 1.0 / (1.0 + luminance(c));
-    const float rb = c.r + c.b;
-    return k * vec3(2.0 * c.g + rb, c.r - c.b, 2.0 * c.g - rb);
+    vec3 c = max(color, vec3(0.0));
+    c = c / (1.0 + luminance(c));
+    return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b);
 }
 // 1 - L vaut 1 / (1 + L_hdr) : la borne 2^-16 couvre jusqu'au maximum de RGBA16F (65504), sans écraser les valeurs HDR.
 vec3 decode(vec3 y)
 {
-    const float rb = 0.25 * (y.x - y.z); // (r + b) / 2
-    const vec3 t = vec3(rb + 0.5 * y.y, 0.25 * (y.x + y.z), rb - 0.5 * y.y);
+    const vec3 t = vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z);
     return t / max(1.0 - luminance(t), 1.0 / 65536.0);
 }
 
@@ -58,7 +57,7 @@ vec3 decode(vec3 y)
 vec3 clipToBox(vec3 lo, vec3 hi, vec3 q)
 {
     const vec3 center = 0.5 * (hi + lo);
-    const vec3 extent = 0.5 * (hi - lo) + vec3(4e-5, 2e-5, 4e-5);
+    const vec3 extent = 0.5 * (hi - lo) + 1e-5;
     const vec3 v = q - center;
     const vec3 unit = abs(v / extent);
     const float m = max(unit.x, max(unit.y, unit.z));
@@ -66,8 +65,18 @@ vec3 clipToBox(vec3 lo, vec3 hi, vec3 q)
 }
 
 // Profondeur gardée dans un demi-flottant (taa.cpp, `packedDepth`) : proportionnelle à l'inverse de la profondeur linéaire (à la
-// profondeur en projection orthographique), donc affine en la profondeur de la scène. 0 : pas de géométrie.
-float packDepth(float sceneDepth) { return sceneDepth > 0.0 ? min(pc.depth.x + pc.depth.y * sceneDepth, 65504.0) : 0.0; }
+// profondeur en projection orthographique). 0 : pas de géométrie.
+#ifdef OROSMO_TAA_LINEAR_DEPTH
+// AOV de profondeur linéaire (défaut, `TaaSettings::sceneDepth` faux) : la plus petite est la plus proche, 0 sans géométrie.
+const float kNothing = 1e30;
+bool nearer(float depth, float than) { return depth > 0.0 && depth < than; }
+float packDepth(float depth) { return depth > 0.0 && depth < kNothing ? min(pc.depth.x / depth + pc.depth.y * depth, 65504.0) : 0.0; }
+#else
+// Profondeur de la scène, z inversé : la plus grande est la plus proche, 0 sans géométrie. La profondeur gardée en est affine.
+const float kNothing = 0.0;
+bool nearer(float depth, float than) { return depth > than; }
+float packDepth(float depth) { return depth > 0.0 ? min(pc.depth.x + pc.depth.y * depth, 65504.0) : 0.0; }
+#endif
 
 // Une des profondeurs gardées est-elle à moins de `depthTolerance` (relatif) ? `range` : milieu et demi-largeur de l'intervalle.
 bool anyInRange(vec4 packedDepths, vec2 range) { return any(lessThanEqual(abs(packedDepths - range.x), vec4(range.y))); }
@@ -86,11 +95,11 @@ void main()
 
     // Avant les couleurs, dans une boucle à part : les seize profondeurs ne restent pas en registre pendant leurs lectures (sinon le
     // compilateur d'Intel n'arrive plus au SIMD16).
-    float closest = 0.0; // z inversé : le plus grand est le plus proche
+    float closest = kNothing;
     vec2 closestOffset = vec2(0.0);
     for (int i = 0; i < 9; ++i)
     {
-        if (depths[i] > closest)
+        if (nearer(depths[i], closest))
         {
             closest = depths[i];
             closestOffset = vec2(i % 3 - 1, i / 3 - 1);
@@ -104,16 +113,12 @@ void main()
     const vec3 rows = vec3(uv.y - texel.y, uv.y, uv.y + texel.y);
     const vec4 center = textureLod(scene, uv, 0.0);
     const vec3 current = encode(center.rgb);
-    vec3 m1 = current;
-    vec3 m2 = current * current;
-    vec3 lo = current;
-    vec3 hi = current;
+    vec3 m1 = vec3(0.0);
+    vec3 m2 = vec3(0.0);
+    vec3 lo = vec3(1e30);
+    vec3 hi = vec3(-1e30);
     for (int i = 0; i < 9; ++i)
     {
-        if (i == 4)
-        {
-            continue; // le centre
-        }
         const vec3 c = encode(textureLod(scene, vec2(columns[i % 3], rows[i / 3]), 0.0).rgb);
         m1 += c;
         m2 += c * c;

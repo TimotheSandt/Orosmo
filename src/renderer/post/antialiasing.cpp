@@ -154,23 +154,12 @@ core::Result<std::unique_ptr<SmaaFeature>> SmaaFeature::create(std::shared_ptr<P
     }
     std::unique_ptr<SmaaFeature> feature(new SmaaFeature(std::move(context)));
     const std::filesystem::path &dir = feature->context_->shaderDirectory();
-    const std::filesystem::path fullscreen = dir / "blit.vert";
-    const std::filesystem::path tiles = dir / "post" / "smaa_tiles.vert"; // les carrés qui ont un contour (G1434)
-    for (const auto &[vertex, fragment, slot] :
-         {std::tuple{fullscreen, dir / "post" / "smaa_edges.frag", &feature->edges_},
-          std::tuple{fullscreen, dir / "post" / "smaa_tiles.frag", &feature->tiles_},
-          std::tuple{tiles, dir / "post" / "smaa_weights.frag", &feature->weights_},
-          std::tuple{tiles, dir / "post" / "smaa_blend.frag", &feature->blend_}, std::tuple{tiles, dir / "blit.frag", &feature->copy_},
-          std::tuple{fullscreen, dir / "post" / "smaa_weights.frag", &feature->weightsAll_},
-          std::tuple{fullscreen, dir / "post" / "smaa_blend.frag", &feature->blendAll_}})
+    auto edges = feature->context_->fullscreenProgram("smaa_edges.frag");
+    if (!edges)
     {
-        auto program = feature->context_->library().loadGraphics(vertex, fragment);
-        if (!program)
-        {
-            return std::unexpected(program.error());
-        }
-        *slot = *program;
+        return std::unexpected(edges.error());
     }
+    feature->edges_ = *edges;
     // Variante du seuil prédiqué : profondeur de la scène en liaison 1.
     auto predicated =
         feature->context_->library().loadGraphics(dir / "blit.vert", dir / "post" / "smaa_edges.frag", {{"OROSMO_SMAA_PREDICATION", "1"}});
@@ -259,6 +248,37 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
     const RgTexture weights = graph.createTexture(kWeightsTexture, {.format = rhi::Format::kRGBA8Unorm, .size = size});
     sceneInput_ = scene;
     weightsInput_ = weights;
+    auto present = builder.presentPass(*this); // G1433 : le mélange va droit dans la sortie, par `presentScene`
+    const std::filesystem::path &dir = context_->shaderDirectory();
+    const std::filesystem::path fullscreen = dir / "blit.vert";
+    const std::filesystem::path squares = dir / "post" / "smaa_tiles.vert"; // les carrés qui ont un contour (G1434)
+    const auto load = [this](std::shared_ptr<ShaderProgram> &slot, const std::filesystem::path &vertex,
+                             const std::filesystem::path &fragment) -> core::Result<>
+    {
+        if (slot == nullptr)
+        {
+            auto program = context_->library().loadGraphics(vertex, fragment);
+            if (!program)
+            {
+                return std::unexpected(program.error());
+            }
+            slot = *program;
+        }
+        return {};
+    };
+    for (const auto &[used, slot, vertex, fragment] :
+         {std::tuple{present.has_value(), &weightsAll_, fullscreen, dir / "post" / "smaa_weights.frag"},
+          std::tuple{present.has_value(), &blendAll_, fullscreen, dir / "post" / "smaa_blend.frag"},
+          std::tuple{!present.has_value(), &tiles_, fullscreen, dir / "post" / "smaa_tiles.frag"},
+          std::tuple{!present.has_value(), &weights_, squares, dir / "post" / "smaa_weights.frag"},
+          std::tuple{!present.has_value(), &blend_, squares, dir / "post" / "smaa_blend.frag"},
+          std::tuple{!present.has_value(), &copy_, squares, dir / "blit.frag"}})
+    {
+        if (auto r = used ? load(*slot, vertex, fragment) : core::Result<>{}; !r)
+        {
+            return r;
+        }
+    }
     struct EdgePush
     {
         glm::vec4 params;
@@ -299,9 +319,10 @@ core::Result<> SmaaFeature::declare(RenderGraphBuilder &builder)
     {
         edgePass.read(depth);
     }
-    if (auto present = builder.presentPass(*this)) // G1433 : le mélange va droit dans la sortie, par `presentScene`
+    if (present)
     {
-        // Il réécrit toute l'image de toute façon : les carrés ne serviraient qu'aux poids, et coûteraient autant qu'ils rapportent.
+        // Le mélange réécrit toute l'image de toute façon : les carrés ne serviraient qu'aux poids, et coûteraient autant qu'ils
+        // rapportent.
         graph
             .addPass("aa.smaa.weights", PassType::kRaster, [this, edges, push](RenderPassContext &ctx)
                      { return draw(ctx, *weightsAll_, rhi::Format::kRGBA8Unorm, {edges}, asBytes(push), "aa.smaa.weights"); })

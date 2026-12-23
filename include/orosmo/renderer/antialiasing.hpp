@@ -144,11 +144,13 @@ class SmaaFeature final : public PostEffect
     bool lastFramePredicated_ = false;
     std::shared_ptr<ShaderProgram> edges_;
     std::shared_ptr<ShaderProgram> edgesPredicated_;
+    // Compilés à leur premier usage : les quatre premiers quand la suite relit la scène, les deux derniers quand le mélange va dans la
+    // sortie.
     std::shared_ptr<ShaderProgram> tiles_; // carrés qui ont un contour (G1434) ; les trois suivants ne dessinent qu'eux
     std::shared_ptr<ShaderProgram> weights_;
     std::shared_ptr<ShaderProgram> blend_;
     std::shared_ptr<ShaderProgram> copy_;
-    std::shared_ptr<ShaderProgram> weightsAll_; // tout l'écran, quand le mélange va dans la sortie
+    std::shared_ptr<ShaderProgram> weightsAll_; // tout l'écran
     std::shared_ptr<ShaderProgram> blendAll_;
 };
 
@@ -160,6 +162,11 @@ struct TaaSettings
     bool clampHistory = true;                // faux : aucun écrêtage (debug et tests du rejet)
     float depthTolerance = 0.1f;             // écart relatif de profondeur linéaire toléré entre l'historique reprojeté et le pixel
     float motionTolerancePixels = 2.0f;      // écart de mouvement (pixels) au-delà duquel l'historique est rejeté progressivement
+    // G1436 : vrai : lit la profondeur de la scène au lieu de l'AOV de profondeur linéaire (une cible R32F de moins dans la passe de
+    // scène). Elle contient aussi ce qui n'écrit pas les AOV (foules, programmes à une seule sortie), que l'AOV ne voit pas : l'image
+    // change là. À changer entre deux images ; comme pour tout changement d'AOV, les programmes de maillage chargés à la main sont à
+    // recharger avec `SceneRenderer::aovShaderDefines()`.
+    bool sceneDepth = false;
 };
 
 // Historique propre au plugin (deux couleurs et deux informations RGBA16F en double tampon, à la résolution de rendu) :
@@ -175,10 +182,10 @@ class TaaFeature final : public PostEffect
 
     std::string name() const override { return kName; }
     bool needsHdr() const noexcept override { return false; } // accepte une scène LDR ; son historique est RGBA16F de toute façon
-    // Mouvement, tant que le plugin est enregistré (même désactivé : les programmes de maillage restent compilés pour les mêmes
-    // sorties). La profondeur est celle de la scène (G1430), échantillonnable tant qu'il est allumé : rien de plus à dessiner.
-    AovSet requiredAovs() const override { return {Aov::kMotion}; }
-    bool samplesSceneDepth() const noexcept override { return enabled(); }
+    // Mouvement et profondeur linéaire, tant que le plugin est enregistré (même désactivé : les programmes de maillage restent
+    // compilés pour les mêmes sorties). Avec `TaaSettings::sceneDepth`, la profondeur de la scène remplace le second.
+    AovSet requiredAovs() const override { return settings_.sceneDepth ? AovSet{Aov::kMotion} : AovSet{Aov::kMotion, Aov::kLinearDepth}; }
+    bool samplesSceneDepth() const noexcept override { return enabled() && settings_.sceneDepth; }
     bool wantsJitter() const noexcept override { return enabled(); }
     core::Result<> prepare(const FrameData &frame) override;
 
@@ -199,10 +206,12 @@ class TaaFeature final : public PostEffect
     void destroyTargets() noexcept;
 
     TaaSettings settings_;
-    std::shared_ptr<ShaderProgram> program_;
-    std::shared_ptr<ShaderProgram> programWithScene_; // écrit aussi la couleur de rechange de la scène (G1430)
-    glm::mat4 proj_{1.0f};                            // projection de l'image (`prepare`)
-    bool orthographic_ = false;                       // projection de la dernière information écrite
+    // Variante de taa_resolve.frag, compilée à son premier usage : [profondeur linéaire (AOV)][écrit aussi la couleur de rechange de la
+    // scène, G1430].
+    core::Result<const ShaderProgram *> program(bool linearDepth, bool withScene);
+    std::array<std::array<std::shared_ptr<ShaderProgram>, 2>, 2> programs_;
+    glm::mat4 proj_{1.0f};      // projection de l'image (`prepare`)
+    bool orthographic_ = false; // projection de la dernière information écrite
     std::array<rhi::TextureHandle, 2> color_{};
     std::array<rhi::TextureHandle, 2> info_{};
     rhi::Extent2D size_{};

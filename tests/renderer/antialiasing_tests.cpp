@@ -6,6 +6,7 @@
 //     traînée (borne ci-dessous) ;
 //   - G1430 : le TAA donne son historique comme couleur de scène quand la suite ne fait que la lire puis la remplace, et l'écrit aussi
 //     dans la couleur de rechange sinon : même image, jamais de passe de copie, un effet qui écrit sur place ne touche pas l'historique ;
+//   - G1436 : profondeur du TAA, AOV par défaut ou profondeur de la scène : AOV demandés, même image sans foule, réglage changé en route ;
 //   - G1433, G1434 : FXAA et SMAA droit dans la sortie (même image), SMAA limité aux carrés qui ont un contour (même image que le
 //     mélange plein écran, contours aux limites des carrés compris) ;
 //   - SMAA complet (M10 bis L6) : diagonales (arête à 40° plus proche d'une référence suréchantillonnée, arête à 45° au dégradé plus
@@ -709,6 +710,94 @@ TEST_SUITE("renderer/aa")
             CHECK(worstStep(handed, written) <= 1);          // deux variantes du shader : arrondis
             CHECK(countBetween(handed, 0.02f, 0.98f) >= 30); // contours lissés : l'historique sert
             CHECK(run(0.0f, 0.5f, order) == written);
+        }
+    }
+
+    TEST_CASE("G1436: TAA reads the linear depth AOV by default, the scene depth with TaaSettings::sceneDepth: AOVs follow the setting, "
+              "same picture without a crowd, switching while running is safe")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            AaScene s(backend, {48, 48});
+            REQUIRE(s.gpu.device);
+            CHECK_FALSE(s.aa.taa->settings().sceneDepth);
+            CHECK(s.renderer->activeAovs().has(rd::Aov::kLinearDepth));
+            CHECK_FALSE(s.aa.taa->samplesSceneDepth());
+            rd::Mesh background = s.mesh(quad(0, 0, -5.0f, 50.0f, {0.3f, 0.3f, 0.3f}));
+            rd::Mesh object = s.mesh(quad(0, 0, -2.0f, 0.4f, {1, 1, 1}));
+            const auto frame = [&](float x)
+            {
+                object.setPosition({x, 0.1f, 0.0f});
+                s.frame({&background, &object});
+                s.gpu->waitIdle(); // voir G1430
+            };
+            // Un objet qui avance, puis s'arrête : reprojection, désocclusion, accumulation.
+            const auto run = [&]
+            {
+                s.aa.taa->resetHistory();
+                REQUIRE(s.aa.select(rd::AntiAliasingMode::kNone).has_value());
+                frame(-0.5f); // le jitter repart de zéro
+                REQUIRE(s.aa.select(rd::AntiAliasingMode::kTaa).has_value());
+                for (int i = 0; i < 12; ++i)
+                {
+                    frame(-0.5f + 0.05f * static_cast<float>(std::min(i, 8)));
+                }
+                return s.image();
+            };
+            // Le programme de maillage suit les AOV demandés.
+            const auto choose = [&](bool sceneDepth)
+            {
+                s.aa.taa->settings().sceneDepth = sceneDepth;
+                CHECK(s.renderer->activeAovs().has(rd::Aov::kLinearDepth) == !sceneDepth);
+                auto program =
+                    s.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", s.renderer->aovShaderDefines());
+                REQUIRE(program.has_value());
+                s.program = *program;
+                background.setProgram(*program);
+                object.setProgram(*program);
+            };
+            const auto fromAov = run();
+            const auto depthOf = [&](std::size_t x, std::size_t y)
+            {
+                const auto info = s.aa.taa->readHistoryInfo();
+                REQUIRE(info.has_value());
+                return (*info)[y * 48 + x][0];
+            };
+            CHECK(depthOf(2, 2) == doctest::Approx(5.0f).epsilon(0.01));
+            choose(true);
+            const auto fromScene = run();
+            CHECK(depthOf(2, 2) == doctest::Approx(5.0f).epsilon(0.01));
+            CHECK(countBetween(fromAov, 0.35f, 0.95f) > 5); // contours lissés
+            const int worst = worstStep(fromAov, fromScene);
+            MESSAGE(std::string(tests::backendName(backend)), ": AOV against scene depth, worst difference ", worst, "/255");
+            CHECK(worst <= 2);
+
+            // Changé en cours de partie, historique gardé.
+            choose(false);
+            frame(-0.1f);
+            CHECK(s.aa.taa->historyValid());
+            CHECK(worstStep(s.image(), fromScene) <= 40);
+            // Changé pendant l'image : elle garde la profondeur préparée par `beginFrame`, dans les deux sens.
+            for (const bool sceneDepth : {true, false})
+            {
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        rd::Camera camera;
+                        camera.setAspect(48, 48);
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        REQUIRE(s.renderer->drawMesh(background, camera).has_value());
+                        s.aa.taa->settings().sceneDepth = sceneDepth;
+                        auto ended = s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size});
+                        INFO((ended ? std::string() : ended.error().message));
+                        REQUIRE(ended.has_value());
+                    });
+                s.gpu->waitIdle();
+                CHECK(s.aa.taa->historyValid());
+                choose(sceneDepth);
+            }
+            s.gpu.expectNoValidationErrors();
         }
     }
 
