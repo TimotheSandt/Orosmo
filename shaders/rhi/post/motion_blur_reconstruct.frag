@@ -11,6 +11,8 @@
 // (rampe linéaire de largeur vitesse × shutter de part et d'autre du bord). |X − Y| est la distance le long de vN avant l'arrondi au
 // pixel lu (sinon la rampe perd jusqu'à un demi-pixel de chaque côté). Demi-vecteurs bornés à 0,5 pixel au moins. Un voisinage
 // immobile (|vN| < 0,5 pixel) garde la couleur exacte du pixel.
+// G1447 : à une distance d d'au plus 0,95 fois le plus court demi-vecteur du voisinage, les deux cylindres valent 1, et l'un des deux
+// « devant » aussi : la part vaut 1 sans lire ni mouvement ni profondeur (une lecture au lieu de trois quand tout bouge ensemble).
 #include "camera_effects_common.glsl"
 #include "motion_blur_common.glsl"
 
@@ -33,7 +35,9 @@ void main()
     const ivec2 p = clamp(ivec2(uv * sizeF), ivec2(0), size - 1);
     const vec4 center = texelFetch(scene, p, 0);
     const int k = int(pc.params.z);
-    const vec2 vn = texelFetch(neighborMax, min(p / k, textureSize(neighborMax, 0) - 1), 0).rg;
+    const vec3 neighbor = texelFetch(neighborMax, min(p / k, textureSize(neighborMax, 0) - 1), 0).rgb;
+    const vec2 vn = neighbor.rg;
+    const float certain = 0.95 * max(neighbor.b, 0.5);
     const float vnLength = length(vn);
     if (vnLength < 0.5)
     {
@@ -51,10 +55,16 @@ void main()
         const float t = mix(-1.0, 1.0, (float(i) + 0.5 + jitter) / float(n));
         const ivec2 q = clamp(ivec2(round(vec2(p) + vn * t)), ivec2(0), size - 1);
         const float d = abs(t) * vnLength; // distance avant l'arrondi au pixel : la rampe garde sa largeur exacte
+        const vec3 color = texelFetch(scene, q, 0).rgb;
+        if (d <= certain)
+        {
+            sum += color;
+            continue;
+        }
         const float ry = max(length(motionBlurHalfVector(texelFetch(motionTexture, q, 0).rg, sizeF, pc.params.x, pc.params.y)), 0.5);
         const float zy = linearizeDepth(texelFetch(depthTexture, q, 0).r, pc.depth);
         const float a = saturate(inFront(zy, zx) * cylinder(d, ry) + inFront(zx, zy) * cylinder(d, rx));
-        sum += mix(center.rgb, texelFetch(scene, q, 0).rgb, a);
+        sum += mix(center.rgb, color, a);
     }
     outColor = vec4(sum / float(n), center.a);
 }

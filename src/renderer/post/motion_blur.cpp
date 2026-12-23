@@ -16,8 +16,8 @@ namespace
 {
 
 constexpr rhi::Format kColorFormat = rhi::Format::kRGBA16Float;
-constexpr rhi::Format kTileFormat = rhi::Format::kRG16Float; // demi-vecteur (pixels)
-constexpr std::uint32_t kSquarePixels = 64;                  // côté visé des carrés dessinés (motion_blur_squares.vert)
+constexpr rhi::Format kTileFormat = rhi::Format::kRGBA16Float; // demi-vecteur le plus long, longueur du plus court (pixels)
+constexpr std::uint32_t kSquarePixels = 64;                    // côté visé des carrés dessinés (motion_blur_squares.vert)
 
 constexpr std::uint32_t kSmallestSquareTile = 4; // tuiles plus petites : choisir les carrés coûterait plus que l'image entière
 
