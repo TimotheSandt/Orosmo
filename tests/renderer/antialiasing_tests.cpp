@@ -798,10 +798,28 @@ TEST_SUITE("renderer/aa")
                 choose(sceneDepth);
             }
 
-            // Vue orthographique immense : la profondeur gardée ne sature pas, deux plans lointains restent distincts.
-            for (const float far : {2.0e6f, 4.0e6f})
+            // Plan proche à un dixième de millimètre : deux profondeurs sous le millimètre restent distinctes.
+            for (const float close : {0.0002f, 0.0008f})
             {
-                rd::Mesh distant = s.mesh(quad(0, 0, -far, 50.0f, {0.3f, 0.3f, 0.3f}));
+                rd::Mesh tiny = s.mesh(quad(0, 0, -close, 1.0f, {0.3f, 0.3f, 0.3f}));
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        rd::Camera camera;
+                        camera.setAspect(48, 48);
+                        camera.setNearPlane(0.0001f);
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        REQUIRE(s.renderer->drawMesh(tiny, camera).has_value());
+                        REQUIRE(s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size}).has_value());
+                    });
+                s.gpu->waitIdle();
+                CHECK(depthOf(24, 24) == doctest::Approx(close).epsilon(0.02));
+            }
+
+            // Vue orthographique immense : la profondeur gardée ne sature pas, deux plans lointains restent distincts.
+            const auto orthographic = [&](rd::Mesh *mesh)
+            {
                 s.gpu.run(
                     [&](CommandEncoder &e)
                     {
@@ -811,12 +829,31 @@ TEST_SUITE("renderer/aa")
                         camera.setOrthographic(10.0f);
                         camera.setFarPlane(1.0e7f);
                         REQUIRE(s.renderer->setCamera(camera).has_value());
-                        REQUIRE(s.renderer->drawMesh(distant, camera).has_value());
+                        if (mesh != nullptr)
+                        {
+                            REQUIRE(s.renderer->drawMesh(*mesh, camera).has_value());
+                        }
                         REQUIRE(s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size}).has_value());
                     });
                 s.gpu->waitIdle();
+            };
+            for (const float far : {2.0e6f, 4.0e6f})
+            {
+                rd::Mesh distant = s.mesh(quad(0, 0, -far, 50.0f, {0.3f, 0.3f, 0.3f}));
+                orthographic(&distant);
                 CHECK(depthOf(24, 24) == doctest::Approx(far).epsilon(0.01));
             }
+            // Le ciel n'est proche d'aucune surface, même avec une tolérance de 100 % : ce qui apparaît devant lui ne garde pas sa couleur.
+            s.aa.taa->settings().depthTolerance = 1.0f;
+            s.aa.taa->settings().clampHistory = false;
+            rd::Mesh appears = s.mesh(quad(0, 0, -5.0f, 50.0f, {0.8f, 0.8f, 0.8f}));
+            orthographic(nullptr);
+            orthographic(nullptr);
+            orthographic(&appears);
+            const auto first = s.image();
+            s.aa.taa->resetHistory();
+            orthographic(&appears);
+            CHECK(worstStep(first, s.image()) <= 1);
             s.gpu.expectNoValidationErrors();
         }
     }
