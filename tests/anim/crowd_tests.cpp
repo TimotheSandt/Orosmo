@@ -255,12 +255,22 @@ TEST_SUITE("anim/crowd")
             CHECK(maxDiff <= 2); // arrondis du rendu seulement
 
             // G1420 : sans lumière de surface, la foule est dessinée par un programme qui n'a pas leur calcul ; avec une, elle la voit.
-            const auto draw = [&]
+            const auto draw = [&](bool addLamp)
             {
                 s.gpu.run(
                     [&](CommandEncoder &e)
                     {
                         REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        if (addLamp) // the first one, in an open frame, before any mesh of the scene : the crowd already sees it
+                        {
+                            s.lights->addLight(rd::rectLight({.position = {0, 1, 3},
+                                                              .direction = {0, 0, -1},
+                                                              .width = 2.0f,
+                                                              .height = 2.0f,
+                                                              .intensity = 2.0f,
+                                                              .range = 20.0f}));
+                            REQUIRE(s.lights->upload().has_value());
+                        }
                         REQUIRE(s.renderer->setCamera(camera).has_value());
                         REQUIRE((*crowd)->draw(*s.renderer).has_value());
                         REQUIRE(s.renderer->endFrame({out, Format::kRGBA8Unorm, {16, 16}}).has_value());
@@ -276,11 +286,10 @@ TEST_SUITE("anim/crowd")
             };
             s.lights->setAmbientLight(Vec3(1.0f), 0.2f);
             REQUIRE(s.lights->upload().has_value());
-            const long dark = draw();
-            s.lights->addLight(rd::rectLight(
-                {.position = {0, 1, 3}, .direction = {0, 0, -1}, .width = 2.0f, .height = 2.0f, .intensity = 2.0f, .range = 20.0f}));
-            REQUIRE(s.lights->upload().has_value());
-            CHECK(draw() > dark + dark / 2);
+            const long dark = draw(false);
+            const long first = draw(true);
+            CHECK(first > dark + dark / 2);
+            CHECK(draw(false) == first);
             s.gpu.expectNoValidationErrors();
         }
     }

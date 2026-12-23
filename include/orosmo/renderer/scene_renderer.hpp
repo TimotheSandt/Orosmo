@@ -356,6 +356,8 @@ class SceneRenderer
     core::Result<> drawDebug(const DebugDraw &debug);
     // REN-28 : dessin externe (InstanceRenderer), enregistré à sa place parmi les dessins et joué dans la passe « scene ». Après
     // setCamera ; `info` donne les formats de la cible (pipelines) et l'origine du rendu relatif à la caméra.
+    // La version non constante tient compte d'une première lumière de surface ajoutée depuis beginFrame (G1420).
+    core::Result<SceneDrawInfo> sceneDrawInfo();
     core::Result<SceneDrawInfo> sceneDrawInfo() const;
     // M10 bis L10 : historique de mouvement de l'image ouverte, celui que `drawMesh` donne à `Mesh::prepareTransform` : numéro
     // d'image non nul seulement si l'AOV de mouvement est actif (à donner à `VisibilityOptions::motionFrame` ou `TransformTrack`).
@@ -433,6 +435,7 @@ class SceneRenderer
     bool needsHistory() const noexcept;
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     bool wantsHalfAreaTile() const noexcept; // G1380
+    void followAreaLights();                 // G1420 : `keepAreaLights` si une lumière de surface a été ajoutée depuis beginFrame
     void clearResolvedPrograms() noexcept;   // les programmes sont résolus de nouveau au prochain dessin
     const LightManager &activeLights() const noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     bool usesLightClusters() const noexcept;         // forward+

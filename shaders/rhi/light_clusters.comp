@@ -102,7 +102,7 @@ void main()
             const vec3 p = (frame.view * vec4(lights.lights[i].position - offset, 1.0)).xyz;
             const vec3 d = p - clamp(p, lo, hi);
             const float reach = lights.lights[i].reach;
-            touches = dot(d, d) <= reach * reach;
+            touches = reach > 0.0 && dot(d, d) <= reach * reach;
             if (touches && type == 4)
             {
                 touches = spotConeTouchesBox(p, mat3(frame.view) * lights.lights[i].direction, lights.lights[i].outerCone,
