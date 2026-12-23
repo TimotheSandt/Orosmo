@@ -701,7 +701,9 @@ void RenderModel::followMaterial(std::size_t mesh)
     if (const rhi::BindGroupHandle group = materials_[meshMaterials_[mesh]]->group(); group != materialGroups_[mesh])
     {
         renderer::Mesh &target = *meshes_[mesh];
-        if (target.material() != nullptr || target.textureGroup() == materialGroups_[mesh]) // sinon : posé à la main, il reste
+        // Un groupe posé à la main sur le maillage reste ; reposer celui du matériau (`setMaterialGroup(material->group())`) reprend le
+        // suivi.
+        if (target.material() != nullptr || target.textureGroup() == materialGroups_[mesh])
         {
             target.setMaterialGroup(group);
         }
