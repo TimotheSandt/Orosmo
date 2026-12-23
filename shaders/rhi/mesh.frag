@@ -98,6 +98,9 @@ camera;
 float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye) { return 1.0; }
 #endif
 #include "shadow_upsample.glsl" // G1312
+#ifdef OROSMO_HALF_LIGHTING
+#include "area_upsample.glsl" // G1380
+#endif
 
 vec4 directLight(vec3 lightDirection, vec3 lightColor, float lightIntensity)
 {
@@ -122,10 +125,21 @@ vec4 wireframeRender() { return vec4(0.0f); }
 vec3 areaLights()
 {
     vec3 sum = vec3(0.0f);
+    int end = lights.size;
+#ifdef OROSMO_AREA_HALF
+    if (orosmoHalfAreaLights(sum))
+    {
+        end = lights.firstUnshadowedArea; // la fin de la chaîne est dans la tuile
+    }
+#endif
+    if (OROSMO_LIGHTS_END == end)
+    {
+        return sum;
+    }
     const vec3 n = normalize(normal);
     const AreaView view = areaPhongView(n, normalize(camera.position - crntPos));
     const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-    for (int i = OROSMO_LIGHTS_END; i < lights.size; i = lights.lights[i].next)
+    for (int i = OROSMO_LIGHTS_END; i != end; i = lights.lights[i].next)
     {
         vec3 radiance = areaPhongRadiance(lights.lights[i], offset, crntPos, view);
 #ifdef OROSMO_AREA_SHADOWS_READY
@@ -207,12 +221,15 @@ vec3 giSurfaceReflection(vec3 base, vec3 n, vec3 toEye)
 
 vec4 fillRender()
 {
+#ifdef OROSMO_AREA_HALF
+    orosmoHalfPrepare(crntPos, normalize(normal));
+#endif
 #if !defined(OROSMO_AREA_LIGHTS_APART)
     const vec3 area = vec3(0.0f);
 #elif !defined(OROSMO_AREA_SHADOWS_READY)
     const vec3 area = areaLights();
 #endif
-#ifdef OROSMO_HALF_LIGHTING
+#if defined(OROSMO_HALF_LIGHTING) && !defined(OROSMO_AREA_HALF)
     orosmoHalfPrepare(crntPos, normalize(normal));
 #endif
     orosmoHalfShadowPrepare(crntPos, normalize(normal), camera.position);

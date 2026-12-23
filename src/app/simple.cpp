@@ -806,6 +806,20 @@ void Game::applyShadowHalfResolution()
         LOG_WARNING("setShadowHalfResolution: ", set.error().message);
 }
 
+Game &Game::setAreaLightHalfResolution(bool on)
+{
+    areaHalf_ = on;
+    areaHalfAsked_ = true;
+    applyAreaLightHalfResolution();
+    return *this;
+}
+
+void Game::applyAreaLightHalfResolution()
+{
+    if (app_ != nullptr && areaHalfAsked_)
+        app_->scene().setHalfAreaLights(areaHalf_);
+}
+
 Game &Game::enableReflections(ReflectionQuality quality)
 {
     reflectionsAsked_ = true;
@@ -1360,9 +1374,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     applyUpscaler();
     applyDynamicResolution();
     applyReflections();
-    applyTransparencyMode();    // M10 bis L5
-    applyHalfResolutionEdges(); // G1315
-    readDesyncOptions();        // API-32 : the debug delay of `desyncStart`, launch options only
+    applyTransparencyMode();        // M10 bis L5
+    applyHalfResolutionEdges();     // G1315
+    applyAreaLightHalfResolution(); // G1380
+    readDesyncOptions();            // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
     learnAttach(firstScene); // API-33 : the learned file, the setting, the automatic test
@@ -1651,6 +1666,8 @@ void Game::detach()
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
         if (halfEdgesAsked_)
             app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
+        if (areaHalfAsked_)
+            app_->scene().setHalfAreaLights(false);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;

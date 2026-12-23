@@ -218,6 +218,8 @@ class LightManager
 
     // G1364 : une lumière de surface au moins a une ombre en temps réel (ShadowFeature::shaderDefines) ; une lumière cuite chargée : non.
     bool areaLightShadows() const noexcept;
+    // G1380 : une lumière de surface au moins éclaire en temps réel et n'a pas d'ombre (SceneRenderer::setHalfAreaLights).
+    bool unshadowedAreaLights() const noexcept;
     // G1400 : faux si aucun plugin d'ombres (ShadowFeature) ne lit ces lumières : une lumière qui demande une ombre est alors rangée avec
     // celles qui n'en ont pas. Vrai par défaut (prudent). Marque le tampon à renvoyer.
     void setRealtimeShadows(bool drawn) noexcept;

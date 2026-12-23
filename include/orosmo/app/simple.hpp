@@ -2463,6 +2463,12 @@ class Game
     // the main thread, with `enableShadows` ; off by default. Needs compute shaders (without them : no effect).
     Game &setShadowHalfResolution(bool on);
     bool shadowHalfResolution() const noexcept { return shadowHalf_; }
+    // G1380 : the area lights (`Scene::areaLight`, `diskLight`, the glow of a shape) computed for one pixel out of four, then enlarged
+    // along the surfaces : cheaper in a scene lit by several of them, no visible difference (the edges of the objects, and what is close to
+    // a light, are computed whole). Only those without a shadow (`setShadow(Shadow::NoCast)`, or a game without `enableShadows`). Any time,
+    // from the main thread ; off by default. Needs compute shaders (without them : no effect).
+    Game &setAreaLightHalfResolution(bool on);
+    bool areaLightHalfResolution() const noexcept { return areaHalf_; }
     // M10 L3 : reflections on what shines (`Shape::roughness`, `Entity::setRoughness`), found in the picture itself (screen-space
     // reflections) : what is not on the screen (behind the camera, hidden, out of the frame) is not reflected, and fades out
     // near the borders. Before `run` / `attach` (each shape is then drawn alone : one draw call per shape). Off by default.
@@ -3024,6 +3030,9 @@ class Game
     bool softShadows_ = false;        // M10 L4 : `setSoftShadows`
     bool shadowHalf_ = false;         // G1312 : `setShadowHalfResolution`
     void applyShadowHalfResolution();
+    bool areaHalf_ = false;      // G1380 : `setAreaLightHalfResolution`
+    bool areaHalfAsked_ = false; // called : else the application keeps its own
+    void applyAreaLightHalfResolution();
     void applySoftShadows();
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);

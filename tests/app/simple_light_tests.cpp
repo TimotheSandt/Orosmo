@@ -1006,7 +1006,7 @@ TEST_SUITE("app/simple/gpu")
     }
 
     TEST_CASE("G1400 a shadowed area light beside others that have none : its shadow is seen, the same with half-resolution shadows (its "
-              "own channel) and beyond four shadowed lights")
+              "own channel) and beyond four shadowed lights ; G1380 setAreaLightHalfResolution : off by default, almost the same picture")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -1014,6 +1014,7 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
             d.game.enableShadows().setSoftShadows();
+            CHECK_FALSE(d.game.areaLightHalfResolution());
             Entity panel{};
             d.steps().start = [&](Scene &scene)
             {
@@ -1030,6 +1031,7 @@ TEST_SUITE("app/simple/gpu")
             orosmo::renderer::SceneRenderer &renderer = d.application->scene();
             const auto defined = [&](const char *name)
             { return std::ranges::any_of(renderer.shaderDefines(), [name](const auto &define) { return define.first == name; }); };
+            const auto passes = [&](const char *name) { return std::ranges::count(renderer.renderGraph().executionOrder(), name); };
             const auto farApart = [](const auto &a, const auto &b, int limit)
             {
                 std::size_t count = 0;
@@ -1060,8 +1062,28 @@ TEST_SUITE("app/simple/gpu")
             CHECK(farApart(whole, half, 24) < pixels / 100);
             CHECK(farApart(half, noShadow, 10) > pixels / 100);
 
+            // And the lights that have none at half resolution too : the shadowed one is still computed whole.
+            d.game.setAreaLightHalfResolution(true);
+            CHECK(d.game.areaLightHalfResolution());
+            const auto both = d.picture();
+            CHECK(passes("area.half") == 1);
+            INFO("half-resolution area lights: largest difference ", largestDifference(half, both));
+            CHECK(largestDifference(half, both) <= 8);
+            CHECK(farApart(half, both, 2) < pixels / 100);
+            CHECK(largestDifference(half, both) > 0); // they do come from the tile
+
+            // Full-resolution shadows, the tile alone.
             d.game.setShadowHalfResolution(false);
+            const auto alone = d.picture();
+            CHECK(passes("shadow.half") == 0);
+            CHECK(passes("area.half") == 1);
+            CHECK(largestDifference(whole, alone) <= 8);
+            CHECK(farApart(whole, alone, 2) < pixels / 100);
+
+            // Every area light shadowed : no pass left. Then the settings off again : the picture of the start.
+            d.game.setAreaLightHalfResolution(false);
             CHECK(largestDifference(d.picture(), whole) == 0);
+            CHECK(passes("area.half") == 0);
 
             // Five shadowed lights : more than the channels, the panel goes back to the common loop. Unlit spots : the same picture.
             for (const float x : {-1.5f, -0.5f, 0.5f, 1.5f})
@@ -1071,6 +1093,44 @@ TEST_SUITE("app/simple/gpu")
             CHECK_FALSE(defined("OROSMO_SHADOW_HALF_ALL"));
             CHECK(farApart(whole, five, 24) < pixels / 100);
             CHECK(farApart(five, noShadow, 10) > pixels / 100);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("G1380 setAreaLightHalfResolution without enableShadows : an area light asks for a shadow by default, none is drawn : it is "
+              "computed at half resolution")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.setAreaLightHalfResolution(true);
+            Entity panel{};
+            d.steps().start = [&](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey});
+                panel = s.areaLight({-1.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 2.0f, 0.4f, Color::white, 10.0f, 40.0f);
+                s.ambientLight(0.02f);
+                s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto passes = [&] { return std::ranges::count(d.application->scene().renderGraph().executionOrder(), "area.half"); };
+            const auto half = d.picture();
+            CHECK(passes() == 1);
+            CHECK(channel(half, 48, 64, 1) > 40); // lit
+            panel.setActive(false);
+            d.frames(2);
+            CHECK(passes() == 1); // kept for a while : a light that blinks does not change the programs
+            d.frames(static_cast<int>(orosmo::renderer::SceneRenderer::kHalfAreaKeptFrames));
+            CHECK(passes() == 0); // no area light any more : nothing to compute
+            panel.setActive(true);
+            d.game.setAreaLightHalfResolution(false);
+            const auto whole = d.picture();
+            CHECK(passes() == 0);
+            CHECK(largestDifference(half, whole) <= 8);
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

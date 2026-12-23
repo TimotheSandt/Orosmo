@@ -409,6 +409,20 @@ bool LightManager::areaLightShadows() const noexcept
                                { return isAreaLight(l.type) && resolveShadowBehavior(l.mobility, l.shadowMode, baked_).realtime; });
 }
 
+bool LightManager::unshadowedAreaLights() const noexcept
+{
+    return std::ranges::any_of(lights_,
+                               [this](const Light &l)
+                               {
+                                   if (!isAreaLight(l.type))
+                                   {
+                                       return false;
+                                   }
+                                   const ShadowBehavior behavior = resolveShadowBehavior(l.mobility, l.shadowMode, baked_);
+                                   return behavior.lights && !(realtimeShadows_ && behavior.realtime);
+                               });
+}
+
 core::Result<> LightManager::upload()
 {
     if (!buffer_.valid())

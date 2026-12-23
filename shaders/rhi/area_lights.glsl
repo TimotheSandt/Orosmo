@@ -431,7 +431,7 @@ void areaLightLobes(LightStruct l, vec3 center, vec3 p, AreaView view, int lobe,
     }
 }
 
-// Apport d'une lumière de surface à mesh.frag, sans son ombre : diffus exact (facteur de forme) +
+// Apport d'une lumière de surface à mesh.frag (et à sa tuile, area_half.comp), sans son ombre : diffus exact (facteur de forme) +
 // spéculaire de Phong 0,5 cos^16 intégré sur la surface, approché par le lobe GGX de même largeur (rugosité 0,58) : 1 / 17 de l'intégrale
 // LTC normalisée. `offset` : des coordonnées monde au repère des shaders ; `view` : areaPhongView.
 vec3 areaPhongRadiance(LightStruct l, vec3 offset, vec3 p, AreaView view)

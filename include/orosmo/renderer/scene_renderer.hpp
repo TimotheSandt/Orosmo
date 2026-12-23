@@ -191,8 +191,9 @@ class SceneRenderer
     // en compte au `beginFrame` suivant. Désactivée par défaut (image et coût inchangés).
     void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
     bool depthPrepass() const noexcept { return depthPrepass_; }
-    // G1312 : tuiles de l'éclairage à demi-résolution demandées par les plugins (`RenderFeature::halfLightingTiles`) ; 0 : aucune, ou
-    // périphérique sans compute. Non nul : pré-passe, normales et profondeur échantillonnable, même sans `setDepthPrepass`.
+    // G1312 : tuiles de l'éclairage à demi-résolution demandées par les plugins (`RenderFeature::halfLightingTiles`), et celle des lumières
+    // de surface (`setHalfAreaLights`) quand il y en a une à y mettre ; 0 : aucune, ou périphérique sans compute. Non nul : pré-passe,
+    // normales et profondeur échantillonnable, même sans `setDepthPrepass`.
     std::uint32_t halfLightingTiles() const noexcept;
     const HalfLighting &halfLighting() const noexcept { return half_; }
     // G1315 : bords de l'éclairage à demi-résolution ; `kExact` par défaut. Pris en compte au `beginFrame` suivant (programmes
@@ -200,6 +201,14 @@ class SceneRenderer
     // OROSMO_OUTSIDE_PREPASS (calcul entier), comme les foules et `GpuScene`.
     void setHalfLightingEdges(HalfLightingEdges edges) noexcept { halfEdges_ = edges; }
     HalfLightingEdges halfLightingEdges() const noexcept { return halfEdges_; }
+    // G1380 : lumières de surface sans ombre calculées à demi-résolution (tuile `kHalfAreaTile`, passe « area.half ») pour mesh.frag ; faux
+    // par défaut. Calcul entier aux bords d'objets et là où la tuile change trop entre voisins (pied d'une lampe posée sur une surface),
+    // pour celles qui ont une ombre, et pour les matériaux PBR (leur lobe dépend de la rugosité du pixel). Sans effet en forward+ et sans
+    // lumière de surface sans ombre (la tuile reste kHalfAreaKeptFrames images après la dernière : une lampe qui clignote ne fait pas
+    // recompiler les programmes). Comme la demi-résolution d'un plugin : pré-passe et normales, pris en compte au `beginFrame` suivant.
+    void setHalfAreaLights(bool enabled) noexcept { halfAreaLights_ = enabled; }
+    bool halfAreaLights() const noexcept { return halfAreaLights_; }
+    static constexpr std::uint32_t kHalfAreaKeptFrames = 120;
 
     // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
     // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
@@ -403,6 +412,8 @@ class SceneRenderer
     bool needsJitter() const noexcept;
     bool needsHistory() const noexcept;
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
+    bool wantsHalfAreaTile() const; // G1380
+    bool hasUnshadowedAreaLights() const noexcept { return (lights_ != nullptr ? *lights_ : defaultLights_).unshadowedAreaLights(); }
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
     RenderFeature *scenePresenter(const UpscaleTarget &output) const; // G1344
@@ -624,6 +635,8 @@ class SceneRenderer
     std::vector<RenderFeature *> halfFeatures_;
     HalfLighting half_;
     HalfLightingEdges halfEdges_ = HalfLightingEdges::kExact;
+    bool halfAreaLights_ = false;    // G1380
+    std::uint32_t halfAreaKept_ = 0; // images pendant lesquelles la tuile est encore gardée sans lumière à y mettre
     bool cameraRelative_ = false;
     glm::vec3 cameraOrigin_{0.0f};
     bool depthAsTextureEnabled_ = false;
