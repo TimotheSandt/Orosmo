@@ -249,6 +249,19 @@ bool areaLightOffMirror(LightStruct lght, vec3 center, Surface s)
 }
 #endif
 
+#if defined(OROSMO_PBR_TRANSMISSION) && !defined(OROSMO_PBR_LAYERS)
+// G1472 : la même chose pour une ponctuelle ou un projecteur, sans rayon : le cosinus entre le reflet et la lumière s'écrit avec n et v, et
+// rien d'autre ne reste en registre (le programme garde ses 16 pixels à la fois). `brightest` : majorant de sa radiance au point.
+bool localLightOffMirror(vec3 toLight, float distance2, float brightest, Surface s)
+{
+    const float nDotV = dot(s.n, s.v);
+    const float along = 2.0 * nDotV * dot(s.n, toLight) - dot(s.v, toLight); // distance × cosinus
+    const float radiance = brightest * max(0.25 * float(lights.size), 1.0);
+    const float cosCone = 1.0 - 2.0 * kMirrorConeScale * sqrt(max(radiance, 1.0)) * s.roughness * s.roughness;
+    return cosCone > 0.0 && nDotV >= 0.1 && (along <= 0.0 || along * along < cosCone * cosCone * distance2);
+}
+#endif
+
 // Apport d'une lumière de surface, sans son ombre : diffus = albédo × (1 - métal) × facteur de forme ; spéculaire GGX par LTC
 // (area_lights.glsl). Couches ajoutées à `sheen` et `coat`.
 vec3 areaLightRadiance(LightStruct lght, vec3 offset, Surface s, AreaSurface a, inout vec3 sheen, inout vec3 coat)
@@ -388,6 +401,14 @@ vec3 lightContribution(int i, int type, vec3 toLight, float distance2, vec3 offs
         }
         else
         {
+#if defined(OROSMO_PBR_TRANSMISSION) && !defined(OROSMO_PBR_LAYERS)
+            // Avant tout autre calcul ; atténuation sans la fenêtre de portée, qui la réduit encore.
+            if (s.albedo == vec3(0.0) && localLightOffMirror(toLight, distance2, max(incoming.r, max(incoming.g, incoming.b)) /
+                                                                                     (1.0 + lights.lights[i].a * distance2), s))
+            {
+                return vec3(0.0);
+            }
+#endif
             l = directionToLight(toLight, distance2);
             incoming *= lightFalloff(distance2, lights.lights[i].a, lights.lights[i].b, lights.lights[i].range);
             if (type == 4)

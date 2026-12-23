@@ -28,6 +28,11 @@ TEST_SUITE("renderer/half-lighting")
         CHECK(rd::halfLightingPush({716, 842}, rd::kHalfGuideTile).offsetX == 0);
         // G1380 : la tuile des lumières de surface suit celle des ombres ; demandée seule, les places des trois autres existent aussi.
         CHECK(rd::halfTileCount(rd::halfTileBit(rd::kHalfAreaTile)) == 4);
+        // G1471 : les bords de cette tuile sont une seconde rangée, pas une colonne de plus.
+        CHECK(rd::halfTileCount(rd::halfTileBit(rd::kHalfAreaTile) | rd::halfTileBit(rd::kHalfEdgeTiles)) == 4);
+        CHECK(rd::halfTileRows(rd::halfTileBit(rd::kHalfAreaTile) | rd::halfTileBit(rd::kHalfEdgeTiles)) == 2);
+        CHECK(rd::halfTileRows(rd::halfTileBit(rd::kHalfAreaTile)) == 1);
+        CHECK(rd::halfTileRows(0) == 0);
         CHECK(rd::halfLightingPush({716, 842}, rd::kHalfAreaTile).offsetX == 3 * 716);
     }
 }

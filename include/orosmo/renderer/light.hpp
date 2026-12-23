@@ -165,14 +165,15 @@ struct GpuLightHeader
     std::int32_t firstUnshadowedArea; // G1400 : première lumière de surface sans ombre : elles ferment la suite (`size` : aucune)
     float ambientColor[4];
     float ambientStrength;
-    float pad1[3];
+    std::int32_t firstLocal; // G1470 : première ponctuelle ou projecteur sans ombre de la suite, juste avant `firstArea` (égal : aucune)
+    float pad1[2];
 };
 static_assert(sizeof(GpuLightHeader) == 48, "la table LTC (REN-42), puis le tableau de lumières, commencent à l'offset 48");
 static_assert(offsetof(GpuLightHeader, first) == 4 && offsetof(GpuLightHeader, firstArea) == 8 &&
                   offsetof(GpuLightHeader, firstUnshadowedArea) == 12 && offsetof(GpuLightHeader, ambientColor) == 16 &&
-                  offsetof(GpuLightHeader, ambientStrength) == 32,
+                  offsetof(GpuLightHeader, ambientStrength) == 32 && offsetof(GpuLightHeader, firstLocal) == 36,
               "LightBlock std430 : int size (0), first (4), firstArea (8), firstUnshadowedArea (12), vec4 AmbientLightColor (16), float "
-              "AmbientLightStrength (32)");
+              "AmbientLightStrength (32), int firstLocal (36)");
 static_assert(sizeof(GpuLightHeader) % 16 == 0 && sizeof(GpuLight) % 16 == 0,
               "std430 : le tableau de LightStruct (alignement 16, celui de ses vec3) commence et avance par multiples de 16");
 static_assert(offsetof(GpuLight, type) == 0 && offsetof(GpuLight, innerCone) == 68 && offsetof(GpuLight, a) == 72,
@@ -194,9 +195,9 @@ inline constexpr std::int32_t kGpuBoxLight = 7;
 bool boxLightFromFaces(std::span<const Light> faces, GpuLight &out) noexcept;
 // Disposition GPU des lumières. Une lumière qui n'éclaire pas en temps réel (`resolveShadowBehavior`) est vide (type 0) ; les rangs ne
 // changent pas (les ombres et les clusters désignent une lumière par son rang). `next` chaîne celles qui éclairent (une portée nulle
-// n'éclaire rien) : les autres lumières, puis les lumières de surface qui ont une ombre en temps réel, puis celles qui n'en ont pas (G1400)
-// ; `header` : seulement `size`, `first`, `firstArea` et `firstUnshadowedArea`. `shadows` : des ombres en temps réel sont dessinées
-// (LightManager::setRealtimeShadows) ; sinon aucune lumière n'en a.
+// n'éclaire rien) : ambiantes, directionnelles et lumières locales ombrées en temps réel, puis les ponctuelles et projecteurs sans ombre
+// (G1470), puis les lumières de surface ombrées, puis celles sans ombre (G1400) ; `header` : seulement `size` et les rangs `first*`.
+// `shadows` : des ombres en temps réel sont dessinées (LightManager::setRealtimeShadows) ; sinon aucune lumière n'en a.
 void packLights(std::span<const Light> lights, BakedLightingState baked, bool shadows, GpuLightHeader &header, std::vector<GpuLight> &out);
 
 class LightManager
@@ -235,6 +236,8 @@ class LightManager
     // G1380 : lumières de surface qui éclairent en temps réel et n'ont pas d'ombre (SceneRenderer::setHalfAreaLights), comptées comme le
     // GPU les parcourt : un pavé lumineux (six rectangles) compte pour une.
     std::uint32_t unshadowedAreaLightCount() const noexcept;
+    // G1470 : ponctuelles et projecteurs qui éclairent en temps réel et n'ont pas d'ombre (même usage).
+    std::uint32_t unshadowedLocalLightCount() const noexcept;
     // G1400 : faux si aucun plugin d'ombres (ShadowFeature) ne lit ces lumières : une lumière qui demande une ombre est alors rangée avec
     // celles qui n'en ont pas. Vrai par défaut (prudent). Marque le tampon à renvoyer.
     void setRealtimeShadows(bool drawn) noexcept;
@@ -259,9 +262,10 @@ class LightManager
     bool dirty_ = true;
     bool tableWritten_ = false; // REN-42 : table LTC écrite dans ce tampon (une fois par tampon)
     BakedLightingState baked_ = BakedLightingState::kNone;
-    bool realtimeShadows_ = true;                          // G1400
-    bool hadAreaLight_ = false;                            // G1420
-    mutable std::optional<std::uint32_t> unshadowedAreas_; // unshadowedAreaLightCount, tant que rien ne change
+    bool realtimeShadows_ = true;                           // G1400
+    bool hadAreaLight_ = false;                             // G1420
+    mutable std::optional<std::uint32_t> unshadowedAreas_;  // unshadowedAreaLightCount, tant que rien ne change
+    mutable std::optional<std::uint32_t> unshadowedLocals_; // unshadowedLocalLightCount
 };
 
 } // namespace orosmo::renderer

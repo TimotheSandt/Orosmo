@@ -23,16 +23,6 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
     mat4 matrix;
 } camera;
 
-// Rayon (m), sur la surface, de ce que ce texel peut agrandir : les pixels à trois pixels de lui au plus. Vue rasante : étiré, dix fois au plus.
-float footprint(vec3 position, vec3 normal)
-{
-    const bool orthographic = frame.proj[2][3] == 0.0;
-    const vec3 toEye = orthographic ? vec3(frame.view[0][2], frame.view[1][2], frame.view[2][2]) : normalize(camera.position - position);
-    const float w = orthographic ? 1.0 : -(frame.view * vec4(position, 1.0)).z;
-    const float pixel = 2.0 * w / (abs(frame.proj[1][1]) * frame.viewport.y);
-    return 3.0 * pixel / max(abs(dot(normal, toEye)), 0.1);
-}
-
 // Vrai si la sphère (centre à `fromLight` du sommet, rayon `radius`) est hors du cône d'axe `axis` et de demi-angle au cosinus `outer`.
 bool outsideCone(vec3 fromLight, float radius, vec3 axis, float outer)
 {
@@ -54,7 +44,7 @@ void main()
     vec4 visibility = vec4(1.0);
     if (surface)
     {
-        const float around = footprint(position, normal);
+        const float around = halfFootprint(position, normal, camera.position);
         const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         // Un seul appel à orosmoLightShadow, dans la boucle : le pilote copie la fonction à chaque appel (G1155).
         for (int channel = 0; channel < OROSMO_SHADOW_HALF_LIGHTS; ++channel)

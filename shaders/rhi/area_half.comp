@@ -1,23 +1,13 @@
 #version 450
-// G1380 : lumières de surface à demi-résolution (HalfLighting, passe « area.half ») : somme, au pixel (2x, 2y), de l'apport de celles qui
-// n'ont pas d'ombre, tel que mesh.frag le calcule (diffus exact + lobe de rugosité 0,58). area_upsample.glsl l'agrandit.
+// G1380 : lumières locales à demi-résolution (HalfLighting, passe « area.half ») : somme, au pixel (2x, 2y), de l'apport de celles qui
+// n'ont pas d'ombre (half_lights.glsl), et 1, ou 0 là où elle change trop vite pour être agrandie. Lecture : area_upsample.glsl.
 // Groupe 0 : image (caméra 0, lumières 1, FrameData 2). Groupe 1 : half_common.glsl (0 à 2).
+#define OROSMO_LOCAL_LIGHT_SHARPNESS
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/coords.glsl"
-#include "../include/orosmo/lights.glsl"
-#include "frame_data.glsl"
-#include "light_block.glsl"
-#include "area_lights.glsl"
+#include "half_lights.glsl"
 #include "half_common.glsl"
-#ifdef OROSMO_FORWARD_PLUS
-#include "clusters.glsl" // G1423 : seulement les lumières du cluster du pixel (elles finissent sa liste)
-#endif
-
-layout(set = 0, binding = 0, std140) uniform CamBlock
-{
-    vec3 position;
-    mat4 matrix;
-} camera;
+#include "half_match.glsl"
 
 void main()
 {
@@ -29,34 +19,12 @@ void main()
     {
         return;
     }
-    vec3 sum = vec3(0.0);
+    vec4 light = vec4(0.0, 0.0, 0.0, 1.0);
     if (surface)
     {
-        const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        const AreaView view = areaPhongView(normal, normalize(camera.position - position));
-#ifdef OROSMO_FORWARD_PLUS
-        const LightCluster cluster = clusterAt(position);
-        for (uint k = cluster.count; k > 0u; --k)
-        {
-            const uint entry = clusterEntry(cluster.index, k - 1u);
-            if ((entry & kClusterUnshadowedBit) == 0u)
-            {
-                break;
-            }
-            const int i = int(entry & kClusterRankMask);
-#else
-        for (int next = lights.firstUnshadowedArea; next < lights.size;)
-        {
-            const int i = next;
-            next = lights.lights[i].next;
-#endif
-            const vec3 toLight = lights.lights[i].position - offset - position;
-            const float reach = lights.lights[i].reach;
-            if (dot(toLight, toLight) < reach * reach) // G1421 : hors de portée, le reste de la lumière n'est pas lu
-            {
-                sum += areaPhongRadiance(lights.lights[i], offset, position, view);
-            }
-        }
+        light.rgb = unshadowedLightsAt(position, normal);
+        const float around = halfFootprint(position, normal, camera.position);
+        light.a = halfTooSharp(light.rgb, localSharpness * around * around) ? 0.0 : 1.0;
     }
-    halfStore(vec4(sum, 1.0));
+    halfStore(light);
 }

@@ -14,6 +14,7 @@
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 
 #include <glm/glm.hpp>
@@ -370,7 +371,8 @@ TEST_SUITE("renderer/area-light")
         {
             CHECK(packed[i].type == 0);
         }
-        CHECK(chain() == std::vector<int>{1, 9, 0, 2, 10});
+        CHECK(chain() == std::vector<int>{9, 1, 0, 2, 10}); // la directionnelle, la ponctuelle sans ombre (G1470), les surfaces
+        CHECK(header.firstLocal == 1);
         CHECK(header.firstArea == 0);
         // G1421 : distance au centre au-delà de laquelle une lumière est écartée : portée, plus sa demi-diagonale ; partout pour un soleil.
         CHECK(packed[0].reach == doctest::Approx(rd::lightRange(lights[0]) + rd::areaLightBoundingRadius(lights[0])));
@@ -492,6 +494,65 @@ TEST_SUITE("renderer/area-light")
         CHECK(chain() == std::vector<int>{2, 0, 1, 3});
         CHECK(header.firstArea == 0);
         CHECK(header.firstUnshadowedArea == header.size);
+    }
+
+    TEST_CASE("G1470 packLights: the point and spot lights without a real-time shadow follow each other, just before the area lights; "
+              "LightManager counts them")
+    {
+        const auto local = [](bool spot, rd::ShadowMode mode)
+        {
+            rd::Light l = spot ? rd::spotLight(rd::SpotLightDesc{.position = {0, 2, 0}}) : rd::pointLight(rd::PointLightDesc{});
+            l.shadowMode = mode;
+            return l;
+        };
+        std::vector<rd::Light> lights = {local(false, rd::ShadowMode::kNone),
+                                         rd::rectLight({.position = {0, 2, 0}}),
+                                         local(true, rd::ShadowMode::kDynamic),
+                                         local(true, rd::ShadowMode::kNone),
+                                         rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f),
+                                         local(false, rd::ShadowMode::kDynamic)};
+        rd::GpuLightHeader header{};
+        std::vector<rd::GpuLight> packed;
+        const auto chain = [&]
+        {
+            std::vector<int> out;
+            for (std::int32_t i = header.first; i != header.size; i = packed[static_cast<std::size_t>(i)].next)
+            {
+                REQUIRE(out.size() < packed.size());
+                out.push_back(i);
+            }
+            return out;
+        };
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(chain() == std::vector<int>{2, 4, 5, 0, 3, 1});
+        CHECK(header.firstLocal == 0);
+        CHECK(header.firstArea == 1);
+        // Aucun plugin d'ombres : toutes sont sans ombre.
+        rd::packLights(lights, rd::BakedLightingState::kNone, false, header, packed);
+        CHECK(chain() == std::vector<int>{4, 0, 2, 3, 5, 1});
+        CHECK(header.firstLocal == 0);
+        // Aucune sans ombre : la partie est vide, son rang est celui de la suivante.
+        lights[0] = lights[3] = lights[2];
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(chain() == std::vector<int>{0, 2, 3, 4, 5, 1});
+        CHECK(header.firstLocal == header.firstArea);
+        rd::packLights({}, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(header.firstLocal == 0);
+
+        rd::LightManager counted;
+        counted.addLight(local(false, rd::ShadowMode::kNone));
+        counted.addLight(local(true, rd::ShadowMode::kNone));
+        counted.addLight(local(true, rd::ShadowMode::kDynamic));
+        counted.addLight(rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f));
+        counted.addLight(rd::rectLight({.position = {0, 2, 0}}));
+        CHECK(counted.unshadowedLocalLightCount() == 2u);
+        CHECK(counted.unshadowedAreaLightCount() == 1u);
+        counted.setRealtimeShadows(false);
+        CHECK(counted.unshadowedLocalLightCount() == 3u);
+        rd::Light off = local(false, rd::ShadowMode::kNone);
+        off.strength = 0.0f; // portée nulle : elle n'éclaire rien
+        REQUIRE(counted.setLight(0, off).has_value());
+        CHECK(counted.unshadowedLocalLightCount() == 2u);
     }
 
     TEST_CASE("REN-42 rectLight / diskLight descriptors: readable units, orthonormal frame, range as for a point light")
@@ -1069,6 +1130,7 @@ struct Plane
     std::shared_ptr<rd::ShaderProgram> forward;
     std::shared_ptr<rd::ShaderProgram> forwardPlus;
     std::optional<rd::Mesh> ground;
+    std::optional<rd::Mesh> object; // dessiné après le sol, avec le programme du renderer
     std::optional<rd::LightManager> lights;
     TextureHandle output;
     rd::Camera camera;
@@ -1125,6 +1187,10 @@ struct Plane
                 auto drawn = program != nullptr ? renderer->drawMesh(*ground, camera) : renderer->drawMesh(*ground);
                 INFO((drawn ? std::string() : drawn.error().message));
                 REQUIRE(drawn.has_value());
+                if (object)
+                {
+                    REQUIRE(renderer->drawMesh(*object).has_value());
+                }
                 auto ended = renderer->endFrame({output, Format::kRGBA8Unorm, {kWidth, kHeight}});
                 INFO((ended ? std::string() : ended.error().message));
                 REQUIRE(ended.has_value());
@@ -1331,14 +1397,15 @@ TEST_SUITE("renderer/area-light")
             CHECK(mixed > 0u);
 
             // La tuile, en forward+ puis en forward : la même image, à peu de chose près.
-            f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1});
+            constexpr std::uint32_t kNever = 0x80000000u; // les six ponctuelles ne comptent pas ici : voir G1470
+            f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1, .localsAlone = kNever, .localsShared = kNever});
             f.renderer->setHalfAreaLights(true);
             (void)f.render(nullptr);
-            CHECK(passes(rd::kHalfAreaPass) == 0);                                         // six lampes, en forward+ il en faut le double
-            f.renderer->setHalfAreaMinimum({.alone = 0x80000000u, .shared = 0x80000000u}); // « jamais » : le double ne revient pas à zéro
+            CHECK(passes(rd::kHalfAreaPass) == 0); // six lampes, en forward+ il en faut le double
+            f.renderer->setHalfAreaMinimum({.alone = kNever, .shared = kNever, .localsAlone = kNever, .localsShared = kNever});
             (void)f.render(nullptr);
             CHECK(passes(rd::kHalfAreaPass) == 0);
-            f.renderer->setHalfAreaMinimum({.alone = 3, .shared = 1});
+            f.renderer->setHalfAreaMinimum({.alone = 3, .shared = 1, .localsAlone = kNever, .localsShared = kNever});
             const rd::Image tile = f.render(nullptr);
             CHECK(passes(rd::kHalfAreaPass) == 1);
             diff = rd::compareImages(clustered, tile, 2);
@@ -1350,7 +1417,7 @@ TEST_SUITE("renderer/area-light")
             REQUIRE(diff.has_value());
             CHECK(diff->outOfTolerance > 0); // elle est bien lue
             rd::disableForwardPlus(*f.renderer);
-            f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1});
+            f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1, .localsAlone = kNever, .localsShared = kNever});
             const rd::Image tileForward = f.render(nullptr);
             CHECK(passes(rd::kHalfAreaPass) == 1);
             diff = rd::compareImages(tile, tileForward, 1);
@@ -1381,6 +1448,128 @@ TEST_SUITE("renderer/area-light")
             f.lights->addLight(ceilingPanel());
             (void)f.render(nullptr);
             CHECK(passes(rd::kHalfAreaPass) == 1);
+            f.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1470 half resolution also holds the point and spot lights without a shadow: almost the same picture, forward and forward+, "
+              "with and without area lights; both kinds add up towards the number of lights the tile is made from")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Plane f(backend);
+            REQUIRE(f.gpu.device);
+            f.lights->setAmbientLight({1, 1, 1}, 0.05f);
+            f.lights->addLight(rd::directionalLight(glm::normalize(glm::vec3(0.3f, 1, 0.2f)), glm::vec3(1.0f), 0.1f));
+            for (int i = 0; i < 8; ++i)
+            {
+                const float x = -2.8f + 0.8f * static_cast<float>(i);
+                if (i % 2 == 0)
+                {
+                    f.lights->addLight(rd::pointLight({.position = {x, 1.0f, 0.4f}, .intensity = 1.6f, .range = 12.0f}));
+                }
+                else
+                {
+                    f.lights->addLight(
+                        rd::spotLight({.position = {x, 1.6f, 0.0f}, .direction = {0.1f, -1, 0.2f}, .intensity = 1.8f, .range = 14.0f}));
+                }
+            }
+            // Une boule posée sur le sol : un contour rond, des triangles de quelques pixels, une ombre propre (G1471).
+            rd::MeshBuilder ball(rd::MeshLayout::kColored);
+            ball.addSphere(glm::vec3(0.5f), glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), {0.3f, 0.5f, 0.6f});
+            auto mesh = ball.create(*f.gpu.device);
+            REQUIRE(mesh.has_value());
+            f.object.emplace(std::move(*mesh));
+            bool edges = false; // les bords de la tuile sont calculés à part
+            const auto passes = [&]
+            {
+                const std::vector<std::string> order = f.renderer->renderGraph().executionOrder();
+                const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+                const auto count = std::ranges::count(order, rd::kHalfAreaPass);
+                CHECK(std::ranges::count(order, rd::kHalfEdgesPass) == (edges ? count : 0));
+                CHECK((!edges || (rank(rd::kHalfAreaPass) < rank(rd::kHalfEdgesPass) && rank(rd::kHalfEdgesPass) < rank("scene"))));
+                return count;
+            };
+            const auto close = [&](const rd::Image &whole, const rd::Image &tile)
+            {
+                auto diff = rd::compareImages(whole, tile, 2);
+                REQUIRE(diff.has_value());
+                INFO("max delta ", int(diff->maxDelta), ", more than 2/255 apart: ", diff->outOfTolerance);
+                CHECK(int(diff->maxDelta) <= 8);
+                CHECK(diff->outOfTolerance < static_cast<std::uint64_t>(kWidth) * kHeight / 100);
+                diff = rd::compareImages(whole, tile, 0);
+                REQUIRE(diff.has_value());
+                CHECK(diff->outOfTolerance > 0); // elle est bien lue
+            };
+            // Huit lumières locales : la tuile à partir de huit, pas de neuf ; le double en forward+.
+            const rd::Image whole = f.render(nullptr);
+            CHECK(maxRed(whole) > 60);
+            CHECK(passes() == 0);
+            f.renderer->setHalfAreaLights(true);
+            f.renderer->setHalfAreaMinimum({.localsAlone = 9});
+            (void)f.render(nullptr);
+            CHECK(passes() == 0);
+            f.renderer->setHalfAreaMinimum({.localsAlone = 8});
+            const rd::Image tile = f.render(nullptr);
+            CHECK(passes() == 1);
+            close(whole, tile);
+            auto fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
+            REQUIRE(fp.has_value());
+            f.renderer->setHalfAreaMinimum({.localsAlone = 4});
+            const rd::Image clustered = f.render(nullptr);
+            CHECK(passes() == 1);
+            auto diff = rd::compareImages(tile, clustered, 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            // Liste d'un cluster : la directionnelle, puis les locales sans ombre ; les bits ne sortent pas de `readClusterLights`.
+            for (std::uint32_t c = 0; c < (*fp)->settings().clusterCount(); c += 11)
+            {
+                auto list = (*fp)->readClusterLights(c);
+                REQUIRE(list.has_value());
+                REQUIRE_FALSE(list->empty());
+                CHECK(list->front() == 0u);
+                CHECK(std::ranges::is_sorted(*list));
+                CHECK(list->back() < f.lights->lights().size());
+            }
+            rd::disableForwardPlus(*f.renderer);
+            f.renderer->setHalfAreaLights(false);
+            (void)f.render(nullptr);
+            CHECK(passes() == 0);
+
+            // Avec deux lumières de surface : 2 sur 4 et 8 sur 16 font le compte, 8 sur 17 non.
+            f.lights->addLight(ceilingPanel());
+            f.lights->addLight(rd::diskLight({.position = {-1.5f, 1.2f, -0.5f}, .radius = 0.4f, .intensity = 2.0f}));
+            const rd::Image mixed = f.render(nullptr);
+            f.renderer->setHalfAreaLights(true);
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 17});
+            (void)f.render(nullptr);
+            CHECK(passes() == 0);
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 16});
+            const rd::Image inScene = f.render(nullptr);
+            CHECK(passes() == 1);
+            close(mixed, inScene);
+            // G1471 : les bords à part, à partir de deux lumières de surface : la même image que calculés dans la scène, en forward+ aussi.
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 16, .edges = 3});
+            (void)f.render(nullptr);
+            CHECK(passes() == 1);
+            CHECK(f.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 16, .edges = 2});
+            edges = true;
+            const rd::Image apart = f.render(nullptr);
+            CHECK(passes() == 1);
+            CHECK(f.renderer->halfLightingTiles() == (rd::halfTileBit(rd::kHalfAreaTile) | rd::halfTileBit(rd::kHalfEdgeTiles)));
+            close(mixed, apart);
+            diff = rd::compareImages(inScene, apart, 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
+            REQUIRE(fp.has_value());
+            f.renderer->setHalfAreaMinimum({.alone = 2, .localsAlone = 8, .edges = 2});
+            diff = rd::compareImages(apart, f.render(nullptr), 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            CHECK(passes() == 1);
+            rd::disableForwardPlus(*f.renderer);
             f.gpu.expectNoValidationErrors();
         }
     }

@@ -8,7 +8,10 @@ layout(local_size_x = 8, local_size_y = 8) in; // kHalfWorkgroup
 
 layout(set = 1, binding = 0) uniform sampler2D halfDepth;
 layout(set = 1, binding = 1) uniform sampler2D halfNormals; // octaédrique dans [0, 1] ; < 0 : pas de géométrie
-layout(set = 1, binding = 2, rgba16f) uniform writeonly image2D halfTarget;
+#ifndef OROSMO_HALF_TARGET_ACCESS
+#define OROSMO_HALF_TARGET_ACCESS writeonly // une passe qui relit les autres tuiles la définit vide
+#endif
+layout(set = 1, binding = 2, rgba16f) uniform OROSMO_HALF_TARGET_ACCESS image2D halfTarget;
 
 layout(push_constant) uniform HalfPush
 {
@@ -42,6 +45,16 @@ bool halfSurface(out bool inTile, out vec3 position, out vec3 normal)
     position = p.xyz / p.w;
     normal = octDecode(encoded);
     return true;
+}
+
+// Rayon (m), sur la surface, de ce que ce texel peut agrandir : les pixels à trois pixels de lui au plus. Vue rasante : étiré, dix fois au plus.
+float halfFootprint(vec3 position, vec3 normal, vec3 eye)
+{
+    const bool orthographic = frame.proj[2][3] == 0.0;
+    const vec3 toEye = orthographic ? vec3(frame.view[0][2], frame.view[1][2], frame.view[2][2]) : normalize(eye - position);
+    const float w = orthographic ? 1.0 : -(frame.view * vec4(position, 1.0)).z;
+    const float pixel = 2.0 * w / (abs(frame.proj[1][1]) * frame.viewport.y);
+    return 3.0 * pixel / max(abs(dot(normal, toEye)), 0.1);
 }
 
 void halfStore(vec4 value) { imageStore(halfTarget, ivec2(gl_GlobalInvocationID.xy) + ivec2(int(halfPush.offsetX), 0), value); }

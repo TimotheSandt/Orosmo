@@ -49,6 +49,7 @@ layout(set = 0, binding = 1, std430) readonly buffer LightBlock
 
     vec4 AmbientLightColor;
     float AmbientLightStrength;
+    int firstLocal; // G1470 : ponctuelles et projecteurs sans ombre : de `firstLocal` à `firstArea` exclu (égaux : aucun)
 
     vec4 ltcTable[OROSMO_LTC_TABLE_SIZE * OROSMO_LTC_TABLE_SIZE * 2]; // offset 48 (kLightTableOffset)
     LightStruct lights[];                                               // kLightArrayOffset

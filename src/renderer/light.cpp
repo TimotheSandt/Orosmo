@@ -7,6 +7,7 @@
 #include <glm/trigonometric.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -282,21 +283,28 @@ void packLights(std::span<const Light> lights, BakedLightingState baked, bool sh
         out[i] = gpuLight(lights[i]);
     }
     header.size = static_cast<std::int32_t>(lights.size());
-    // Chaîne faite à l'envers : les lumières de surface sans ombre d'abord (la fin), celles qui en ont une, puis les autres (G1400).
+    // Chaîne faite à l'envers : les lumières de surface sans ombre d'abord (la fin), celles qui en ont une (G1400), les ponctuelles et
+    // projecteurs sans ombre (G1470), puis les autres.
     enum class Part : std::uint8_t
     {
         kOther,
+        kUnshadowedLocal, // G1470
         kShadowedArea,
         kUnshadowedArea,
     };
     const auto partOf = [&](std::size_t i)
     {
-        if (out[i].type < static_cast<std::int32_t>(LightType::kRect))
+        if (out[i].type < static_cast<std::int32_t>(LightType::kPoint))
         {
             return Part::kOther;
         }
         const Light &l = lights[i]; // un pavé réuni : sa première face, sans ombre comme les cinq autres (boxLightFromFaces)
-        return shadows && resolveShadowBehavior(l.mobility, l.shadowMode, baked).realtime ? Part::kShadowedArea : Part::kUnshadowedArea;
+        const bool shadowed = shadows && resolveShadowBehavior(l.mobility, l.shadowMode, baked).realtime;
+        if (out[i].type < static_cast<std::int32_t>(LightType::kRect))
+        {
+            return shadowed ? Part::kOther : Part::kUnshadowedLocal;
+        }
+        return shadowed ? Part::kShadowedArea : Part::kUnshadowedArea;
     };
     const auto chain = [&](std::int32_t next, Part part)
     {
@@ -312,7 +320,8 @@ void packLights(std::span<const Light> lights, BakedLightingState baked, bool sh
     };
     header.firstUnshadowedArea = chain(header.size, Part::kUnshadowedArea);
     header.firstArea = chain(header.firstUnshadowedArea, Part::kShadowedArea);
-    header.first = chain(header.firstArea, Part::kOther);
+    header.firstLocal = chain(header.firstArea, Part::kUnshadowedLocal);
+    header.first = chain(header.firstLocal, Part::kOther);
 }
 
 core::Result<LightManager> LightManager::create(rhi::Device &device, std::uint32_t initialCapacity)
@@ -336,6 +345,7 @@ void LightManager::changed() noexcept
 {
     dirty_ = true;
     unshadowedAreas_.reset();
+    unshadowedLocals_.reset();
 }
 
 void LightManager::setAmbientLight(const glm::vec3 &color, float strength)
@@ -453,6 +463,24 @@ std::uint32_t LightManager::unshadowedAreaLightCount() const noexcept
     }
     unshadowedAreas_ = count;
     return count;
+}
+
+std::uint32_t LightManager::unshadowedLocalLightCount() const noexcept
+{
+    if (!unshadowedLocals_)
+    {
+        const auto counts = [this](const Light &l)
+        {
+            if (l.type != LightType::kPoint && l.type != LightType::kSpot)
+            {
+                return false;
+            }
+            const ShadowBehavior behavior = resolveShadowBehavior(l.mobility, l.shadowMode, baked_);
+            return behavior.lights && !(realtimeShadows_ && behavior.realtime) && lightRange(l) > 0.0f; // sinon éteinte
+        };
+        unshadowedLocals_ = static_cast<std::uint32_t>(std::ranges::count_if(lights_, counts));
+    }
+    return *unshadowedLocals_;
 }
 
 core::Result<> LightManager::upload()

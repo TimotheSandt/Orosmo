@@ -13,7 +13,8 @@
 
 const uint kClusterAreaBit = 0x80000000u;       // kClusterAreaBit (forward_plus.hpp)
 const uint kClusterUnshadowedBit = 0x40000000u; // kClusterUnshadowedBit
-const uint kClusterRankMask = 0x3fffffffu;
+const uint kClusterLocalBit = 0x20000000u;      // kClusterLocalBit : ponctuelle ou projecteur sans ombre (G1470), seul
+const uint kClusterRankMask = 0x1fffffffu;
 
 #ifndef OROSMO_CLUSTER_ACCESS
 #define OROSMO_CLUSTER_ACCESS readonly // le compute qui les remplit définit OROSMO_CLUSTER_ACCESS vide

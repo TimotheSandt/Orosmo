@@ -94,7 +94,10 @@ void main()
     {
         const int i = next;
         next = lights.lights[i].next;
-        bits |= (i == lights.firstArea ? kClusterAreaBit : 0u) | (i == lights.firstUnshadowedArea ? kClusterAreaBit | kClusterUnshadowedBit : 0u);
+        // Partie de la chaîne où est cette lumière : chacune commence à un rang de l'en-tête (deux égaux : la première est vide).
+        bits = i == lights.firstLocal ? kClusterLocalBit : bits;
+        bits = i == lights.firstArea ? kClusterAreaBit : bits;
+        bits = i == lights.firstUnshadowedArea ? kClusterAreaBit | kClusterUnshadowedBit : bits;
         const int type = lights.lights[i].type;
         bool touches = true; // ambiante, directionnelle : tous les clusters
         if (type >= 3)

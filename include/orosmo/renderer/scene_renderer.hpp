@@ -224,6 +224,13 @@ class SceneRenderer
     {
         std::uint32_t alone = 10;
         std::uint32_t shared = 3;
+        // G1470 : la même chose pour les ponctuelles et projecteurs sans ombre, moins chers à calculer. Les deux sortes s'additionnent :
+        // 5 lumières de surface sur 10 et 12 ponctuelles sur 24 suffisent.
+        std::uint32_t localsAlone = 24;
+        std::uint32_t localsShared = 6;
+        // G1471 : lumières de surface à partir desquelles les pixels que la tuile ne sait pas agrandir sont calculés à part, une fois pour
+        // toutes (passe « area.edges ») : en dessous, elle coûte plus que le calcul entier dans la scène.
+        std::uint32_t edges = 32;
     };
     void setHalfAreaMinimum(const HalfAreaMinimum &minimum) noexcept { halfAreaMinimum_ = minimum; }
     const HalfAreaMinimum &halfAreaMinimum() const noexcept { return halfAreaMinimum_; }
@@ -521,7 +528,9 @@ class SceneRenderer
     const LightManager &activeLights() const noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     bool usesLightClusters() const noexcept;         // forward+
     std::uint32_t featureHalfTiles() const noexcept; // tuiles demandées par les plugins
-    bool halfAreaPays() const noexcept;              // G1422 : assez de lumières de surface pour leur tuile
+    bool halfAreaPays() const noexcept;              // G1422 : assez de lumières locales pour leur tuile
+    bool halfAreaEdgesPay() const noexcept;          // G1471 : et pour calculer ses bords à part
+    bool wantsHalfAreaEdges() const noexcept;
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
     // Le plugin d'après ajoute-t-il à la scène ce que celui-ci lui laisse (G1343) ? La scène n'est-elle que lue après ce plugin, jusqu'à
@@ -768,6 +777,7 @@ class SceneRenderer
     HalfLightingEdges halfEdges_ = HalfLightingEdges::kExact;
     bool halfAreaLights_ = false;     // G1380
     HalfAreaMinimum halfAreaMinimum_; // G1422
+    std::uint32_t halfEdgesKept_ = 0; // la même chose pour ses bords (G1471)
     std::uint32_t halfAreaKept_ = 0;  // images pendant lesquelles la tuile est encore gardée sans lumière à y mettre
     bool cameraRelative_ = false;
     glm::vec3 cameraOrigin_{0.0f};
