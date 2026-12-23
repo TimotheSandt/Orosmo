@@ -1,0 +1,80 @@
+#version 450
+// G1450 : carrés des ombres de contact (contact_common.glsl) : plan majorant de la profondeur de la pré-passe, un texel par groupe de
+// 16 × 16 pixels. Un élément du groupe lit 2 × 2 pixels.
+#include "contact_common.glsl"
+
+layout(local_size_x = OROSMO_CONTACT_GROUP, local_size_y = OROSMO_CONTACT_GROUP) in;
+
+layout(set = 1, binding = 0) uniform sampler2D sceneDepth; // reverse-Z : 0 au loin
+layout(set = 1, binding = 1, rgba32f) uniform writeonly image2D contactTiles;
+
+shared vec3 corners[4]; // pixel (centre) et profondeur (0 : ciel) des quatre coins
+shared vec2 ranges[OROSMO_CONTACT_GROUP * OROSMO_CONTACT_GROUP]; // plus petit et plus grand écart au plan
+
+const vec2 kNone = vec2(1.0e30, -1.0e30);
+
+vec2 merged(vec2 a, vec2 b) { return vec2(min(a.x, b.x), max(a.y, b.y)); }
+
+// Pente entre deux coins ; `known` faux si l'un des deux est du ciel, ou hors de l'image.
+float slopeBetween(vec3 a, vec3 b, int axis, out bool known)
+{
+    const float span = b[axis] - a[axis];
+    known = a.z > 0.0 && b.z > 0.0 && span > 0.0;
+    return known ? (b.z - a.z) / span : 0.0;
+}
+
+float slopeAlong(vec3 a, vec3 b, vec3 c, vec3 d, int axis)
+{
+    bool first;
+    bool second;
+    const float s = slopeBetween(a, b, axis, first);
+    const float t = slopeBetween(c, d, axis, second);
+    return first && (!second || abs(s) <= abs(t)) ? s : t;
+}
+
+void main()
+{
+    const ivec2 size = textureSize(sceneDepth, 0);
+    const ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    const ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) * 2;
+    const int last = OROSMO_CONTACT_GROUP - 1;
+    if ((local.x == 0 || local.x == last) && (local.y == 0 || local.y == last))
+    {
+        const ivec2 at = min(pixel, size - 1);
+        corners[local.x / last + 2 * (local.y / last)] = vec3(vec2(at) + 0.5, texelFetch(sceneDepth, at, 0).r);
+    }
+    barrier();
+    const vec2 slope = vec2(slopeAlong(corners[0], corners[1], corners[2], corners[3], 0), slopeAlong(corners[0], corners[2], corners[1], corners[3], 1));
+    const vec2 center = orosmoContactTileCenter(ivec2(gl_WorkGroupID.xy));
+    vec2 range = kNone;
+    for (int k = 0; k < 4; ++k)
+    {
+        const ivec2 at = pixel + ivec2(k & 1, k >> 1);
+        const float depth = at.x < size.x && at.y < size.y ? texelFetch(sceneDepth, at, 0).r : 0.0;
+        if (depth > 0.0)
+        {
+            range = merged(range, vec2(depth - dot(slope, vec2(at) + 0.5 - center)));
+        }
+    }
+    const uint index = gl_LocalInvocationIndex;
+    ranges[index] = range;
+    // Réduction en deux temps : les lignes, puis une colonne.
+    barrier();
+    if (local.x == 0)
+    {
+        for (uint i = 1u; i < uint(OROSMO_CONTACT_GROUP); ++i)
+        {
+            range = merged(range, ranges[index + i]);
+        }
+        ranges[index] = range;
+    }
+    barrier();
+    if (index == 0u)
+    {
+        for (uint i = uint(OROSMO_CONTACT_GROUP); i < uint(ranges.length()); i += uint(OROSMO_CONTACT_GROUP))
+        {
+            range = merged(range, ranges[i]);
+        }
+        imageStore(contactTiles, ivec2(gl_WorkGroupID.xy), range.x > range.y ? vec4(0.0, 0.0, 0.0, -1.0) : vec4(range.y, slope, range.y - range.x));
+    }
+}

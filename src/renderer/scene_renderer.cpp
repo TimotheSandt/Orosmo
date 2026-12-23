@@ -1553,8 +1553,12 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     }
 
     // ── Plugins : préparation de l'image (toujours), avant de décider si le graphe resert ─────────────────────────────
+    const PrepassContent prepassContent{
+        .halfLighting = halfTiles_ != 0 && prepassThisFrame_ && !sceneTarget_.depth().isNull(),
+        .complete = prepassThisFrame_ && std::ranges::none_of(draws_, [](const SceneDraw &d) { return d.custom && !d.customPrepass; })};
     for (const auto &feature : features_)
     {
+        feature->observePrepass(prepassContent); // G1450
         if (auto r = feature->prepare(frameData_); !r)
         {
             return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);

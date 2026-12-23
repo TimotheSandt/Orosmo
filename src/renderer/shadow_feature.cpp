@@ -144,6 +144,9 @@ ShadowFeature::~ShadowFeature()
     destroyAtlases();
     device_.destroy(contactSourceGroup_);
     device_.destroy(contactHistory_);
+    device_.destroy(contactMask_);
+    device_.destroy(contactTiles_);
+    device_.destroy(contactReach_);
     device_.destroy(compareSampler_);
     device_.destroy(pointSampler_);
 }
@@ -203,6 +206,7 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
     ShadowSettings reading = s;
     reading.halfResolution = settings_.halfResolution;
     halfOverflow_ = false;
+    contactOutside_ = false;
     if (!recreate && reading == settings_)
     {
         settings_ = s;
@@ -1642,6 +1646,10 @@ std::vector<Define> ShadowFeature::shaderDefines() const
     if (settings_.contactShadows)
     {
         defines.emplace_back("OROSMO_CONTACT_SHADOWS", "1");
+        if (contactMaskWanted())
+        {
+            defines.emplace_back("OROSMO_CONTACT_MASK", "1"); // G1450
+        }
     }
     if (lights_ != nullptr && !lights_->areaLightShadows())
     {
@@ -1685,6 +1693,15 @@ std::uint32_t ShadowFeature::halfLightingTiles() const noexcept
 }
 
 void ShadowFeature::frameEnded() noexcept { halfGroups_.frameEnded(); }
+
+bool ShadowFeature::contactMaskWanted() const noexcept { return settings_.contactShadows && halfLightingTiles() != 0 && !contactOutside_; }
+
+void ShadowFeature::observePrepass(const PrepassContent &content) noexcept
+{
+    // Les programmes de cette image ont été choisis avant ses dessins : elle garde le masque, la suivante passe à la profondeur recopiée.
+    contactMaskFrame_ = contactMaskWanted() && content.halfLighting;
+    contactOutside_ = contactOutside_ || (settings_.contactShadows && content.halfLighting && !content.complete);
+}
 
 core::Result<> ShadowFeature::declareHalfLighting(RenderGraphBuilder &builder, const HalfLightingTargets &targets)
 {
@@ -1741,7 +1758,142 @@ core::Result<> ShadowFeature::declareHalfLighting(RenderGraphBuilder &builder, c
         .read(targets.depth)
         .read(targets.normals)
         .write(targets.target);
+    return contactMaskFrame_ ? declareContactMask(builder, targets) : core::Result<>{};
+}
+
+core::Result<> ShadowFeature::ensureContactMask(rhi::Extent2D size)
+{
+    if (!contactMask_.isNull() && contactMaskSize_.width == size.width && contactMaskSize_.height == size.height)
+    {
+        return {};
+    }
+    const auto create = [this](const char *name, rhi::Format format, rhi::Extent2D extent)
+    {
+        rhi::TextureDesc desc;
+        desc.format = format;
+        desc.size = {extent.width, extent.height, 1};
+        desc.usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage;
+        desc.debugName = name;
+        return device_.createTexture(desc);
+    };
+    auto mask = create("shadow.contact.mask", rhi::Format::kR32Uint, halfTileSize(size));
+    if (!mask)
+    {
+        return std::unexpected(mask.error());
+    }
+    const rhi::Extent2D groups{(size.width + kContactTile - 1) / kContactTile, (size.height + kContactTile - 1) / kContactTile};
+    auto tiles = create("shadow.contact.tiles", rhi::Format::kRGBA32Float, groups);
+    if (!tiles)
+    {
+        device_.destroy(*mask);
+        return std::unexpected(tiles.error());
+    }
+    auto reach = create("shadow.contact.reach", rhi::Format::kR32Uint, groups);
+    if (!reach)
+    {
+        device_.destroy(*mask);
+        device_.destroy(*tiles);
+        return std::unexpected(reach.error());
+    }
+    device_.destroy(contactMask_); // destruction différée par le RHI : une image en vol a pu les lire
+    device_.destroy(contactTiles_);
+    device_.destroy(contactReach_);
+    contactMask_ = *mask;
+    contactTiles_ = *tiles;
+    contactReach_ = *reach;
+    contactMaskSize_ = size;
     return {};
+}
+
+core::Result<> ShadowFeature::declareContactMask(RenderGraphBuilder &builder, const HalfLightingTargets &targets)
+{
+    for (auto [program, file] :
+         {std::pair{&contactTilesProgram_, "shadow_contact_tiles.comp"}, std::pair{&contactReachProgram_, "shadow_contact_reach.comp"},
+          std::pair{&contactProgram_, "shadow_contact.comp"}})
+    {
+        if (*program == nullptr)
+        {
+            auto loaded = library_.loadCompute(shaderDirectory_ / file);
+            if (!loaded)
+            {
+                return std::unexpected(loaded.error());
+            }
+            *program = *loaded;
+        }
+    }
+    const rhi::Extent2D size = builder.resources().renderSize;
+    if (auto r = ensureContactMask(size); !r)
+    {
+        return r;
+    }
+    RenderGraph &graph = builder.graph();
+    const rhi::Extent2D groups{(size.width + kContactTile - 1) / kContactTile, (size.height + kContactTile - 1) / kContactTile};
+    const auto import = [&graph](const char *name, rhi::TextureHandle texture, rhi::Format format, rhi::Extent2D extent)
+    {
+        return graph.importTexture(name, texture,
+                                   {.format = format, .size = extent, .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage});
+    };
+    const RgTexture mask = import("shadow.contact.mask", contactMask_, rhi::Format::kR32Uint, halfTileSize(size));
+    const RgTexture tiles = import("shadow.contact.tiles", contactTiles_, rhi::Format::kRGBA32Float, groups);
+    const RgTexture reach = import("shadow.contact.reach", contactReach_, rhi::Format::kR32Uint, groups);
+    // Passe de calcul : `sampled` (liaisons du groupe 1 dans l'ordre), puis `target` en image de stockage à la liaison `binding`.
+    struct Input
+    {
+        std::uint32_t binding = 0;
+        RgTexture texture;
+    };
+    const auto pass = [&](const char *name, ShaderProgram &program, std::vector<Input> sampled, Input target, rhi::Extent2D dispatch)
+    {
+        auto declared = graph.addPass(
+            name, PassType::kGeneric,
+            [this, name, &program, sampled, target, dispatch, sampler = targets.sampler](RenderPassContext &ctx) -> core::Result<>
+            {
+                if (ctx.frame() == nullptr || ctx.frame()->group.isNull())
+                {
+                    return makeError(ErrorCode::kInvalidArgument, std::string(name) + ": the frame has no group 0 (FrameData)");
+                }
+                auto pipeline = pipelines_.compute(program);
+                if (!pipeline)
+                {
+                    return std::unexpected(pipeline.error());
+                }
+                rhi::BindGroupDesc desc;
+                desc.debugName = name;
+                for (const Input &input : sampled)
+                {
+                    desc.entries.push_back({.binding = input.binding,
+                                            .type = rhi::BindingType::kSampledTexture,
+                                            .texture = ctx.texture(input.texture),
+                                            .sampler = sampler});
+                }
+                desc.entries.push_back(
+                    {.binding = target.binding, .type = rhi::BindingType::kStorageImage, .texture = ctx.texture(target.texture)});
+                appendReceiverBindings(desc);
+                auto group = halfGroups_.get(device_, desc);
+                if (!group)
+                {
+                    return std::unexpected(group.error());
+                }
+                rhi::CommandEncoder &e = ctx.encoder();
+                e.bindComputePipeline(*pipeline);
+                e.setBindGroup(0, ctx.frame()->group);
+                e.setBindGroup(1, *group);
+                e.dispatch(dispatch.width, dispatch.height, 1);
+                return {};
+            });
+        for (const Input &input : sampled)
+        {
+            declared.read(input.texture);
+        }
+        declared.write(target.texture);
+    };
+    pass(kContactTilesPass, *contactTilesProgram_, {{0, targets.depth}}, {1, tiles}, groups);
+    pass(kContactReachPass, *contactReachProgram_, {{0, tiles}}, {1, reach},
+         {(groups.width + kHalfWorkgroup - 1) / kHalfWorkgroup, (groups.height + kHalfWorkgroup - 1) / kHalfWorkgroup});
+    pass(kContactPass, *contactProgram_, {{0, targets.depth}, {1, targets.normals}, {3, reach}}, {2, mask}, groups);
+    contactMaskRead_ = mask; // la scène le lit : declarePasses
+    return builder.addFrameBinding(
+        {.binding = kContactMaskBinding, .type = rhi::BindingType::kSampledTexture, .texture = contactMask_, .sampler = targets.sampler});
 }
 
 void ShadowFeature::updateContactView(const FrameData &frame)
@@ -1752,10 +1904,15 @@ void ShadowFeature::updateContactView(const FrameData &frame)
     // La profondeur recopiée à la fin de l'image précédente a été dessinée avec la vue retenue alors (contactView_).
     contactPrevious_ = contactView_;
     contactView_ = {frame.viewProj, frame.proj, origin, size, frame_};
+    if (contactMaskFrame_) // G1450 : la profondeur lue est celle de cette image
+    {
+        contactPrevious_ = contactView_;
+    }
     const ContactView &previous = contactPrevious_;
-    const bool valid = settings_.contactShadows && contactWritten_ != 0 && contactWritten_ + 1 == frame_ && previous.frame + 1 == frame_ &&
-                       previous.size.width == size.width && previous.size.height == size.height && contactSize_.width == size.width &&
-                       contactSize_.height == size.height;
+    const bool valid =
+        contactMaskFrame_ || (settings_.contactShadows && contactWritten_ != 0 && contactWritten_ + 1 == frame_ &&
+                              previous.frame + 1 == frame_ && previous.size.width == size.width && previous.size.height == size.height &&
+                              contactSize_.width == size.width && contactSize_.height == size.height);
     stats_.contactShadows = valid;
     if (!valid)
     {
@@ -2226,6 +2383,9 @@ std::optional<std::uint64_t> ShadowFeature::passSignature() const
     signature =
         mixPassSignature(signature, std::uint64_t{settings_.contactShadows}); // M10 bis L11 : passe et liaison des ombres de contact
     signature = mixPassSignature(signature, contactHistory_);
+    signature = mixPassSignature(signature, std::uint64_t{contactMaskFrame_}); // G1450
+    signature = mixPassSignature(signature, std::uint64_t{contactOutside_});
+    signature = mixPassSignature(signature, contactMask_);
     signature = mixPassSignature(signature, std::uint64_t{halfLightingTiles()});
     return mixPassSignature(signature, std::uint64_t{atlasFresh_ || !planned_.empty()});
 }
@@ -2237,7 +2397,11 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
     // la scène) dans une texture gardée, lue à l'image suivante par les récepteurs (liaison du groupe 0, non déclarée comme lecture de
     // la scène : elle lit le contenu de l'image précédente, écrit ensuite).
     contactCopyDeclared_ = false;
-    if (settings_.contactShadows)
+    if (contactMaskFrame_)
+    {
+        builder.addSceneInput(contactMaskRead_);
+    }
+    if (settings_.contactShadows && (!contactMaskFrame_ || contactOutside_)) // la seconde : l'image d'après la relira
     {
         if (auto r = ensureContactHistory(builder.resources().renderSize); !r)
         {

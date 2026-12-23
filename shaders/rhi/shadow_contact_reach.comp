@@ -1,0 +1,153 @@
+#version 450
+// G1450 : carrés où la marche des ombres de contact peut trouver quelque chose (ShadowFeature, passe « shadow.contact.reach »), un élément par
+// carré (contact_common.glsl). Un carré plan dont rien ne dépasse, là où ses rayons passent, n'a aucun pixel caché : 0. Sinon les pas où
+// un objet peut se trouver : premier, et premier au-delà (OROSMO_CONTACT_STEPS_*).
+// Groupe 0 : image (lumières 1, FrameData 2). Groupe 1 : carrés (0), résultat (1), ombres (6 à 8).
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "frame_data.glsl"
+#include "light_block.glsl"
+#include "contact_common.glsl"
+
+#define OROSMO_SHADOW_FLAGS_GLSL
+const uint shadowFlags = 0u;
+#define OROSMO_SHADOW_PIXEL vec2(0.0)
+#undef OROSMO_CONTACT_SHADOWS
+#include "shadow_receiver.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0) uniform sampler2D contactTiles;
+layout(set = 1, binding = 1, r32ui) uniform writeonly uimage2D contactReach;
+
+vec2 pixelOf(vec4 clip, vec2 size) { return vec2(0.5 + 0.5 * clip.x / clip.w, 0.5 - 0.5 * clip.y / clip.w) * size; }
+
+// Écart de profondeur que donne un objet devant un rayon de plus que le biais de la marche (deux pixels, en distance) : en dessous, la
+// marche ne le compte pas.
+float biasDepth(float depth)
+{
+    const vec4 d = orosmoShadows.contactDepth;
+    return 2.0 * d.w * (d.z > 0.0 ? abs(d.x) : depth + d.x);
+}
+
+// Pas des rayons du carré qui peuvent être cachés : [x, y), en fraction du rayon ; vide si x >= y. Empreinte : les quatre coins du carré et
+// les mêmes au bout du rayon ; on suit son axe le plus long, colonne par colonne. Un point qui cache un rayon est devant lui de plus du
+// biais, et le rayon est devant le plan du carré : ce point dépasse du plan de plus du biais.
+vec2 stepsToMarch(ivec2 tile, vec4 own, vec4 toSunClip, vec2 size)
+{
+    const vec2 kAll = vec2(0.0, 1.0);
+    const float side = float(OROSMO_CONTACT_TILE);
+    const vec2 center = orosmoContactTileCenter(tile);
+    const float base = own.x - own.w; // le plan le plus bas du carré
+    if (own.w > 0.25 * biasDepth(base))
+    {
+        return kAll; // surface courbe, ou bord d'objet
+    }
+    vec4 starts[4];
+    vec2 points[8];
+    vec2 low = vec2(1.0e30);
+    vec2 high = vec2(-1.0e30);
+    for (int k = 0; k < 4; ++k)
+    {
+        const vec2 offset = (vec2(float(k & 1), float(k >> 1)) - 0.5) * side;
+        const float depth = base + dot(own.yz, offset);
+        starts[k] = orosmoContactClip(center + offset, depth, size);
+        const vec4 end = starts[k] + toSunClip;
+        points[k] = center + offset;
+        points[k + 4] = pixelOf(end, size);
+        // Point derrière la caméra, ou rayon qui passe sous le plan (la normale d'ombrage regarde le soleil, pas la face).
+        if (depth <= 0.0 || !(starts[k].w > 0.0) || !(end.w > 0.0) || end.z / end.w < base + dot(own.yz, points[k + 4] - center))
+        {
+            return kAll;
+        }
+        low = min(low, min(points[k], points[k + 4]));
+        high = max(high, max(points[k], points[k + 4]));
+    }
+    // Marge : le départ est décalé de deux pixels le long de la normale.
+    const float margin = 3.0;
+    const vec2 travel = 0.25 * (points[4] + points[5] + points[6] + points[7]) - center;
+    const int along = abs(travel.x) >= abs(travel.y) ? 0 : 1;
+    const int across = 1 - along;
+    const float lean = abs(travel[along]) > 0.0 ? travel[across] / travel[along] : 0.0;
+    vec2 band = vec2(1.0e30, -1.0e30); // écart des huit points à la ligne centrale
+    for (int k = 0; k < 8; ++k)
+    {
+        const float away = points[k][across] - center[across] - lean * (points[k][along] - center[along]);
+        band = vec2(min(band.x, away), max(band.y, away));
+    }
+    band += vec2(-margin, margin);
+    const ivec2 tiles = textureSize(contactTiles, 0);
+    const int first = max(int(floor((low[along] - margin) / side)), 0);
+    const int last = min(int(floor((high[along] + margin) / side)), tiles[along] - 1);
+    if (last - first > 63)
+    {
+        return kAll;
+    }
+    ivec2 columns = ivec2(1 << 20, -1); // colonnes où quelque chose dépasse
+    for (int column = first; column <= last; ++column)
+    {
+        const vec2 edges = (vec2(float(column), float(column + 1)) * side - center[along]) * lean + center[across];
+        const int from = max(int(floor((min(edges.x, edges.y) + band.x) / side)), 0);
+        const int to = min(int(floor((max(edges.x, edges.y) + band.y) / side)), tiles[across] - 1);
+        for (int row = from; row <= to; ++row)
+        {
+            const ivec2 at = along == 0 ? ivec2(column, row) : ivec2(row, column);
+            const vec4 other = texelFetch(contactTiles, at, 0);
+            const float plane = base + dot(own.yz, orosmoContactTileCenter(at) - center);
+            const vec2 steep = abs(other.yz - own.yz);
+            const float lowest = plane - 0.5 * side * (abs(own.y) + abs(own.z));
+            if (other.w >= 0.0 && other.x - plane + 0.5 * side * (steep.x + steep.y) > 0.75 * biasDepth(lowest))
+            {
+                columns = ivec2(min(columns.x, column), max(columns.y, column));
+            }
+        }
+    }
+    if (columns.y < columns.x)
+    {
+        return vec2(1.0, 0.0);
+    }
+    // Part du rayon où il traverse ces colonnes, pour chaque coin : son bord à l'écran, x(t) = (x0 w0 + t dx) / (w0 + t dw), ramené au
+    // trajet du rayon. Elle est monotone le long d'un rayon et d'un coin à l'autre : les quatre coins bornent tout le carré.
+    const vec2 span = vec2(float(columns.x) * side - margin, float(columns.y + 1) * side + margin);
+    const float drift = 0.5 * size[along] * (toSunClip.w + (along == 0 ? toSunClip.x : -toSunClip.y)); // dx
+    vec2 range = vec2(1.0, 0.0);
+    for (int k = 0; k < 4; ++k)
+    {
+        const float start = points[k][along];
+        const float end = points[k + 4][along];
+        const vec2 crossed = clamp(span, vec2(min(start, end)), vec2(max(start, end)));
+        const vec2 speed = drift - crossed * toSunClip.w;
+        if (abs(speed.x) < 1.0e-4 || abs(speed.y) < 1.0e-4)
+        {
+            return kAll;
+        }
+        const vec2 t = (crossed - start) * starts[k].w / speed;
+        range = vec2(min(range.x, min(t.x, t.y)), max(range.y, max(t.x, t.y)));
+    }
+    return clamp(range, 0.0, 1.0);
+}
+
+void main()
+{
+    const ivec2 tile = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 tiles = textureSize(contactTiles, 0);
+    if (tile.x >= tiles.x || tile.y >= tiles.y)
+    {
+        return;
+    }
+    const int sun = int(orosmoShadows.owners[0].x);
+    const vec4 own = texelFetch(contactTiles, tile, 0);
+    uvec2 steps = uvec2(0u);
+    if (sun >= 0 && orosmoShadows.contact.w > 0.0 && own.w >= 0.0) // `own.w` négatif : du ciel seulement
+    {
+        const vec3 toSun = normalize(lights.lights[sun].direction);
+        const vec2 range = stepsToMarch(tile, own, frame.viewProj * vec4(toSun * orosmoShadows.contact.x, 0.0), frame.viewport.xy);
+        if (range.x < range.y)
+        {
+            // Pas i : à (i + départ) / nombre de pas, départ dans [0, 1).
+            const float count = orosmoShadows.contact.y;
+            steps = uvec2(max(floor(range.x * count) - 1.0, 0.0), min(ceil(range.y * count) + 1.0, count));
+        }
+    }
+    imageStore(contactReach, tile, uvec4(steps.x | (steps.y << 8)));
+}
