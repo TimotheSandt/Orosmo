@@ -17,6 +17,12 @@
 #include "clusters.glsl"
 #endif
 #include "local_lights.glsl"
+// Ponctuelles et projecteurs sans ombre dans leur propre boucle (unshadowedLocalLights) : dès que la tuile les porte (G1470), et dans un programme
+// sans éclairage global ni ombres. Avec eux et sans tuile, donc peu de lumières ou demi-résolution refusée, elles restent dans la boucle
+// commune : 300 instructions de moins dans un programme déjà trop gros pour le SIMD16 (environ 0,1 ms par image, même avec une seule lumière).
+#if (defined(OROSMO_AREA_HALF) || (!defined(OROSMO_GI) && !defined(OROSMO_SHADOWS))) && !defined(OROSMO_CASCADE_DEBUG)
+#define OROSMO_LOCAL_LIGHTS_APART 1
+#endif
 // REN-21 : sorties auxiliaires (macros OROSMO_AOV_* : aovShaderDefines) ; sans elles, rien de plus que la couleur.
 #include "aov.glsl"
 #ifdef OROSMO_GI
@@ -238,6 +244,7 @@ vec4 fillRender()
     inTile = orosmoHalfAreaLights(unshadowed);
 #endif
 #endif
+#ifdef OROSMO_LOCAL_LIGHTS_APART
     if (!inTile)
     {
 #ifdef OROSMO_FORWARD_PLUS
@@ -246,6 +253,7 @@ vec4 fillRender()
         unshadowed = unshadowedLocalLights(pixel);
 #endif
     }
+#endif
 #if defined(OROSMO_AREA_LIGHTS_APART) && !defined(OROSMO_AREA_SHADOWS_READY)
     unshadowed += areaLights(inTile);
 #endif
@@ -299,14 +307,24 @@ vec4 fillRender()
         {
             break; // la fin de la liste : areaLights
         }
+#ifdef OROSMO_LOCAL_LIGHTS_APART
         if ((entry & kClusterLocalBit) != 0u)
         {
-            continue; // unshadowedLocalLights
+#ifdef OROSMO_AREA_LIGHTS_COMMON
+            continue; // unshadowedLocalLights ; il reste les lumières de surface ombrées
+#else
+            break; // unshadowedLocalLights, puis areaLights
+#endif
         }
+#endif
         const int i = int(entry & kClusterRankMask);
 #else
-#ifdef OROSMO_AREA_LIGHTS_COMMON
+#if !defined(OROSMO_LOCAL_LIGHTS_APART)
     const int end = OROSMO_LIGHTS_END; // lue une fois : dans la condition, elle l'était à chaque tour
+    for (int next = lights.first; next != end;)
+    {
+#elif defined(OROSMO_AREA_LIGHTS_COMMON)
+    const int end = OROSMO_LIGHTS_END;
     for (int next = lights.first;;)
     {
         next = next == lights.firstLocal ? lights.firstArea : next; // unshadowedLocalLights

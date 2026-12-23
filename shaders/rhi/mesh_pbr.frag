@@ -40,6 +40,11 @@
 #include "clusters.glsl"
 #endif
 #include "local_lights.glsl"
+// Ponctuelles et projecteurs sans ombre dans leur propre boucle : même choix que mesh.frag (pas avec l'éclairage global ou les ombres, le
+// programme est alors déjà trop gros) ; toujours pour un verre, qui les calcule toutes à chaque pixel.
+#if (defined(OROSMO_PBR_TRANSMISSION) || (!defined(OROSMO_GI) && !defined(OROSMO_SHADOWS))) && !defined(OROSMO_CASCADE_DEBUG)
+#define OROSMO_LOCAL_LIGHTS_APART 1
+#endif
 #ifdef OROSMO_IBL
 #include "ibl.glsl"
 #endif
@@ -802,7 +807,11 @@ void main()
     cluster = clusterAt(crntPos);
 #endif
     // Les lumières sans ombre d'abord : leurs boucles ne partagent les registres ni avec l'éclairage global, ni avec les ombres (G1364, G1470).
+#ifdef OROSMO_LOCAL_LIGHTS_APART
     vec3 unshadowed = unshadowedLocalLightsPbr(s);
+#else
+    vec3 unshadowed = vec3(0.0);
+#endif
 #if defined(OROSMO_AREA_LIGHTS_APART) && !defined(OROSMO_AREA_SHADOWS_READY)
     unshadowed += areaLights(s);
 #endif
@@ -907,13 +916,23 @@ void main()
         {
             break; // la fin de la liste : areaLights
         }
+#ifdef OROSMO_LOCAL_LIGHTS_APART
         if ((entry & kClusterLocalBit) != 0u)
         {
-            continue; // unshadowedLocalLightsPbr
+#ifdef OROSMO_AREA_LIGHTS_COMMON
+            continue; // unshadowedLocalLightsPbr ; il reste les lumières de surface ombrées
+#else
+            break; // unshadowedLocalLightsPbr, puis areaLights
+#endif
         }
+#endif
         const int i = int(entry & kClusterRankMask);
 #else
-#ifdef OROSMO_AREA_LIGHTS_COMMON
+#if !defined(OROSMO_LOCAL_LIGHTS_APART)
+    const int end = OROSMO_LIGHTS_END;
+    for (int next = lights.first; next != end;)
+    {
+#elif defined(OROSMO_AREA_LIGHTS_COMMON)
     const int end = OROSMO_LIGHTS_END;
     for (int next = lights.first;;)
     {

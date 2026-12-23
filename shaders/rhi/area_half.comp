@@ -35,9 +35,12 @@ void main()
     if (surface)
     {
         light.rgb = unshadowedLightsAt(position, normal);
-        const float around = halfFootprint(position, normal, camera.position);
-        const float turn = halfTurn(normal);
-        light.a = halfTooSharp(light.rgb, dot(localSharpness, vec2(around * around, turn * turn))) ? 0.0 : 1.0;
+        if (localSharpness.x > 0.0) // des ponctuelles ou projecteurs ; les lumières de surface, plus douces : l'écart entre voisins suffit
+        {
+            const float around = halfFootprint(position, normal, camera.position);
+            const float turn = halfTurn(normal);
+            light.a = halfTooSharp(light.rgb, dot(localSharpness, vec2(around * around, turn * turn))) ? 0.0 : 1.0;
+        }
     }
     halfStore(light);
 }
