@@ -291,7 +291,7 @@ elle couvre tout ce qui écrit la profondeur de la scène. `addCameraEffects` re
   ou floue), `post.dof.gather` (deux sorties : champ proche des échantillons nettement devant le pixel, en scatter-as-gather avec
   couverture ; champ du pixel, un fond plus loin borné), `post.dof.composite` (agrandissement bilatéral selon le cercle de confusion,
   mélangé sur place à la scène). Ces deux dernières ne dessinent que les carrés de 64 pixels qui contiennent une tuile floue
-  (`dof_squares.vert`) : une partie nette de l'image ne coûte rien, et une tuile de couleur unie n'est pas floutée. Le cercle de confusion vient d'une lentille mince ; `depthOfFieldCoc` est le seul endroit qui transforme les
+  (`dof_squares.vert`) : une partie nette de l'image n'est ni floutée ni réécrite, et une tuile de couleur unie n'est pas floutée. Le cercle de confusion vient d'une lentille mince ; `depthOfFieldCoc` est le seul endroit qui transforme les
   réglages physiques en paramètres de shader, ce qui laisse la place à un modèle simplifié.
 - **Flou de mouvement** : `post.motion-blur.tiles-x` et `post.motion-blur.tiles` (TileMax séparable sur l'AOV `motion`),
   `post.motion-blur.neighbor` (NeighborMax 3×3), `post.motion-blur.reconstruct` (échantillons le long du vecteur du voisinage,
