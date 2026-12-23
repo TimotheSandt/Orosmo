@@ -168,6 +168,11 @@ struct TaaSettings
     // change là. À changer entre deux images ; comme pour tout changement d'AOV, les programmes de maillage chargés à la main sont à
     // recharger avec `SceneRenderer::aovShaderDefines()`.
     bool sceneDepth = false;
+    // G1495 : vrai : la boîte d'écrêtage est élargie d'un pas de l'historique (demi-flottants). Sans cette marge, dans un voisinage où un
+    // canal YCoCg ne varie pas, l'arrondi de l'historique suffit à le sortir de la boîte, et l'écrêtage l'efface en partie : contours
+    // moins lissés, sensibles au moindre arrondi. L'historique n'est alors pas lu non plus dans un voisinage presque uni (moins cher).
+    // Des pixels de contours changent : éteint par défaut. Même réglage : `TaauSettings::stableClip`.
+    bool stableClip = false;
 };
 
 // Historique propre au plugin (deux couleurs et deux informations RGBA16F en double tampon, à la résolution de rendu) :
@@ -221,10 +226,10 @@ class TaaFeature final : public PostEffect
     void destroyTargets() noexcept;
 
     TaaSettings settings_;
-    // Variante de taa_resolve.frag, compilée à son premier usage : [profondeur linéaire (AOV)][écrit aussi la couleur de rechange de la
-    // scène, G1430].
+    // Variante de taa_resolve.frag, compilée à son premier usage : profondeur linéaire (AOV), une cible de plus (G1430, G1492), écrêtage
+    // stable (G1495).
     core::Result<const ShaderProgram *> program(bool linearDepth, bool withScene);
-    std::array<std::array<std::shared_ptr<ShaderProgram>, 2>, 2> programs_;
+    std::array<std::shared_ptr<ShaderProgram>, 8> programs_;
     glm::mat4 proj_{1.0f};      // projection de l'image (`prepare`)
     bool orthographic_ = false; // projection de la dernière information écrite
     std::array<rhi::TextureHandle, 2> color_{};

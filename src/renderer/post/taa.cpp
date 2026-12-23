@@ -69,7 +69,7 @@ core::Result<std::unique_ptr<TaaFeature>> TaaFeature::create(std::shared_ptr<Pos
 
 core::Result<const ShaderProgram *> TaaFeature::program(bool linearDepth, bool withScene)
 {
-    std::shared_ptr<ShaderProgram> &slot = programs_[linearDepth ? 1 : 0][withScene ? 1 : 0];
+    std::shared_ptr<ShaderProgram> &slot = programs_[(linearDepth ? 1u : 0u) | (withScene ? 2u : 0u) | (settings_.stableClip ? 4u : 0u)];
     if (slot == nullptr)
     {
         std::vector<Define> defines;
@@ -80,6 +80,10 @@ core::Result<const ShaderProgram *> TaaFeature::program(bool linearDepth, bool w
         if (withScene)
         {
             defines.push_back({"OROSMO_TAA_SCENE_OUTPUT", "1"});
+        }
+        if (settings_.stableClip)
+        {
+            defines.push_back({"OROSMO_STABLE_CLIP", "1"});
         }
         auto loaded = context_->fullscreenProgram("taa_resolve.frag", defines);
         if (!loaded)

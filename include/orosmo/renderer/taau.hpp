@@ -73,6 +73,9 @@ struct TaauSettings
     // Phases de jitter à l'échelle 1 (Unreal r.TemporalAASamples) ; à l'échelle s : ceil(base / s²), bornée à maxJitterPhases.
     std::uint32_t baseJitterPhases = 8;
     std::uint32_t maxJitterPhases = 64;
+    // G1495 : écrêtage de l'historique insensible aux arrondis, et moins cher dans les zones unies (voir `TaaSettings::stableClip`). Plus
+    // proche d'une image de référence, mais des pixels de contours changent : éteint par défaut.
+    bool stableClip = false;
 };
 
 // Longueur de la suite de Halton pour l'échelle `renderScale` : ceil(base / s²) dans [base, maxPhases] (Unreal : 8 phases par pixel
@@ -148,18 +151,21 @@ class TaauUpscaleMode final : public IAdvancedUpscaleMode
     core::Result<std::vector<std::array<float, 4>>> readHistoryInfo() const;
 
   private:
-    TaauUpscaleMode(rhi::Device &device, PipelineCache &pipelines);
+    TaauUpscaleMode(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines, std::filesystem::path shaderDirectory);
+    // Variante de taau_resolve.frag pour les réglages courants, compilée à son premier usage.
+    core::Result<const ShaderProgram *> resolveProgram(bool toOutput);
     core::Result<> ensureHistory(rhi::Extent2D size);
     void destroyHistory() noexcept;
     void releaseGroups();
     core::Result<rhi::BindGroupHandle> makeGroup(const rhi::BindGroupDesc &desc);
 
     rhi::Device &device_;
+    ShaderLibrary &library_;
     PipelineCache &pipelines_;
+    std::filesystem::path shaderDirectory_;
     TaauSettings settings_;
     UpscaleModeDesc desc_;
-    std::shared_ptr<ShaderProgram> resolve_;
-    std::shared_ptr<ShaderProgram> resolveToOutput_; // écrit aussi la destination (G1431)
+    std::array<std::shared_ptr<ShaderProgram>, 4> resolve_; // 1 : écrit aussi la destination (G1431) ; 2 : écrêtage stable (G1495)
     std::shared_ptr<ShaderProgram> rcas_;
     rhi::SamplerHandle linear_;
     rhi::SamplerHandle nearest_;

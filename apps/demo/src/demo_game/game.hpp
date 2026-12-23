@@ -77,10 +77,11 @@ class Game
     // --post (REN-17/18) : effets activés par init() ; kNone (défaut) : aucun effet enregistré, scène LDR inchangée.
     void setPostMode(demo::PostMode mode) noexcept { postMode = mode; }
     // --aa (REN-19) : technique activée par init() ; kNone (défaut) : aucun plugin enregistré, image inchangée.
-    void setAntiAliasing(orosmo::renderer::AntiAliasingMode mode, bool sceneDepth = false) noexcept
+    void setAntiAliasing(orosmo::renderer::AntiAliasingMode mode, bool sceneDepth = false, bool stableClip = false) noexcept
     {
         antiAliasingMode = mode;
         taaSceneDepth = sceneDepth; // TaaSettings::sceneDepth
+        taaStableClip = stableClip; // TaaSettings::stableClip, TaauSettings::stableClip
     }
     // --upscale / --render-scale (M10 bis L13) : mode de mise à l'échelle activé par init() et échelle de départ (sans valeur :
     // celle du menu). kBilinear et pas d'échelle (défaut) : rien ne change.
@@ -254,6 +255,7 @@ class Game
     orosmo::renderer::PostEffects post; // effets possédés par sceneRenderer
     orosmo::renderer::AntiAliasingMode antiAliasingMode = orosmo::renderer::AntiAliasingMode::kNone;
     bool taaSceneDepth = false;
+    bool taaStableClip = false;
     demo::UpscaleChoice upscaleChoice = demo::UpscaleChoice::kBilinear;
     std::optional<float> startRenderScale;
     orosmo::renderer::AntiAliasing antiAliasing; // plugins possédés par sceneRenderer

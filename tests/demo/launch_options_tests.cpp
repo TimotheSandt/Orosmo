@@ -266,6 +266,19 @@ TEST_SUITE("Demo launch options")
         CHECK_FALSE(demo::parseLaunchOptions(3, alone).has_value());
         const char *badDepth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "maybe"};
         CHECK_FALSE(demo::parseLaunchOptions(5, badDepth).has_value());
+        // G1495 : écrêtage stable, pour le TAA et pour le TAAU.
+        CHECK_FALSE(parsed->taaStableClip);
+        for (const auto &[option, mode] : {std::pair{"--aa", "taa"}, std::pair{"--upscale", "taau"}})
+        {
+            const char *stable[] = {"Orosmo", option, mode, "--taa-stable-clip", "on"};
+            const auto withClip = demo::parseLaunchOptions(5, stable);
+            REQUIRE(withClip.has_value());
+            CHECK(withClip->taaStableClip);
+        }
+        const char *clipAlone[] = {"Orosmo", "--taa-stable-clip", "on"};
+        CHECK_FALSE(demo::parseLaunchOptions(3, clipAlone).has_value());
+        const char *badClip[] = {"Orosmo", "--aa", "taa", "--taa-stable-clip", "maybe"};
+        CHECK_FALSE(demo::parseLaunchOptions(5, badClip).has_value());
     }
 
     TEST_CASE("launch options parse --instances; none by default (REN-28)")

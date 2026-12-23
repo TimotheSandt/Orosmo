@@ -94,7 +94,9 @@ core::Result<> TaauUpscaleMode::validate(const TaauSettings &settings)
     return {};
 }
 
-TaauUpscaleMode::TaauUpscaleMode(rhi::Device &device, PipelineCache &pipelines) : device_(device), pipelines_(pipelines)
+TaauUpscaleMode::TaauUpscaleMode(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
+                                 std::filesystem::path shaderDirectory)
+    : device_(device), library_(library), pipelines_(pipelines), shaderDirectory_(std::move(shaderDirectory))
 {
     desc_.name = kName;
     desc_.quality = UpscaleQualityMode::kQuality;
@@ -115,20 +117,21 @@ core::Result<std::unique_ptr<TaauUpscaleMode>> TaauUpscaleMode::create(rhi::Devi
     {
         return std::unexpected(valid.error());
     }
-    std::unique_ptr<TaauUpscaleMode> mode(new TaauUpscaleMode(device, pipelines));
+    std::unique_ptr<TaauUpscaleMode> mode(new TaauUpscaleMode(device, library, pipelines, shaderDirectory));
     mode->settings_ = settings;
-    const std::vector<Define> withOutput{{"OROSMO_TAAU_OUTPUT", "1"}};
-    for (const auto &[file, slot, defines] : {std::tuple{"taau_resolve.frag", &mode->resolve_, std::vector<Define>{}},
-                                              std::tuple{"taau_resolve.frag", &mode->resolveToOutput_, withOutput},
-                                              std::tuple{"fsr1_rcas.frag", &mode->rcas_, std::vector<Define>{}}})
+    for (const bool toOutput : {false, true})
     {
-        auto program = library.loadGraphics(shaderDirectory / "blit.vert", shaderDirectory / "post" / file, defines);
-        if (!program)
+        if (auto program = mode->resolveProgram(toOutput); !program)
         {
             return std::unexpected(program.error());
         }
-        *slot = *program;
     }
+    auto rcas = library.loadGraphics(shaderDirectory / "blit.vert", shaderDirectory / "post" / "fsr1_rcas.frag");
+    if (!rcas)
+    {
+        return std::unexpected(rcas.error());
+    }
+    mode->rcas_ = *rcas;
     for (auto [filter, slot, name] : {std::tuple{rhi::Filter::kLinear, &mode->linear_, "upscale.taau.linear"},
                                       std::tuple{rhi::Filter::kNearest, &mode->nearest_, "upscale.taau.nearest"}})
     {
@@ -148,6 +151,30 @@ core::Result<std::unique_ptr<TaauUpscaleMode>> TaauUpscaleMode::create(rhi::Devi
         *slot = *sampler;
     }
     return mode;
+}
+
+core::Result<const ShaderProgram *> TaauUpscaleMode::resolveProgram(bool toOutput)
+{
+    std::shared_ptr<ShaderProgram> &slot = resolve_[(toOutput ? 1u : 0u) | (settings_.stableClip ? 2u : 0u)];
+    if (slot == nullptr)
+    {
+        std::vector<Define> defines;
+        if (toOutput)
+        {
+            defines.push_back({"OROSMO_TAAU_OUTPUT", "1"});
+        }
+        if (settings_.stableClip)
+        {
+            defines.push_back({"OROSMO_STABLE_CLIP", "1"});
+        }
+        auto program = library_.loadGraphics(shaderDirectory_ / "blit.vert", shaderDirectory_ / "post" / "taau_resolve.frag", defines);
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        slot = *program;
+    }
+    return slot.get();
 }
 
 TaauUpscaleMode::~TaauUpscaleMode()
@@ -316,7 +343,12 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
     const bool toOutput = !settings_.sharpen && capabilities.maxColorAttachments >= 3 && destination->size.width == outputSize.width &&
                           destination->size.height == outputSize.height &&
                           (capabilities.backend != rhi::Backend::kOpenGL || rhi::hasFlag(destination->usage, rhi::TextureUsage::kSampled));
-    const ShaderProgram &resolve = toOutput ? *resolveToOutput_ : *resolve_;
+    const auto program = resolveProgram(toOutput);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    const ShaderProgram &resolve = **program;
 
     rhi::CommandEncoder &encoder = context.encoder;
     {
