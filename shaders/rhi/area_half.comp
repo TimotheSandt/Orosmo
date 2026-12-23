@@ -9,6 +9,9 @@
 #include "light_block.glsl"
 #include "area_lights.glsl"
 #include "half_common.glsl"
+#ifdef OROSMO_FORWARD_PLUS
+#include "clusters.glsl" // G1423 : seulement les lumières du cluster du pixel (elles finissent sa liste)
+#endif
 
 layout(set = 0, binding = 0, std140) uniform CamBlock
 {
@@ -31,9 +34,28 @@ void main()
     {
         const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         const AreaView view = areaPhongView(normal, normalize(camera.position - position));
-        for (int i = lights.firstUnshadowedArea; i < lights.size; i = lights.lights[i].next)
+#ifdef OROSMO_FORWARD_PLUS
+        const LightCluster cluster = clusterAt(position);
+        for (uint k = cluster.count; k > 0u; --k)
         {
-            sum += areaPhongRadiance(lights.lights[i], offset, position, view);
+            const uint entry = clusterEntry(cluster.index, k - 1u);
+            if ((entry & kClusterUnshadowedBit) == 0u)
+            {
+                break;
+            }
+            const int i = int(entry & kClusterRankMask);
+#else
+        for (int next = lights.firstUnshadowedArea; next < lights.size;)
+        {
+            const int i = next;
+            next = lights.lights[i].next;
+#endif
+            const vec3 toLight = lights.lights[i].position - offset - position;
+            const float reach = lights.lights[i].reach;
+            if (dot(toLight, toLight) < reach * reach) // G1421 : hors de portée, le reste de la lumière n'est pas lu
+            {
+                sum += areaPhongRadiance(lights.lights[i], offset, position, view);
+            }
         }
     }
     halfStore(vec4(sum, 1.0));

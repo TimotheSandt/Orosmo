@@ -285,16 +285,47 @@ vec3 areaLightRadiance(LightStruct lght, vec3 offset, Surface s, AreaSurface a, 
     return incoming * surface;
 }
 
+#ifdef OROSMO_FORWARD_PLUS
+LightCluster cluster; // celui du pixel, posé dans main avant la première lumière
+#endif
+
 #ifdef OROSMO_AREA_LIGHTS_APART
 vec3 areaLights(Surface s)
 {
+#ifdef OROSMO_FORWARD_PLUS
+    if (cluster.count == 0u || (clusterEntry(cluster.index, cluster.count - 1u) & OROSMO_CLUSTER_APART) == 0u)
+#else
+    if (OROSMO_LIGHTS_END == lights.size)
+#endif
+    {
+        return vec3(0.0);
+    }
     const AreaSurface a = areaSurface(s);
     const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
     vec3 sum = vec3(0.0);
     vec3 sheen = vec3(0.0);
     vec3 coat = vec3(0.0);
-    for (int i = OROSMO_LIGHTS_END; i < lights.size; i = lights.lights[i].next)
+#ifdef OROSMO_FORWARD_PLUS
+    for (uint k = cluster.count; k > 0u; --k)
     {
+        const uint entry = clusterEntry(cluster.index, k - 1u);
+        if ((entry & OROSMO_CLUSTER_APART) == 0u)
+        {
+            break;
+        }
+        const int i = int(entry & kClusterRankMask);
+#else
+    for (int next = OROSMO_LIGHTS_END; next < lights.size;)
+    {
+        const int i = next;
+        next = lights.lights[i].next;
+#endif
+        const vec3 toLight = lights.lights[i].position - offset - crntPos;
+        const float reach = lights.lights[i].reach;
+        if (dot(toLight, toLight) >= reach * reach)
+        {
+            continue; // hors de portée (G1421) : le reste de la lumière n'est pas lu
+        }
 #ifdef OROSMO_AREA_SHADOWS_READY
         vec3 sheenHere = vec3(0.0);
         vec3 coatHere = vec3(0.0);
@@ -319,68 +350,56 @@ vec3 areaLights(Surface s)
 // orosmoLightShadow, à la fin : le pilote copie la fonction à chaque appel (G1155, voir mesh.frag). Les couches (tissu, vernis)
 // sont accumulées sans l'ombre, puis multipliées par elle avec la base. `negligible` : G1413 : sur un verre, une
 // lumière qui apporte moins que cela est laissée de côté, sans lire son ombre (son reflet est ailleurs) ; calculé dans main.
-vec3 lightContribution(int i, Surface s, vec3 negligible)
+vec3 lightContribution(int i, int type, vec3 toLight, float distance2, vec3 offset, Surface s, vec3 negligible)
 {
-    LightStruct lght = lights.lights[i];
-    if (lght.type == 1)
+    vec3 incoming = lights.lights[i].color * lights.lights[i].strength;
+    if (type == 1)
     {
 #ifdef OROSMO_PBR_LAYERS
-        layerDiffuse(lght.color * lght.strength, s);
+        layerDiffuse(incoming, s);
 #endif
-        return lght.color * lght.strength * s.ambientResponse;
+        return incoming * s.ambientResponse;
     }
     vec3 radiance;
-    vec3 toLight = vec3(0.0); // directionnelle seulement
+    vec3 toSun = vec3(0.0); // directionnelle seulement
 #ifdef OROSMO_PBR_LAYERS
     vec3 sheenHere = vec3(0.0);
     vec3 coatHere = vec3(0.0);
 #endif
-    if (lght.type == 2)
-    {
-        vec3 l = normalize(lght.direction);
-#ifdef OROSMO_PBR_LAYERS
-        layerLight(lght.color * lght.strength * kPi, l, s, sheenHere, coatHere);
-#endif
-        radiance = lght.color * lght.strength * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
-        toLight = l;
-    }
-    else if (lght.type == 3 || lght.type == 4)
-    {
-        vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        vec3 toPoint = (lght.position - offset) - crntPos;
-        float d = length(toPoint);
-        float attenuation = lightAttenuation(d, lght.a, lght.b, lght.range);
-        if (attenuation <= 0.0)
-        {
-            return vec3(0.0);
-        }
-        vec3 l = d > kEpsilon ? toPoint / d : vec3(0.0, 1.0, 0.0);
-        if (lght.type == 4)
-        {
-            attenuation *= spotCone(lght.direction, l, lght.outerCone, lght.innerCone);
-        }
-        // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle, plus bas.
-#ifdef OROSMO_PBR_LAYERS
-        layerLight(lght.color * lght.strength * attenuation * kPi, l, s, sheenHere, coatHere);
-#endif
-        radiance = lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
-    }
 #ifdef OROSMO_AREA_LIGHTS_COMMON
-    else if (isAreaLight(lght.type))
+    if (type >= 5)
     {
         // Ombre : projecteur au centre (ShadowFeature).
-        vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
 #ifdef OROSMO_PBR_LAYERS
-        radiance = areaLightRadiance(lght, offset, s, areaSurface(s), sheenHere, coatHere);
+        radiance = areaLightRadiance(lights.lights[i], offset, s, areaSurface(s), sheenHere, coatHere);
 #else
         vec3 none = vec3(0.0);
-        radiance = areaLightRadiance(lght, offset, s, areaSurface(s), none, none);
+        radiance = areaLightRadiance(lights.lights[i], offset, s, areaSurface(s), none, none);
 #endif
     }
-#endif
     else
+#endif
     {
-        return vec3(0.0);
+        vec3 l;
+        if (type == 2)
+        {
+            l = normalize(lights.lights[i].direction);
+            toSun = l;
+        }
+        else
+        {
+            l = toLight * inversesqrt(max(distance2, 1.0e-12));
+            incoming *= lightFalloff(distance2, lights.lights[i].a, lights.lights[i].b, lights.lights[i].range);
+            if (type == 4)
+            {
+                incoming *= spotCone(lights.lights[i].direction, l, lights.lights[i].outerCone, lights.lights[i].innerCone);
+            }
+        }
+        incoming *= kPi;
+#ifdef OROSMO_PBR_LAYERS
+        layerLight(incoming, l, s, sheenHere, coatHere);
+#endif
+        radiance = incoming * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
     }
 #ifndef OROSMO_CASCADE_DEBUG // la vue « cascades » lit la cascade trouvée par orosmoLightShadow : toujours appelée
     vec3 unshadowed = radiance;
@@ -396,7 +415,7 @@ vec3 lightContribution(int i, Surface s, vec3 negligible)
         return vec3(0.0); // rien à ombrer : ni recherche ni filtre (G1306)
     }
 #endif
-    const float shadow = orosmoLightShadowUpsampled(i, crntPos, s.n, toLight, camera.position);
+    const float shadow = orosmoLightShadowUpsampled(i, crntPos, s.n, toSun, camera.position);
 #ifdef OROSMO_PBR_LAYERS
     sheenLight += sheenHere * shadow;
     coatLight += coatHere * shadow;
@@ -693,6 +712,9 @@ void main()
     s.coatN = clearcoatNormal();
     s.coat = coatFactor * clearcoatFresnel(max(dot(s.coatN, s.v), 1e-4));
 #endif
+#ifdef OROSMO_FORWARD_PLUS
+    cluster = clusterAt(crntPos);
+#endif
 #if !defined(OROSMO_AREA_LIGHTS_APART)
     const vec3 area = vec3(0.0);
 #elif !defined(OROSMO_AREA_SHADOWS_READY)
@@ -790,19 +812,32 @@ void main()
 #else
     const vec3 negligible = vec3(0.0);
 #endif
+    const vec3 lightOffset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
 #ifdef OROSMO_FORWARD_PLUS
-    const uint cluster = clusterIndexAt(crntPos);
-    const uint count = clusterLightCount(cluster);
-    for (uint k = 0u; k < count; k++)
+    for (uint k = 0u; k < cluster.count; k++)
     {
-        color += lightContribution(int(clusterLight(cluster, k)), s, negligible);
-    }
+        const uint entry = clusterEntry(cluster.index, k);
+        if ((entry & OROSMO_CLUSTER_APART) != 0u)
+        {
+            break; // la fin de la liste : areaLights
+        }
+        const int i = int(entry & kClusterRankMask);
 #else
-    for (int i = lights.first; i != OROSMO_LIGHTS_END; i = lights.lights[i].next)
+    const int end = OROSMO_LIGHTS_END;
+    for (int next = lights.first; next != end;)
     {
-        color += lightContribution(i, s, negligible);
-    }
+        const int i = next;
+        next = lights.lights[i].next;
 #endif
+        // G1421 : la portée d'abord, avec les seuls premiers octets de la lumière.
+        const vec3 toLight = lights.lights[i].position - lightOffset - crntPos;
+        const float distance2 = dot(toLight, toLight);
+        const float reach = lights.lights[i].reach;
+        if (distance2 < reach * reach)
+        {
+            color += lightContribution(i, lights.lights[i].type, toLight, distance2, lightOffset, s, negligible);
+        }
+    }
 #ifdef OROSMO_PBR_LAYERS
     // M10 bis L8 : base × part laissée par le tissu, + tissu ; le tout (émission comprise) sous le vernis, + vernis.
 #ifdef OROSMO_PBR_SHEEN

@@ -295,7 +295,7 @@ objet rapide) ; il faut `setDepthAsTextureEnabled(true)`, sinon le journal reço
 programmes compilés avec les définitions de la scène (`renderer.shaderDefines()`, ce que fait `drawMesh` sans programme ou
 `shadows->receiverProgramWith(renderer.shaderDefines())`) les reçoivent. `stats().contactShadows` dit si elles étaient actives.
 
-**Définitions qui changent pendant le jeu.** `renderer.shaderDefines()` change quand un plugin s'allume ou s'éteint (éclairage
+**Définitions qui changent pendant le jeu.** `renderer.shaderDefines()` change quand la scène reçoit sa première lumière de surface, ou quand un plugin s'allume ou s'éteint (éclairage
 global, ombres de contact, sorties auxiliaires). Un programme imposé par `setProgram` garde les définitions de sa compilation :
 compilé avec `OROSMO_GI`, il lit la liaison 8 du groupe 0, que l'éclairage global éteint ne fournit plus, et le dessin est refusé.
 Avec l'`Application`, `app.followSceneDefines(maillage)` s'en charge : avant chaque image dont les définitions ont changé, le

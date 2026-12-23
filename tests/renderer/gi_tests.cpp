@@ -655,6 +655,7 @@ TEST_SUITE("renderer/gi/gpu")
 
             // Éteint par défaut : la tuile de l'éclairage global seulement, les lampes de surface calculées à chaque pixel.
             CHECK_FALSE(scene.renderer->halfAreaLights());
+            scene.renderer->setHalfAreaMinimum({.alone = 1, .shared = 1}); // dès la première lumière (G1422)
             const std::vector<std::uint8_t> whole = picture(2);
             CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfGiTile));
             CHECK(scene.renderer->halfLighting().tileCount() == 2);

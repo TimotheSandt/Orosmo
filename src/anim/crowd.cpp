@@ -157,6 +157,7 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         Batch batch;
         batch.mesh = &render.mesh(item.mesh);
         batch.program = *program;
+        batch.defines = std::move(defines);
         batch.material = material;
         batch.cull = material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack;
         batch.influences = std::move(*buffer);
@@ -400,6 +401,26 @@ core::Result<> CrowdRenderer::upload(std::span<const core::Mat4> worlds)
     return paletteBuffer_.update(0, std::as_bytes(palettes));
 }
 
+core::Result<std::shared_ptr<renderer::ShaderProgram>> CrowdRenderer::batchProgram(Batch &batch, bool areaLights)
+{
+    if (areaLights || library_ == nullptr)
+    {
+        return batch.program;
+    }
+    if (batch.programWithoutAreaLights == nullptr)
+    {
+        std::vector<renderer::Define> defines = batch.defines;
+        defines.emplace_back(renderer::kNoAreaLightsDefine, "1");
+        auto program = library_->loadGraphics(shaderDirectory_ / "mesh_pbr_crowd.vert", shaderDirectory_ / "mesh_pbr.frag", defines);
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        batch.programWithoutAreaLights = *program;
+    }
+    return batch.programWithoutAreaLights;
+}
+
 core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene, bool wireframe)
 {
     CrowdDrawStats stats;
@@ -448,11 +469,19 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
         std::uint32_t indexCount = 0;
     };
     std::vector<Command> commands;
+    // G1420 : les définitions de l'image disent si la scène a (ou a eu) une lumière de surface.
+    const bool areaLights =
+        std::ranges::none_of(info->defines, [](const renderer::Define &define) { return define.first == renderer::kNoAreaLightsDefine; });
     for (int pass = 0; pass < (wireframe ? 2 : 1); ++pass)
     {
         const bool lines = pass == 1;
-        for (const Batch &batch : batches_)
+        for (Batch &batch : batches_)
         {
+            auto program = batchProgram(batch, areaLights);
+            if (!program)
+            {
+                return std::unexpected(program.error());
+            }
             // Base commune avec le dessin instancié (cull, profondeur reverse-Z, cibles), puis nos trois liaisons de sommets.
             renderer::GraphicsState state = renderer::instancedGraphicsState(*batch.mesh, batch.cull, *info, lines);
             state.vertexBuffers = batch.mesh->vertexBuffers();
@@ -466,8 +495,8 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
                 state.vertexAttributes.push_back({.location = 8 + c, .binding = 2, .format = rhi::VertexFormat::kFloat4, .offset = c * 16});
             }
             state.vertexAttributes.push_back({.location = 12, .binding = 2, .format = rhi::VertexFormat::kUint4, .offset = 64});
-            state.debugName = batch.program->name() + ".crowd" + (lines ? ".lines" : "");
-            auto pipeline = pipelines_.graphics(*batch.program, state);
+            state.debugName = (*program)->name() + ".crowd" + (lines ? ".lines" : "");
+            auto pipeline = pipelines_.graphics(**program, state);
             if (!pipeline)
             {
                 return std::unexpected(pipeline.error());

@@ -421,6 +421,20 @@ void main()
     o[15] = lights.lights[1].b;
     o[16] = float(lights.lights[0].type);
     o[17] = lightRange(vec3(1.0), 1.0, 1.0, 1.0e6); // b >> sqrt(a k) : forme conjuguée stable
+    o[18] = lightFalloff(0.09, 20.0, 1.0, o[0]);
+    o[19] = lights.lights[1].reach;
+    // G1421 : la forme courte de Phong (produits scalaires) et l'ancienne (reflet et puissance) : même valeur, de face et de dos.
+    float worst = 0.0;
+    for (int i = 0; i < 64; ++i)
+    {
+        vec3 n = normalize(vec3(sin(float(i)), 1.0, cos(1.7 * float(i))));
+        vec3 l = normalize(vec3(cos(2.3 * float(i)), sin(0.9 * float(i)), 0.4));
+        vec3 v = i % 4 == 0 ? reflect(-l, n) : normalize(vec3(0.3, sin(1.3 * float(i)), 1.0)); // en plein reflet, ou non
+        bool spot = i % 2 == 0;
+        float before = saturate(dot(n, l)) + 0.5 * pow(saturate(dot(v, reflect(-l, n))), spot ? 64.0 : 16.0);
+        worst = max(worst, abs(phongLobes(dot(n, l), dot(v, l), dot(n, v), spot) - before));
+    }
+    o[20] = worst;
 }
 )";
         FOR_EACH_BACKEND(backend)
@@ -480,6 +494,9 @@ void main()
             CHECK(v[14] == 0.125f);
             CHECK(v[15] == 0.375f);
             CHECK(v[16] == 3.0f);
+            CHECK(v[18] == doctest::Approx(rd::lightAttenuation(0.3f, 20.0f, 1.0f, range)).epsilon(1e-4));
+            CHECK(v[19] == doctest::Approx(rd::lightRange(*lights->light(1))));
+            CHECK(v[20] < 1.0e-3f);
             CHECK(v[17] > 0.0f);
             CHECK(v[17] == doctest::Approx(rd::lightRange(rd::pointLight({}, {1, 1, 1}, 1.0f, 1.0f, 1.0e6f))).epsilon(1e-3));
             gpu.expectNoValidationErrors();

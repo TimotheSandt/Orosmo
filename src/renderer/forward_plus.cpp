@@ -301,6 +301,11 @@ core::Result<> ForwardPlusLighting::declarePasses(RenderGraphBuilder &builder)
     // La passe de scène lit les clusters : la passe compute s'exécute avant elle (et après la pré-passe, qui ne les touche pas).
     builder.addSceneInput(grid);
     builder.addSceneInput(lists);
+    // G1423 : la tuile des lumières de surface suit aussi les listes ; sa passe est déclarée avant celle-ci (declareHalfLighting).
+    if (auto area = graph.pass(kHalfAreaPass))
+    {
+        area->readFinal(grid).readFinal(lists);
+    }
     return {};
 }
 
@@ -352,6 +357,10 @@ core::Result<std::vector<std::uint32_t>> ForwardPlusLighting::readClusterLights(
         return std::unexpected(listBytesRead.error());
     }
     std::memcpy(lights.data(), listBytesRead->data(), lights.size() * sizeof(std::uint32_t));
+    for (std::uint32_t &entry : lights)
+    {
+        entry &= kClusterRankMask;
+    }
     return lights;
 }
 
