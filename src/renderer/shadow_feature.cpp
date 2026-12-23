@@ -1958,7 +1958,8 @@ void ShadowFeature::updateContactView(const FrameData &frame)
     // la caméra) -> clip de l'image précédente (jitter compris : celui de la profondeur relue).
     const glm::vec3 shift = glm::vec3(origin - previous.origin);
     gpu_.contactMatrix = previous.viewProj * glm::translate(glm::mat4(1.0f), shift);
-    gpu_.contact = {settings_.contactLength, static_cast<float>(settings_.contactSteps), settings_.contactThickness, 1.0f};
+    gpu_.contact = {settings_.contactLength, static_cast<float>(settings_.contactSteps), settings_.contactThickness,
+                    contactMaskFrame_ ? 2.0f : 1.0f};
     // w : taille d'un pixel de la profondeur relue à 1 m (perspective) ou partout (orthographique), pour le biais du shader.
     gpu_.contactDepth = {previous.proj[2][2], previous.proj[3][2], previous.proj[2][3] == 0.0f ? 1.0f : 0.0f,
                          2.0f / (std::max(std::abs(previous.proj[1][1]), 1e-6f) * static_cast<float>(std::max(previous.size.height, 1u)))};
@@ -2433,6 +2434,18 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
     if (contactMaskFrame_)
     {
         builder.addSceneInput(contactMaskRead_);
+    }
+    else if (settings_.contactShadows && !contactMask_.isNull())
+    {
+        // Un programme imposé avant le passage à la profondeur recopiée déclare encore cette liaison : il la trouve, et ne la lit pas.
+        if (auto r = builder.addFrameBinding({.binding = kContactMaskBinding,
+                                              .type = rhi::BindingType::kSampledTexture,
+                                              .texture = contactMask_,
+                                              .sampler = pointSampler_});
+            !r)
+        {
+            return r;
+        }
     }
     if (settings_.contactShadows && (!contactMaskFrame_ || contactOutside_)) // la seconde : l'image d'après la relira
     {

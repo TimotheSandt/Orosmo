@@ -1405,7 +1405,7 @@ in mesh.frag` (forward et forward+), `Wide spot shadow`, `Point light shadows: a
 
 Limites : pas d'ombres de contact (écran ; il faudrait une pré-passe de profondeur) ; pas de fondu entre cascades (bascule nette) ;
 une seule directionnelle ombrée ; ponctuelles : une seule image par face (pas de deux résolutions, `splitMoving` sans effet), au plus
-quatre, et les plans `spotNear` / `spotRange` ne suivent pas la portée de la lumière (G922) ; `Baked` sans cuisson (REN-16) ;
+quatre, et les plans `spotNear` / `spotRange` ne suivent pas la portée de la lumière (G922) : les objets au-delà de la portée ne sont toutefois pas dessinés dans ses vues (G1453), ni leur ombre lue à demi-résolution (G1451) ; `Baked` sans cuisson (REN-16) ;
 le cache d'une cascade est redessiné dès que la caméra se déplace d'un texel (pas de défilement de la tuile) ; casters des deux faces
 (pas de biais matériel : le RHI n'a pas de `depthBias`), biais dans le récepteur ; les casters `Mesh` à données d'instance propres sont
 refusées ; LOD : les deux niveaux d'un fondu sont dessinés dans l'ombre (pas de tramage).
@@ -1486,6 +1486,20 @@ la recopie après la passe de scène (lecture de `sceneDepth`, qui doit être é
 `SceneRenderer::setDepthAsTextureEnabled(true)`, sinon un avertissement et rien), et `contactMatrix` reprojette le point de cette
 image dans le clip de la précédente (origine du rendu relatif à la caméra comprise). `ShadowStats::contactShadows` dit si elles
 étaient actives. Limites : G1147, G1148 ; choix et proposition d'accès à la profondeur du prépassage : A152.
+
+**Ombres de contact avant la scène (G1450).** Avec les ombres à demi-résolution (`halfResolution`), la marche se fait dans la profondeur de la
+pré-passe de l'image en cours, avant la passe de scène, et le matériau n'en lit que le résultat (définition `OROSMO_CONTACT_MASK`) :
+1. « shadow.contact.tiles » (`shadow_contact_tiles.comp`) : un texel par carré de `kContactTile` pixels, un plan de profondeur qui majore tous
+   ses pixels. La profondeur reverse-Z est affine à l'écran sur un plan : deux carrés du même sol ont le même plan.
+2. « shadow.contact.reach » (`shadow_contact_reach.comp`) : un carré plan dont rien ne dépasse, là où ses rayons passent, n'a aucun pixel
+   caché. Un point qui cache un rayon est devant lui de plus du biais de la marche, et le rayon est devant le plan : ce point dépasse donc du
+   plan de plus du biais. La marche y est sautée sans changer l'image.
+3. « shadow.contact » (`shadow_contact.comp`) : la marche de `orosmoContactShadow` dans les autres carrés. Résultat : `shadow.contact.mask`, un bit par pixel, liaison `kContactMaskBinding` = 14 du groupe 0.
+
+Plus de recopie de la profondeur, ni de retard d'une image. Un dessin mélangé ou transmissif, absent de la pré-passe, marche dans la
+profondeur linéaire du repère à demi-résolution. Un dessin **opaque** absent de la pré-passe (`drawCustom` sans second rappel : foules,
+objets pilotés par le GPU) n'y ferait pas d'ombre : dès qu'une image en contient un (`RenderFeature::observePrepass`), le plugin revient à
+la profondeur de l'image précédente jusqu'au prochain `setSettings`.
 
 Tests : `tests/renderer/shadow_cascade_contact_tests.cpp` (suites `renderer/shadow-cascades`, sans GPU, et
 `renderer/shadow-cascades/gpu`, OpenGL et Vulkan). Démo : `--contact-shadows on`, `--cascade-blend 0.1`. Coût mesuré :

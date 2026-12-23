@@ -50,7 +50,7 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     vec4 soft;       // M10 L4 (PCSS) : x : échantillons du filtre (0 : éteinte), y : de la recherche, z : rayon maximal (texels), w : 1 si tourné
     vec4 owners[4];  // index de la lumière de chaque rang (-1 : aucune), la directionnelle au rang 0
     mat4 contactMatrix; // M10 bis L11 : repère des shaders -> clip de l'image précédente (profondeur relue des ombres de contact)
-    vec4 contact;       // x : longueur (m), y : pas, z : épaisseur (m), w : 1 si la profondeur relue est valide
+    vec4 contact;       // x : longueur (m), y : pas, z : épaisseur (m), w : 1 : profondeur relue valide, 2 : masque de cette image, 0 : aucune
     vec4 contactDepth;  // x : A = P[2][2], y : B = P[3][2] de l'image précédente, z : 1 si orthographique
     vec4 faces[OROSMO_SHADOW_FACES]; // centre (uv), demi-côté (uv ; 0 : pas dessinée), texel à 1 m (m)
     vec4 disk[OROSMO_SHADOW_DISK]; // disque de Vogel de rayon 1, deux échantillons par vec4 : 32 de la recherche, puis 64 du filtre
@@ -119,6 +119,10 @@ float orosmoPcssNoise(vec2 pixel)
 #ifdef OROSMO_CONTACT_BITS
 float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
 {
+    if (orosmoShadows.contact.w < 2.0)
+    {
+        return 1.0; // programme d'avant : cette image n'a pas de masque
+    }
     const uvec2 pixel = uvec2(gl_FragCoord.xy);
     const uint bits = texelFetch(orosmoContactMask, ivec2(pixel >> 1u), 0).r;
     return ((bits >> ((pixel.x & 1u) + 2u * (pixel.y & 1u))) & 1u) != 0u ? 0.0 : 1.0;
@@ -133,7 +137,12 @@ float orosmoContactDistance(float depth)
 float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
 {
     const vec4 c = orosmoShadows.contact;
-    if (c.w == 0.0 || dot(n, toLight) <= 0.0)
+#ifdef OROSMO_CONTACT_GUIDE
+    const float wanted = 2.0;
+#else
+    const float wanted = 1.0;
+#endif
+    if (c.w != wanted || dot(n, toLight) <= 0.0)
     {
         return 1.0;
     }
