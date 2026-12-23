@@ -212,7 +212,7 @@ vec3 lightContribution(int i, int type, vec3 toLight, float distance2, LitPixel 
         else
         {
             spot = type == 4;
-            l = toLight * inversesqrt(max(distance2, 1.0e-12f));
+            l = directionToLight(toLight, distance2);
             radiance *= lightFalloff(distance2, lights.lights[i].a, lights.lights[i].b, lights.lights[i].range);
             if (spot)
             {

@@ -1019,7 +1019,8 @@ void start() override
 - Plusieurs lampes de ce genre (ou des objets lumineux qui éclairent) coûtent cher au GPU : `game.setAreaLightHalfResolution(true)` calcule
   celles **sans ombre** pour un pixel sur quatre, puis agrandit le résultat en suivant les surfaces (*half resolution*), sans différence visible.
   Éteint par défaut ; allumé, le moteur ne s'en sert qu'à partir de 10 lampes (3 si l'éclairage global ou les ombres sont déjà à
-  demi-résolution) : en dessous, calculer chaque pixel coûte moins cher. Une lampe a une ombre d'office avec `enableShadows()` : `lampe.setShadow(Shadow::NoCast)` si elle n'en a pas besoin.
+  demi-résolution ; le double en forward+) : en dessous, calculer chaque pixel coûte moins cher. Une fois en service, elle le reste tant que
+  leur nombre ne descend pas d'un quart sous ce seuil. Une lampe a une ombre d'office avec `enableShadows()` : `lampe.setShadow(Shadow::NoCast)` si elle n'en a pas besoin.
 
 ## Réflexions (M10 L3)
 

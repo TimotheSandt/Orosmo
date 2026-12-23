@@ -264,8 +264,8 @@ std::uint32_t SceneRenderer::featureHalfTiles() const noexcept
 
 bool SceneRenderer::halfAreaPays() const noexcept
 {
-    const std::uint32_t asked = std::max(featureHalfTiles() != 0 ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
-    const std::uint32_t minimum = usesLightClusters() ? 2 * asked : asked;
+    const std::uint64_t asked = std::max(featureHalfTiles() != 0 ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
+    const std::uint64_t minimum = usesLightClusters() ? 2 * asked : asked; // 64 bits : un seuil énorme (« jamais ») ne revient pas à zéro
     // Déjà faite : elle reste jusqu'à un quart sous le seuil, un nombre qui va et vient autour de lui ne change rien.
     return activeLights().unshadowedAreaLightCount() >= (halfAreaKept_ != 0 ? minimum - minimum / 4 : minimum);
 }
@@ -802,6 +802,14 @@ void SceneRenderer::setLights(LightManager *lights)
     }
 }
 
+void SceneRenderer::followAreaLights()
+{
+    if (!areaLightPrograms_ && activeLights().hadAreaLight()) // ajoutée depuis beginFrame
+    {
+        keepAreaLights();
+    }
+}
+
 void SceneRenderer::keepAreaLights()
 {
     if (areaLightPrograms_)
@@ -841,6 +849,7 @@ core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::pbrProgram(std::uint
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::pbrProgram: no frame is open");
     }
+    followAreaLights();
     std::vector<Define> defines = resolvedDefines_;
     defines.insert(defines.end(), extraDefines.begin(), extraDefines.end());
     return pbrShaders_->program(features, defines);
@@ -1191,10 +1200,7 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
     }
-    if (!areaLightPrograms_ && activeLights().hadAreaLight()) // ajoutée depuis beginFrame
-    {
-        keepAreaLights();
-    }
+    followAreaLights();
     // M10 L7c-6 : variante avec lightmap, pour un dessin qui en porte une (page, UV2) quand un plugin de lightmaps est chargé. Un
     // mode de debug qui remplace le programme des maillages garde la variante ordinaire (pré-passe comprise).
     bool lightmapped = !resolvedLightmapDefines_.empty() && mesh.hasLightmap() && mesh.hasLightmapUvs() && !mesh.instanced() &&
@@ -1322,6 +1328,12 @@ core::Result<> SceneRenderer::uploadFrameRing()
     frameResources_.buffer = ring_.buffer();
     // Une seule écriture pour toute l'image, dans une zone que plus aucune image en vol ne lit.
     return ring_.write(0, std::span<const std::byte>(ringBytes_));
+}
+
+core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo()
+{
+    followAreaLights();
+    return std::as_const(*this).sceneDrawInfo();
 }
 
 core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo() const

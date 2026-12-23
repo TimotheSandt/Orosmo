@@ -353,7 +353,7 @@ void LightManager::resetAmbientLight()
 void LightManager::addLight(const Light &light)
 {
     lights_.push_back(light);
-    hadAreaLight_ = hadAreaLight_ || isAreaLight(light.type);
+    hadAreaLight_ = hadAreaLight_ || isAreaLight(lights_.back().type); // `light` a pu être une lumière de ce tableau, déplacé depuis
     changed();
 }
 

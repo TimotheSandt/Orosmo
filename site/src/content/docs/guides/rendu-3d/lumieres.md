@@ -202,7 +202,7 @@ ces macros. Le forward et le forward+ donnent la même image tant que les budget
 | `gridX`, `gridY` | `uint32_t` | `16`, `9` | Cases de l'écran (en NDC, indépendantes de la résolution). |
 | `gridZ` | `uint32_t` | `24` | Tranches de profondeur, exponentielles. |
 | `maxLightsPerCluster` | `uint32_t` | `128` | Lumières listées par cluster ; les suivantes sont ignorées (les lumières de surface sont en fin de liste : elles manquent en premier). |
-| `maxLights` | `uint32_t` | `65536` | Lumières examinées, dans l'ordre du tampon. |
+| `maxLights` | `uint32_t` | `65536` | Lumières examinées parmi celles qui éclairent, dans l'ordre du tampon, celles de surface en dernier. |
 | `nearDepth` | `float` | `0.1` | Début de la tranche 1 (m). |
 | `farDepth` | `float` | `500` | Fin de l'avant-dernière tranche ; la dernière va à l'infini. |
 

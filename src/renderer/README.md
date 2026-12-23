@@ -1563,7 +1563,7 @@ dans 113 clusters au lieu de 2567 pour sa sphère ; 64 projecteurs de 15° : 0,7
 (mesures : `docs/STATUS.md`, « M10 bis lot L6 »). Compute absent ou moins de 5 emplacements de tampons de stockage : `supports` faux, `enableForwardPlus` renvoie
 kUnsupported, l'application garde le forward (la démo le journalise).
 
-**Budgets.** `maxLights` : seules les N premières lumières du tampon sont examinées. `maxLightsPerCluster` : un cluster liste au plus
+**Budgets.** `maxLights` : seules les N premières lumières qui éclairent sont examinées, dans l'ordre du tampon, celles de surface en dernier. `maxLightsPerCluster` : un cluster liste au plus
 N lumières (les premières dans l'ordre) ; `clusterCounts` garde le nombre réel, `readClusterStats().overflowingClusters` compte les
 débordements (et la variante de debug les peint en magenta). Au-delà d'un budget, l'image du forward+ diffère du forward.
 

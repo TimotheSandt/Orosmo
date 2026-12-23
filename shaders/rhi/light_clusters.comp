@@ -88,15 +88,13 @@ void main()
     uint budget = clusterGrid.w;
     uint n = 0u;
     uint bits = 0u;
-    for (int next = lights.first; next < lights.size;)
+    // Au plus `maxLights` maillons suivis, dans l'ordre de la chaîne : le travail d'un cluster reste borné.
+    uint examined = 0u;
+    for (int next = lights.first; next < lights.size && examined < clusterLimits.x; ++examined)
     {
         const int i = next;
         next = lights.lights[i].next;
         bits |= (i == lights.firstArea ? kClusterAreaBit : 0u) | (i == lights.firstUnshadowedArea ? kClusterAreaBit | kClusterUnshadowedBit : 0u);
-        if (uint(i) >= clusterLimits.x)
-        {
-            continue; // au-delà du nombre de lumières examinées
-        }
         const int type = lights.lights[i].type;
         bool touches = true; // ambiante, directionnelle : tous les clusters
         if (type >= 3)
@@ -104,7 +102,7 @@ void main()
             const vec3 p = (frame.view * vec4(lights.lights[i].position - offset, 1.0)).xyz;
             const vec3 d = p - clamp(p, lo, hi);
             const float reach = lights.lights[i].reach;
-            touches = dot(d, d) <= reach * reach;
+            touches = reach > 0.0 && dot(d, d) <= reach * reach;
             if (touches && type == 4)
             {
                 touches = spotConeTouchesBox(p, mat3(frame.view) * lights.lights[i].direction, lights.lights[i].outerCone,
