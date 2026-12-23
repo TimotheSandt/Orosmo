@@ -197,6 +197,11 @@ class MotionBlurFeature final : public PostEffect
     explicit MotionBlurFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
     std::optional<std::uint64_t> declareSignature() const override;
+    // Caméra immobile (connue après `prepare`), les carrés qui bougent sont remis dans la scène ; sinon, toute l'image est remplacée.
+    SceneColorUse activeSceneColorUse(bool) const noexcept override
+    {
+        return cameraStill_ ? SceneColorUse::kModifies : SceneColorUse::kReplaces;
+    }
     // Constantes de toutes les passes (motion_blur_common.glsl).
     struct Push
     {

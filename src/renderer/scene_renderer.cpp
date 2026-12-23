@@ -1771,6 +1771,33 @@ core::Result<> SceneRenderer::refreshGraphImports(const UpscaleTarget &output)
     return in.nextHistory.valid() ? set(in.nextHistory, history_[passNextHistory_].color(0)) : core::Result<>{};
 }
 
+bool SceneRenderer::acceptsAdditionAfter(std::size_t feature) const noexcept
+{
+    return feature + 1 < features_.size() && features_[feature + 1]->acceptsSceneAddition();
+}
+
+bool SceneRenderer::sceneReplacedAfter(std::size_t feature) const noexcept
+{
+    for (std::size_t i = feature + 1; i < features_.size(); ++i)
+    {
+        if (std::ranges::find(stages_, features_[i].get()) != stages_.end())
+        {
+            continue; // appliqué par l'effet d'avant (G1442) : aucune passe
+        }
+        switch (features_[i]->sceneColorUse(acceptsAdditionAfter(i)))
+        {
+            case SceneColorUse::kNone:
+            case SceneColorUse::kReads:
+                break;
+            case SceneColorUse::kReplaces:
+                return true;
+            case SceneColorUse::kModifies:
+                return false;
+        }
+    }
+    return false; // la mise à l'échelle et les post-traitements lisent la cible du renderer
+}
+
 core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool intoOutput)
 {
     graph_.reset();
@@ -2117,7 +2144,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     builder.setPixelStages(stageHost_, stages_); // G1442
     for (std::size_t i = 0; i < features_.size(); ++i)
     {
-        builder.setAdditionAccepted(i + 1 < features_.size() && features_[i + 1]->acceptsSceneAddition()); // G1343
+        builder.setAdditionAccepted(acceptsAdditionAfter(i));       // G1343
+        builder.setSceneColorHandOffAllowed(sceneReplacedAfter(i)); // G1430
         if (auto r = features_[i]->declarePasses(builder); !r)
         {
             return makeError(r.error().code, "feature '" + features_[i]->name() + "': " + r.error().message, r.error().where);

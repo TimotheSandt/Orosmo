@@ -7,6 +7,7 @@
 //   - shader de fragments (AMD : compute) : la position entière du pixel de sortie vient de `uv` (repère du RHI, A26 : ligne 0 =
 //     haut, comme la convention d'AMD) ;
 //   - l'alpha n'est pas traité par EASU : il est pris à l'échantillonnage bilinéaire de la source (comme la copie bilinéaire).
+//   - G1432 : les texels b, c, n et o par texelFetch, pas par les gathers p0 et p3 (con3.xy ne sert plus).
 //
 //==============================================================================================================================
 // FidelityFX Super Resolution Sample
@@ -44,6 +45,7 @@ layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 FragColor;
 
 // Rappels d'entrée d'AMD (FsrEasuRF/GF/BF) : gather4 d'un canal autour de `p`.
+vec3 FsrEasuTexel(ivec2 p) { return texelFetch(source, clamp(p, ivec2(0), textureSize(source, 0) - 1), 0).rgb; }
 vec4 FsrEasuRF(vec2 p) { return textureGather(source, p, 0); }
 vec4 FsrEasuGF(vec2 p) { return textureGather(source, p, 1); }
 vec4 FsrEasuBF(vec2 p) { return textureGather(source, p, 2); }
@@ -154,27 +156,25 @@ void FsrEasuF(out vec3 pix,
     // These are from p0 to avoid pulling two constants on pre-Navi hardware.
     vec2 p1 = p0 + con2.xy;
     vec2 p2 = p0 + con2.zw;
-    vec2 p3 = p0 + con3.xy;
-    vec4 bczzR = FsrEasuRF(p0);
-    vec4 bczzG = FsrEasuGF(p0);
-    vec4 bczzB = FsrEasuBF(p0);
+    // Écart du port (G1432) : b, c, n et o par quatre lectures d'un texel entier au lieu des six gathers p0 et p3, dont la moitié des
+    // composantes ne servait pas, mais occupait assez de registres pour interdire le SIMD16 au compilateur d'Intel. Mêmes texels.
+    ivec2 texelF = ivec2(fp);
+    vec3 tapB = FsrEasuTexel(texelF + ivec2(0, -1));
+    vec3 tapC = FsrEasuTexel(texelF + ivec2(1, -1));
+    vec3 tapN = FsrEasuTexel(texelF + ivec2(0, 2));
+    vec3 tapO = FsrEasuTexel(texelF + ivec2(1, 2));
     vec4 ijfeR = FsrEasuRF(p1);
     vec4 ijfeG = FsrEasuGF(p1);
     vec4 ijfeB = FsrEasuBF(p1);
     vec4 klhgR = FsrEasuRF(p2);
     vec4 klhgG = FsrEasuGF(p2);
     vec4 klhgB = FsrEasuBF(p2);
-    vec4 zzonR = FsrEasuRF(p3);
-    vec4 zzonG = FsrEasuGF(p3);
-    vec4 zzonB = FsrEasuBF(p3);
     // Simplest multi-channel approximate luma possible (luma times 2, in 2 FMA/MAD).
-    vec4 bczzL = bczzB * vec4(0.5) + (bczzR * vec4(0.5) + bczzG);
     vec4 ijfeL = ijfeB * vec4(0.5) + (ijfeR * vec4(0.5) + ijfeG);
     vec4 klhgL = klhgB * vec4(0.5) + (klhgR * vec4(0.5) + klhgG);
-    vec4 zzonL = zzonB * vec4(0.5) + (zzonR * vec4(0.5) + zzonG);
     // Rename.
-    float bL = bczzL.x;
-    float cL = bczzL.y;
+    float bL = tapB.b * 0.5 + (tapB.r * 0.5 + tapB.g);
+    float cL = tapC.b * 0.5 + (tapC.r * 0.5 + tapC.g);
     float iL = ijfeL.x;
     float jL = ijfeL.y;
     float fL = ijfeL.z;
@@ -183,8 +183,8 @@ void FsrEasuF(out vec3 pix,
     float lL = klhgL.y;
     float hL = klhgL.z;
     float gL = klhgL.w;
-    float oL = zzonL.z;
-    float nL = zzonL.w;
+    float oL = tapO.b * 0.5 + (tapO.r * 0.5 + tapO.g);
+    float nL = tapN.b * 0.5 + (tapN.r * 0.5 + tapN.g);
     // Accumulate for bilinear interpolation.
     vec2 dir = vec2(0.0);
     float len = 0.0;
@@ -226,8 +226,8 @@ void FsrEasuF(out vec3 pix,
     // Accumulation.
     vec3 aC = vec3(0.0);
     float aW = 0.0;
-    FsrEasuTapF(aC, aW, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, vec3(bczzR.x, bczzG.x, bczzB.x)); // b
-    FsrEasuTapF(aC, aW, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, vec3(bczzR.y, bczzG.y, bczzB.y)); // c
+    FsrEasuTapF(aC, aW, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, tapB); // b
+    FsrEasuTapF(aC, aW, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, tapC); // c
     FsrEasuTapF(aC, aW, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, vec3(ijfeR.x, ijfeG.x, ijfeB.x)); // i
     FsrEasuTapF(aC, aW, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, vec3(ijfeR.y, ijfeG.y, ijfeB.y));  // j
     FsrEasuTapF(aC, aW, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, vec3(ijfeR.z, ijfeG.z, ijfeB.z));  // f
@@ -236,8 +236,8 @@ void FsrEasuF(out vec3 pix,
     FsrEasuTapF(aC, aW, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, vec3(klhgR.y, klhgG.y, klhgB.y));  // l
     FsrEasuTapF(aC, aW, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, vec3(klhgR.z, klhgG.z, klhgB.z));  // h
     FsrEasuTapF(aC, aW, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, vec3(klhgR.w, klhgG.w, klhgB.w));  // g
-    FsrEasuTapF(aC, aW, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, vec3(zzonR.z, zzonG.z, zzonB.z));  // o
-    FsrEasuTapF(aC, aW, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, vec3(zzonR.w, zzonG.w, zzonB.w));  // n
+    FsrEasuTapF(aC, aW, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, tapO);  // o
+    FsrEasuTapF(aC, aW, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, tapN);  // n
     // Normalize and dering.
     pix = min(max4, max(min4, aC * vec3(ARcpF1(aW))));
 }

@@ -822,6 +822,20 @@ TEST_SUITE("renderer/shadow-cascades/gpu")
             CHECK(settle(mask).contactShadows);
             CHECK(passes(mask, "shadow.contact") == 0);
             CHECK(mask.image() == old.back());
+
+            // Programme imposé compilé en pleine résolution, puis demi-résolution allumée : à recharger pour retrouver ses ombres de
+            // contact
+            // (`shaderDefines` a changé), mais dessiné sans erreur d'ici là.
+            mask.outsidePrepass = false;
+            rd::ShadowSettings full = settings;
+            full.halfResolution = false;
+            REQUIRE(mask.shadows->setSettings(full).has_value());
+            CHECK(settle(mask).contactShadows);
+            REQUIRE(mask.shadows->setSettings(settings).has_value());
+            mask.frame();
+            mask.frame();
+            CHECK(passes(mask, "shadow.contact") == 1);
+            CHECK(settle(mask).contactShadows);
             mask.gpu.expectNoValidationErrors();
         }
     }

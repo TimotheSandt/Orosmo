@@ -166,11 +166,25 @@ rd::MeshData box(const glm::vec3 &center, const glm::vec3 &half, const glm::vec3
     return d;
 }
 
+// Placé juste après le TAA, note si ce qui le suit laisserait la couleur de scène à un effet qui la garde (G1430).
+struct HandOffProbe final : rd::RenderFeature
+{
+    std::string name() const override { return "test.hand-off"; }
+    bool leavesSceneColor() const noexcept override { return true; }
+    core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+    {
+        allowed = builder.sceneColorHandOffAllowed();
+        return {};
+    }
+    bool allowed = false;
+};
+
 struct Options
 {
     bool effects = true;     // enregistre la profondeur de champ et le flou de mouvement
     bool chain = false;      // TAA avant, post-traitements après (ordre du graphe)
     bool ambientOnly = true; // lumière ambiante 1 : couleur affichée = couleur des sommets
+    bool probe = false;      // HandOffProbe entre le TAA et les effets de caméra
 };
 
 // SceneRenderer + effets de caméra (éteints), sortie RGBA8.
@@ -185,6 +199,7 @@ struct CamScene
     rd::CameraEffects fx;
     rd::PostEffects post;
     rd::TaaFeature *taa = nullptr;
+    HandOffProbe *probe = nullptr;
     std::shared_ptr<rd::ShaderProgram> program;
     rd::Camera camera;
     Extent2D size;
@@ -211,6 +226,12 @@ struct CamScene
             auto t = rd::addTemporalAntiAliasing(*renderer, context);
             REQUIRE(t.has_value());
             taa = *t;
+        }
+        if (options.probe)
+        {
+            auto added = renderer->addFeature(std::make_unique<HandOffProbe>());
+            REQUIRE(added.has_value());
+            probe = static_cast<HandOffProbe *>(*added);
         }
         if (options.effects)
         {
@@ -471,6 +492,47 @@ TEST_SUITE("renderer/camera-effects")
 
 TEST_SUITE("renderer/camera-effects/gpu")
 {
+    TEST_CASE(
+        "G1430: the TAA hands its history over when what follows only reads the scene then replaces it: not with a depth of field or a "
+        "motion blur composited in place, effects applied by the tonemapping pass do not count")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            CamScene s(backend, {64, 64}, {.chain = true, .probe = true});
+            REQUIRE(s.gpu.device);
+            REQUIRE(s.probe != nullptr);
+            s.taa->setEnabled(true);
+            s.post.bloom->setEnabled(true);
+            s.post.tonemap->setEnabled(true);
+            const auto allowed = [&]
+            {
+                s.frame({});
+                const auto order = s.renderer->renderGraph().executionOrder();
+                CHECK(std::find(order.begin(), order.end(), "aa.taa.copy") == order.end()); // jamais de passe de copie sur une scène HDR
+                CHECK(s.taa->historyValid());
+                return s.probe->allowed;
+            };
+            CHECK(allowed());
+            s.post.colorGrading->setEnabled(true);
+            s.post.vignette->setEnabled(true); // les deux dans la passe du tonemapping (G1442)
+            CHECK(allowed());
+            const auto order = s.renderer->renderGraph().executionOrder();
+            CHECK(std::find(order.begin(), order.end(), "post.vignette") == order.end());
+
+            s.fx.depthOfField->setEnabled(true); // carrés flous mélangés sur place (G1441)
+            CHECK_FALSE(allowed());
+            s.fx.depthOfField->setEnabled(false);
+
+            s.fx.motionBlur->setEnabled(true);
+            allowed();
+            CHECK_FALSE(allowed()); // caméra immobile : carrés remis dans la scène (G1444)
+            s.camera.setPosition({0.1f, 0.0f, 0.0f});
+            CHECK(allowed()); // caméra qui bouge : image remplacée
+            CHECK_FALSE(allowed());
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("REN-20a: graph order TAA -> depth of field -> motion blur -> bloom -> tonemapping; disabled effects add no pass")
     {
         FOR_EACH_BACKEND(backend)
@@ -495,7 +557,6 @@ TEST_SUITE("renderer/camera-effects/gpu")
             const auto order = s.renderer->renderGraph().executionOrder();
             const char *chain[] = {"scene",
                                    "aa.taa.resolve",
-                                   "aa.taa.copy",
                                    "post.dof.setup",
                                    "post.dof.tiles-x",
                                    "post.dof.tiles",

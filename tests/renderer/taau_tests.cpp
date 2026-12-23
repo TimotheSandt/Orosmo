@@ -721,6 +721,132 @@ TEST_SUITE("renderer/taau/gpu")
         }
     }
 
+    TEST_CASE("G1431 TAAU: the resolve pass writes the output itself, same picture as going through the history and a second pass")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr Extent2D kRender{40, 40};
+            constexpr Extent2D kOutput{61, 59};
+            TaauScene s(backend, kOutput, {.taau = true});
+            REQUIRE(s.gpu.device);
+            std::vector<std::uint8_t> pixels;
+            for (std::uint32_t y = 0; y < kRender.height; ++y)
+            {
+                for (std::uint32_t x = 0; x < kRender.width; ++x)
+                {
+                    const bool bright = (x / 3 + y / 5) % 2 == 0;
+                    pixels.insert(pixels.end(), {static_cast<std::uint8_t>(bright ? 230 : 6 * x), static_cast<std::uint8_t>(5 * y),
+                                                 static_cast<std::uint8_t>(bright ? 40 : 200), 255});
+                }
+            }
+            TextureDesc desc;
+            desc.format = Format::kRGBA8Unorm;
+            desc.size = {kRender.width, kRender.height, 1};
+            desc.usage = TextureUsage::kSampled | TextureUsage::kCopyDst;
+            auto color = s.gpu->createTexture(desc);
+            REQUIRE(color.has_value());
+            REQUIRE(s.gpu->updateTexture(*color, {}, std::as_bytes(std::span(pixels))).has_value());
+            const std::vector<std::uint16_t> still(std::size_t{kRender.width} * kRender.height * 2, 0); // RG16F : aucun mouvement
+            desc.format = Format::kRG16Float;
+            auto motion = s.gpu->createTexture(desc);
+            REQUIRE(motion.has_value());
+            REQUIRE(s.gpu->updateTexture(*motion, {}, std::as_bytes(std::span(still))).has_value());
+            auto blit = rd::FullscreenBlit::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir());
+            REQUIRE(blit.has_value());
+            // Netteté minimale (2^-20) : RCAS ne change rien, mais l'image passe par l'historique et une seconde passe.
+            const auto run = [&](bool sharpen)
+            {
+                auto mode = rd::TaauUpscaleMode::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir(),
+                                                        {.sharpen = sharpen, .sharpness = 20.0f});
+                REQUIRE(mode.has_value());
+                const TextureHandle out = s.gpu.target(Format::kRGBA8Unorm, kOutput, "taau.direct");
+                for (int i = 0; i < 5; ++i)
+                {
+                    s.gpu.run(
+                        [&](CommandEncoder &e)
+                        {
+                            rd::FrameContext context{*s.gpu.device, e, **blit};
+                            rd::UpscaleInput input;
+                            input.color = *color;
+                            input.motionVectors = *motion;
+                            input.renderResolution = {static_cast<float>(kRender.width), static_cast<float>(kRender.height)};
+                            input.outputResolution = {static_cast<float>(kOutput.width), static_cast<float>(kOutput.height)};
+                            input.jitter = {0.01f * static_cast<float>(i - 2), 0.008f * static_cast<float>(2 - i)};
+                            rd::UpscaleOutput output;
+                            output.output = out;
+                            const auto executed = (*mode)->execute(context, input, output);
+                            INFO((executed ? std::string() : executed.error().message));
+                            REQUIRE(executed.has_value());
+                        });
+                    CHECK((*mode)->lastFrameReset() == (i == 0));
+                }
+                auto raw = s.gpu->readTexture(out);
+                REQUIRE(raw.has_value());
+                s.gpu->destroy(out);
+                return *raw;
+            };
+            const auto direct = run(false);
+            const auto twoPasses = run(true);
+            REQUIRE(direct.size() == twoPasses.size());
+            int worst = 0;
+            int darkest = 255;
+            int brightest = 0;
+            for (std::size_t i = 0; i < direct.size(); ++i)
+            {
+                const int value = std::to_integer<int>(direct[i]);
+                worst = std::max(worst, std::abs(value - std::to_integer<int>(twoPasses[i])));
+                darkest = std::min(darkest, value);
+                brightest = std::max(brightest, value);
+            }
+            CHECK(worst <= 1);
+            CHECK(brightest - darkest > 150); // une vraie image
+
+            // La même texture en entrée et en sortie (échelle 1) : jamais lue et écrite à la fois, même image qu'avec deux textures.
+            const auto native = [&](bool inPlace)
+            {
+                desc.format = Format::kRGBA8Unorm;
+                desc.usage = TextureUsage::kSampled | TextureUsage::kCopyDst | TextureUsage::kCopySrc | TextureUsage::kRenderTarget;
+                auto in = s.gpu->createTexture(desc);
+                auto out = s.gpu->createTexture(desc);
+                REQUIRE(in.has_value());
+                REQUIRE(out.has_value());
+                REQUIRE(s.gpu->updateTexture(*in, {}, std::as_bytes(std::span(pixels))).has_value());
+                auto mode = rd::TaauUpscaleMode::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir(), {.sharpen = false});
+                REQUIRE(mode.has_value());
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        rd::FrameContext context{*s.gpu.device, e, **blit};
+                        rd::UpscaleInput input;
+                        input.color = *in;
+                        input.motionVectors = *motion;
+                        input.renderResolution = {static_cast<float>(kRender.width), static_cast<float>(kRender.height)};
+                        input.outputResolution = input.renderResolution;
+                        rd::UpscaleOutput output;
+                        output.output = inPlace ? *in : *out;
+                        REQUIRE((*mode)->execute(context, input, output).has_value());
+                    });
+                auto raw = s.gpu->readTexture(inPlace ? *in : *out);
+                REQUIRE(raw.has_value());
+                s.gpu->destroy(*in);
+                s.gpu->destroy(*out);
+                return *raw;
+            };
+            const auto apart = native(false);
+            const auto inPlace = native(true);
+            REQUIRE(apart.size() == inPlace.size());
+            worst = 0;
+            for (std::size_t i = 0; i < apart.size(); ++i)
+            {
+                worst = std::max(worst, std::abs(std::to_integer<int>(apart[i]) - std::to_integer<int>(inPlace[i])));
+            }
+            CHECK(worst <= 1);
+            s.gpu->destroy(*color);
+            s.gpu->destroy(*motion);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("REN-20c TAAU rejects the history on an abrupt change (variance clipping) and behind a moving object (motion)")
     {
         FOR_EACH_BACKEND(backend)

@@ -238,6 +238,7 @@ orosmo::core::Result<> Game::createPostEffects()
             return orosmo::core::makeError(taa.error().code, "Failed to create the TAA: " + taa.error().message);
         }
         this->antiAliasing.taa = *taa;
+        (*taa)->settings().sceneDepth = this->taaSceneDepth;
     }
     if (cameraOn) // REN-20 : après le TAA, avant l'exposition, le bloom et le tonemapping (camera_effects.hpp)
     {
@@ -454,11 +455,12 @@ orosmo::core::Result<> Game::init()
         LOG_INFO("Dynamic resolution: budget ", *this->dynamicBudgetMs, " ms, scale ", dynamicSettings.minScale, " to ", dynamicSettings.maxScale,
                  gpuTimed ? " (GPU timers)" : (timer.error().code == orosmo::core::ErrorCode::kUnsupported ? " (no timestamp queries: CPU frame time)" : " (CPU frame time)"));
     }
-    // REN-19 : le TAA lit le mouvement et la profondeur linéaire ; demandés ici pour que le programme de maillage les écrive (le
-    // plugin, enregistré plus tard après les plugins de la scène, les exige aussi).
+    // REN-19 : le TAA lit le mouvement et la profondeur linéaire (celle de la scène avec --taa-scene-depth on) ; demandés ici pour que
+    // le programme de maillage les écrive (le plugin, enregistré plus tard après les plugins de la scène, les exige aussi).
     if (this->antiAliasingMode == rd::AntiAliasingMode::kTaa)
     {
-        for (const rd::Aov aov : rd::AovSet{rd::Aov::kMotion, rd::Aov::kLinearDepth}.list())
+        const rd::AovSet inputs = this->taaSceneDepth ? rd::AovSet{rd::Aov::kMotion} : rd::AovSet{rd::Aov::kMotion, rd::Aov::kLinearDepth};
+        for (const rd::Aov aov : inputs.list())
         {
             if (auto declared = this->sceneRenderer->declareAov(aov); !declared)
             {

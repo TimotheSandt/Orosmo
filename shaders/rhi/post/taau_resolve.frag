@@ -4,14 +4,20 @@
 // et profondeur (reverse-Z, facultative), historique de l'image précédente à la taille de sortie (couleur et information). Étapes
 // (voir include/orosmo/renderer/taau.hpp) :
 //   1. les 3 × 3 pixels de rendu autour du pixel de sortie : échantillon de chacun en (i + 0,5 + décalage du jitter) ; poids
-//      exp(−2,29 d²), d en pixels de SORTIE (Karis) ; moments YCoCg (boîte de variance) ; reconstruction lissée (même gaussienne en
-//      pixels de RENDU) ; pixel le plus proche de la caméra (profondeur maximale en reverse-Z), dont on prend le mouvement ;
+//      exp(−2,29 d²), d en pixels de SORTIE (Karis) ; moments YCoCg (boîte de variance) ; pixel le plus proche de la caméra
+//      (profondeur maximale en reverse-Z), dont on prend le mouvement ;
 //   2. reprojection : uv précédent = uv + (−mouvement.x, mouvement.y) (v descend quand y NDC monte, repère A26) ; hors de l'image :
 //      historique rejeté ; historique en Catmull-Rom (5 lectures bilinéaires) ;
 //   3. rejet progressif si le mouvement diffère de celui de l'historique ; écrêtage dans la boîte moyenne ± gamma × écart type
 //      (∩ min/max), vers son centre ;
-//   4. moyenne pondérée : (W·historique + Σ w·échantillon + ε·lissée) / (W + Σ w + ε), W borné ; ε seulement si W < 0,5.
-// Sorties : 0 couleur accumulée (RGBA16F, alpha de la scène), 1 information (poids accumulé, mouvement, 0).
+//   4. moyenne pondérée : (W·historique + Σ w·échantillon + ε·lissée) / (W + Σ w + ε), W borné ; ε et la reconstruction lissée (la
+//      même gaussienne en pixels de RENDU, qui relit les neuf pixels) seulement si W < 0,5.
+// Sorties : 0 couleur accumulée (RGBA16F, alpha de la scène), 1 information (poids accumulé, mouvement, 0) ;
+// OROSMO_TAAU_OUTPUT : 2, la même couleur dans la sortie.
+// G1431 : profondeurs par quatre textureGather, exponentielles par axe, et peu de valeurs vivantes à la fois. Avec les neuf couleurs
+// gardées pour la reconstruction lissée, le compilateur d'Intel ne produisait que du SIMD8 (deux fois moins de pixels par fil).
+// ATTENTION : l'historique relu à chaque image est sensible aux arrondis. Réécrire un calcul autrement (échelle des axes YCoCg, taille
+// multipliée par son inverse, poids de Catmull-Rom) change des pixels des contours, jusqu'à 45/255, sans rien gagner en qualité.
 // Les valeurs sont accumulées telles quelles (image tonemappée, place de la passe « upscale ») : pas de compression 1 / (1 + L).
 #include "post_common.glsl"
 
@@ -23,7 +29,7 @@ layout(set = 1, binding = 4) uniform sampler2D historyInfo;   // taille de sorti
 
 layout(push_constant) uniform Push
 {
-    vec4 sample0; // xy : décalage de l'échantillon (pixels de rendu) ; zw : inutilisés
+    vec4 sample0; // xy : décalage de l'échantillon (pixels de rendu) ; z : lectures de la reconstruction lissée (9) ; w : inutilisé
     vec4 params;  // x : poids accumulé maximal, y : gamma de l'écrêtage, z : tolérance de mouvement (pixels de sortie), w : ε du lissage
     vec4 flags;   // x : 1 = historique ignoré, y : 1 = profondeur lue, z : 1 = écrêtage
 } pc;
@@ -31,6 +37,9 @@ layout(push_constant) uniform Push
 layout(location = 0) in vec2 uv;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outInfo;
+#ifdef OROSMO_TAAU_OUTPUT
+layout(location = 2) out vec4 outFinal;
+#endif
 
 const float kKernel = 2.29; // exp(−2,29 d²) : Blackman-Harris approchée (Karis 2014)
 
@@ -82,50 +91,61 @@ void main()
     const vec2 x = uv * renderF;
     const ivec2 nearest = ivec2(floor(x - offset)); // son échantillon (i + 0,5 + décalage) est à moins d'un demi-pixel de x
 
+    // Pixel le plus proche de la caméra (z inversé : le plus grand) des 3 × 3, dans l'ordre des lignes : quatre carrés de 2 × 2 texels.
+    ivec2 closestP = clamp(nearest, ivec2(0), renderSize - 1);
+    if (pc.flags.y > 0.5)
+    {
+        const vec2 texel = 1.0 / renderF;
+        const vec2 corner = vec2(nearest) * texel;
+        const vec4 d00 = textureGather(depthTexture, corner); // (x, y, z, w) = bas gauche, bas droite, haut droite, haut gauche
+        const vec4 d10 = textureGather(depthTexture, corner + vec2(texel.x, 0.0));
+        const vec4 d01 = textureGather(depthTexture, corner + vec2(0.0, texel.y));
+        const vec4 d11 = textureGather(depthTexture, corner + texel);
+        const float depths[9] = float[9](d00.w, d00.z, d10.z, d00.x, d00.y, d10.y, d01.x, d01.y, d11.y);
+        float closest = -1.0;
+        int which = 4;
+        for (int i = 0; i < 9; ++i)
+        {
+            if (depths[i] > closest)
+            {
+                closest = depths[i];
+                which = i;
+            }
+        }
+        closestP = clamp(nearest + ivec2(which % 3 - 1, which / 3 - 1), ivec2(0), renderSize - 1);
+    }
+
+    // Poids gaussiens : exp(−k (dx² + dy²)) = exp(−k dx²) exp(−k dy²), donc trois exponentielles par axe. Position non bornée : au bord,
+    // l'échantillon répété garde sa vraie distance.
+    const vec2 d0 = vec2(nearest) + 0.5 + offset - x;
+    const vec3 dx = vec3(d0.x - 1.0, d0.x, d0.x + 1.0);
+    const vec3 dy = vec3(d0.y - 1.0, d0.y, d0.y + 1.0);
+    const vec3 wx = exp(-kKernel * toOutput.x * toOutput.x * dx * dx);
+    const vec3 wy = exp(-kKernel * toOutput.y * toOutput.y * dy * dy);
+    const vec3 sx = exp(-kKernel * dx * dx);
+    const vec3 sy = exp(-kKernel * dy * dy);
+    const float sampleWeight = (wx.x + wx.y + wx.z) * (wy.x + wy.y + wy.z);
+    const float smoothWeight = max((sx.x + sx.y + sx.z) * (sy.x + sy.y + sy.z), 1e-6);
+
+    // Sommes en YCoCg (la conversion est linéaire).
     vec3 m1 = vec3(0.0);
     vec3 m2 = vec3(0.0);
     vec3 lo = vec3(1e30);
     vec3 hi = vec3(-1e30);
     vec3 sampleSum = vec3(0.0);
-    float sampleWeight = 0.0;
-    vec4 smoothSum = vec4(0.0);
-    float smoothWeight = 0.0;
-    float closest = -1.0;
-    ivec2 closestP = clamp(nearest, ivec2(0), renderSize - 1);
-    for (int dy = -1; dy <= 1; ++dy)
+    float alpha = 0.0;
+    for (int i = 0; i < 9; ++i)
     {
-        for (int dx = -1; dx <= 1; ++dx)
-        {
-            const ivec2 q = nearest + ivec2(dx, dy);
-            const ivec2 qc = clamp(q, ivec2(0), renderSize - 1);
-            const vec4 c = texelFetch(scene, qc, 0);
-            const vec3 rgb = max(c.rgb, vec3(0.0));
-            const vec3 y = toYCoCg(rgb);
-            m1 += y;
-            m2 += y * y;
-            lo = min(lo, y);
-            hi = max(hi, y);
-            // Distance de l'échantillon (position non bornée : au bord, l'échantillon répété garde sa vraie distance).
-            const vec2 d = (vec2(q) + 0.5 + offset) - x;
-            const vec2 dOut = d * toOutput;
-            const float w = exp(-kKernel * dot(dOut, dOut));
-            sampleSum += w * rgb;
-            sampleWeight += w;
-            const float ws = exp(-kKernel * dot(d, d));
-            smoothSum += ws * vec4(rgb, c.a);
-            smoothWeight += ws;
-            if (pc.flags.y > 0.5)
-            {
-                const float depth = texelFetch(depthTexture, qc, 0).r; // reverse-Z : plus grand = plus proche
-                if (depth > closest)
-                {
-                    closest = depth;
-                    closestP = qc;
-                }
-            }
-        }
+        const vec4 c = texelFetch(scene, clamp(nearest + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), renderSize - 1), 0);
+        const vec3 y = toYCoCg(max(c.rgb, vec3(0.0)));
+        m1 += y;
+        m2 += y * y;
+        lo = min(lo, y);
+        hi = max(hi, y);
+        sampleSum += (wx[i % 3] * wy[i / 3]) * y;
+        alpha += (sx[i % 3] * sy[i / 3]) * c.a;
     }
-    const vec4 smoothColor = smoothSum / max(smoothWeight, 1e-6);
+    alpha /= smoothWeight;
     const vec2 motion = texelFetch(motionTexture, closestP, 0).rg;
     const vec2 previousUv = uv + vec2(-motion.x, motion.y);
 
@@ -151,10 +171,26 @@ void main()
             }
         }
     }
-    // Lissage seulement tant que l'historique est faible (première image, rejet) : sinon il ajouterait du flou à chaque image.
+    // Lissage seulement tant que l'historique est faible (première image, rejet) : sinon il ajouterait du flou à chaque image. Le nombre
+    // de lectures vient de l'application : une constante ferait dérouler la boucle et fusionner ces lectures avec les premières, dont les
+    // résultats resteraient alors tous en registre jusqu'ici.
+    vec3 sum = historyWeight * history + sampleSum;
     const float smoothFactor = pc.params.w * saturate(1.0 - 2.0 * historyWeight);
+    if (smoothFactor > 0.0)
+    {
+        vec3 smoothSum = vec3(0.0);
+        for (int i = 0; i < int(pc.sample0.z); ++i)
+        {
+            const vec3 c = texelFetch(scene, clamp(nearest + ivec2(i % 3 - 1, i / 3 - 1), ivec2(0), renderSize - 1), 0).rgb;
+            smoothSum += (sx[i % 3] * sy[i / 3]) * toYCoCg(max(c, vec3(0.0)));
+        }
+        sum += (smoothFactor / smoothWeight) * smoothSum;
+    }
     const float total = historyWeight + sampleWeight + smoothFactor;
-    const vec3 result = (historyWeight * fromYCoCg(history) + sampleSum + smoothFactor * smoothColor.rgb) / max(total, 1e-6);
-    outColor = vec4(max(result, vec3(0.0)), smoothColor.a);
+    const vec3 result = fromYCoCg(sum / max(total, 1e-6));
+    outColor = vec4(max(result, vec3(0.0)), alpha);
     outInfo = vec4(total, motion, 0.0);
+#ifdef OROSMO_TAAU_OUTPUT
+    outFinal = outColor;
+#endif
 }

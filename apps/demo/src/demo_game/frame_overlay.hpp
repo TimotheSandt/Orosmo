@@ -46,6 +46,8 @@ class FrameOverlay final : public orosmo::renderer::RenderFeature
     FrameOverlay(DrawUi drawUi, Present present) : drawUi_(std::move(drawUi)), present_(std::move(present)) {}
 
     std::string name() const override { return "demo.overlay"; }
+    // Ses passes ne touchent que la sortie : le dernier effet peut y écrire la scène lui-même (G1433), sans copie « upscale ».
+    bool leavesSceneColor() const noexcept override { return true; }
 
     // Avant SceneRenderer::endFrame : backbuffer de l'image, composition choisie, interface active ou non (sans interface, pas de
     // passe « ui »). Remet uiDone et presented à faux.
