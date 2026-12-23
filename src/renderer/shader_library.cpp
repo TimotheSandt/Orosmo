@@ -257,6 +257,7 @@ core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadGraphics(const s
     {
         return program;
     }
+    (*program)->vertexFile_ = vertexFile;
     struct Stage
     {
         const std::filesystem::path &file;

@@ -1,8 +1,7 @@
 #include "orosmo/anim/animated_model.hpp"
 
-#include "orosmo/core/hash.hpp"
-
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <optional>
 #include <string>
@@ -1078,20 +1077,22 @@ renderer::Aabb AnimatedModel::poseBounds()
 
 std::uint64_t AnimatedModel::poseHash() const noexcept
 {
-    core::Fnv1a hash;
+    // Par paires de flottants : demandée à chaque image par chaque personnage qui projette une ombre.
+    std::uint64_t hash = 0;
+    const auto mix = [&hash](float a, float b)
+    {
+        hash = (hash ^ (std::uint64_t{std::bit_cast<std::uint32_t>(a)} << 32 | std::bit_cast<std::uint32_t>(b))) * 0x9E3779B97F4A7C15ull;
+        hash ^= hash >> 32;
+    };
     for (const Transform &t : pose_.nodes)
     {
-        for (int i = 0; i < 3; ++i)
-        {
-            hash.f32(t.translation[i]);
-            hash.f32(t.scale[i]);
-        }
-        for (int i = 0; i < 4; ++i)
-        {
-            hash.f32(t.rotation[i]);
-        }
+        mix(t.translation.x, t.translation.y);
+        mix(t.translation.z, t.scale.x);
+        mix(t.scale.y, t.scale.z);
+        mix(t.rotation.x, t.rotation.y);
+        mix(t.rotation.z, t.rotation.w);
     }
-    return hash.value();
+    return hash;
 }
 
 core::Result<> AnimatedModel::dispatch(rhi::CommandEncoder &encoder) { return skinned_ ? skinned_->dispatch(encoder) : core::Result<>{}; }

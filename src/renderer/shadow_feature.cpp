@@ -1202,10 +1202,43 @@ void ShadowFeature::collectFrameMeshes()
             hash.value(c.transparency.cutoff);
         }
         m.digest = hash.digest();
-        m.state = frameStates_.add({mesh.layouts().get(), mesh.vertexBuffer(), mesh.indexBuffer(), alphaTest});
+        m.state = frameStates_.add({mesh.vertexBuffer(), mesh.indexBuffer(), alphaTest});
     }
     frameStates_.arrange(unsortedMeshes_, frameMeshes_);
     framePipelines_.assign(frameStates_.size(), {});
+    frameCulls_.resize(frameMeshes_.size());
+    dedicatedMeshes_.clear();
+    nearLight_.reset();
+    for (std::uint32_t i = 0; i < frameMeshes_.size(); ++i)
+    {
+        const FrameMesh &m = frameMeshes_[i];
+        frameCulls_[i] = {m.bounds, m.bounds.valid(), m.mobility == CasterMobility::kMovable, m.group != 0};
+        if (m.group != 0)
+        {
+            dedicatedMeshes_.push_back(i);
+        }
+    }
+}
+
+const std::vector<std::uint32_t> &ShadowFeature::meshesNear(std::size_t light, float reach)
+{
+    if (nearLight_ == light)
+    {
+        return nearMeshes_; // les autres faces du cube
+    }
+    nearLight_ = light;
+    nearMeshes_.clear();
+    const glm::vec3 center = lights_->lights()[light].position;
+    for (std::uint32_t i = 0; i < frameCulls_.size(); ++i)
+    {
+        const MeshCull &c = frameCulls_[i];
+        const glm::vec3 away = center - glm::clamp(center, c.bounds.min, c.bounds.max); // au point le plus proche de la boîte
+        if (!c.bounded || glm::dot(away, away) <= reach * reach)
+        {
+            nearMeshes_.push_back(i);
+        }
+    }
+    return nearMeshes_;
 }
 
 void ShadowFeature::placeMeshes(ViewDraws &draws)
@@ -1239,17 +1272,36 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
                                                                                : std::numeric_limits<float>::infinity();
     const Frustum frustum = Frustum::fromMatrix(casterClip(fit, reach));
     draws.viewProjection = fit.viewProjection;
-    for (std::uint32_t i = 0; i < frameMeshes_.size(); ++i)
+    const auto consider = [&](std::uint32_t i)
     {
-        const FrameMesh &m = frameMeshes_[i];
-        // Ombre dédiée : dans sa vue seulement (pour cette lumière).
-        if (m.mobility != mobility || (group != 0 ? m.group != group : m.group != 0 && servedFor(light, m.group)) ||
-            (m.bounds.valid() && frustum.test(m.bounds) == CullResult::kOutside))
+        const MeshCull &c = frameCulls_[i];
+        if (c.movable != (mobility == CasterMobility::kMovable) || (c.bounded && frustum.outside(c.bounds)))
         {
-            continue;
+            return;
+        }
+        // Ombre dédiée : dans sa vue seulement (pour cette lumière).
+        const FrameMesh &m = frameMeshes_[i];
+        if (group != 0 ? m.group != group : c.dedicated && servedFor(light, m.group))
+        {
+            return;
         }
         draws.meshes.push_back(i);
         hash.value(m.digest);
+    };
+    if (group != 0)
+    {
+        std::ranges::for_each(dedicatedMeshes_, consider);
+    }
+    else if (std::isfinite(reach))
+    {
+        std::ranges::for_each(meshesNear(light, reach), consider); // au-delà de sa portée, une lumière n'éclaire rien
+    }
+    else
+    {
+        for (std::uint32_t i = 0; i < frameCulls_.size(); ++i)
+        {
+            consider(i);
+        }
     }
     for (const Caster &caster : casters_)
     {

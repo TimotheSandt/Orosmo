@@ -47,6 +47,22 @@ class Frustum
     static Frustum fromMatrix(const glm::mat4 &viewProjection) noexcept;
 
     CullResult test(const Aabb &box) const noexcept;
+    // `test(box) == CullResult::kOutside`, pour les listes de milliers de boîtes.
+    bool outside(const Aabb &box) const noexcept
+    {
+        const glm::vec3 c = box.center();
+        const glm::vec3 e = box.extents();
+        for (std::size_t i = 0; i < count_; ++i)
+        {
+            const glm::vec4 &p = planes_[i];
+            const glm::vec3 n(p);
+            if (glm::dot(n, c) + p.w + glm::dot(glm::abs(n), e) < 0.0f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     bool contains(const glm::vec3 &point) const noexcept;
     std::span<const glm::vec4> planes() const noexcept { return {planes_.data(), count_}; }
 

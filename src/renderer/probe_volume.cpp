@@ -256,15 +256,10 @@ std::uint32_t captureFaceMask(const Aabb &box, const glm::vec3 &position, std::u
     // Tranche [a, b] d'un axe de l'image, vue entre les profondeurs `from` et `to` : contient-elle le centre d'un texel ?
     const auto coversCenter = [&](float a, float b, float from, float to)
     {
-        if (a > to || b < -to)
-        {
-            return false; // hors de la pyramide à 90 degrés
-        }
-        const float low = (a >= 0.0f ? a / to : a / from) * half + half - kTexelSlack;
-        const float high = (b >= 0.0f ? b / from : b / to) * half + half + kTexelSlack;
-        const float first = std::max(std::ceil(low - 0.5f), 0.0f);
-        const float last = std::min(std::floor(high - 0.5f), static_cast<float>(size) - 1.0f);
-        return first <= last;
+        // Centres en k + 0,5 : le dernier avant la fin de la tranche doit être après son début.
+        const float low = (a >= 0.0f ? a / to : a / from) * half + half - kTexelSlack - 0.5f;
+        const float high = std::min((b >= 0.0f ? b / from : b / to) * half + half + kTexelSlack, static_cast<float>(size)) - 0.5f;
+        return high >= 0.0f && static_cast<float>(static_cast<int>(high)) >= low;
     };
     std::uint32_t mask = 0;
     for (int axis = 0; axis < 3; ++axis)
@@ -274,9 +269,10 @@ std::uint32_t captureFaceMask(const Aabb &box, const glm::vec3 &position, std::u
         for (std::uint32_t side = 0; side < 2; ++side) // faces +axe puis -axe (captureFaceForward)
         {
             const float to = side == 0 ? hi[axis] : -lo[axis];
-            if (to < nearPlane)
+            // Derrière la face, ou hors de sa pyramide à 90 degrés.
+            if ((to < nearPlane) | (lo[u] > to) | (hi[u] < -to) | (lo[v] > to) | (hi[v] < -to)) // sans branche : imprévisible
             {
-                continue; // derrière la face
+                continue;
             }
             const float from = std::max(side == 0 ? lo[axis] : -hi[axis], nearPlane);
             if (coversCenter(lo[u], hi[u], from, to) && coversCenter(lo[v], hi[v], from, to))

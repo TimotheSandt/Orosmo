@@ -376,6 +376,13 @@ class SceneRenderer
     void setDrawMerging(bool enabled) noexcept { mergeDraws_ = enabled; }
     bool drawMerging() const noexcept { return mergeDraws_ && mergeSupported_; }
     std::uint32_t mergedDrawCount() const noexcept { return mergedCount_; }
+    // G1483 : les maillages dont la boîte (`Mesh::vertexBounds`) est hors du champ de la caméra ne sont pas dessinés, ni dans la pré-passe
+    // ni dans la scène (défaut : oui). Même image. Jamais écartés : boîte inconnue, instances, dessins externes, vertex shader qui n'est
+    // pas du moteur (il peut déplacer les sommets). Les plugins qui rejouent la géométrie (sondes, ombres) la gardent entière.
+    // `culledDrawCount` : dessins écartés de la dernière image.
+    void setFrustumCulling(bool enabled) noexcept { frustumCulling_ = enabled; }
+    bool frustumCulling() const noexcept { return frustumCulling_; }
+    std::uint32_t culledDrawCount() const noexcept { return culledCount_; }
     // Copie le bloc du modèle de `mesh` (celui de son dernier `prepareTransform` / `uploadTransform`) dans une tranche propre à un dessin
     // de l'image et rend son décalage dynamique dans `FrameResources::modelGroup` (groupe 2). Chaque dessin garde ainsi SA transformation
     // jusqu'à sa lecture par le GPU, même si le maillage est redessiné ailleurs dans l'image. Entre beginFrame et endFrame.
@@ -423,9 +430,11 @@ class SceneRenderer
         std::int32_t baseVertex = 0;    // premier sommet du maillage dans son tampon (`Mesh::vertexOffset`)
         std::uint64_t vertexOffset = 0; // octets, depuis le début des lignes de debug de l'image (dans l'anneau)
         bool debugLines = false;
-        bool mergeable = false;    // opaque, sans rien que `MergedDraws` ne sache rejouer (G1462)
-        bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
-        float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
+        bool mergeable = false;      // opaque, sans rien que `MergedDraws` ne sache rejouer (G1462)
+        bool culled = false;         // G1483 : hors du champ de la caméra
+        Aabb bounds = Aabb::empty(); // G1483 : boîte dans le repère des shaders ; non valide : jamais écarté
+        bool transmission = false;   // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
+        float distance2 = 0.0f;      // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
         // G1340 : boîte d'un dessin transmissif (repère de la caméra de l'image) et plus grande échelle de sa matrice, pour ne copier
         // que ce qu'il lit de la scène ; boîte vide : inconnue (sommets animés, instances, programme imposé), copie entière.
         Aabb transmissionBox = Aabb::empty();
@@ -488,7 +497,10 @@ class SceneRenderer
         rhi::PipelineHandle prepassPipeline{};
         std::uint32_t pushSize = 0;
         bool mergeable = false;
+        bool keepsVertices = false; // G1483 : vertex shader du moteur, les sommets restent dans la boîte du maillage
     };
+    bool keepsVertices(const ShaderProgram &program) const;
+    void cullDraws();
     const RecordMemo *findMemo(const Mesh &mesh, const ShaderProgram &program) const;
     // Pipelines d'un dessin (scène, pré-passe) et de quoi le regrouper.
     core::Result<> recordPipelines(const Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram, const ShaderProgram &program,
@@ -692,6 +704,8 @@ class SceneRenderer
     bool mergeSupported_ = false;
     bool mergeDraws_ = true;
     std::uint32_t mergedCount_ = 0;
+    bool frustumCulling_ = true;
+    std::uint32_t culledCount_ = 0;
     std::vector<SceneGeometryDraw> geometry_; // M10 L6 : dessins opaques rejouables (si un plugin les demande)
     bool geometryWanted_ = false;             // un plugin demande la géométrie (lu au beginFrame)
     std::uint64_t geometrySignature_ = 0;     // M10 L6b : résumé des dessins de geometry_ (SceneSignature::geometry)

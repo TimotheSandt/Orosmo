@@ -426,8 +426,8 @@ TEST_SUITE("renderer/probe-volume")
                 {
                     continue;
                 }
-                // Face écartée : aucun point de la boîte n'est derrière le centre d'un texel. Rayon de chaque texel contre la boîte (dalles),
-                // au-delà du plan proche.
+                // Face écartée : aucun point de la boîte n'est derrière le centre d'un texel. Rayon de chaque texel contre la boîte
+                // (dalles), au-delà du plan proche.
                 for (std::uint32_t y = 0; y < size; ++y)
                 {
                     for (std::uint32_t x = 0; x < size; ++x)

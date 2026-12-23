@@ -312,6 +312,7 @@ class Mesh
     rhi::BindGroupHandle textureGroup_;
     bool ownsTextureGroup_ = true; // faux : groupe donné par setMaterialGroup
     static const std::shared_ptr<const VertexLayouts> &noLayouts();
+    static std::shared_ptr<const VertexLayouts> commonLayouts(VertexLayouts &&layouts);
     std::shared_ptr<const VertexLayouts> layouts_ = noLayouts(); // jamais nul
     std::vector<std::uint32_t> instanceSizes_;
     std::uint32_t indexCount_ = 0;
@@ -355,5 +356,6 @@ class Mesh
 
 // Vrai si `layouts` est la disposition de `mesh`, le même objet ou un égal (pipelines déjà trouvés, G1465).
 bool sameVertexLayouts(const std::shared_ptr<const VertexLayouts> &layouts, const Mesh &mesh) noexcept;
+bool equalLayouts(const VertexLayouts &x, const VertexLayouts &y) noexcept;
 
 } // namespace orosmo::renderer

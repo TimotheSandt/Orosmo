@@ -11,6 +11,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <numeric>
 #include <string>
 
@@ -221,7 +223,7 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data, const
         }
         mesh.localArea_ = static_cast<float>(area);
     }
-    mesh.layouts_ = std::make_shared<const VertexLayouts>(VertexLayouts{std::move(layouts), std::move(attributes)});
+    mesh.layouts_ = commonLayouts({std::move(layouts), std::move(attributes)});
     mesh.device_ = &device;
     if (auto r = mesh.createModelBlock(data.name); !r)
     {
@@ -254,6 +256,32 @@ core::Result<> Mesh::createModelBlock(const std::string &name)
     }
     modelGroup_ = *group;
     return uploadTransform();
+}
+
+// Le même objet pour toutes les dispositions égales : les comparer d'un dessin à l'autre revient à comparer deux adresses.
+std::shared_ptr<const VertexLayouts> Mesh::commonLayouts(VertexLayouts &&layouts)
+{
+    static std::mutex mutex; // maillages créés par plusieurs fils (chargement)
+    static std::vector<std::weak_ptr<const VertexLayouts>> known;
+    const std::lock_guard lock(mutex);
+    std::shared_ptr<const VertexLayouts> found;
+    std::erase_if(known,
+                  [&](const std::weak_ptr<const VertexLayouts> &held)
+                  {
+                      auto live = held.lock();
+                      if (live != nullptr && found == nullptr && equalLayouts(*live, layouts))
+                      {
+                          found = std::move(live);
+                          return false;
+                      }
+                      return live == nullptr;
+                  });
+    if (found == nullptr)
+    {
+        found = std::make_shared<const VertexLayouts>(std::move(layouts));
+        known.push_back(found);
+    }
+    return found;
 }
 
 core::Result<Mesh> Mesh::share(const std::string &name) const
@@ -306,11 +334,15 @@ bool sameVertexLayouts(const std::shared_ptr<const VertexLayouts> &layouts, cons
     {
         return true;
     }
-    return layouts != nullptr &&
-           std::ranges::equal(layouts->buffers, mesh.vertexBuffers(), [](const rhi::VertexBufferLayout &a, const rhi::VertexBufferLayout &b)
+    return layouts != nullptr && equalLayouts(*layouts, *mesh.layouts());
+}
+
+bool equalLayouts(const VertexLayouts &x, const VertexLayouts &y) noexcept
+{
+    return std::ranges::equal(x.buffers, y.buffers, [](const rhi::VertexBufferLayout &a, const rhi::VertexBufferLayout &b)
                               { return a.binding == b.binding && a.stride == b.stride && a.stepRate == b.stepRate; }) &&
            std::ranges::equal(
-               layouts->attributes, mesh.vertexAttributes(), [](const rhi::VertexAttribute &a, const rhi::VertexAttribute &b)
+               x.attributes, y.attributes, [](const rhi::VertexAttribute &a, const rhi::VertexAttribute &b)
                { return a.location == b.location && a.binding == b.binding && a.format == b.format && a.offset == b.offset; });
 }
 

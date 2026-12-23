@@ -17,6 +17,7 @@
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/instance_batch.hpp"
 #include "orosmo/renderer/light.hpp"
+#include "orosmo/renderer/mesh.hpp"
 #include "orosmo/renderer/object_set.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_feature.hpp"
@@ -481,12 +482,19 @@ class ShadowFeature : public RenderFeature
     };
     struct MeshState
     {
-        const VertexLayouts *layouts = nullptr;
-        rhi::BufferHandle vertices;
+        rhi::BufferHandle vertices; // un tampon n'a qu'une disposition de sommets (`Mesh::share`, `MeshPool`)
         rhi::BufferHandle indices;
         bool alphaTest = false;
         bool operator==(const MeshState &) const = default;
         std::size_t hash() const noexcept { return hashHandles({vertices.index, indices.index, alphaTest ? 1u : 0u}); }
+    };
+    // Ce que le rejet par vue lit de chaque caster, à part : des milliers de casters pour des dizaines de vues.
+    struct MeshCull
+    {
+        Aabb bounds;
+        bool bounded = false;
+        bool movable = false;
+        bool dedicated = false;
     };
     // Maillages qui se suivent avec les mêmes sommets : un appel à instances, une matrice (clip × modèle) chacune dans frameMatrices_.
     struct MeshRun
@@ -609,7 +617,9 @@ class ShadowFeature : public RenderFeature
     // `group` non nul : les casters de cette ombre dédiée seuls ; sinon, ceux qui ont la leur pour la lumière `light` sont écartés.
     std::uint64_t gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, ViewDraws &draws,
                                 std::uint64_t group, std::size_t light);
-    void collectFrameMeshes();          // G1482
+    void collectFrameMeshes(); // G1482
+    // Casters maillages que la lumière `light`, de portée `reach`, peut éclairer (gardés pour les autres vues de cette lumière).
+    const std::vector<std::uint32_t> &meshesNear(std::size_t light, float reach);
     void placeMeshes(ViewDraws &draws); // G1482 : matrices et suites d'une vue retenue
     bool servedFor(std::size_t light, std::uint64_t group) const noexcept;
     // M10 L8b : caster d'identifiant `id` (nul s'il n'y en a pas), par recherche dichotomique : `casters_` reste trié par identifiant
@@ -698,6 +708,10 @@ class ShadowFeature : public RenderFeature
     std::vector<GpuInstance> frameInstances_;
     std::vector<FrameMesh> frameMeshes_;
     std::vector<FrameMesh> unsortedMeshes_;
+    std::vector<MeshCull> frameCulls_;           // comme frameMeshes_
+    std::vector<std::uint32_t> dedicatedMeshes_; // dans frameMeshes_ : ceux qui ont une ombre dédiée
+    std::vector<std::uint32_t> nearMeshes_;      // meshesNear, pour la lumière nearLight_
+    std::optional<std::size_t> nearLight_;
     StateOrder<MeshState> frameStates_;
     std::vector<rhi::PipelineHandle> framePipelines_; // par état, trouvés au premier dessin
     std::vector<glm::mat4> frameMatrices_;
