@@ -370,7 +370,7 @@ douze petits pas vers la lumière en regardant, à chaque pas, si un objet cacha
 
 Le moteur découpe maintenant l'image en carrés de 16 pixels de côté et se demande d'abord si quelque chose **dépasse** du sol sur le chemin
 de la lumière. Rien ne dépasse : aucun pixel du carré ne peut être caché, et la recherche est sautée. Ce n'est pas une approximation :
-l'image est la même, à l'octet près. La recherche se fait aussi avant de dessiner la scène, dans la profondeur de l'image en cours : l'ombre
+l'image est la même, à l'octet près (avec l'anticrénelage temporel, une centaine de pixels sur 800 000 bougent). La recherche se fait aussi avant de dessiner la scène, dans la profondeur de l'image en cours : l'ombre
 d'un objet qui bouge n'a plus une image de retard.
 
 <Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, ombres douces à demi-résolution, 10e centile, médiane de deux tours entrelacés, temps rapportés à une passe témoin du même lancement" source="docs/PERF_BUDGETS.md, 2026-12-23">

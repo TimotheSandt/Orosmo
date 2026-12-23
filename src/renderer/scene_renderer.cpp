@@ -208,6 +208,9 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     if (const std::uint32_t tiles = halfLightingTiles(); tiles != 0) // G1312 : nombre de tuiles de la texture
     {
         defines.emplace_back("OROSMO_HALF_LIGHTING", std::to_string(halfTileCount(tiles)));
+        // G1450 : la texture est liée, même pour un programme qui renonce à l'éclairage à demi-résolution (verre, G1413 : il retire la
+        // définition d'au-dessus).
+        defines.emplace_back("OROSMO_HALF_BOUND", "1");
         if ((tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380
         {
             defines.emplace_back("OROSMO_AREA_HALF", "1");

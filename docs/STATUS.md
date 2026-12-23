@@ -43,9 +43,10 @@ Branche `fix/M10bis-perf3-ombres` (2026-12-23), vers `dev`.
 - **Lampes à ombre** : « shadow.half » s'arrête à la portée et au cône de la lumière (G1451) ; ses vues ne dessinent que les objets à sa
   portée (`ShadowFeature`, G1453).
 - **Mesuré** : `docs/PERF_BUDGETS.md`, « Ombres de contact et lumières à ombre ».
-- **Image** : identique à l'octet dans le banc (Vulkan et OpenGL) ; dans le test, 0 à 2 pixels sur 77 760 par vue.
+- **Image** : identique à l'octet dans le banc (Vulkan et OpenGL, verre et objets mélangés compris), sauf avec le TAA (117 pixels sur 800 000
+  au-delà d'un niveau, 14/255 au plus) ; dans le test, 0 à 2 pixels sur 77 760 par vue.
 - **Tests** : « G1450 contact shadows before the scene… » (cinq caméras, dont une orthographique, comparées à l'ancienne marche ; aucun retard ;
-  repli) et « G1453 a local light draws only the casters it can light… », OpenGL et Vulkan.
+  repli), « G1450 …, with a glass and a blended object… » (`simple_light_tests.cpp`) et « G1453 a local light draws only the casters it can light… », OpenGL et Vulkan.
 
 ## M10 bis, performances : lampes, ombres et shader de scène ensemble (`fix/M10bis-perf2-lumiere`, G1380, G1400)
 

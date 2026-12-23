@@ -266,7 +266,8 @@ dans « shadow.half » (dans le bruit) ; moyenne des bloqueurs en distance, comm
 
 Banc : une pièce, neuf blocs, soleil et ombres douces à demi-résolution, plus l'effet nommé ; release, 1430 × 1683, Vulkan, sans fenêtre, 10e
 centile, médiane de deux tours entrelacés. La fréquence du GPU changeait d'un lancement à l'autre (machine partagée) : chaque temps est rapporté
-à une passe témoin du même lancement (`post.tonemap`, 0,22 ms au repos). À comparer entre colonnes. Images identiques à l'octet partout.
+à une passe témoin du même lancement (`post.tonemap`, 0,22 ms au repos). À comparer entre colonnes. Images identiques à l'octet partout
+(ombres de contact avec le TAA : 117 pixels sur 800 000 au-delà d'un niveau, 14/255 au plus).
 
 | Ajouté à la pièce | Image entière, avant | Après | | Passes concernées |
 | --- | ---: | ---: | ---: | --- |

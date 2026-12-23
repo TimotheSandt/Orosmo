@@ -67,15 +67,19 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
 #endif
 
 // Ombres de contact (OROSMO_CONTACT_SHADOWS, que ShadowFeature::shaderDefines donne quand elles sont allumées), trois lectures :
-// - G1450, OROSMO_CONTACT_MASK et éclairage à demi-résolution : déjà calculées avant la scène (shadow_contact.comp), un bit par pixel de la
-//   pré-passe (kContactMaskBinding du groupe 0) ;
+// - G1450, OROSMO_CONTACT_MASK et éclairage à demi-résolution (OROSMO_HALF_BOUND : sa texture est liée) : déjà calculées avant la scène
+//   (shadow_contact.comp), un bit par pixel de la pré-passe (kContactMaskBinding du groupe 0) ;
 // - même image, dessin mélangé ou transmissif (absent de la pré-passe) : marche dans la profondeur linéaire du repère (half_lighting.glsl) ;
 // - sinon (M10 bis L11) : marche dans la profondeur (reverse-Z) de la scène de l'image précédente, recopiée par ShadowFeature
 //   (kContactDepthBinding du groupe 0).
 #ifdef OROSMO_CONTACT_SHADOWS
-#if defined(OROSMO_CONTACT_MASK) && defined(OROSMO_HALF_LIGHTING)
+#if defined(OROSMO_CONTACT_MASK) && defined(OROSMO_HALF_BOUND)
 #if defined(OROSMO_TRANSPARENT) || defined(OROSMO_PBR_ALPHA_BLEND) || defined(OROSMO_PBR_TRANSMISSION)
 #define OROSMO_CONTACT_GUIDE 1
+#ifndef OROSMO_HALF_LIGHTING_GLSL // le verre n'inclut pas half_lighting.glsl (G1413)
+layout(set = 0, binding = 13) uniform sampler2D orosmoHalfLighting;
+#endif
+#include "frame_data.glsl"
 #else
 #define OROSMO_CONTACT_BITS 1
 layout(set = 0, binding = 14) uniform usampler2D orosmoContactMask;
@@ -159,7 +163,7 @@ float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
     const vec4 first = orosmoShadows.contactMatrix * vec4(position + n * (2.0 * pixel) + toLight * (stepLength * start), 1.0);
     const vec4 increment = orosmoShadows.contactMatrix * vec4(toLight * stepLength, 0.0);
 #ifdef OROSMO_CONTACT_GUIDE
-    const ivec2 size = ivec2(textureSize(orosmoHalfLighting, 0)) / ivec2(OROSMO_HALF_LIGHTING, 1);
+    const ivec2 size = ivec2(frame.viewport.xy + 1.0) / 2; // la tuile du repère est la première (halfTileSize)
 #else
     const ivec2 size = textureSize(orosmoContactDepth, 0);
 #endif
