@@ -176,10 +176,9 @@ std::size_t SkinnedModel::skinnedVertexCount() const noexcept
 
 core::Result<> SkinnedModel::setPose(const Pose &pose)
 {
-    auto world = worldMatrices(parents_, pose);
-    if (!world)
+    if (auto r = worldMatrices(parents_, pose, world_); !r)
     {
-        return std::unexpected(world.error());
+        return r;
     }
     for (Entry &e : entries_)
     {
@@ -190,9 +189,9 @@ core::Result<> SkinnedModel::setPose(const Pose &pose)
             std::ranges::copy(first.output->palette(), palette.begin());
             continue;
         }
-        jointPalette(skins_[static_cast<std::size_t>(e.skin)], *world, e.node, palette);
+        jointPalette(skins_[static_cast<std::size_t>(e.skin)], world_, e.node, palette);
     }
-    return render_->setNodeMatrices(std::move(*world));
+    return render_->exchangeNodeMatrices(world_);
 }
 
 core::Result<> SkinnedModel::dispatch(rhi::CommandEncoder &encoder)

@@ -295,7 +295,8 @@ class AnimatedModel
     std::vector<Clip> clips_;
     Pose rest_;
     Pose pose_;
-    Pose base_; // API-39 (lot 2) : la pose du corps entier, sous les couches
+    Pose target_; // travail d'`evaluateBase` pendant un fondu
+    Pose base_;   // API-39 (lot 2) : la pose du corps entier, sous les couches
     LayerStack layers_;
     glm::mat4 transform_{1.0f};
 

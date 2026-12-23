@@ -325,7 +325,27 @@ core::Result<std::size_t> AnimatedModel::reloadChanged()
     return reloaded;
 }
 
-bool AnimatedModel::texturesStale() const { return render_ && textureHandles(*render_) != installedTextures_; }
+bool AnimatedModel::texturesStale() const
+{
+    // `textureHandles(*render_) != installedTextures_`, sans tableau : lu à chaque dessin de chaque modèle.
+    if (!render_)
+    {
+        return false;
+    }
+    std::size_t i = 0;
+    for (const auto &material : render_->materials())
+    {
+        for (const auto &map : material->desc().maps)
+        {
+            if (i >= installedTextures_.size() || installedTextures_[i] != (map ? map->handle() : rhi::TextureHandle{}))
+            {
+                return true;
+            }
+            ++i;
+        }
+    }
+    return i != installedTextures_.size();
+}
 
 int AnimatedModel::clipIndex(std::string_view name) const noexcept
 {
@@ -984,7 +1004,8 @@ core::Result<> AnimatedModel::evaluateBase()
 {
     // Même calcul que `StateMachine::evaluate` : chaque clip est échantillonné sur la pose de repos, puis mélangé. Sans clip
     // courant (API-39, `stop(seconds)`) : le fondu va vers la pose de repos.
-    Pose target = rest_;
+    Pose &target = previous_ ? target_ : base_; // sans fondu : directement la base (aucune allocation)
+    target = rest_;
     if (currentClip_ >= 0)
     {
         if (auto r = clips_[static_cast<std::size_t>(currentClip_)].sample(currentTime_, target); !r)
@@ -994,7 +1015,6 @@ core::Result<> AnimatedModel::evaluateBase()
     }
     if (!previous_)
     {
-        base_ = std::move(target);
         return {};
     }
     Pose source = rest_;

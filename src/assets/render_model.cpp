@@ -558,14 +558,16 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
     return out;
 }
 
-core::Result<> RenderModel::setNodeMatrices(std::vector<glm::mat4> world)
+core::Result<> RenderModel::setNodeMatrices(std::vector<glm::mat4> world) { return exchangeNodeMatrices(world); }
+
+core::Result<> RenderModel::exchangeNodeMatrices(std::vector<glm::mat4> &world)
 {
     if (world.size() != world_.size())
     {
         return makeError(ErrorCode::kInvalidArgument,
                          "RenderModel::setNodeMatrices: expected " + std::to_string(world_.size()) + " matrices");
     }
-    world_ = std::move(world);
+    world_.swap(world);
     return {};
 }
 

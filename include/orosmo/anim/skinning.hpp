@@ -89,6 +89,7 @@ class SkinnedModel
     std::vector<int> parents_;
     std::vector<assets::SkinData> skins_;
     std::vector<Entry> entries_;
+    std::vector<core::Mat4> world_; // travail de `setPose`
 };
 
 } // namespace orosmo::anim

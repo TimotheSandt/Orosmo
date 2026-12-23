@@ -76,6 +76,8 @@ class RenderModel
     void setRootTransform(const glm::mat4 &root) noexcept { root_ = root; }
     // Matrices monde des nœuds à utiliser (pose animée, `Model::worldMatrices` d'un modèle modifié) ; taille = nombre de nœuds.
     core::Result<> setNodeMatrices(std::vector<glm::mat4> world);
+    // Même chose en échangeant les tableaux : `world` reçoit les matrices d'avant (sa mémoire sert à la pose suivante).
+    core::Result<> exchangeNodeMatrices(std::vector<glm::mat4> &world);
     // Place les maillages (racine × nœud) sans rien dessiner : pour un modèle qui ne fait que projeter une ombre.
     void placeMeshes() noexcept;
     // Place d'un dessin dans le monde (racine × nœud) : le même maillage peut en avoir plusieurs.
