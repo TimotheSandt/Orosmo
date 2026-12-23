@@ -152,12 +152,43 @@ core::Result<> TaaFeature::prepare(const FrameData &frame)
     return {};
 }
 
+void TaaFeature::beginImage() noexcept
+{
+    // Historique utilisable : écrit à l'image précédente (aucune image sautée), à cette taille, sans demande de réinitialisation, avec le
+    // même type de projection (sinon les profondeurs gardées ne se comparent plus).
+    const bool continuous = !resetRequested_ && historyValid_ && lastResolved_ + 1 == prepared_;
+    const bool orthographic = proj_[3][3] != 0.0f;
+    reset_ = !continuous || orthographic != orthographic_;
+    orthographic_ = orthographic;
+    historyValid_ = false; // seule une résolution exécutée avec succès le revalide
+}
+
+core::Result<> TaaFeature::refreshPasses(RenderGraph &graph)
+{
+    if (!enabled())
+    {
+        return {};
+    }
+    beginImage();
+    const std::uint32_t next = last_ ^ 1u;
+    for (const auto &[texture, handle] : {std::pair{in_.previousColor, color_[last_]}, std::pair{in_.previousInfo, info_[last_]},
+                                          std::pair{in_.nextColor, color_[next]}, std::pair{in_.nextInfo, info_[next]}})
+    {
+        if (auto r = graph.setImportedTexture(texture, handle); !r)
+        {
+            return r;
+        }
+    }
+    return {};
+}
+
 core::Result<> TaaFeature::declare(RenderGraphBuilder &builder)
 {
-    const RgTexture motion = builder.aov(Aov::kMotion);
-    const RgTexture sceneDepth = builder.resources().sceneDepth;
-    const RgTexture linearDepth = builder.aov(Aov::kLinearDepth);
-    if (!motion.valid() || (!sceneDepth.valid() && !linearDepth.valid()))
+    in_ = {};
+    in_.motion = builder.aov(Aov::kMotion);
+    in_.sceneDepth = builder.resources().sceneDepth;
+    in_.linearDepth = builder.aov(Aov::kLinearDepth);
+    if (!in_.motion.valid() || (!in_.sceneDepth.valid() && !in_.linearDepth.valid()))
     {
         return makeError(ErrorCode::kUnsupported, "TaaFeature: the scene pass has no motion vectors or no depth (requiredAovs)");
     }
@@ -166,27 +197,71 @@ core::Result<> TaaFeature::declare(RenderGraphBuilder &builder)
     {
         return r;
     }
-    // Historique utilisable : écrit à l'image précédente (aucune image sautée), à cette taille, sans demande de réinitialisation.
-    const bool continuous = !resetRequested_ && historyValid_ && lastResolved_ + 1 == prepared_;
-    const std::uint32_t previous = last_;
+    beginImage();
     const std::uint32_t next = last_ ^ 1u;
-    historyValid_ = false; // seule une résolution exécutée avec succès le revalide
 
     RenderGraph &graph = builder.graph();
-    const RgTexture scene = builder.resources().sceneColor;
+    in_.scene = builder.resources().sceneColor;
     const RgTextureDesc historyDesc{.format = kHistoryFormat, .size = size};
-    const RgTexture previousColor = graph.importTexture(kHistoryTexture, color_[previous], historyDesc);
+    in_.previousColor = graph.importTexture(kHistoryTexture, color_[last_], historyDesc);
     const RgTextureDesc infoDesc{.format = kInfoFormat, .size = size};
-    const RgTexture previousInfo = graph.importTexture(kInfoTexture, info_[previous], infoDesc);
-    const RgTexture nextColor = graph.importTexture("aa.taa.history.next", color_[next], historyDesc);
-    const RgTexture nextInfo = graph.importTexture("aa.taa.info.next", info_[next], infoDesc);
-    // Changement de type de projection : les profondeurs gardées ne se comparent plus.
-    const bool orthographic = proj_[3][3] != 0.0f;
-    const bool reset = !continuous || orthographic != orthographic_;
-    orthographic_ = orthographic;
-    const PackedDepth depths = packedDepth(proj_, orthographic, settings_.depthTolerance);
-    const glm::vec2 pixels(static_cast<float>(size.width), static_cast<float>(size.height));
-    struct Push
+    in_.previousInfo = graph.importTexture(kInfoTexture, info_[last_], infoDesc);
+    in_.nextColor = graph.importTexture("aa.taa.history.next", color_[next], historyDesc);
+    in_.nextInfo = graph.importTexture("aa.taa.info.next", info_[next], infoDesc);
+    // G1430 : ce que lisent les effets suivants (voir en tête du fichier).
+    const rhi::Format sceneFormat = builder.resources().sceneFormat;
+    const auto present = builder.presentPass(*this); // G1492 : la sortie est déjà sa première cible
+    const bool handOff = !present && sceneFormat == kHistoryFormat && builder.sceneColorHandOffAllowed();
+    const RgTexture sceneOut =
+        present || handOff || builder.capabilities().maxColorAttachments < 3 ? RgTexture{} : builder.nextSceneColor(sceneFormat);
+    const rhi::Format extra = sceneOut.valid() ? sceneFormat : rhi::Format::kUndefined;
+    auto pass =
+        present ? *present
+                : graph.addPass("aa.taa.resolve", PassType::kRaster, [this, extra](RenderPassContext &ctx) { return resolve(ctx, extra); });
+    if (sceneOut.valid())
+    {
+        pass.writeColor(sceneOut, rhi::LoadOp::kDontCare);
+    }
+    pass.writeColor(in_.nextColor, rhi::LoadOp::kDontCare).writeColor(in_.nextInfo, rhi::LoadOp::kDontCare);
+    for (const RgTexture input : {in_.scene, in_.motion, in_.previousColor, in_.previousInfo, in_.sceneDepth, in_.linearDepth})
+    {
+        if (input.valid()) // readFinal : la passe de sortie du renderer est déclarée avant les effets
+        {
+            (void)(present ? pass.readFinal(input) : pass.read(input));
+        }
+    }
+    if (handOff)
+    {
+        (void)builder.handOffSceneColor(in_.nextColor); // permis : `handOff`
+    }
+    else if (sceneOut.valid())
+    {
+        builder.replaceSceneColor();
+    }
+    else if (!present)
+    {
+        declareCopyToScene(builder, "aa.taa.copy", in_.nextColor);
+    }
+    return {};
+}
+
+core::Result<> TaaFeature::resolve(RenderPassContext &ctx, rhi::Format extra)
+{
+    // Le réglage dit d'où vient la profondeur ; s'il a changé après `beginFrame`, celle que cette image a préparée.
+    bool sceneSampled = false;
+    if (in_.sceneDepth.valid())
+    {
+        const auto texture = context_->device().textureDesc(ctx.texture(in_.sceneDepth));
+        sceneSampled = texture.has_value() && rhi::hasFlag(texture->usage, rhi::TextureUsage::kSampled);
+    }
+    const bool useLinear = in_.linearDepth.valid() && (!settings_.sceneDepth || !sceneSampled);
+    if (!useLinear && !sceneSampled)
+    {
+        return makeError(ErrorCode::kUnsupported, "TaaFeature: no depth to sample this frame (TaaSettings::sceneDepth)");
+    }
+    const PackedDepth depths = packedDepth(proj_, orthographic_, settings_.depthTolerance);
+    const glm::vec2 pixels(static_cast<float>(size_.width), static_cast<float>(size_.height));
+    const struct Push
     {
         glm::vec4 params;
         glm::vec4 flags;
@@ -194,113 +269,57 @@ core::Result<> TaaFeature::declare(RenderGraphBuilder &builder)
         glm::vec4 size;
     } push{{static_cast<float>(std::clamp(settings_.maxAccumulatedFrames, 2u, 64u)), std::max(settings_.clipGamma, 0.0f),
             1.0f / std::max(settings_.motionTolerancePixels, 1e-3f), 0.0f},
-           {reset ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f, 0.0f},
-           {depths.fromScene, depths.bounds},
+           {reset_ ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f, 0.0f},
+           {useLinear ? depths.fromLinear : depths.fromScene, depths.bounds},
            {pixels, 1.0f / pixels}};
-    const std::uint64_t frame = prepared_;
-    // G1430 : ce que lisent les effets suivants (voir en tête du fichier).
-    const rhi::Format sceneFormat = builder.resources().sceneFormat;
-    const bool handOff = sceneFormat == kHistoryFormat && builder.sceneColorHandOffAllowed();
-    const RgTexture sceneOut =
-        handOff || builder.capabilities().maxColorAttachments < 3 ? RgTexture{} : builder.nextSceneColor(sceneFormat);
-    auto pass = graph.addPass(
-        "aa.taa.resolve", PassType::kRaster,
-        [this, scene, motion, sceneDepth, linearDepth, previousColor, previousInfo, sceneOut, sceneFormat, push, next, frame,
-         wantsSceneDepth = settings_.sceneDepth, fromLinear = depths.fromLinear](RenderPassContext &ctx) mutable -> core::Result<>
-        {
-            // Le réglage dit d'où vient la profondeur ; s'il a changé après `beginFrame`, celle que cette image a préparée.
-            bool sceneSampled = false;
-            if (sceneDepth.valid())
-            {
-                const auto texture = context_->device().textureDesc(ctx.texture(sceneDepth));
-                sceneSampled = texture.has_value() && rhi::hasFlag(texture->usage, rhi::TextureUsage::kSampled);
-            }
-            const bool useLinear = linearDepth.valid() && (!wantsSceneDepth || !sceneSampled);
-            if (!useLinear && !sceneSampled)
-            {
-                return makeError(ErrorCode::kUnsupported, "TaaFeature: no depth to sample this frame (TaaSettings::sceneDepth)");
-            }
-            if (useLinear)
-            {
-                push.depth.x = fromLinear.x;
-                push.depth.y = fromLinear.y;
-            }
-            GraphicsState state;
-            state.raster.cull = rhi::CullMode::kNone;
-            state.colorTargets = {rhi::ColorTargetState{.format = kHistoryFormat}, rhi::ColorTargetState{.format = kInfoFormat}};
-            const auto resolve = program(useLinear, sceneOut.valid());
-            if (!resolve)
-            {
-                return std::unexpected(resolve.error());
-            }
-            if (sceneOut.valid())
-            {
-                state.colorTargets.push_back(rhi::ColorTargetState{.format = sceneFormat});
-            }
-            state.debugName = (*resolve)->name();
-            auto pipeline = context_->pipelines().graphics(**resolve, state);
-            if (!pipeline)
-            {
-                return std::unexpected(pipeline.error());
-            }
-            const rhi::SamplerHandle nearest = context_->nearestSampler();
-            rhi::BindGroupDesc desc;
-            desc.entries.push_back(
-                {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(scene), .sampler = nearest});
-            desc.entries.push_back(
-                {.binding = 1, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(motion), .sampler = nearest});
-            desc.entries.push_back({.binding = 2,
-                                    .type = rhi::BindingType::kSampledTexture,
-                                    .texture = ctx.texture(useLinear ? linearDepth : sceneDepth),
-                                    .sampler = nearest});
-            desc.entries.push_back({.binding = 3,
-                                    .type = rhi::BindingType::kSampledTexture,
-                                    .texture = ctx.texture(previousColor),
-                                    .sampler = context_->linearSampler()});
-            desc.entries.push_back(
-                {.binding = 4, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(previousInfo), .sampler = nearest});
-            desc.debugName = "aa.taa.resolve";
-            auto group = frameGroup(desc);
-            if (!group)
-            {
-                return std::unexpected(group.error());
-            }
-            ctx.encoder().setPipeline(*pipeline);
-            ctx.encoder().setBindGroup(1, *group);
-            ctx.encoder().setPushConstants(asBytes(push));
-            ctx.encoder().draw(3);
-            historyValid_ = true;
-            last_ = next;
-            lastResolved_ = frame;
-            resetRequested_ = false; // transmise à cette image
-            return {};
-        });
-    pass.read(scene)
-        .read(motion)
-        .read(previousColor)
-        .read(previousInfo)
-        .writeColor(nextColor, rhi::LoadOp::kDontCare)
-        .writeColor(nextInfo, rhi::LoadOp::kDontCare);
-    for (const RgTexture depth : {sceneDepth, linearDepth})
+    const auto resolved = program(useLinear, extra != rhi::Format::kUndefined);
+    if (!resolved)
     {
-        if (depth.valid())
-        {
-            pass.read(depth);
-        }
+        return std::unexpected(resolved.error());
     }
-    if (handOff)
+    GraphicsState state;
+    state.raster.cull = rhi::CullMode::kNone;
+    const rhi::ColorTargetState color{.format = kHistoryFormat};
+    const rhi::ColorTargetState info{.format = kInfoFormat};
+    if (extra == rhi::Format::kUndefined)
     {
-        (void)builder.handOffSceneColor(nextColor); // permis : `handOff`
-    }
-    else if (sceneOut.valid())
-    {
-        pass.writeColor(sceneOut, rhi::LoadOp::kDontCare);
-        builder.replaceSceneColor();
+        state.colorTargets = {color, info};
     }
     else
     {
-        declareCopyToScene(builder, "aa.taa.copy", nextColor);
+        state.colorTargets = {rhi::ColorTargetState{.format = extra}, color, info};
     }
+    state.debugName = (*resolved)->name();
+    auto pipeline = context_->pipelines().graphics(**resolved, state);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    const rhi::SamplerHandle nearest = context_->nearestSampler();
+    rhi::BindGroupDesc desc;
+    std::uint32_t binding = 0;
+    for (const RgTexture texture :
+         {in_.scene, in_.motion, useLinear ? in_.linearDepth : in_.sceneDepth, in_.previousColor, in_.previousInfo})
+    {
+        desc.entries.push_back({.binding = binding++,
+                                .type = rhi::BindingType::kSampledTexture,
+                                .texture = ctx.texture(texture),
+                                .sampler = texture == in_.previousColor ? context_->linearSampler() : nearest});
+    }
+    desc.debugName = "aa.taa.resolve";
+    auto group = frameGroup(desc);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    ctx.encoder().setPipeline(*pipeline);
+    ctx.encoder().setBindGroup(1, *group);
+    ctx.encoder().setPushConstants(asBytes(push));
+    ctx.encoder().draw(3);
+    historyValid_ = true;
+    last_ ^= 1u;
+    lastResolved_ = prepared_;
+    resetRequested_ = false; // transmise à cette image
     return {};
 }
 

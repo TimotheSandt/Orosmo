@@ -128,6 +128,12 @@ class DepthOfFieldFeature final : public PostEffect
     explicit DepthOfFieldFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
     std::optional<std::uint64_t> declareSignature() const override;
+    // Mélangée sur place à la scène, ou écrite dans la couleur de rechange si la scène est l'historique du TAA (G1493). Rien avec une
+    // caméra orthographique.
+    SceneColorUse activeSceneColorUse(bool) const noexcept override
+    {
+        return projYScale_ > 0.0f ? SceneColorUse::kModifiesOrReplaces : SceneColorUse::kNone;
+    }
     // Constantes de toutes les passes (dof_common.glsl).
     struct Push
     {
@@ -152,8 +158,9 @@ class DepthOfFieldFeature final : public PostEffect
     std::shared_ptr<ShaderProgram> dilate_;
     std::shared_ptr<ShaderProgram> gather_;
     std::shared_ptr<ShaderProgram> composite_;
-    glm::vec4 depthParams_{0.0f}; // linéarisation de la profondeur (voir camera_effects_common.glsl)
-    float projYScale_ = 0.0f;     // proj[1][1] ; 0 : caméra orthographique (pas de profondeur de champ)
+    std::shared_ptr<ShaderProgram> compositeAll_; // toute l'image, vers une autre texture (G1493) ; compilé à son premier usage
+    glm::vec4 depthParams_{0.0f};                 // linéarisation de la profondeur (voir camera_effects_common.glsl)
+    float projYScale_ = 0.0f;                     // proj[1][1] ; 0 : caméra orthographique (pas de profondeur de champ)
     DofCoc lastCoc_;
 };
 

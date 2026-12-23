@@ -5,7 +5,8 @@
 //   2. champ proche (prémultiplié, agrandi linéairement) par-dessus : couleur × (1 − alpha) + champ.
 // Un pixel au point (|c| < 1) sans premier plan flou voisin garde sa couleur exacte.
 // G1441 : mélangée sur place à la scène (source + scène × (1 − alpha), alpha de la scène intact), sur les seuls carrés flous
-// (dof_squares.vert) : ni copie de la scène, ni lecture de sa couleur.
+// (dof_squares.vert) : ni copie de la scène, ni lecture de sa couleur. OROSMO_DOF_REPLACE (G1493) : la scène ne peut pas être écrite (c'est
+// l'historique du TAA) ; tous les carrés sont dessinés dans une autre texture et le mélange est fait ici.
 #include "dof_common.glsl"
 
 layout(set = 1, binding = 0) uniform sampler2D ownField;     // rgb : couleur floutée, a : CoC (demi-résolution) ; linéaire
@@ -16,6 +17,10 @@ layout(location = 0) in vec2 uv;
 layout(location = 1) flat in vec3 reach; // CoC proche maximal, CoC signés minimal et maximal du carré (dof_squares.vert)
 layout(location = 2) flat in float even; // 1 : écarts de CoC du carré tous dans la tolérance
 layout(location = 0) out vec4 outColor;
+#ifdef OROSMO_DOF_REPLACE
+layout(set = 1, binding = 3) uniform sampler2D scene;
+layout(location = 3) flat in float sharp; // 1 : rien de flou n'atteint ce carré
+#endif
 
 vec3 bilateralOwn(float c)
 {
@@ -49,12 +54,12 @@ vec3 bilateralOwn(float c)
     return sum / total;
 }
 
-void main()
+// Ce que ce pixel ajoute à la scène, et (alpha) la part de la scène qu'il cache.
+vec4 blurOver()
 {
     if (reach.x <= 1.0 && reach.y >= 2.0 && even > 0.5)
     {
-        outColor = vec4(texture(ownField, uv).rgb, 1.0); // carré entier loin derrière la mise au point : le champ du pixel seul
-        return;
+        return vec4(texture(ownField, uv).rgb, 1.0); // carré entier loin derrière la mise au point : le champ du pixel seul
     }
     const ivec2 size = textureSize(depthTexture, 0);
     const ivec2 p = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
@@ -67,5 +72,16 @@ void main()
     {
         color += bilateralOwn(c) * (ownBlend * (1.0 - nearColor.a));
     }
-    outColor = vec4(color, 1.0 - kept);
+    return vec4(color, 1.0 - kept);
+}
+
+void main()
+{
+#ifdef OROSMO_DOF_REPLACE
+    const vec4 below = textureLod(scene, uv, 0.0);
+    const vec4 over = sharp > 0.5 ? vec4(0.0) : blurOver();
+    outColor = vec4(over.rgb + below.rgb * (1.0 - over.a), below.a);
+#else
+    outColor = blurOver();
+#endif
 }

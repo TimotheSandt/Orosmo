@@ -285,6 +285,39 @@ core::Result<> DepthOfFieldFeature::declare(RenderGraphBuilder &builder)
         .read(classes)
         .writeColor(nearField, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f})
         .writeColor(ownField, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, kNoCoc});
+    if (builder.sceneColorHandedOff())
+    {
+        // G1493 : la scène est l'historique du TAA. Tous les carrés sont dessinés dans la couleur de rechange, mélange fait par le shader :
+        // le TAA n'a pas à écrire son résultat une seconde fois.
+        if (compositeAll_ == nullptr)
+        {
+            const std::filesystem::path post = context_->shaderDirectory() / "post";
+            auto program = context_->library().loadGraphics(post / "dof_squares.vert", post / "dof_composite.frag",
+                                                            {{"OROSMO_DOF_REACH", "1"}, {"OROSMO_DOF_REPLACE", "1"}});
+            if (!program)
+            {
+                return std::unexpected(program.error());
+            }
+            compositeAll_ = *program;
+        }
+        const RgTexture out = sceneOutput(builder, "post.dof.out");
+        graph
+            .addPass("post.dof.composite", PassType::kRaster,
+                     [this, scene, depth, nearField, ownField, classes, size, squareVertices](RenderPassContext &ctx)
+                     {
+                         return draw(ctx, *compositeAll_, {kColorFormat},
+                                     {{0, ownField, true}, {1, depth}, {2, nearField, true}, {3, scene}, {4, classes}}, constants(size),
+                                     squareVertices);
+                     })
+            .read(scene)
+            .read(depth)
+            .read(nearField)
+            .read(ownField)
+            .read(classes)
+            .writeColor(out, rhi::LoadOp::kDontCare);
+        declareCopyToScene(builder, "post.dof.copy", out);
+        return {};
+    }
     graph
         .addPass("post.dof.composite", PassType::kRaster,
                  [this, scene, depth, nearField, ownField, classes, size, squareVertices](RenderPassContext &ctx)

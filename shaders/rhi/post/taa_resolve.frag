@@ -9,8 +9,8 @@
 //      pixel (désocclusion, coupure de scène), ou mouvement trop différent de celui de l'historique (rejet progressif) ;
 //   4. écrêtage de l'historique dans la boîte moyenne ± gamma × écart type (∩ min/max), vers son centre ;
 //   5. mélange : poids de l'image courante 1 / n (n images accumulées, au plus maxAccumulatedFrames ; 1 après un rejet).
-// Sorties : 0 couleur accumulée (RGBA16F, alpha de la scène), 1 information (RGBA16F : profondeur gardée du pixel, son mouvement, n) ;
-// OROSMO_TAA_SCENE_OUTPUT : 2, la même couleur dans la couleur de rechange de la scène.
+// Sorties : couleur accumulée (RGBA16F, alpha de la scène), information (RGBA16F : profondeur gardée du pixel, son mouvement, n) ;
+// OROSMO_TAA_SCENE_OUTPUT : avant elles, la même couleur dans la couleur de rechange de la scène, ou dans l'image affichée (G1492).
 // G1430 : ce sont les calculs qui coûtent, plus que les lectures. D'où : profondeurs 3×3 par quatre textureGather, dans l'ordre d'avant (à
 // profondeur égale, le premier texel gagne) ; celles de l'historique seulement si le texel reprojeté ne suffit pas (« au moins une des
 // 9 » est décidé par la première qui convient) ; bords bornés par l'échantillonneur ; divisions faites une fois par l'application.
@@ -33,10 +33,13 @@ layout(push_constant) uniform Push
 } pc;
 
 layout(location = 0) in vec2 uv;
+#ifdef OROSMO_TAA_SCENE_OUTPUT
+layout(location = 0) out vec4 outScene;
+layout(location = 1) out vec4 outColor;
+layout(location = 2) out vec4 outInfo;
+#else
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outInfo;
-#ifdef OROSMO_TAA_SCENE_OUTPUT
-layout(location = 2) out vec4 outScene;
 #endif
 
 // Couleur compressée c / (1 + L), en YCoCg.

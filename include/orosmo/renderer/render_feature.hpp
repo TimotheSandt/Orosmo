@@ -189,9 +189,13 @@ class RenderGraphBuilder
         if (handOffAllowed_)
         {
             resources_.sceneColor = texture;
+            handedOff_ = texture;
         }
         return handOffAllowed_;
     }
+    // G1493 : vrai si la couleur de scène est une texture gardée par un effet précédent : un effet `SceneColorUse::kModifiesOrReplaces`
+    // la remplace alors (`nextSceneColor`, toujours valide dans ce cas) au lieu d'écrire dedans.
+    bool sceneColorHandedOff() const noexcept { return handedOff_.valid() && resources_.sceneColor == handedOff_; }
 
     // G1343 : image floue qu'un effet (bloom) laisse à ajouter à la scène par l'effet suivant (tonemapping), qui la lit de toute façon :
     // une passe plein écran de moins. Le renderer dit avant chaque plugin si celui qui le suit l'accepte
@@ -226,6 +230,17 @@ class RenderGraphBuilder
         return presenter_ == &feature ? presentPass_ : std::nullopt;
     }
 
+    // G1491 : l'image finie est dans la sortie, au format `format` ; les plugins suivants la corrigent sur place : leur couleur de scène
+    // est la sortie, sans couleur de rechange. Appelé par le renderer après le plugin qui l'a écrite (`RenderFeature::refinesOutput`).
+    void continueOnOutput(rhi::Format format)
+    {
+        resources_.sceneColor = resources_.output;
+        resources_.sceneFormat = format;
+        primaryScene_ = resources_.output;
+        alternateScene_ = {};
+        nextSceneProvider_ = {};
+    }
+
     // G1442 : effets qui suivent `host` et qu'il applique dans sa passe (`RenderFeature::takesPixelStages`), choisis par le renderer.
     void setPixelStages(const RenderFeature *host, std::span<RenderFeature *const> stages) noexcept
     {
@@ -256,6 +271,7 @@ class RenderGraphBuilder
     RgTexture primaryScene_;           // couleur de scène donnée par le renderer
     RgTexture alternateScene_;         // sa couleur de rechange
     bool handOffAllowed_ = false;      // G1430
+    RgTexture handedOff_;              // couleur de scène donnée par un effet qui la garde
     bool additionAccepted_ = false;    // G1343
     std::optional<SceneAddition> addition_;
     const RenderFeature *presenter_ = nullptr; // G1344
@@ -306,10 +322,11 @@ struct SceneSignature
 // G1430 : ce que les passes d'un plugin font de `resources().sceneColor` à une image.
 enum class SceneColorUse : std::uint8_t
 {
-    kNone,     // ni lue ni écrite
-    kReads,    // lue seulement
-    kReplaces, // lue, puis remplacée : le résultat va dans `nextSceneColor` (ou la sortie), jamais dans la couleur lue
-    kModifies, // écrite sur place, en tout ou en partie
+    kNone,               // ni lue ni écrite
+    kReads,              // lue seulement
+    kReplaces,           // lue, puis remplacée : le résultat va dans `nextSceneColor` (ou la sortie), jamais dans la couleur lue
+    kModifies,           // écrite sur place, en tout ou en partie
+    kModifiesOrReplaces, // G1493 : comme kModifies, mais remplacée si elle est à un effet précédent (`sceneColorHandedOff`)
 };
 
 // G1450 : pré-passe de profondeur d'une image (`RenderFeature::observePrepass`).
@@ -398,6 +415,11 @@ class RenderFeature
         (void)format;
         return core::makeError(core::ErrorCode::kUnsupported, "RenderFeature::presentScene: " + name() + " does not present the scene");
     }
+    // G1491 : vrai si cet effet, à cette image, sait corriger sur place une image déjà affichable (`resources().sceneColor` est alors la
+    // sortie, en RGBA8 échantillonnable), en n'y écrivant que ce qu'il change. L'effet d'avant peut alors écrire lui-même la sortie
+    // (`canPresentScene`), et la scène aller droit dans la sortie s'il n'y en a pas (`SceneRenderer::setRenderIntoOutput`). Faux par
+    // défaut.
+    virtual bool refinesOutput() const noexcept { return false; }
     // G1450 : ce que la pré-passe de profondeur de cette image donne aux plugins, avant `prepare`. Rien par défaut.
     virtual void observePrepass(const PrepassContent &content) noexcept { (void)content; }
     // Données de l'image (caméra, temps, lumière principale), avant `declarePasses`. Un plugin peut y lire ce qu'il prépare
@@ -429,6 +451,14 @@ class RenderFeature
     // fait aucun travail par image (envoi, création d'un groupe : dans `prepare` ou dans la passe). `std::nullopt` (défaut, plugins d'avant
     // M8) : pas de cache, le graphe entier est reconstruit à chaque image. Voir `mixPassSignature`.
     virtual std::optional<std::uint64_t> passSignature() const { return std::nullopt; }
+    // G1490 : appelée à la place de `declarePasses` quand le graphe est gardé, pour un plugin qui importe des ressources à lui dont la
+    // ressource GPU change d'une image à l'autre (historique en double tampon) : il les remet par `RenderGraph::setImportedTexture` et
+    // `setImportedBuffer`, et prépare ce que ses passes liront à l'exécution. Rien par défaut.
+    virtual core::Result<> refreshPasses(RenderGraph &graph)
+    {
+        (void)graph;
+        return {};
+    }
     // M10 bis L20 (A153 point 4) : « receveur de transparents » (transparent receiver ; la file « Transparent » d'Unity, la passe
     // « Translucency » d'Unreal). Vrai : le renderer peut confier à ce plugin, par `receiveTransparent`, un maillage mélangé qu'il ne
     // dessine pas lui-même dans la passe de scène : aujourd'hui, en `TransparencyMode::kWeightedBlended`, un maillage à matériau PBR

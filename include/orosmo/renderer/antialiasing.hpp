@@ -127,6 +127,7 @@ class SmaaFeature final : public PostEffect
     SmaaSettings &settings() noexcept { return settings_; }
     bool canPresentScene() const noexcept override { return enabled(); } // G1433 : dernier effet, le mélange va droit dans la sortie
     core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override;
+    bool refinesOutput() const noexcept override { return enabled(); } // G1491 : la sortie déjà écrite, corrigée par carrés
     // Vrai si la dernière image exécutée a détecté ses contours avec le seuil prédiqué (réglage actif et profondeur échantillonnable).
     bool lastFramePredicated() const noexcept { return lastFramePredicated_; }
 
@@ -187,6 +188,14 @@ class TaaFeature final : public PostEffect
     AovSet requiredAovs() const override { return settings_.sceneDepth ? AovSet{Aov::kMotion} : AovSet{Aov::kMotion, Aov::kLinearDepth}; }
     bool samplesSceneDepth() const noexcept override { return enabled() && settings_.sceneDepth; }
     bool wantsJitter() const noexcept override { return enabled(); }
+    // G1492 : dernier effet, il écrit la sortie avec son historique, dans la même passe. Le framebuffer d'une fenêtre OpenGL ne s'attache
+    // qu'à une passe à une seule cible.
+    bool canPresentScene() const noexcept override
+    {
+        const rhi::Capabilities &can = context_->device().capabilities();
+        return enabled() && can.maxColorAttachments >= 3 && can.backend != rhi::Backend::kOpenGL;
+    }
+    core::Result<> presentScene(RenderPassContext &ctx, rhi::Format format) override { return resolve(ctx, format); }
     core::Result<> prepare(const FrameData &frame) override;
 
     TaaSettings &settings() noexcept { return settings_; }
@@ -202,6 +211,12 @@ class TaaFeature final : public PostEffect
   private:
     explicit TaaFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
+    // G1490 : rien de l'image n'est copié à la déclaration ; un graphe gardé reçoit les tampons de l'historique, échangés à chaque image.
+    std::optional<std::uint64_t> declareSignature() const override { return 0; }
+    core::Result<> refreshPasses(RenderGraph &graph) override;
+    void beginImage() noexcept; // choisit le tampon lu et le tampon écrit de cette image, et si l'historique vaut encore
+    // `extra` : format de la cible 0, qui reçoit la même couleur que l'historique (kUndefined : aucune).
+    core::Result<> resolve(RenderPassContext &ctx, rhi::Format extra);
     core::Result<> ensureTargets(rhi::Extent2D size);
     void destroyTargets() noexcept;
 
@@ -220,6 +235,18 @@ class TaaFeature final : public PostEffect
     bool resetRequested_ = true;
     std::uint64_t prepared_ = 0;     // images préparées (prepare est appelé à chaque image, plugin activé ou non)
     std::uint64_t lastResolved_ = 0; // valeur de prepared_ à la dernière exécution (une image sautée : historique ignoré)
+    bool reset_ = true;              // image en cours : historique ignoré (`beginImage`)
+    struct Graph                     // ressources de la passe déclarée
+    {
+        RgTexture scene;
+        RgTexture motion;
+        RgTexture sceneDepth;
+        RgTexture linearDepth;
+        RgTexture previousColor;
+        RgTexture previousInfo;
+        RgTexture nextColor;
+        RgTexture nextInfo;
+    } in_;
 };
 
 // ── Enregistrement ──────────────────────────────────────────────────────────────────────────────────────────────────
