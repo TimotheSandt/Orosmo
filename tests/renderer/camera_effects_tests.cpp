@@ -730,6 +730,51 @@ TEST_SUITE("renderer/camera-effects/gpu")
         }
     }
 
+    TEST_CASE("G1447 motion blur: one reading per sample where the whole neighbourhood moves gives the same picture as three")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            const Extent2D size{320, 192};
+            CamScene s(backend, size);
+            REQUIRE(s.gpu.device);
+            rd::Mesh background = s.mesh(checker(-9, -6, 9, 6, -5.0f, 0.25f, {0.9f, 0.6f, 0.1f}, {0.1f, 0.2f, 0.5f}));
+            rd::Mesh carried = s.mesh(box({0.0f, 0.0f, -3.0f}, glm::vec3(0.1f), {0.2f, 0.9f, 0.3f}, "camfx.carried"));
+            s.fx.motionBlur->setEnabled(true);
+            // The camera slides sideways. `carried` moves with it, so it stands still in the picture : the shortest motion of the tiles
+            // around it is zero, their samples read the motion and the depth ; everywhere else they do not.
+            const auto slide = [&](bool withCarried)
+            {
+                for (const float x : {0.0f, 0.0f, 0.25f})
+                {
+                    s.camera.setPosition({x, 0.0f, 0.0f});
+                    carried.setPosition({x, 0.0f, 0.0f});
+                    if (withCarried)
+                    {
+                        s.frame({&background, &carried});
+                    }
+                    else
+                    {
+                        s.frame({&background});
+                    }
+                }
+                return s.image();
+            };
+            const rd::Image alone = slide(false);
+            const rd::Image with = slide(true);
+            const int w = static_cast<int>(size.width);
+            const int h = static_cast<int>(size.height);
+            // The motion is along the rows : a row without `carried` reads none of its pixels, whatever the tile.
+            const int top = h / 2 - 10;
+            const int bottom = h / 2 + 10;
+            CHECK(largestDifference(alone, with, 0, top, w, bottom) > 40); // it is there
+            CHECK(largestDifference(alone, with, 0, 0, w, top) <= 1);
+            CHECK(largestDifference(alone, with, 0, bottom, w, h) <= 1);
+            s.fx.motionBlur->setEnabled(false);
+            CHECK(largestDifference(alone, slide(false), 0, 0, w, h) > 40); // and the picture is blurred
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("REN-20a: a moving object leaves a trail of length speed x shutter")
     {
         FOR_EACH_BACKEND(backend)
