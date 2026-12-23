@@ -201,7 +201,7 @@ ces macros. Le forward et le forward+ donnent la même image tant que les budget
 |---|---|---|---|
 | `gridX`, `gridY` | `uint32_t` | `16`, `9` | Cases de l'écran (en NDC, indépendantes de la résolution). |
 | `gridZ` | `uint32_t` | `24` | Tranches de profondeur, exponentielles. |
-| `maxLightsPerCluster` | `uint32_t` | `128` | Lumières listées par cluster ; les suivantes sont ignorées. |
+| `maxLightsPerCluster` | `uint32_t` | `128` | Lumières listées par cluster ; les suivantes sont ignorées (les lumières de surface sont en fin de liste : elles manquent en premier). |
 | `maxLights` | `uint32_t` | `65536` | Lumières examinées, dans l'ordre du tampon. |
 | `nearDepth` | `float` | `0.1` | Début de la tranche 1 (m). |
 | `farDepth` | `float` | `500` | Fin de l'avant-dernière tranche ; la dernière va à l'infini. |
@@ -229,6 +229,8 @@ apps/demo/bin/debug/main --lighting forwardplus --lights 1000
 - Objets lumineux : lumières sans ombre, maillages quelconques approchés par une ponctuelle, motif d'une carte d'émission
   perdu, budget de 32 lumières (G930 à G934) ; l'ombre que leur donnent les autres lumières reste visible si leur lueur est
   plus faible que ces lumières (comportement juste, G1301).
+- La première lumière de surface (ou le premier objet lumineux) ajoutée en cours de partie fait recompiler les programmes de maillage, une
+  fois : tant qu'il n'y en a pas, leur calcul n'y est pas. `renderer.keepAreaLights()` avant la première image l'évite (G1425).
 - Pas d'éclairage précalculé (lightmaps).
 - En forward+ : un seul `LightManager` par image, et les dessins externes (`drawCustom`, objets instanciés) ne passent pas
   par la pré-passe et lisent toutes les lumières.
