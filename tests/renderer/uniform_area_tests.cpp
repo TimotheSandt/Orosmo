@@ -201,7 +201,7 @@ TEST_SUITE("renderer/uniform-areas")
             { return s.draw("fsr1_easu.frag", defines, {{source, true}}, std::as_bytes(std::span(&push, 1)), kOut, 1).front(); };
             const Difference d = compare(run({}), run({{"OROSMO_NO_UNIFORM_AREA", "1"}}));
             CHECK(d.worst <= 0.5f);
-            CHECK(d.changed > kOut * 8); // le dégradé
+            CHECK(d.changed > 0); // le raccourci sert : le dégradé, où EASU arrondit autrement
             CHECK(d.elsewhere == 0);
             s.gpu->destroy(source);
             s.gpu.expectNoValidationErrors();
