@@ -521,6 +521,7 @@ class SceneRenderer
         bool depth = false;
         bool intoOutput = false;
         const RenderFeature *presenter = nullptr; // G1344
+        std::vector<RenderFeature *> stages;      // G1442 : effets appliqués par celui d'avant
         bool prepass = false;
         bool clearDepth = true;
         std::array<float, 4> clearColor{};
@@ -605,6 +606,9 @@ class SceneRenderer
     bool upscalingEnabled_ = false;
     bool renderIntoOutput_ = false;      // A63
     bool renderedIntoOutput_ = false;    // dernière image : scène dessinée dans la sortie
+    RenderFeature *stageHost_ = nullptr; // G1442 : effet qui applique `stages_` dans sa passe (nul : aucun)
+    std::vector<RenderFeature *> stages_;
+    void mergePixelStages();
     RenderFeature *presenter_ = nullptr; // G1344 : dernier effet de l'image en cours, qui écrit la sortie lui-même (nul : aucun)
     int frameWidth_ = 0;
     int frameHeight_ = 0;

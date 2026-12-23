@@ -198,7 +198,11 @@ sortie** (G1344) : avec un post-traitement et la même option, le dernier effet 
 sait le faire (`RenderFeature::canPresentScene`, `presentScene` ; aujourd'hui `TonemapFeature`). Le renderer déclare pour lui une passe
 raster à son nom, avant les plugins (les superpositions passent donc après), et l'effet y ajoute ses lectures
 (`RenderGraphBuilder::presentPass`). Mêmes conditions que ci-dessus, mais tout format de sortie et AOV permis, et aucun plugin enregistré
-après l'effet ne touche à la scène (`RenderFeature::leavesSceneColor`, faux par défaut : prudent).
+après l'effet ne touche à la scène (`RenderFeature::leavesSceneColor`, faux par défaut : prudent). **Étapes par pixel** (G1442) : un effet
+qui ne fait que transformer la couleur de chaque pixel (`RenderFeature::pixelStage` : étalonnage, vignettage) est appliqué dans la passe de
+l'effet qui le précède si celui-ci les prend (`takesPixelStages` : tonemapping) et qu'aucun plugin placé entre les deux ne touche à la scène.
+Il ne déclare alors aucune passe, et le tonemapping peut toujours écrire droit dans la sortie. Ordre pris : étalonnage puis vignettage ; dans
+l'autre ordre, le second garde sa passe.
 
 ### Sorties auxiliaires et modes de debug (M5 : REN-21, REN-41, REN-35)
 
@@ -250,16 +254,16 @@ d'enregistrement. Tout s'exécute à la résolution de rendu, entre `scene` et `
 
 | En-tête | Rôle |
 | --- | --- |
-| `tonemap.hpp` | références CPU (mêmes formules que `shaders/rhi/post/post_common.glsl`, comparées par les tests) : `Tonemapper` (`kClamp`, `kAces` ajustement de Hill, `kAgx` approximation de Wrensch, `kReinhardExtended` sur la luminance), `tonemap`, `linearToSrgb` / `srgbToLinear`, `histogramBin` (256 cases log2, case 0 = trop sombre), `histogramAverageLuminance`, `targetExposure`, `adaptationFactor`, `vignetteFactor`, `ColorLut` / `identityLut` / `sampleLut` / `parseCubeLut` (.cube) |
+| `tonemap.hpp` | références CPU (mêmes formules que `shaders/rhi/post/post_common.glsl`, comparées par les tests) : `Tonemapper` (`kClamp`, `kAces` ajustement de Hill, `kAgx` approximation de Wrensch, `kReinhardExtended` sur la luminance), `tonemap`, `linearToSrgb` / `srgbToLinear`, `histogramBin` (256 cases log2, case 0 = trop sombre), `histogramStep`, `histogramAverageLuminance`, `targetExposure`, `adaptationFactor`, `vignetteFactor`, `ColorLut` / `identityLut` / `sampleLut` / `parseCubeLut` (.cube) |
 | `post_effects.hpp` | `PostContext` (shaders, copie plein écran, échantillonneurs partagés), `PostEffect` (base), les cinq effets, `PostEffects` et `addPostEffects` |
 
 | Effet (nom du plugin) | Passes | Entrées → sorties |
 | --- | --- | --- |
-| `AutoExposureFeature` (`post.auto-exposure`, exige `Capabilities::compute`) | `post.auto-exposure` (générique : 3 dispatchs, remise à zéro, histogramme par tuiles 16×16 en mémoire partagée, moyenne géométrique + exposition visée `key / moyenne` bornée + adaptation `1 - exp(-dt × vitesse)`) | scène → tampons importés `post.histogram` (256 uint) et `post.exposure` (vec4 : exposition, moyenne, visée, valide), persistants (adaptation) ; `readHistogram` / `readExposure` / `resetAdaptation` |
+| `AutoExposureFeature` (`post.auto-exposure`, exige `Capabilities::compute`) | `post.auto-exposure` (générique : 3 dispatchs, remise à zéro, histogramme par tuiles 16×16 en mémoire partagée, un pixel lu par carré de `histogramStep` de côté (G1440 : tous jusqu'à 511 pixels de petit côté), moyenne géométrique + exposition visée `key / moyenne` bornée + adaptation `1 - exp(-dt × vitesse)`) | scène → tampons importés `post.histogram` (256 uint) et `post.exposure` (vec4 : exposition, moyenne, visée, valide), persistants (adaptation) ; `readHistogram` / `readExposure` / `resetAdaptation` |
 | `BloomFeature` (`post.bloom`) | `post.bloom.down<i>` (13 échantillons ; seuil doux et borne anti-lucioles au premier), `post.bloom.up<i>` (tente 3×3, additif), `post.bloom.composite` (additif sur la scène, alpha intact ; absente quand le tonemapping est enregistré juste après et actif : il ajoute le bloom dans sa passe, G1343) | scène → transitoires `post.bloom.<i>` (RGBA16F, 1/2 à 1/2^n) → scène |
 | `TonemapFeature` (`post.tonemap`) | `post.tonemap` (+ `post.tonemap.copy` seulement si la scène n'est pas en RGBA16F) | scène, `post.bloom.0` si le bloom est juste avant (+ `post.exposure` s'il est dans le graphe) → couleur de rechange de la scène, ou la sortie (G1344). Exposition = `FrameData::exposure.x` (`FrameEnvironment::exposure`) × 2^`exposureEv` × exposition automatique ; opérateur ; sRGB en sortie (`encodeSrgb`) |
-| `ColorGradingFeature` (`post.color-grading`) | `post.color-grading` (+ `post.color-grading.copy` si la scène n'est pas en RGBA16F) | scène + LUT 3D (RGBA16F, trilinéaire aux centres des texels, identité 16³ au départ, `setLut`, `setStrength`) → couleur de rechange de la scène |
-| `VignetteFeature` (`post.vignette`) | `post.vignette` (mélange multiplicatif, alpha intact) | scène (`writeColor` en `kLoad`) |
+| `ColorGradingFeature` (`post.color-grading`) | `post.color-grading` (+ `post.color-grading.copy` si la scène n'est pas en RGBA16F) ; aucune juste après le tonemapping, qui l'applique (G1442) | scène + LUT 3D (RGBA16F, trilinéaire aux centres des texels, identité 16³ au départ, `setLut`, `setStrength`) → couleur de rechange de la scène |
+| `VignetteFeature` (`post.vignette`) | `post.vignette` (mélange multiplicatif, alpha intact) ; aucune juste après le tonemapping (et l'étalonnage), qui l'applique (G1442) | scène (`writeColor` en `kLoad`) |
 
 **Cible HDR.** `SceneRenderer::setSceneColorFormat(kRGBA16Float)` (ou kRGBA32Float) ; défaut kRGBA8Unorm. `PostEffects::sync(renderer)`
 choisit RGBA16F seulement si un effet HDR est actif (exposition automatique, bloom, tonemapping ; la LUT et le vignettage marchent en
@@ -561,12 +565,13 @@ passe, image identique au pixel près (test « disabled camera effects… »). A
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
 | `post.dof.setup` | demi-résolution : couleur moyenne 2×2, CoC signé du plus proche des quatre (alpha) | scène, profondeur → `post.dof.setup` (RGBA16F) |
-| `post.dof.tiles`, `post.dof.dilate` | CoC proche maximal par tuile de 16 pixels, puis maximum des tuiles voisines (rayon ⌈maxCocRadius / 16⌉) | → `post.dof.tiles`, `post.dof.dilated` (R16F) |
-| `post.dof.gather` (deux sorties) | disque d'échantillons ; champ proche = échantillons nettement devant le pixel et devant la mise au point, en « scatter-as-gather » (couleur prémultipliée et couverture) ; champ du pixel = autres échantillons qui le couvrent, un fond plus loin borné pour ne pas baver sur un objet plus net | → `post.dof.near`, `post.dof.own` (RGBA16F, demi-résolution ; alpha de `own` : CoC) |
-| `post.dof.composite`, `post.dof.copy` | net → champ du pixel selon \|CoC\| (agrandissement bilatéral), puis champ proche par-dessus | scène, profondeur, champs → `post.dof.out` → scène |
-| `post.motion-blur.tiles-x`, `post.motion-blur.tiles` | TileMax séparable : demi-vecteur le plus long par tuile de K = ⌈maxBlurPixels / 2⌉ | AOV `motion` → `post.motion-blur.tiles` (RG16F) |
-| `post.motion-blur.neighbor` | NeighborMax : le plus long des 3×3 tuiles voisines | → `post.motion-blur.neighbor` |
-| `post.motion-blur.reconstruct`, `post.motion-blur.copy` | `sampleCount` échantillons le long du vecteur du voisinage, premier plan / fond par profondeur douce | scène, AOV `motion`, profondeur → `post.motion-blur.out` → scène |
+| `post.dof.tiles-x`, `post.dof.tiles`, `post.dof.dilate` | bornes de la couleur et du CoC par tuile de 16 pixels (une ligne, puis huit lignes), puis des tuiles voisines (rayon ⌈maxCocRadius / 16⌉) : CoC proche maximal et classe de la tuile, nette, bord, unie ou floue (G1441) | → `post.dof.tiles.high`, `.low`, `post.dof.dilated` (RGBA16F) |
+| `post.dof.gather` (deux sorties) | sur les carrés de 64 pixels qui ont une tuile floue (`dof_squares.vert`) ; une tuile unie garde sa couleur sans lire le disque. Disque d'échantillons ; champ proche = échantillons nettement devant le pixel et devant la mise au point, en « scatter-as-gather » (couleur prémultipliée et couverture) ; champ du pixel = autres échantillons qui le couvrent, un fond plus loin borné pour ne pas baver sur un objet plus net | → `post.dof.near`, `post.dof.own` (RGBA16F, demi-résolution ; alpha de `own` : CoC) |
+| `post.dof.composite` | mêmes carrés, mélangés sur place à la scène : net → champ du pixel selon \|CoC\| (agrandissement bilatéral), puis champ proche par-dessus | profondeur, champs → scène |
+| `post.dof.scene`, `post.dof.copy` (scène RGBA32F seulement) | copie de la scène en RGBA16F, où l'effet travaille, puis retour : ni le filtrage ni le mélange ne sont garantis sur RGBA32F | scène → `post.dof.scene` → scène |
+| `post.motion-blur.tiles-x`, `post.motion-blur.tiles` | TileMax séparable : demi-vecteur le plus long par tuile de K = ⌈maxBlurPixels / 2⌉ | AOV `motion` → `post.motion-blur.tiles` (RGBA16F) |
+| `post.motion-blur.neighbor` | NeighborMax : le plus long des 3×3 tuiles voisines, et la longueur du plus court (G1447 : en deçà de 0,95 fois celle-ci, un échantillon compte entier sans lire mouvement ni profondeur) | → `post.motion-blur.neighbor` |
+| `post.motion-blur.reconstruct`, `post.motion-blur.copy` | `sampleCount` échantillons le long du vecteur du voisinage, premier plan / fond par profondeur douce. Caméra immobile (G1444) : seulement les carrés de 64 pixels où un objet bouge (`motion_blur_squares.vert`), remis dans la scène par `copy` ; caméra qui bouge : toute l'image, sans copie sur une scène HDR | scène, AOV `motion`, profondeur → scène |
 
 **Cercle de confusion** (lentille mince) : rayon(z) = K · (1 − S / z), K = ½ · hauteur image / `sensorHeight` · f² / (N (S − f)),
 négatif devant la mise au point, borné à ± `maxCocRadius` ; égal à la moitié du diamètre donné par l'équation des lentilles

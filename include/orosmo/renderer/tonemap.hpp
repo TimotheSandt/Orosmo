@@ -44,6 +44,9 @@ glm::vec3 srgbToLinear(const glm::vec3 &encoded) noexcept;
 // [minLog2, maxLog2] en log2 de la luminance, uniformément (au-dessus : case 255).
 inline constexpr std::uint32_t kHistogramBins = 256;
 std::uint32_t histogramBin(float luminance, float minLog2, float maxLog2) noexcept;
+// G1440 : pas (pixels) entre deux pixels lus par l'histogramme du GPU, dans chaque direction : au moins 256 par côté de l'image, donc
+// tous jusqu'à 511 pixels de petit côté, un sur 25 en 1430 × 1683.
+std::uint32_t histogramStep(std::uint32_t width, std::uint32_t height) noexcept;
 // Moyenne géométrique de la luminance d'un histogramme (centre de chaque case, case 0 exclue) ; exp2(minLog2) si toutes les
 // valeurs sont dans la case 0.
 float histogramAverageLuminance(std::span<const std::uint32_t> bins, float minLog2, float maxLog2) noexcept;

@@ -539,6 +539,63 @@ void main()
         }
     }
 
+    TEST_CASE("G1440 auto exposure on a large picture: one pixel out of histogramStep squared, same exposure as every pixel")
+    {
+        CHECK(rd::histogramStep(40, 24) == 1u);
+        CHECK(rd::histogramStep(1920, 511) == 1u); // tous les pixels jusqu'à 511 de petit côté
+        CHECK(rd::histogramStep(1430, 1683) == 5u);
+        CHECK(rd::histogramStep(1920, 1080) == 4u);
+        // Image difficile : dégradé, colonnes claires d'un pixel tous les quatre pixels (le pas de cette taille), damier d'un pixel, lampe.
+        const Extent2D size{1100, 1030};
+        REQUIRE(rd::histogramStep(size.width, size.height) == 4u);
+        std::vector<glm::vec4> pixels;
+        pixels.reserve(std::size_t{size.width} * size.height);
+        for (std::uint32_t y = 0; y < size.height; ++y)
+        {
+            for (std::uint32_t x = 0; x < size.width; ++x)
+            {
+                float v = 0.02f + 0.6f * static_cast<float>(x) / static_cast<float>(size.width);
+                v = y < 300 && x % 4 == 0 ? 6.0f : v;
+                v = y > 700 && (x + y) % 2 == 0 ? 0.01f : v;
+                v = x > 900 && x < 960 && y > 400 && y < 460 ? 30.0f : v;
+                pixels.push_back({v, v * 0.9f, v * 0.7f, 1.0f});
+            }
+        }
+        FOR_EACH_BACKEND(backend)
+        {
+            PostGpu g(backend);
+            REQUIRE(g.gpu.device);
+            if (!rd::AutoExposureFeature::supportedBy(g.gpu->capabilities()))
+            {
+                MESSAGE("no compute: auto exposure skipped");
+                continue;
+            }
+            const auto feature = tests::valueOf(rd::AutoExposureFeature::create(g.context));
+            const rd::AutoExposureSettings s = feature->settings();
+            std::vector<std::uint32_t> every(rd::kHistogramBins, 0);
+            for (const glm::vec4 &c : pixels)
+            {
+                ++every[rd::histogramBin(rd::luminance(glm::vec3(roundHalf(c))), s.minLog2, s.maxLog2)];
+            }
+            const TextureHandle scene = hdrTexture(g.gpu, size, pixels);
+            runEffects(g, {feature.get()}, scene, Format::kRGBA16Float, size);
+            const auto bins = tests::valueOf(feature->readHistogram());
+            std::uint64_t counted = 0;
+            for (const std::uint32_t n : bins)
+            {
+                counted += n;
+            }
+            CHECK(counted > size.width * size.height / 16 - size.width); // les carrés entamés du bord n'ont pas toujours leur pixel
+            CHECK(counted <= (size.width / 4 + 1) * (size.height / 4 + 1));
+            const float exact = rd::targetExposure(rd::histogramAverageLuminance(every, s.minLog2, s.maxLog2), s.key, s.minEv, s.maxEv);
+            const auto state = tests::valueOf(feature->readExposure());
+            MESSAGE(std::string(tests::backendName(backend)), ": exposure ", state.target, ", every pixel ", exact);
+            CHECK(state.target == doctest::Approx(exact).epsilon(0.005));
+            g.gpu->destroy(scene);
+            g.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("color grading: an identity LUT leaves the image unchanged, a channel-rotating LUT is sampled on the right axes")
     {
         // Image LDR (RGBA8) avec les 256 niveaux par canal : identité = octets identiques.
@@ -756,8 +813,8 @@ void main()
                 CHECK(near(px[k], static_cast<int>(std::lround(expected[k] * 255.0f))));
             }
 
-            // Chaîne complète : ordre scène -> exposition -> bloom -> tonemapping -> LUT -> vignettage -> mise à l'échelle. Le
-            // tonemapping ajoute lui-même le bloom à la scène (G1343) et aucun effet ne recopie la sienne (G1341).
+            // Chaîne complète : ordre scène -> exposition -> bloom -> tonemapping -> mise à l'échelle. Le tonemapping ajoute lui-même le
+            // bloom à la scène (G1343) puis applique LUT et vignettage (G1442), et aucun effet ne recopie la sienne (G1341).
             for (rd::PostEffect *e : std::initializer_list<rd::PostEffect *>{fx.autoExposure, fx.bloom, fx.colorGrading, fx.vignette})
             {
                 if (e != nullptr)
@@ -767,8 +824,7 @@ void main()
             }
             frame();
             const auto order = renderer.renderGraph().executionOrder();
-            std::vector<const char *> chain = {"scene",         "post.bloom.down0", "post.bloom.up0", "post.tonemap", "post.color-grading",
-                                               "post.vignette", "upscale"};
+            std::vector<const char *> chain = {"scene", "post.bloom.down0", "post.bloom.up0", "post.tonemap", "upscale"};
             if (hasAutoExposure)
             {
                 chain.insert(chain.begin() + 1, "post.auto-exposure");
@@ -789,7 +845,8 @@ void main()
                 CHECK(position(order, chain[i]) < position(order, chain[i + 1]));
             }
             CHECK(renderer.renderGraph().culledPasses().empty());
-            for (const char *removed : {"post.bloom.composite", "post.tonemap.copy", "post.color-grading.copy"})
+            for (const char *removed :
+                 {"post.bloom.composite", "post.tonemap.copy", "post.color-grading", "post.color-grading.copy", "post.vignette"})
             {
                 INFO(removed);
                 CHECK_FALSE(contains(order, removed));
@@ -947,6 +1004,82 @@ void main()
         }
     }
 
+    TEST_CASE("G1442 color grading and vignette applied by the tonemapping pass: same picture as their own passes, in their order only")
+    {
+        // LUT qui échange les canaux : l'étalonnage se voit, et il ne commute pas avec le vignettage.
+        rd::ColorLut lut = rd::identityLut(8);
+        for (glm::vec3 &v : lut.values)
+        {
+            v = {v.g * v.g, v.b, v.r * 0.8f + 0.1f};
+        }
+        FOR_EACH_BACKEND(backend)
+        {
+            PostGpu g(backend);
+            REQUIRE(g.gpu.device);
+            const auto set = [&](BrightScene &s, bool grading, bool vignette)
+            {
+                REQUIRE(s.fx.colorGrading->setLut(lut).has_value());
+                s.fx.colorGrading->setStrength(0.75f);
+                s.fx.colorGrading->setEnabled(grading);
+                s.fx.vignette->settings().intensity = 0.8f;
+                s.fx.vignette->setEnabled(vignette);
+            };
+            BrightScene plain(g);
+            const auto without = plain.render();
+            BrightScene merged(g);
+            // Un plugin qui peut toucher à la scène entre le tonemapping et eux : chacun garde sa passe, comme avant.
+            BrightScene separate(g);
+            const auto kept = separate.fx;
+            separate.renderer->removeFeature(rd::ColorGradingFeature::kName);
+            separate.renderer->removeFeature(rd::VignetteFeature::kName);
+            REQUIRE(separate.renderer->addFeature(std::make_unique<Neighbour>("test.touches", true)).has_value());
+            separate.fx.colorGrading = static_cast<rd::ColorGradingFeature *>(
+                tests::valueOf(separate.renderer->addFeature(tests::valueOf(rd::ColorGradingFeature::create(g.context)))));
+            separate.fx.vignette = static_cast<rd::VignetteFeature *>(
+                tests::valueOf(separate.renderer->addFeature(tests::valueOf(rd::VignetteFeature::create(g.context)))));
+            CHECK(kept.tonemap == separate.fx.tonemap);
+            for (const auto &[grading, vignette] : {std::pair{true, false}, std::pair{false, true}, std::pair{true, true}})
+            {
+                CAPTURE(grading);
+                CAPTURE(vignette);
+                set(merged, grading, vignette);
+                set(separate, grading, vignette);
+                const auto a = merged.render();
+                const auto b = separate.render();
+                const int worst = worstDifference(a, b);
+                MESSAGE(std::string(tests::backendName(backend)), " grading ", grading, ", vignette ", vignette, ": worst difference ",
+                        worst, "/255");
+                CHECK(worst <= 1);
+                CHECK(worstDifference(a, without) > 10); // les effets se voient
+                CHECK_FALSE(contains(merged.order(), "post.color-grading"));
+                CHECK_FALSE(contains(merged.order(), "post.vignette"));
+                CHECK(contains(separate.order(), "post.color-grading") == grading);
+                CHECK(contains(separate.order(), "post.vignette") == vignette);
+            }
+            // Un réglage changé se voit à l'image suivante, graphe gardé ou non ; une LUT remplacée aussi.
+            merged.fx.vignette->settings().intensity = 0.0f;
+            merged.fx.colorGrading->setStrength(0.0f);
+            CHECK(worstDifference(merged.render(), without) <= 1);
+            merged.fx.colorGrading->setStrength(1.0f);
+            REQUIRE(merged.fx.colorGrading->setLut(rd::identityLut(16)).has_value());
+            CHECK(worstDifference(merged.render(), without) <= 1);
+            // Vignettage enregistré avant l'étalonnage : seul le premier est pris, l'ordre demandé reste.
+            merged.renderer->removeFeature(rd::ColorGradingFeature::kName);
+            merged.fx.colorGrading = static_cast<rd::ColorGradingFeature *>(
+                tests::valueOf(merged.renderer->addFeature(tests::valueOf(rd::ColorGradingFeature::create(g.context)))));
+            merged.render();
+            CHECK(contains(merged.order(), "post.color-grading"));
+            CHECK_FALSE(contains(merged.order(), "post.vignette"));
+            // Sans tonemapping : passes séparées.
+            merged.fx.tonemap->setEnabled(false);
+            merged.fx.bloom->setEnabled(false);
+            merged.render();
+            CHECK(contains(merged.order(), "post.color-grading"));
+            CHECK(contains(merged.order(), "post.vignette"));
+            g.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("G1341 effects that replace the scene swap two scene colors: no copy pass, same handles in turn, second one released")
     {
         FOR_EACH_BACKEND(backend)
@@ -961,8 +1094,12 @@ void main()
             CHECK(a != b);
             CHECK(s.render() == first);
             CHECK(s.renderer->sceneTarget().color(0) == a);
-            // La cible de scène porte l'image finie (saveColorPng, readImage).
-            s.fx.colorGrading->setEnabled(true); // LUT identité, second remplacement
+            // La cible de scène porte l'image finie (saveColorPng, readImage). Étalonnage enregistré après un plugin qui peut toucher à la
+            // scène : il garde sa passe (G1442), second remplacement.
+            s.renderer->removeFeature(rd::ColorGradingFeature::kName);
+            REQUIRE(s.renderer->addFeature(std::make_unique<Neighbour>("test.touches", true)).has_value());
+            s.fx.colorGrading = static_cast<rd::ColorGradingFeature *>( // LUT identité
+                tests::valueOf(s.renderer->addFeature(tests::valueOf(rd::ColorGradingFeature::create(g.context)))));
             const auto graded = s.render();
             CHECK(worstDifference(graded, first) <= 1);
             CHECK_FALSE(contains(s.order(), "post.color-grading.copy"));
@@ -1020,10 +1157,15 @@ void main()
                 s.renderer->setRenderIntoOutput(true);
                 s.fx.autoExposure->setEnabled(false);
             }
-            // Un effet après lui, ou un plugin qui peut toucher à la scène : chemin habituel ; un plugin neutre : droit dans la sortie.
+            // Un plugin qui peut toucher à la scène après lui : chemin habituel ; un plugin neutre, ou un effet qu'il applique lui-même
+            // (G1442) : droit dans la sortie.
             s.fx.vignette->setEnabled(true);
-            s.render();
+            const auto vignetted = s.render();
+            CHECK_FALSE(contains(s.order(), "upscale"));
+            s.renderer->setRenderIntoOutput(false);
+            CHECK(worstDifference(vignetted, s.render()) <= 1);
             CHECK(contains(s.order(), "upscale"));
+            s.renderer->setRenderIntoOutput(true);
             s.fx.vignette->setEnabled(false);
             REQUIRE(s.renderer->addFeature(std::make_unique<Neighbour>("test.neutral", false)).has_value());
             s.render();

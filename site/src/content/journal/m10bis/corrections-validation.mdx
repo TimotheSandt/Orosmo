@@ -300,6 +300,38 @@ lisent maintenant la carte ensemble, puis la profondeur ensemble.
 
 L'image ne change pas : 1/255 d'écart au plus.
 
+## Un flou qui ne calcule que ce qui est flou
+
+La profondeur de champ (*depth of field*) lisait 48 points autour de chaque pixel, même là où l'image est nette, et même au milieu d'un ciel
+uni où les 48 points ont la même couleur. L'image est maintenant découpée en tuiles de 16 pixels. Une tuile nette n'est ni floutée ni réécrite ;
+une tuile dont tout le voisinage a la même couleur garde sa couleur ; le reste est flouté comme avant.
+
+Le flou de mouvement (*motion blur*) suit la même idée : quand la caméra ne bouge pas, seuls les carrés de l'image où un objet se déplace
+sont recalculés. Quand elle bouge, tout bouge souvent ensemble : le calcul le reconnaît, et lit alors trois fois moins de choses.
+
+L'exposition automatique (*auto exposure*), elle, comptait la lumière de chaque pixel pour régler la luminosité de l'image, comme l'œil
+s'habitue à une pièce sombre. Un pixel sur vingt-cinq suffit : l'exposition trouvée est la même à 0,01 % près dans les scènes mesurées. Les pixels lus changent
+de place d'un carré à l'autre, sinon des rayures régulières pourraient être toutes comptées, ou toutes oubliées.
+
+Enfin, l'étalonnage des couleurs (*color grading*) et le vignettage ne demandent plus chacun une passe sur toute l'image : le tonemapping, qui
+passe déjà sur chaque pixel, les applique au passage.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, tours entrelacés, ramenés à la même fréquence du GPU ; temps ajouté à l'image par l'effet" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU de l'effet | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Profondeur de champ | 1,62 | 0,81 |
+| Exposition automatique | 1,35 | 0,07 |
+| Flou de mouvement, caméra immobile | 0,33 | 0,14 |
+| Flou de mouvement, caméra qui tourne | 1,76 | 1,08 |
+| Étalonnage et vignettage | 0,39 | 0,06 |
+| Image entière avec les cinq effets et le bloom | 5,15 | 2,42 |
+
+</Mesures>
+
+L'image ne change pas : 1/255 d'écart au plus. Une scène très texturée gagne moins sur la profondeur de champ (1,61 → 1,04 ms avec mille petits cubes de couleurs), puisque peu de ses
+tuiles sont unies.
+
 ## Moins de travail pour le processeur
 
 En debug, le processeur limitait la scène `lighting`, pas le GPU. Un profil a montré une cause inattendue : pour chaque commande,

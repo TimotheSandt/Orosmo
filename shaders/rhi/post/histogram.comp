@@ -1,5 +1,7 @@
 #version 450
 // REN-18 : histogramme de la luminance de la scène (256 cases en log2), par tuiles de 16×16 en mémoire partagée.
+// G1440 : un pixel lu par carré de `pas` × `pas`, décalé d'un carré à l'autre : chaque position dans le carré est lue aussi souvent
+// que les autres, un motif régulier (rayures, damier) compte donc à sa juste part. Pas de 1 : tous les pixels.
 #include "post_common.glsl"
 
 layout(local_size_x = 16, local_size_y = 16) in;
@@ -8,7 +10,8 @@ layout(set = 0, binding = 1, std430) buffer Histogram { uint bins[256]; };
 
 layout(push_constant) uniform Push
 {
-    vec4 params; // x : log2 minimal, y : log2 maximal, zw : taille de la scène
+    vec4 params;   // x : log2 minimal, y : log2 maximal, zw : taille de la scène
+    vec4 sampling; // x : pas (histogramStep, tonemap.hpp)
 } pc;
 
 shared uint localBins[256];
@@ -19,7 +22,9 @@ void main()
     localBins[index] = 0u;
     memoryBarrierShared();
     barrier();
-    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    int stride = int(pc.sampling.x);
+    ivec2 square = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 texel = square * stride + square.yx % stride;
     if (texel.x < int(pc.params.z) && texel.y < int(pc.params.w))
     {
         vec3 rgb = texelFetch(scene, texel, 0).rgb;

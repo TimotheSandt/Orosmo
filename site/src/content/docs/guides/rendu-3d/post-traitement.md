@@ -246,7 +246,8 @@ une rotation de la caméra (G1031).
 ## Ordre des effets
 
 L'ordre des passes est l'ordre d'enregistrement. `addPostEffects` enregistre : exposition automatique, bloom, tonemapping,
-étalonnage, vignettage. Enregistrez-le après les plugins qui complètent la scène (transparents, 2D dans le monde), après le
+étalonnage, vignettage. L'étalonnage et le vignettage placés juste après le tonemapping sont appliqués dans sa passe : ils ne coûtent
+presque rien, tant qu'aucun plugin qui touche à la scène ne s'intercale. Enregistrez-le après les plugins qui complètent la scène (transparents, 2D dans le monde), après le
 TAA et des effets de caméra (`addCameraEffects`), et avant FXAA ou SMAA et l'interface (voir
 [Anticrénelage](/guides/rendu-3d/anticrenelage/)). La démo retire puis
 réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le dernier.
@@ -257,8 +258,10 @@ réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le derni
   Aucun effet ne s'exécute après la mise à l'échelle (grain de film, G1083). Une seule caméra par scène dans l'API simple : la
   profondeur de champ est réglée pour le jeu, pas par caméra. Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
 - Sur une scène HDR, un effet remplace la scène sans recopie, et le tonemapping ajoute lui-même le bloom ; sur une scène RGBA8, chaque
-  effet qui relit la scène recopie encore son résultat (une copie plein écran par effet).
-- L'exposition automatique mesure toute l'image, sans pondération au centre.
+  effet qui relit la scène recopie encore son résultat (une copie plein écran par effet), sauf la profondeur de champ et, caméra immobile,
+  le flou de mouvement, qui n'écrivent que les parties floues ou en mouvement.
+- L'exposition automatique mesure l'image entière, sans pondération au centre. Elle lit un pixel sur quelques-uns, répartis régulièrement
+  (au moins 256 par côté) : l'exposition obtenue est la même à une fraction de pour cent près.
 - Pas de sortie HDR vers l'écran (PQ, scRGB).
 
 Détail et suivi : [État du projet](/projet/etat/).

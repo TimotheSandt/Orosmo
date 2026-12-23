@@ -352,6 +352,44 @@ du report, la pyramide y coûte autant qu'avant (0,06).
 Image par défaut : 65 pixels sur 2,4 millions au-delà d'un niveau, 9 au-delà de 8, 16/255 au plus. Avec les guides : 13 pixels de plus
 d'un niveau d'écart avec elle, 18/255 au plus.
 
+### Profondeur de champ, exposition automatique, flou de mouvement (2026-12-23, G1440 à G1447)
+
+Une pièce, neuf blocs, soleil et bloom ; Vulkan, release, 1430 × 1683, sans fenêtre, 10e centile GPU, médiane de trois tours en ordre inversé. La
+machine compilait en même temps : chaque temps est divisé par celui de `post.bloom.down0` (passe non touchée) du même lancement, puis multiplié
+par sa valeur machine calme (0,174 ms). Profondeur de champ : mise au point à 16 m, f/1.4, 85 mm.
+
+| Effet | Passes de l'effet, avant | Après | Total des passes, avant | Après |
+| --- | ---: | ---: | ---: | ---: |
+| Profondeur de champ, presque toute l'image floue | 1,62 ms | **0,81** | 2,72 ms | 1,90 |
+| La même, 1000 petits cubes de couleurs (peu de zones unies) | 1,61 | **1,04** | 2,80 | 2,21 |
+| La même, tout au point (f/22) | 0,91 | **0,32** | 2,02 | 1,44 |
+| Exposition automatique | 1,35 | **0,07** | 2,34 | 1,05 |
+| Flou de mouvement, caméra immobile | 0,33 | **0,14** | 1,63 | 1,45 |
+| Flou de mouvement, caméra qui tourne | 1,76 | **1,08** | 2,87 | 2,21 |
+| Étalonnage et vignettage, après le tonemapping (copie finale comprise) | 0,39 | **0,06** | 1,38 | 1,05 |
+| Les cinq ensemble, caméra immobile, avec le bloom | | | 5,15 | **2,42** |
+
+Image : 1/255 d'écart au plus, aucun pixel au-delà, dans toutes ces configurations. Exposition obtenue : la même à 0,01 % près dans une scène
+sombre, une scène claire et le passage de l'une à l'autre ; −0,15 % sur une image faite exprès (rayures au pas de lecture, damier d'un pixel).
+
+**À retenir** :
+- Le flou de la profondeur de champ est limité par ses lectures : sin et cos remplacés par une rotation, rien ; deux fois moins
+  d'échantillons, −47 %. Le gain vient des lectures évitées (tuile nette ou unie), sans toucher au nombre d'échantillons.
+- Réduire l'image en tuiles : une petite cible où chaque pixel fait 64 lectures à la suite n'occupe pas le GPU. En deux passes (une ligne,
+  puis huit), la même réduction passe de 0,086 à 0,057 ms ; en sens inverse, réunir les deux passes du flou de mouvement les a fait
+  passer de 0,10 à 0,21 ms.
+
+**Essayé sans le garder** :
+
+| Essai | Résultat |
+| --- | --- |
+| Bloom : dernier agrandissement filtré d'avance à demi-résolution, une lecture par pixel au tonemapping (G1445) | `post.tonemap` −0,056 ms, passe de plus +0,072 |
+| Profondeur de champ : couleurs « unies » à 1/64 près au lieu de 1/128 | `post.dof.gather` 0,287 → 0,285 ms : rien |
+| Flou de mouvement : TileMax en une passe, quatre pixels par lecture | 0,10 → 0,21 ms |
+
+**Budget proposé** à cette taille : profondeur de champ ≤ 1,1 ms, exposition automatique ≤ 0,1 ms, flou de mouvement ≤ 0,2 ms caméra immobile
+et ≤ 1,2 ms caméra qui bouge.
+
 ### Cibles de la scène, verre et marche des réflexions (2026-12-22, G1381, G1410 à G1417)
 
 Scène `lighting`, tous les effets, release, 1430 × 1683, sans fenêtre, 10e centile GPU de 300 images, cinq tours (OpenGL : trois) dont l'ordre
