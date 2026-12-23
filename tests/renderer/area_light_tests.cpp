@@ -1486,6 +1486,75 @@ TEST_SUITE("renderer/area-light")
         }
     }
 
+    TEST_CASE("G1380 a frame whose draws use two LightManagers: no refusal, the picture of every pixel computed, no tile afterwards")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            for (const bool edges : {false, true}) // les bords à part écrivent aussi dans la texture des tuiles
+            {
+                CAPTURE(edges);
+                Plane f(backend);
+                REQUIRE(f.gpu.device);
+                auto other = rd::LightManager::create(*f.gpu.device);
+                REQUIRE(other.has_value());
+                for (int i = 0; i < 4; ++i)
+                {
+                    const float x = -2.0f + 1.3f * static_cast<float>(i);
+                    f.lights->addLight(
+                        rd::rectLight({.position = {x, 1.2f, 0.5f}, .direction = {0.2f, -1, 0}, .width = 0.8f, .intensity = 3.0f}));
+                    other->addLight(rd::pointLight({.position = {x, 1.5f, 1.0f}, .color = {0, 1, 0}, .intensity = 1.0f, .range = 8.0f}));
+                }
+                REQUIRE(f.lights->upload().has_value());
+                REQUIRE(other->upload().has_value());
+                rd::MeshBuilder ball(rd::MeshLayout::kColored);
+                ball.addSphere(glm::vec3(0.5f), glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), {0.3f, 0.5f, 0.6f});
+                auto mesh = ball.create(*f.gpu.device);
+                REQUIRE(mesh.has_value());
+                f.renderer->setHalfAreaMinimum({.alone = 2, .edges = edges ? 2u : 100u});
+                const auto picture = [&](bool two)
+                {
+                    f.gpu.run(
+                        [&](CommandEncoder &e)
+                        {
+                            f.renderer->setLights(&*f.lights);
+                            REQUIRE(f.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                            REQUIRE(f.renderer->setCamera(f.camera).has_value());
+                            REQUIRE(f.renderer->drawMesh(*f.ground).has_value());
+                            if (two)
+                            {
+                                f.renderer->setLights(&*other);
+                            }
+                            REQUIRE(f.renderer->drawMesh(*mesh).has_value());
+                            f.renderer->setLights(&*f.lights);
+                            auto ended = f.renderer->endFrame({f.output, Format::kRGBA8Unorm, {kWidth, kHeight}});
+                            INFO((ended ? std::string() : ended.error().message));
+                            REQUIRE(ended.has_value());
+                        });
+                    auto image = rd::readImage(*f.gpu.device, f.renderer->sceneTarget().color(0));
+                    REQUIRE(image.has_value());
+                    return std::move(*image);
+                };
+                const rd::Image whole = picture(true);
+                f.renderer->setHalfAreaLights(true);
+                (void)picture(false);
+                CHECK(f.renderer->halfLightingTiles() != 0); // un seul : la tuile
+                for (int i = 0; i < 2; ++i)                  // l'image où on le découvre, puis une image sans tuile
+                {
+                    const auto diff = rd::compareImages(whole, picture(true), 1);
+                    REQUIRE(diff.has_value());
+                    CHECK(diff->outOfTolerance == 0);
+                }
+                CHECK(f.renderer->halfLightingTiles() == 0);
+                (void)picture(false);
+                CHECK(f.renderer->halfLightingTiles() == 0); // elle ne revient pas d'elle-même
+                f.renderer->setHalfAreaLights(true);
+                (void)picture(false);
+                CHECK(f.renderer->halfLightingTiles() != 0);
+                f.gpu.expectNoValidationErrors();
+            }
+        }
+    }
+
     TEST_CASE("G1470 half resolution also holds the point and spot lights without a shadow: almost the same picture, forward and forward+, "
               "with and without area lights; both kinds add up towards the number of lights the tile is made from")
     {

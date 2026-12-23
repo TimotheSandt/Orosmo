@@ -198,9 +198,10 @@ Hit trace(SsrRay ray, int steps, float thickness)
             }
             else
             {
-                // Rien à toucher avant la plus proche (ou, en revenant, la plus lointaine) : le rayon y va tout droit, puis descend.
+                // Rien à toucher avant la plus proche (ou, en revenant, la plus lointaine) : le rayon y va tout droit, puis descend. À
+                // profondeur constante, il peut toucher dès maintenant : il descend sur place.
                 float plane = s.y < 0.0 ? range.x : range.y;
-                t = min(max(t, (plane - s.x) * invS), tEnd);
+                t = abs(s.y) < 1e-20 ? t : min(max(t, (plane - s.x) * invS), tEnd);
                 texel = ivec2(p0 + d * t);
                 --level;
                 parentFailed = true;

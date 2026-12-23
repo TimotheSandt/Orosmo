@@ -282,7 +282,10 @@ bool SceneRenderer::halfAreaPays() const noexcept
     return share >= (halfAreaKept_ != 0 ? 0.75 * wanted : wanted);
 }
 
-bool SceneRenderer::wantsHalfAreaTile() const noexcept { return halfAreaLights_ && (halfAreaKept_ != 0 || halfAreaPays()); }
+bool SceneRenderer::wantsHalfAreaTile() const noexcept
+{
+    return halfAreaLights_ && !severalLights_ && (halfAreaKept_ != 0 || halfAreaPays());
+}
 
 bool SceneRenderer::halfAreaEdgesPay() const noexcept
 {
@@ -727,7 +730,10 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     {
         keepAreaLights(); // avant revision(), plus bas
     }
-    halfAreaKept_ = !halfAreaLights_ ? 0 : halfAreaPays() ? kHalfAreaKeptFrames : halfAreaKept_ - std::min(halfAreaKept_, 1u);
+    severalLights_ = severalLights_ || std::exchange(halfEmptied_, false);
+    halfAreaKept_ = !halfAreaLights_ || severalLights_ ? 0
+                    : halfAreaPays()                   ? kHalfAreaKeptFrames
+                                                       : halfAreaKept_ - std::min(halfAreaKept_, 1u);
     halfEdgesKept_ = halfAreaKept_ == 0 ? 0 : halfAreaEdgesPay() ? kHalfAreaKeptFrames : halfEdgesKept_ - std::min(halfEdgesKept_, 1u);
     aovActive_ = activeAovs();
     if (aovActive_.count() + 1 > device_.capabilities().maxColorAttachments)
@@ -2509,6 +2515,16 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     {
         return r;
     }
+    const bool severalLights =
+        std::ranges::any_of(draws_, [frameLights = &activeLights()](const SceneDraw &draw) { return draw.lights != frameLights; });
+    halfEmptied_ = severalLights && halfTiles_ != 0 && featureHalfTiles() == 0 && halfEdges_ == HalfLightingEdges::kExact;
+    half_.setEmptied(halfEmptied_);
+    if (halfEmptied_)
+    {
+        LOG_WARNING(
+            "SceneRenderer: draws of one frame use several LightManagers: their lights are computed for each pixel, no longer at half "
+            "resolution (setHalfAreaLights)");
+    }
     if (auto r = buildGraph(output, hadHistory); !r)
     {
         return r;
@@ -2520,18 +2536,12 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     }
     // Les liaisons des plugins (clusters du forward+, REN-04) sont calculées pour les lumières actives à endFrame : un dessin
     // enregistré avec un autre LightManager lirait des listes d'indices d'un autre tampon. Refusé plutôt que rendu faux.
-    if (!featureFrameBindings_.empty())
+    if (severalLights && std::ranges::any_of(featureFrameBindings_, [this](const rhi::BindGroupEntry &entry)
+                                             { return !halfEmptied_ || entry.binding != kHalfLightingBinding; }))
     {
-        LightManager *frameLights = &activeLights();
-        for (const SceneDraw &draw : draws_)
-        {
-            if (draw.lights != frameLights)
-            {
-                return makeError(ErrorCode::kUnsupported,
-                                 "SceneRenderer::endFrame: plugin frame bindings (forward+ clusters) are built for the lights "
-                                 "active at endFrame; a draw was recorded with another LightManager");
-            }
-        }
+        return makeError(ErrorCode::kUnsupported,
+                         "SceneRenderer::endFrame: plugin frame bindings (forward+ clusters) are built for the lights "
+                         "active at endFrame; a draw was recorded with another LightManager");
     }
     if (graphImports_.sceneReplaced)
     {

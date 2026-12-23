@@ -600,6 +600,28 @@ TEST_SUITE("renderer/ssr")
         CHECK_FALSE(rd::ssrTraceLinear(miss, scene.depth, 64, 0.5f).hit);
         CHECK_FALSE(rd::ssrTraceHiZ(miss, pyramid, farthest, 256, 0.5f).hit);
     }
+
+    TEST_CASE("G1354 SSR Hi-Z: a ray of constant depth touches the surface of its own depth beside it, not only what comes after")
+    {
+        rd::SsrDepthImage image;
+        image.width = 8;
+        image.height = 8;
+        image.depth.assign(64, 20.0f);
+        for (std::size_t y = 0; y < 8; ++y)
+        {
+            image.depth[y * 8] = 10.0f; // les deux premières colonnes, à la profondeur du rayon
+            image.depth[y * 8 + 1] = 10.0f;
+        }
+        rd::SsrRay ray;
+        ray.s0 = {0.5f / 8.0f, 0.5f};
+        ray.s1 = {7.5f / 8.0f, 0.5f};
+        ray.q0 = ray.q1 = -10.0f;
+        ray.tMax = 1.0f;
+        ray.valid = true;
+        const rd::SsrHit hit = rd::ssrTraceHiZ(ray, rd::ssrBuildPyramid(image), rd::ssrBuildFarthestPyramid(image), 32, 0.5f);
+        REQUIRE(hit.hit);
+        CHECK(static_cast<int>(hit.uv.x * 8.0f) == 1);
+    }
 }
 
 TEST_SUITE("renderer/ssr")

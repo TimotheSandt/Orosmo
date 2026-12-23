@@ -18,7 +18,7 @@ layout(push_constant) uniform HalfPush
     uint tileWidth;
     uint tileHeight;
     uint offsetX;
-    uint pad;
+    uint emptied; // non nul : l'image ne se sert pas des tuiles (HalfLighting::setEmptied)
 } halfPush;
 
 // Surface vue par le pixel (2x, 2y) de la scène, dans le repère des shaders. Faux : hors de la tuile ou pas de géométrie (`inTile`).
