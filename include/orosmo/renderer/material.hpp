@@ -32,6 +32,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -200,6 +201,7 @@ class PbrMaterial
     // REN-11 : instance qui partage textures et variante, avec ses propres paramètres (son propre tampon et son groupe).
     core::Result<std::shared_ptr<PbrMaterial>> instantiate(const PbrParams &params, std::string name = {}) const;
     // Change les paramètres (envoi ordonné : les images en vol gardent les anciens).
+    // Un matériau qui partage son groupe (`PbrMaterialPool`) reçoit d'abord le sien : `group()` change, les autres gardent le leur.
     core::Result<> setParams(const PbrParams &params);
     // Recrée le groupe 1 (ex. après un changement d'atlas d'ombres) ; `shadows` nul retire la réception, et `features()` suit
     // (bit kPbrShadows). En cas de succès, l'ancien groupe est DÉTRUIT : tout maillage qui l'a reçu par `group()` doit recevoir
@@ -215,7 +217,7 @@ class PbrMaterial
     // Limite connue : le matériau ne connaît pas ses maillages ; c'est l'appelant qui les met à jour.
     core::Result<> rebuild(const ShadowFeature *shadows);
 
-    rhi::BindGroupHandle group() const noexcept { return group_; }
+    rhi::BindGroupHandle group() const noexcept { return resources_ ? resources_->group : rhi::BindGroupHandle{}; }
     std::uint32_t features() const noexcept { return features_; }
     const PbrParams &params() const noexcept { return desc_.params; }
     const PbrMaterialDesc &desc() const noexcept { return desc_; }
@@ -229,14 +231,32 @@ class PbrMaterial
     static constexpr std::size_t kParamsBlockSize = 160;
 
   private:
+    friend class PbrMaterialPool;
     PbrMaterial() = default;
+    // Tampon des paramètres et groupe 1, communs aux matériaux identiques d'un `PbrMaterialPool`.
+    struct Resources
+    {
+        explicit Resources(rhi::Device &device) : device(device) {}
+        ~Resources() { device.destroy(group); }
+        Resources(const Resources &) = delete;
+        Resources &operator=(const Resources &) = delete;
+        rhi::Device &device;
+        GpuBuffer params;
+        rhi::BindGroupHandle group;
+        std::vector<rhi::BindGroupEntry> entries;        // liaisons du groupe, sauf les paramètres
+        std::array<std::byte, kParamsBlockSize> block{}; // contenu de `params`
+    };
+    // Matériau vérifié, sans tampon ni groupe.
+    static core::Result<std::shared_ptr<PbrMaterial>> describe(rhi::Device &device, PbrMaterialDesc desc,
+                                                               std::shared_ptr<const PbrDefaults> defaults);
+    std::vector<rhi::BindGroupEntry> bindings(const ShadowFeature *shadows) const; // sauf les paramètres
+    core::Result<> createParams();
     core::Result<> buildGroup(const ShadowFeature *shadows);
 
     rhi::Device *device_ = nullptr;
     PbrMaterialDesc desc_;
     std::shared_ptr<const PbrDefaults> defaults_;
-    GpuBuffer params_;
-    rhi::BindGroupHandle group_;
+    std::shared_ptr<Resources> resources_;
     std::uint32_t features_ = 0;
     const ShadowFeature *shadows_ = nullptr;
 };
@@ -268,6 +288,19 @@ class PbrShaderCache
     std::uint32_t limitOverride_ = 0;
     bool warnedTextureLimit_ = false;
     std::map<std::pair<std::uint32_t, std::vector<Define>>, std::shared_ptr<ShaderProgram>> programs_;
+};
+
+// Matériaux des copies d'un même modèle (G1461) : `create` rend un matériau à part (ses paramètres se changent sans toucher aux
+// autres), mais ceux dont les paramètres et les liaisons sont les mêmes partagent un tampon et un groupe 1, tant qu'aucun ne change :
+// leurs dessins se regroupent. Rien n'est gardé vivant ici.
+class PbrMaterialPool
+{
+  public:
+    core::Result<std::shared_ptr<PbrMaterial>> create(rhi::Device &device, PbrMaterialDesc desc,
+                                                      std::shared_ptr<const PbrDefaults> defaults, const ShadowFeature *shadows = nullptr);
+
+  private:
+    std::vector<std::weak_ptr<PbrMaterial::Resources>> held_;
 };
 
 // Disposition des sommets des maillages PBR (Mesh::create) : position 3, normale 3, uv 2, tangente 4 (w = signe), couleur 4.

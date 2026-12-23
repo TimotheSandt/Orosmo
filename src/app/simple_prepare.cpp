@@ -160,7 +160,7 @@ struct ReadJob
     std::shared_ptr<const au::Clip> clip;
     std::shared_ptr<const as::DecodedTexture> texture;
     std::vector<ReadImage> images;
-    std::vector<std::pair<const as::Model *, as::Model>> toMake; // copies made on the thread, moved into the models made
+    std::vector<std::shared_ptr<const as::Model>> toMake; // the models to make : one entry per copy, their data is shared (G1461)
     std::vector<std::pair<std::string, std::shared_ptr<const as::LoadedObject>>> shapeTextures; // `asset:<name>` of `spawnFile`
 };
 
@@ -218,8 +218,7 @@ struct Reader
         for (const auto &[pointer, wanted] : counts)
         {
             decodeImages(job, *wanted.first);
-            for (int i = 0; i < wanted.second; ++i)
-                job.toMake.emplace_back(pointer, as::Model(*wanted.first));
+            job.toMake.insert(job.toMake.end(), static_cast<std::size_t>(std::max(wanted.second, 0)), wanted.first);
         }
     }
 
@@ -247,8 +246,7 @@ struct Reader
                 }
                 job.model = std::make_shared<const as::Model>(std::move(*loaded));
                 decodeImages(job, *job.model);
-                for (int i = 0; i < copies; ++i)
-                    job.toMake.emplace_back(job.model.get(), as::Model(*job.model));
+                job.toMake.insert(job.toMake.end(), static_cast<std::size_t>(std::max(copies, 0)), job.model);
                 return;
             }
             case Preload::Kind::Object:
@@ -825,15 +823,15 @@ void Game::jobSteps(detail::ReadJob &job, detail::Prepared &made, as::TextureCac
                 made.groups[job.key] = job.group;
             return orosmo::core::Result<>{};
         });
-    for (auto &[data, copy] : job.toMake)
+    for (const std::shared_ptr<const as::Model> &data : job.toMake)
         steps.emplace_back(
-            [this, &made, data, &copy, &job]() -> orosmo::core::Result<>
+            [this, &made, data, &job]() -> orosmo::core::Result<>
             {
-                auto handle = app_->addAnimatedModel(std::move(copy));
+                auto handle = app_->addAnimatedModel(data);
                 if (!handle)
                     return orosmo::core::makeError(handle.error().code,
                                                    std::string(kindName(job.kind)) + " " + job.name + ": " + handle.error().message);
-                made.ready[data].push_back(*handle);
+                made.ready[data.get()].push_back(*handle);
                 return {};
             });
     for (const auto &[name, object] : job.shapeTextures)
@@ -1615,7 +1613,7 @@ orosmo::core::Result<ModelHandle> Game::modelFromData(Scene &owner, const std::s
                 return handle;
             }
         }
-    return app_->addAnimatedModel(as::Model(*data));
+    return app_->addAnimatedModel(data);
 }
 
 orosmo::core::Result<ModelHandle> Game::modelFromFile(Scene &owner, const std::filesystem::path &file)

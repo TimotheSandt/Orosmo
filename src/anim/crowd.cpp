@@ -157,7 +157,7 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         Batch batch;
         batch.mesh = &render.mesh(item.mesh);
         batch.program = *program;
-        batch.material = material->group();
+        batch.material = material;
         batch.cull = material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack;
         batch.influences = std::move(*buffer);
         out->batches_.push_back(std::move(batch));
@@ -456,7 +456,7 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
             }
             Command c;
             c.pipeline = *pipeline;
-            c.material = batch.material;
+            c.material = batch.material->group();
             c.pushConstants = renderer::instancedPushConstants(pipelines_, *pipeline, renderer::InstanceMaterial{}, lines);
             c.vertices = batch.mesh->vertexBuffer();
             c.influences = batch.influences.handle();

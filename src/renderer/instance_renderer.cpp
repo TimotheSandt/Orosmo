@@ -411,6 +411,7 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
         rhi::BufferHandle vertexBuffer;
         rhi::BufferHandle indexBuffer;
         std::uint32_t indexCount = 0;
+        std::int32_t baseVertex = 0; // Mesh::vertexOffset
         std::uint32_t instanceCount = 0;
         std::uint32_t firstInstance = 0;
     };
@@ -453,6 +454,7 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
             command.vertexBuffer = mesh.vertexBuffer();
             command.indexBuffer = mesh.indexBuffer();
             command.indexCount = mesh.indexCount();
+            command.baseVertex = mesh.vertexOffset();
             command.instanceCount = batch.instanceCount;
             command.firstInstance = batch.firstInstance;
             if (prepass)
@@ -505,7 +507,7 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
                 e.setVertexBuffer(0, c.vertexBuffer);
                 e.setVertexBuffer(1, instances);
                 e.setIndexBuffer(c.indexBuffer, rhi::IndexType::kUint32);
-                e.drawIndexed(c.indexCount, c.instanceCount, 0, 0, c.firstInstance);
+                e.drawIndexed(c.indexCount, c.instanceCount, 0, c.baseVertex, c.firstInstance);
             }
             return {};
         };

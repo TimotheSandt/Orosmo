@@ -44,6 +44,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -100,6 +101,11 @@ class AnimatedModel
     // Depuis un modèle déjà en mémoire (chargeur partagé).
     static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader,
                                                                assets::Model model, const AnimatedModelOptions &options = {});
+    // G1461 : depuis des données partagées avec d'autres copies (`ModelLoader::loadShared`), sans les recopier ; une copie qui change
+    // un matériau reçoit d'abord les siennes. Les fabriques par fichier passent par là.
+    static core::Result<std::unique_ptr<AnimatedModel>> create(const renderer::RenderContext &context, assets::ModelLoader &loader,
+                                                               std::shared_ptr<const assets::Model> model,
+                                                               const AnimatedModelOptions &options = {});
 
     AnimatedModel(const AnimatedModel &) = delete;
     AnimatedModel &operator=(const AnimatedModel &) = delete;
@@ -176,6 +182,8 @@ class AnimatedModel
 
     // Skinning GPU : enregistre les dispatchs (hors passe de rendu), à soumettre avant les dessins. Rien en repli CPU.
     core::Result<> dispatch(rhi::CommandEncoder &encoder);
+    // G1461 : `dispatch` de plusieurs modèles, un envoi et un dispatch pour toutes les copies d'un même personnage.
+    static core::Result<> dispatchAll(rhi::CommandEncoder &encoder, std::span<const AnimatedModel *const> models);
     // Un dessin par (nœud, primitive) ; entre `SceneRenderer::setCamera` et `endFrame`.
     // Rien n'est dessiné tant que `texturesStale()` (une texture liée a été remplacée et le modèle pas encore reconstruit).
     core::Result<> draw(renderer::SceneRenderer &scene, const renderer::Camera &camera);
@@ -222,7 +230,7 @@ class AnimatedModel
     int addTexture(assets::ImageData image);
 
     SkinningPath skinningPath() const noexcept { return skinned_ ? SkinningPath::kGpu : SkinningPath::kCpu; }
-    const assets::Model &model() const noexcept { return model_; }
+    const assets::Model &model() const noexcept { return *model_; }
     assets::RenderModel &renderModel() noexcept { return *render_; }
     const assets::RenderModel &renderModel() const noexcept { return *render_; }
     // Chargeur du modèle (le sien ou celui passé à `create`).
@@ -280,7 +288,9 @@ class AnimatedModel
     std::unique_ptr<assets::ModelLoader> ownedLoader_;
     assets::ModelLoader *loader_ = nullptr;
     AnimatedModelOptions options_;
-    assets::Model model_;
+    assets::Model &ownModel(); // les données de cette copie, à elle seule (recopiées si elles sont partagées)
+    std::shared_ptr<const assets::Model> model_;
+    std::shared_ptr<assets::Model> ownModel_; // `model_` quand il est à cette copie seule, sinon nul
     std::vector<int> parents_;
     std::vector<Clip> clips_;
     Pose rest_;

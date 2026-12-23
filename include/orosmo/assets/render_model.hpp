@@ -11,6 +11,7 @@
 // (`Mesh::setProgram`), leur variante avec lightmap l'est aussi (`setLightmapDefines`, `Mesh::setLightmapProgram`).
 #pragma once
 
+#include "orosmo/assets/geometry_cache.hpp"
 #include "orosmo/assets/model.hpp"
 #include "orosmo/assets/texture_cache.hpp"
 #include "orosmo/core/error.hpp"
@@ -57,6 +58,11 @@ struct RenderModelOptions
     // ANIM-01 : les primitives qui ont des articulations reçoivent un tampon de sommets inscriptible par un compute (skinning GPU,
     // `anim::SkinnedModel`). Sans effet sur les autres primitives.
     bool skinnable = false;
+    // G1461 : ce que les copies du même modèle partagent (géométrie, groupes des matériaux) ; celui du chargeur par défaut
+    // (`ModelLoader::createRenderModel`). Nul : rien n'est partagé avec un autre modèle.
+    GeometryCache *geometry = nullptr;
+    // Faux : chaque maillage a ses propres sommets (réécrits à chaque pose par le skinning sur le processeur).
+    bool shareVertices = true;
 };
 
 class RenderModel
@@ -145,10 +151,17 @@ class RenderModel
     const MeshSource &meshSource(std::size_t i) const noexcept { return sources_[i]; }
     // M10 L5 : matériau du maillage GPU `i` (son groupe lui est donné par `setMaterialGroup`, pas par `Mesh::setMaterial`).
     const std::shared_ptr<renderer::PbrMaterial> &meshMaterial(std::size_t i) const noexcept { return materials_[meshMaterials_[i]]; }
+    // ANIM-01 : place du maillage GPU `i` dans la sortie de skinning commune à ses copies ; nul s'il n'est pas déformé.
+    const std::shared_ptr<renderer::SkinnedGeometry::Output> &skinOutput(std::size_t i) const noexcept { return skinOutputs_[i]; }
     const std::vector<glm::mat4> &nodeMatrices() const noexcept { return world_; }
 
   private:
-    std::vector<std::unique_ptr<renderer::Mesh>> meshes_; // une par primitive (unique_ptr : un Mesh déplacé garde ses tampons)
+    void followMaterial(std::size_t mesh); // le groupe d'un matériau changé en place (`PbrMaterial::setParams`) atteint son maillage
+
+    std::vector<std::unique_ptr<renderer::Mesh>> meshes_;      // une par primitive (unique_ptr : un Mesh déplacé garde ses tampons)
+    std::vector<std::shared_ptr<SharedPrimitive>> geometries_; // un par maillage GPU : gardée pour les prochaines copies
+    std::vector<std::shared_ptr<renderer::SkinnedGeometry::Output>> skinOutputs_; // un par maillage GPU (nul : pas déformé)
+    std::vector<rhi::BindGroupHandle> materialGroups_; // un par maillage GPU : groupe de son matériau posé en dernier
     std::vector<std::shared_ptr<renderer::PbrMaterial>> materials_;
     std::vector<Item> items_;
     std::vector<std::uint32_t> historySlots_; // par dessin : emplacement d'historique de mouvement de son maillage (Mesh::setHistorySlot)

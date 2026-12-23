@@ -32,6 +32,7 @@
 #include <string>
 #include <tuple>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -219,6 +220,8 @@ struct SceneRenderSystem::Impl
 
     // Modèles `kSingle` visibles (un par poignée), fixés par `update`.
     std::vector<core::Handle<anim::AnimatedModel>> singleModels;
+    std::unordered_set<std::uint64_t> singleSeen;           // leurs poignées (keyOf), pour ne prendre chacun qu'une fois
+    std::vector<const anim::AnimatedModel *> skinnedModels; // travail de `dispatch`
 
     // Instanciation : un maillage et un matériau de l'InstanceRenderer par poignée.
     struct Instanced
@@ -928,14 +931,11 @@ core::Result<> SceneRenderSystem::update(float dt)
     s.world->updateTransforms();
 
     s.singleModels.clear();
+    s.singleSeen.clear();
     const auto play = [&s](core::Handle<anim::AnimatedModel> handle)
     {
-        if (!s.resources->animatedModels.contains(handle))
-            return;
-        for (const auto &h : s.singleModels)
-            if (h == handle)
-                return;
-        s.singleModels.push_back(handle);
+        if (s.resources->animatedModels.contains(handle) && s.singleSeen.insert(keyOf(handle)).second)
+            s.singleModels.push_back(handle);
     };
     // API-40 : ce qui brille et sera dessiné (lueur propre, ou matériau qui émet), pour le bloom automatique.
     std::uint32_t glowing = 0;
@@ -1006,15 +1006,11 @@ bool SceneRenderSystem::applyCamera(renderer::Camera &camera) const
 core::Result<> SceneRenderSystem::dispatch(rhi::CommandEncoder &encoder)
 {
     Impl &s = *impl_;
+    s.skinnedModels.clear();
     for (const auto &handle : s.singleModels)
-    {
-        anim::AnimatedModel *model = s.resources->animatedModels.get(handle);
-        if (model == nullptr)
-            continue;
-        if (auto ok = model->dispatch(encoder); !ok)
-            return ok;
-    }
-    return {};
+        if (const anim::AnimatedModel *model = s.resources->animatedModels.get(handle); model != nullptr)
+            s.skinnedModels.push_back(model);
+    return anim::AnimatedModel::dispatchAll(encoder, s.skinnedModels); // G1461 : un dispatch pour les copies d'un personnage
 }
 
 core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &scene, const renderer::Camera &camera)

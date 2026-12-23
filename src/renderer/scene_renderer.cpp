@@ -61,6 +61,7 @@ std::uint64_t mixFloats(std::uint64_t seed, std::span<const float> values) noexc
 std::uint64_t captureSignature(const Mesh &mesh, rhi::BindGroupHandle group) noexcept
 {
     std::uint64_t s = mixPassSignature(0, mesh.vertexBuffer());
+    s = mixPassSignature(s, static_cast<std::uint64_t>(mesh.vertexOffset())); // copies d'un personnage : même tampon (G1461)
     s = mixPassSignature(s, mesh.indexBuffer());
     s = mixPassSignature(s, std::uint64_t{mesh.indexCount()});
     s = mixPassSignature(s, group);
@@ -1013,6 +1014,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     draw.lightmapUvBuffer = lightmapStream ? mesh.lightmapUvBuffer() : rhi::BufferHandle{};
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
+    draw.baseVertex = mesh.vertexOffset();
     draw.instanceCount = mesh.instanceCount();
     // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
     if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
@@ -1374,7 +1376,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bo
             e.setVertexBuffer(Mesh::kLightmapUvBinding, draw.lightmapUvBuffer);
         }
         e.setIndexBuffer(draw.indexBuffer, rhi::IndexType::kUint32);
-        e.drawIndexed(draw.count, draw.instanceCount);
+        e.drawIndexed(draw.count, draw.instanceCount, 0, draw.baseVertex);
     }
     return {};
 }

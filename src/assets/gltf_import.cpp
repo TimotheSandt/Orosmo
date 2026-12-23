@@ -805,9 +805,8 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
     return model;
 }
 
-} // namespace
-
-core::Result<Model> parseGltf(std::span<const std::byte> bytes, const std::filesystem::path &baseDir, std::string_view name)
+core::Result<Model> parse(std::span<const std::byte> bytes, const std::filesystem::path &baseDir, std::string_view name,
+                          std::vector<std::filesystem::path> *buffers)
 {
     if (bytes.empty())
     {
@@ -839,10 +838,19 @@ core::Result<Model> parseGltf(std::span<const std::byte> bytes, const std::files
     {
         return makeError(ErrorCode::kParse, "glTF: " + std::string(name) + " is invalid: " + resultName(r));
     }
+    for (cgltf_size i = 0; buffers != nullptr && i < data->buffers_count; ++i)
+    {
+        if (const char *uri = data->buffers[i].uri; uri != nullptr && std::strncmp(uri, "data:", 5) != 0)
+        {
+            std::string file = uri;
+            file.resize(cgltf_decode_uri(file.data()));
+            buffers->push_back(baseDir / std::filesystem::path(file));
+        }
+    }
     return convert(data.get(), baseDir, name);
 }
 
-core::Result<Model> loadGltf(const std::filesystem::path &path)
+core::Result<Model> load(const std::filesystem::path &path, std::vector<std::filesystem::path> *buffers)
 {
     std::ifstream in(path, std::ios::binary);
     if (!in)
@@ -868,7 +876,21 @@ core::Result<Model> loadGltf(const std::filesystem::path &path)
     {
         dir = ".";
     }
-    return parseGltf(std::as_bytes(std::span(bytes)), dir, path.filename().generic_string());
+    return parse(std::as_bytes(std::span(bytes)), dir, path.filename().generic_string(), buffers);
+}
+
+} // namespace
+
+core::Result<Model> parseGltf(std::span<const std::byte> bytes, const std::filesystem::path &baseDir, std::string_view name)
+{
+    return parse(bytes, baseDir, name, nullptr);
+}
+
+core::Result<Model> loadGltf(const std::filesystem::path &path) { return load(path, nullptr); }
+
+core::Result<Model> loadGltf(const std::filesystem::path &path, std::vector<std::filesystem::path> &buffers)
+{
+    return load(path, &buffers);
 }
 
 } // namespace orosmo::assets

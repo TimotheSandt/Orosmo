@@ -136,7 +136,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     {
         const renderer::Mesh *mesh = nullptr;
         std::shared_ptr<renderer::ShaderProgram> program;
-        rhi::BindGroupHandle material;
+        std::shared_ptr<renderer::PbrMaterial>
+            material; // son groupe, lu à chaque dessin (il change si les paramètres d'une copie changent)
         rhi::CullMode cull = rhi::CullMode::kNone;
         renderer::GpuBuffer influences; // uvec4 os (relatifs à la peau + début de la peau) + vec4 poids par sommet
     };

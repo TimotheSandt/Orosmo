@@ -2565,6 +2565,11 @@ core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(c
 
 core::Result<core::Handle<anim::AnimatedModel>> Application::addAnimatedModel(assets::Model model)
 {
+    return addAnimatedModel(std::make_shared<const assets::Model>(std::move(model)));
+}
+
+core::Result<core::Handle<anim::AnimatedModel>> Application::addAnimatedModel(std::shared_ptr<const assets::Model> model)
+{
     auto loader = modelLoader();
     if (!loader)
         return std::unexpected(loader.error());

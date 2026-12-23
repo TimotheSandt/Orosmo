@@ -71,6 +71,15 @@ class Mesh
     }
 
     static core::Result<Mesh> create(rhi::Device &device, const MeshData &data);
+    // G1461 : un autre objet de la même géométrie : les mêmes tampons (sommets, index, instances exclues), sans copie ni envoi ; sa
+    // transformation, son programme, son matériau et ses réglages sont à lui (ceux d'un maillage neuf). Les tampons vivent tant qu'un
+    // des maillages les garde ; `updateVertices` sur l'un d'eux lui donne d'abord ses propres sommets. kInvalidArgument : maillage
+    // vide ou à instances.
+    core::Result<Mesh> share(const std::string &name) const;
+    // G1461 : sommets lus dans `vertices` à partir du sommet `firstVertex` (même disposition, même nombre) : la place d'un personnage
+    // dans la sortie de skinning commune à ses copies. `owner` est gardé tant que le maillage lit cette place. La boîte et les sommets
+    // de `create` ne valent plus (`staticVertices` faux).
+    void setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t firstVertex, std::shared_ptr<const void> owner) noexcept;
 
     // Programme imposé (ancien chemin, gardé). Sans programme, `SceneRenderer::drawMesh(Mesh &)` le choisit au dessin (A75.3) : celui du
     // matériau (`setMaterial`), sinon le programme par défaut de la scène pour la disposition kColored (`MeshBuilder`), compilés
@@ -213,7 +222,7 @@ class Mesh
     core::Result<> updateInstances(std::span<const float> data, std::size_t offsetFloats = 0);
 
     void reset() noexcept;
-    bool valid() const noexcept { return device_ != nullptr && vertexBuffer_.valid(); }
+    bool valid() const noexcept { return device_ != nullptr && vertexBuffer_ != nullptr && vertexBuffer_->valid(); }
     // API-26 : boîte des positions des sommets (attribut 0, dans le repère du maillage), calculée par `create` ; vide (non `valid`)
     // quand l'attribut 0 a moins de trois composantes. Sert au rejet des casters instanciés par vue d'ombre.
     const Aabb &localBounds() const noexcept { return localBounds_; }
@@ -229,8 +238,13 @@ class Mesh
     bool instanced() const noexcept { return instanceCount_ > 1 || !instanceSizes_.empty(); }
     const std::vector<rhi::VertexBufferLayout> &vertexBuffers() const noexcept { return layouts_; }
     const std::vector<rhi::VertexAttribute> &vertexAttributes() const noexcept { return attributes_; }
-    rhi::BufferHandle vertexBuffer() const noexcept { return vertexBuffer_.handle(); }
-    std::uint64_t vertexBufferSize() const noexcept { return vertexBuffer_.size(); } // octets (copie dans un pool, REN-29)
+    // Tampon des sommets et premier sommet de CE maillage dedans : 0, sauf un personnage animé (`setVertexSource`) dont les copies
+    // partagent un tampon. Tout dessin donne `vertexOffset()` à `drawIndexed` (décalage de sommet) ; toute lecture part de
+    // `vertexOffset() × stride`.
+    rhi::BufferHandle vertexBuffer() const noexcept { return vertexBuffer_ ? vertexBuffer_->handle() : rhi::BufferHandle{}; }
+    std::int32_t vertexOffset() const noexcept { return static_cast<std::int32_t>(firstVertex_); }
+    std::uint64_t vertexBufferSize() const noexcept { return vertexBytes_; } // octets de ses sommets (copie dans un pool, REN-29)
+    const std::shared_ptr<GpuBuffer> &vertexStorage() const noexcept { return vertexBuffer_; }
     rhi::BufferHandle instanceBuffer() const noexcept { return instanceBuffer_.handle(); }
     // M10 L7c-1 : second flux de sommets des UV2 (`MeshData::lightmapUvs`), à part de `vertexBuffers()` / `vertexAttributes()`
     // (qui ne le décrivent pas : les dessins qui ne lisent pas l'UV2 ne changent pas). Un programme compilé avec `OROSMO_LIGHTMAP`
@@ -240,9 +254,9 @@ class Mesh
     static constexpr std::uint32_t kLightmapUvLocation = 11;
     static rhi::VertexBufferLayout lightmapUvLayout() noexcept;
     static rhi::VertexAttribute lightmapUvAttribute() noexcept;
-    bool hasLightmapUvs() const noexcept { return lightmapUvBuffer_.valid(); }
-    rhi::BufferHandle lightmapUvBuffer() const noexcept { return lightmapUvBuffer_.handle(); }
-    rhi::BufferHandle indexBuffer() const noexcept { return indexBuffer_.handle(); }
+    bool hasLightmapUvs() const noexcept { return lightmapUvBuffer_ != nullptr; }
+    rhi::BufferHandle lightmapUvBuffer() const noexcept { return lightmapUvBuffer_ ? lightmapUvBuffer_->handle() : rhi::BufferHandle{}; }
+    rhi::BufferHandle indexBuffer() const noexcept { return indexBuffer_ ? indexBuffer_->handle() : rhi::BufferHandle{}; }
     rhi::BindGroupHandle modelGroup() const noexcept { return modelGroup_; }
     // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans
     // sa propre tranche (`SceneRenderer::recordModelSlice`), pour qu'un maillage dessiné deux fois dans l'image garde les deux poses.
@@ -258,10 +272,16 @@ class Mesh
     void swap(Mesh &other) noexcept;
 
     rhi::Device *device_ = nullptr;
-    GpuBuffer vertexBuffer_;
-    GpuBuffer indexBuffer_;
+    core::Result<> createModelBlock(const std::string &name);
+
+    // Partagés par les maillages de `share` (G1461).
+    std::shared_ptr<GpuBuffer> vertexBuffer_;
+    std::shared_ptr<GpuBuffer> indexBuffer_;
+    std::shared_ptr<GpuBuffer> lightmapUvBuffer_; // M10 L7c-1
+    std::shared_ptr<const void> vertexOwner_;     // place dans un tampon commun (`setVertexSource`) ; nul : sommets de `create`
+    std::uint32_t firstVertex_ = 0;
+    std::uint64_t vertexBytes_ = 0;
     GpuBuffer instanceBuffer_;
-    GpuBuffer lightmapUvBuffer_; // M10 L7c-1
     GpuBuffer modelBuffer_;
     rhi::BindGroupHandle modelGroup_;
     rhi::BindGroupHandle textureGroup_;

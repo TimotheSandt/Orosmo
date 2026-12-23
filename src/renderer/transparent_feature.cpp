@@ -281,6 +281,7 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
     e.vertexBuffer = mesh.vertexBuffer();
     e.indexBuffer = mesh.indexBuffer();
     e.indexCount = mesh.indexCount();
+    e.baseVertex = mesh.vertexOffset();
     e.material = material;
     e.center = mesh.position() + material.centerOffset;
     e.sequence = static_cast<std::uint32_t>(entries_.size());
@@ -451,7 +452,7 @@ core::Result<> TransparentFeature::play(RenderPassContext &ctx, Draws draws)
         }
         e.setVertexBuffer(0, entry.vertexBuffer);
         e.setIndexBuffer(entry.indexBuffer, rhi::IndexType::kUint32);
-        e.drawIndexed(entry.indexCount, 1);
+        e.drawIndexed(entry.indexCount, 1, 0, entry.baseVertex);
         ++stats_.drawCalls;
     }
     return {};

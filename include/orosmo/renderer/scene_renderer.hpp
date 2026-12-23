@@ -390,6 +390,7 @@ class SceneRenderer
         rhi::BufferHandle indexBuffer;
         std::uint32_t count = 0; // index (maillage) ou sommets (lignes de debug)
         std::uint32_t instanceCount = 1;
+        std::int32_t baseVertex = 0;    // premier sommet du maillage dans son tampon (`Mesh::vertexOffset`)
         std::uint64_t vertexOffset = 0; // octets, depuis le début des lignes de debug de l'image (dans l'anneau)
         bool debugLines = false;
         bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »

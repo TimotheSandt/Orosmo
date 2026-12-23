@@ -124,6 +124,7 @@ class TransparentFeature final : public RenderFeature
         rhi::BufferHandle vertexBuffer;
         rhi::BufferHandle indexBuffer;
         std::uint32_t indexCount = 0;
+        std::int32_t baseVertex = 0; // Mesh::vertexOffset
         TransparentMaterial material;
         glm::vec3 center{0.0f}; // monde
         std::uint32_t sequence = 0;

@@ -1955,7 +1955,7 @@ core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const 
                 e.setBindGroup(2, frame->modelGroup, std::span(&offset, 1));
                 e.setVertexBuffer(0, draw.mesh->vertexBuffer());
                 e.setIndexBuffer(draw.mesh->indexBuffer(), rhi::IndexType::kUint32);
-                e.drawIndexed(draw.mesh->indexCount());
+                e.drawIndexed(draw.mesh->indexCount(), 1, 0, draw.mesh->vertexOffset());
             }
         }
     }

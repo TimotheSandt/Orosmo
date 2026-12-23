@@ -146,8 +146,9 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
     {
         return std::unexpected(!vb ? vb.error() : ib.error());
     }
-    mesh.vertexBuffer_ = std::move(*vb);
-    mesh.indexBuffer_ = std::move(*ib);
+    mesh.vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*vb));
+    mesh.vertexBytes_ = mesh.vertexBuffer_->size();
+    mesh.indexBuffer_ = std::make_shared<GpuBuffer>(std::move(*ib));
     if (!data.instanceAttributeSizes.empty())
     {
         auto inst = makeBuffer(rhi::BufferUsage::kVertex, std::as_bytes(std::span(data.instances)), ".instances");
@@ -176,29 +177,8 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         {
             return std::unexpected(uv2.error());
         }
-        mesh.lightmapUvBuffer_ = std::move(*uv2);
+        mesh.lightmapUvBuffer_ = std::make_shared<GpuBuffer>(std::move(*uv2));
     }
-    // Bloc ModelBlock de mesh.vert (std140) : matrice du modèle puis matrice des normales (inverse transposée, en mat4).
-    rhi::BufferDesc md;
-    md.size = sizeof(ModelBlock);
-    md.usage = rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst;
-    md.debugName = data.name + ".model";
-    auto model = GpuBuffer::create(device, md);
-    if (!model)
-    {
-        return std::unexpected(model.error());
-    }
-    mesh.modelBuffer_ = std::move(*model);
-    rhi::BindGroupDesc bg;
-    bg.entries.push_back(
-        {.binding = 0, .type = rhi::BindingType::kUniformBuffer, .buffer = mesh.modelBuffer_.handle(), .size = sizeof(ModelBlock)});
-    bg.debugName = data.name + ".modelGroup";
-    auto group = device.createBindGroup(bg);
-    if (!group)
-    {
-        return std::unexpected(group.error());
-    }
-    mesh.modelGroup_ = *group;
     mesh.indexCount_ = static_cast<std::uint32_t>(data.indices.size());
     mesh.staticVertices_ = !rhi::hasFlag(data.extraVertexUsage, rhi::BufferUsage::kStorage);
     if (data.attributeSizes.front() >= 3) // position : attribut 0, au début de chaque sommet
@@ -230,11 +210,74 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         mesh.localArea_ = static_cast<float>(area);
     }
     mesh.device_ = &device;
-    if (auto r = mesh.uploadTransform(); !r)
+    if (auto r = mesh.createModelBlock(data.name); !r)
     {
         return std::unexpected(r.error());
     }
     return mesh;
+}
+
+// Bloc ModelBlock de mesh.vert (std140) : matrice du modèle puis matrice des normales (inverse transposée, en mat4).
+core::Result<> Mesh::createModelBlock(const std::string &name)
+{
+    rhi::BufferDesc md;
+    md.size = sizeof(ModelBlock);
+    md.usage = rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst;
+    md.debugName = name + ".model";
+    auto model = GpuBuffer::create(*device_, md);
+    if (!model)
+    {
+        return std::unexpected(model.error());
+    }
+    modelBuffer_ = std::move(*model);
+    rhi::BindGroupDesc bg;
+    bg.entries.push_back(
+        {.binding = 0, .type = rhi::BindingType::kUniformBuffer, .buffer = modelBuffer_.handle(), .size = sizeof(ModelBlock)});
+    bg.debugName = name + ".modelGroup";
+    auto group = device_->createBindGroup(bg);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    modelGroup_ = *group;
+    return uploadTransform();
+}
+
+core::Result<Mesh> Mesh::share(const std::string &name) const
+{
+    if (!valid() || instanced())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "Mesh::share: the mesh is empty or has instances (" + name + ")");
+    }
+    Mesh out;
+    out.device_ = device_;
+    out.vertexBuffer_ = vertexBuffer_;
+    out.indexBuffer_ = indexBuffer_;
+    out.lightmapUvBuffer_ = lightmapUvBuffer_;
+    out.vertexOwner_ = vertexOwner_;
+    out.firstVertex_ = firstVertex_;
+    out.vertexBytes_ = vertexBytes_;
+    out.layouts_ = layouts_;
+    out.attributes_ = attributes_;
+    out.indexCount_ = indexCount_;
+    out.vertexRevision_ = vertexRevision_;
+    out.localBounds_ = localBounds_;
+    out.staticVertices_ = staticVertices_;
+    out.localArea_ = localArea_;
+    if (auto r = out.createModelBlock(name); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    return out;
+}
+
+void Mesh::setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t firstVertex, std::shared_ptr<const void> owner) noexcept
+{
+    vertexBuffer_ = std::move(vertices);
+    firstVertex_ = firstVertex;
+    vertexOwner_ = std::move(owner);
+    staticVertices_ = false;
+    ++vertexRevision_;
 }
 
 rhi::VertexBufferLayout Mesh::lightmapUvLayout() noexcept
@@ -423,12 +466,29 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
         return makeError(ErrorCode::kInvalidArgument, "Mesh::updateVertices: empty mesh");
     }
     // Décalage vérifié AVANT la conversion en octets (une multiplication qui déborde reviendrait au début du tampon).
-    if (offsetFloats > vertexBuffer_.size() / sizeof(float))
+    const std::uint64_t floats = vertexBytes_ / sizeof(float);
+    if (offsetFloats > floats || data.size() > floats - offsetFloats)
     {
         return makeError(ErrorCode::kOutOfRange, "Mesh::updateVertices: offset beyond the vertex buffer");
     }
+    if (vertexOwner_ == nullptr && vertexBuffer_.use_count() > 1)
+    {
+        // Sommets partagés (`share`) : ce maillage reçoit d'abord les siens, les autres gardent les leurs.
+        auto bytes = vertexBuffer_->read(0, vertexBytes_);
+        if (!bytes)
+        {
+            return std::unexpected(bytes.error());
+        }
+        auto own = GpuBuffer::create(*device_, vertexBuffer_->desc(), *bytes);
+        if (!own)
+        {
+            return std::unexpected(own.error());
+        }
+        vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*own));
+    }
     staticVertices_ = false;
-    auto written = vertexBuffer_.update(offsetFloats * sizeof(float), std::as_bytes(data));
+    const std::uint64_t first = std::uint64_t{firstVertex_} * layouts_.front().stride;
+    auto written = vertexBuffer_->update(first + offsetFloats * sizeof(float), std::as_bytes(data));
     vertexRevision_ += written ? 1u : 0u;
     return written;
 }
@@ -498,6 +558,9 @@ void Mesh::reset() noexcept
         }
     }
     vertexBuffer_.reset();
+    vertexOwner_.reset();
+    firstVertex_ = 0;
+    vertexBytes_ = 0;
     indexBuffer_.reset();
     instanceBuffer_.reset();
     lightmapUvBuffer_.reset();
@@ -537,6 +600,9 @@ void Mesh::swap(Mesh &other) noexcept
 {
     std::swap(device_, other.device_);
     std::swap(vertexBuffer_, other.vertexBuffer_);
+    std::swap(vertexOwner_, other.vertexOwner_);
+    std::swap(firstVertex_, other.firstVertex_);
+    std::swap(vertexBytes_, other.vertexBytes_);
     std::swap(vertexRevision_, other.vertexRevision_);
     std::swap(indexBuffer_, other.indexBuffer_);
     std::swap(instanceBuffer_, other.instanceBuffer_);

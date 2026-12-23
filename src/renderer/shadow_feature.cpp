@@ -41,6 +41,7 @@ bool sameColor(const Light &a, const Light &b) noexcept { return a.color == b.co
 void hashShape(ShadowHash &hash, const Mesh &mesh) noexcept
 {
     hash.value(mesh.vertexBuffer());
+    hash.value(mesh.vertexOffset()); // copies d'un personnage : même tampon, chacune sa place (G1461)
     hash.value(mesh.vertexRevision());
 }
 
@@ -2382,7 +2383,7 @@ core::Result<> ShadowFeature::drawCasters(rhi::CommandEncoder &e, const std::vec
             e.setVertexBuffer(1, instanceBuffer_.handle());
         }
         e.setIndexBuffer(d.mesh->indexBuffer(), rhi::IndexType::kUint32);
-        e.drawIndexed(d.mesh->indexCount(), d.instanceCount, 0, 0, d.instanced ? d.firstInstance : 0);
+        e.drawIndexed(d.mesh->indexCount(), d.instanceCount, 0, d.mesh->vertexOffset(), d.instanced ? d.firstInstance : 0);
         ++stats_.drawCalls;
         stats_.casterInstances += d.instanceCount;
     }
