@@ -304,6 +304,22 @@ core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadCompute(const st
     return program;
 }
 
+core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::sharedCompute(const std::filesystem::path &computeFile,
+                                                                          const std::vector<Define> &defines)
+{
+    auto key = std::make_pair(computeFile, defines);
+    if (const auto found = sharedCompute_.find(key); found != sharedCompute_.end())
+    {
+        return found->second;
+    }
+    auto program = loadCompute(computeFile, defines);
+    if (program)
+    {
+        sharedCompute_.emplace(std::move(key), *program);
+    }
+    return program;
+}
+
 core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::graphicsFromSource(const std::string &name, std::string_view vertexSource,
                                                                                std::string_view fragmentSource,
                                                                                const std::vector<Define> &defines)

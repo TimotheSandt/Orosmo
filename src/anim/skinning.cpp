@@ -198,11 +198,11 @@ core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::S
         e.group = *group;
         out.entries_.push_back(std::move(e));
     }
-    // API-27 : le programme de calcul seulement s'il sert. Le charger pour un modèle sans peau (un rocher, un arbre) coûtait
-    // environ 90 ms par modèle (`loadCompute` crée un programme à chaque appel) : c'était l'essentiel du gel au début d'une scène.
+    // API-27 : le programme de calcul seulement s'il sert (pas pour un rocher, un arbre). G1460 : le même pour tous les modèles ; un
+    // programme par modèle coûtait environ 90 ms par copie d'un personnage.
     if (!out.entries_.empty())
     {
-        auto program = library.loadCompute(shaderDirectory / "skin.comp");
+        auto program = library.sharedCompute(shaderDirectory / "skin.comp");
         if (!program)
         {
             return std::unexpected(program.error());

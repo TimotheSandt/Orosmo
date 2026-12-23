@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -88,6 +89,11 @@ class ShaderLibrary
                                                               const std::vector<Define> &defines = {});
     core::Result<std::shared_ptr<ShaderProgram>> loadCompute(const std::filesystem::path &computeFile,
                                                              const std::vector<Define> &defines = {});
+    // Le même programme pour tous ceux qui le demandent (mêmes fichier et définitions), gardé par la bibliothèque : pour un calcul que
+    // chaque objet crée à son tour (skinning de chaque copie d'un personnage, G1460). `loadCompute` crée un programme, un pipeline et
+    // une surveillance de fichier à chaque appel, environ 90 ms.
+    core::Result<std::shared_ptr<ShaderProgram>> sharedCompute(const std::filesystem::path &computeFile,
+                                                               const std::vector<Define> &defines = {});
     // Sources en mémoire (pas de rechargement).
     core::Result<std::shared_ptr<ShaderProgram>> graphicsFromSource(const std::string &name, std::string_view vertexSource,
                                                                     std::string_view fragmentSource,
@@ -142,6 +148,7 @@ class ShaderLibrary
     rhi::ShaderCache cache_;
     rhi::ShaderHotReloader reloader_;
     std::vector<Tracked> programs_;
+    std::map<std::pair<std::filesystem::path, std::vector<Define>>, std::shared_ptr<ShaderProgram>> sharedCompute_;
     std::vector<std::pair<std::uint64_t, Pending>> pending_; // candidats du poll en cours, par programme
     std::optional<core::Error> batchError_;
     std::vector<std::uint64_t> failedThisPoll_; // programmes dont un étage n'a pas compilé pendant le poll en cours
