@@ -417,6 +417,7 @@ vec3 unshadowedLocalLightsPbr(Surface s)
     for (int g = lights.size; g < end; ++g)
     {
         const uint near = localGroupInReach(g, crntPos, offset);
+        [[dont_unroll]] // une seule copie du calcul : quatre alourdissaient un programme déjà trop gros
         for (int k = 0; k < 4 && (near >> k) != 0u; ++k)
         {
             if ((near & (1u << k)) != 0u)

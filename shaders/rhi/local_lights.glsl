@@ -2,6 +2,7 @@
 // calcul dans la scène (mesh.frag) et dans la tuile à demi-résolution (area_half.comp). À inclure après lights.glsl et light_block.glsl.
 #ifndef OROSMO_LOCAL_LIGHTS_GLSL
 #define OROSMO_LOCAL_LIGHTS_GLSL
+#extension GL_EXT_control_flow_attributes : enable
 
 // Ce que la boucle des lumières lit du pixel, calculé une fois avant elle (G1421).
 struct LitPixel
@@ -105,6 +106,7 @@ vec3 unshadowedLocalLights(LitPixel pixel)
     for (int g = lights.size; g < end; ++g)
     {
         const uint near = localGroupInReach(g, pixel.position, pixel.offset);
+        [[dont_unroll]] // une seule copie du calcul : quatre alourdissaient un programme déjà trop gros
         for (int k = 0; k < 4 && (near >> k) != 0u; ++k)
         {
             if ((near & (1u << k)) != 0u)
