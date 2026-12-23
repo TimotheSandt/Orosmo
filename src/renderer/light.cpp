@@ -419,7 +419,8 @@ bool LightManager::unshadowedAreaLights() const noexcept
                                        return false;
                                    }
                                    const ShadowBehavior behavior = resolveShadowBehavior(l.mobility, l.shadowMode, baked_);
-                                   return behavior.lights && !(realtimeShadows_ && behavior.realtime);
+                                   return behavior.lights && !(realtimeShadows_ && behavior.realtime) &&
+                                          lightRange(l) > 0.0f; // sinon éteinte
                                });
 }
 

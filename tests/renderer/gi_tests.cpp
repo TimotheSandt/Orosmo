@@ -728,12 +728,36 @@ TEST_SUITE("renderer/gi/gpu")
             REQUIRE(scene.lights->upload().has_value());
             CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
             CHECK(picture(2) == alone);
+
+            // Image où la tuile expire : les normales de la pré-passe partent, et l'albédo, qui les suit, est écrit à sa nouvelle place
+            // (revue de #200).
+            REQUIRE(scene.renderer->declareAov(rd::Aov::kAlbedo).has_value());
+            scene.render(2, kLarge);
+            scene.lights->setRealtimeShadows(true);
+            REQUIRE(scene.lights->upload().has_value());
+            for (std::uint32_t frame = 0; frame <= rd::SceneRenderer::kHalfAreaKeptFrames && scene.renderer->halfLightingTiles() != 0;
+                 ++frame)
+            {
+                scene.render(1, kLarge);
+            }
+            REQUIRE(scene.renderer->halfLightingTiles() == 0);
+            TextureCopy c;
+            c.size = {kLarge.width, kLarge.height, 1};
+            auto albedo =
+                scene.gpu.device->readTexture(scene.renderer->sceneTarget().color(*scene.renderer->aovLayout().index(rd::Aov::kAlbedo)), c);
+            REQUIRE(albedo.has_value());
+            CHECK(std::to_integer<int>((*albedo)[lit]) > 40);
+            scene.renderer->releaseAov(rd::Aov::kAlbedo);
+
             while (!scene.lights->lights().empty())
             {
                 scene.lights->removeLight(std::size_t{0});
             }
             REQUIRE(scene.lights->upload().has_value());
             scene.render(static_cast<int>(rd::SceneRenderer::kHalfAreaKeptFrames), kLarge);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            scene.lights->addLight(rd::diskLight({.position = {0, 1, 0}, .radius = 0.3f, .intensity = 0.0f})); // éteinte : rien à y mettre
+            REQUIRE(scene.lights->upload().has_value());
             CHECK(scene.renderer->halfLightingTiles() == 0);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }

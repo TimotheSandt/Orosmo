@@ -412,7 +412,7 @@ class SceneRenderer
     bool needsJitter() const noexcept;
     bool needsHistory() const noexcept;
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
-    bool wantsHalfAreaTile() const; // G1380
+    bool wantsHalfAreaTile() const noexcept; // G1380
     bool hasUnshadowedAreaLights() const noexcept { return (lights_ != nullptr ? *lights_ : defaultLights_).unshadowedAreaLights(); }
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;

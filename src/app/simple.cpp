@@ -1374,8 +1374,9 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     applyUpscaler();
     applyDynamicResolution();
     applyReflections();
-    applyTransparencyMode();        // M10 bis L5
-    applyHalfResolutionEdges();     // G1315
+    applyTransparencyMode();    // M10 bis L5
+    applyHalfResolutionEdges(); // G1315
+    areaHalfBefore_ = app_->scene().halfAreaLights();
     applyAreaLightHalfResolution(); // G1380
     readDesyncOptions();            // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
@@ -1439,7 +1440,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (std::exchange(giAdded_, false)) // M10 L6 : as it was
             app_->removeGlobalIllumination();
         restoreCameraEffects(); // REN-20 : as it was
-        app_ = nullptr;         // nothing was attached
+        app_->scene().setHalfAreaLights(areaHalfBefore_);
+        app_ = nullptr; // nothing was attached
         link->game = nullptr;
         return std::unexpected(added.error());
     }
@@ -1667,7 +1669,7 @@ void Game::detach()
         if (halfEdgesAsked_)
             app_->scene().setHalfLightingEdges(rd::HalfLightingEdges::kExact);
         if (areaHalfAsked_)
-            app_->scene().setHalfAreaLights(false);
+            app_->scene().setHalfAreaLights(areaHalfBefore_);
         restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;

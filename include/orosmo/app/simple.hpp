@@ -3030,8 +3030,9 @@ class Game
     bool softShadows_ = false;        // M10 L4 : `setSoftShadows`
     bool shadowHalf_ = false;         // G1312 : `setShadowHalfResolution`
     void applyShadowHalfResolution();
-    bool areaHalf_ = false;      // G1380 : `setAreaLightHalfResolution`
-    bool areaHalfAsked_ = false; // called : else the application keeps its own
+    bool areaHalf_ = false;       // G1380 : `setAreaLightHalfResolution`
+    bool areaHalfAsked_ = false;  // called : else the application keeps its own
+    bool areaHalfBefore_ = false; // the application's own, given back by `detach` and by an `attach` that fails
     void applyAreaLightHalfResolution();
     void applySoftShadows();
     float shadowMaxDistance_ = 0.0f;
