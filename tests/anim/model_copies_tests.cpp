@@ -292,6 +292,31 @@ TEST_SUITE("anim/model-copies/gpu")
             CHECK(*again != *held);
         }
         CHECK_FALSE(loader->loadShared(dir.path / "absent.gltf").has_value());
+
+        // Un chemin relatif : le même nom, la même taille et la même date dans un autre dossier courant font un autre fichier.
+        tests::TempDir other("model_copies_other");
+        const fs::path twin = writeArm(other.path);
+        fs::last_write_time(twin, fs::last_write_time(path));
+        if (fs::exists(buffer))
+        {
+            fs::last_write_time(other.path / "arm.bin", fs::last_write_time(buffer));
+        }
+        const struct CurrentPath
+        {
+            fs::path before = fs::current_path();
+            ~CurrentPath()
+            {
+                std::error_code ignored;
+                fs::current_path(before, ignored);
+            }
+        } restore;
+        fs::current_path(dir.path);
+        const auto here = loader->loadShared(path.filename());
+        fs::current_path(other.path);
+        const auto there = loader->loadShared(path.filename());
+        REQUIRE(here.has_value());
+        REQUIRE(there.has_value());
+        CHECK(*here != *there);
     }
 
     TEST_CASE("G1461 copies of a character: one geometry, one buffer, each its own place, pose and material")

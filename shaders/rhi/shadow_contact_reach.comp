@@ -45,6 +45,7 @@ bool mayBeHidden(ivec2 tile, vec4 own, vec4 toSunClip, vec2 size)
     vec2 points[8];
     vec2 low = vec2(1.0e30);
     vec2 high = vec2(-1.0e30);
+    float nearer = 1.0; // de combien le bout du rayon est plus près de la caméra que son départ
     for (int k = 0; k < 4; ++k)
     {
         const vec2 offset = (vec2(float(k & 1), float(k >> 1)) - 0.5) * side;
@@ -58,15 +59,17 @@ bool mayBeHidden(ivec2 tile, vec4 own, vec4 toSunClip, vec2 size)
         {
             return true;
         }
+        nearer = max(nearer, start.w / end.w);
         low = min(low, min(points[k], points[k + 4]));
         high = max(high, max(points[k], points[k + 4]));
     }
-    // Marge : le départ est décalé de deux pixels le long de la normale. Loin du centre d'une vue large, un décalage en profondeur glisse
-    // aussi sur l'image : du même nombre de pixels fois la tangente de l'angle à l'axe (nulle en orthographique).
-    const vec2 farthest = (abs(2.0 * center - size) + side) / size;
+    // Marge : tout le rayon est décalé, le long de la normale, de deux pixels mesurés à son départ ; un bout plus proche de la caméra en
+    // couvre plus (`nearer`, 1 en orthographique). Loin du centre d'une vue large, un décalage en profondeur glisse aussi sur l'image : du
+    // même nombre de pixels fois la tangente de l'angle à l'axe (nulle en orthographique). La marche ignore ce qui sort de l'image.
+    const vec2 farthest = min(max(abs(2.0 * low - size), abs(2.0 * high - size)) / size, vec2(1.0));
     const bool orthographic = frame.proj[2][3] == 0.0;
     const float slant = orthographic ? 0.0 : length(farthest / abs(vec2(frame.proj[0][0], frame.proj[1][1])));
-    const float margin = 1.0 + 2.0 * (1.0 + slant);
+    const float margin = 1.0 + 2.0 * nearer * (1.0 + slant);
     const vec2 travel = 0.25 * (points[4] + points[5] + points[6] + points[7]) - center;
     const int along = abs(travel.x) >= abs(travel.y) ? 0 : 1;
     const int across = 1 - along;
