@@ -17,6 +17,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -24,7 +25,6 @@
 #include <optional>
 #include <string>
 #include <vector>
-#include <array>
 
 namespace fs = std::filesystem;
 namespace an = orosmo::anim;
