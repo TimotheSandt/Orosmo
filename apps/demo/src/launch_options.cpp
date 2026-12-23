@@ -1072,9 +1072,10 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         return makeError(ErrorCode::kInvalidArgument, "--taa-stable-clip on requires --aa taa or --upscale taau");
     }
 
-    if (options.smaaOnOutput && options.antiAliasing != orosmo::renderer::AntiAliasingMode::kSmaa)
+    if (options.smaaOnOutput &&
+        (options.antiAliasing != orosmo::renderer::AntiAliasingMode::kSmaa || options.upscale == UpscaleChoice::kTaau))
     {
-        return makeError(ErrorCode::kInvalidArgument, "--smaa-on-output on requires --aa smaa");
+        return makeError(ErrorCode::kInvalidArgument, "--smaa-on-output on requires --aa smaa, without --upscale taau (which replaces it)");
     }
 
     if (!options.clickId.empty() && options.captureFrames < 3)
