@@ -86,19 +86,22 @@ app::ApplicationSettings headless(rhi::Backend backend)
 class Fill final : public rd::RenderFeature
 {
   public:
-    explicit Fill(float value) : value_(value) {}
-    std::string name() const override { return "test.fill"; }
+    explicit Fill(float value, std::string name = "test.fill", bool last = false) : value_(value), name_(std::move(name)), last_(last) {}
+    std::string name() const override { return name_; }
+    bool staysAfterOthers() const noexcept override { return last_; }
     bool postProcessesScene() const noexcept override { return true; }
     core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
     {
         builder.graph()
-            .addPass("test.fill", rd::PassType::kRaster, [](rd::RenderPassContext &) { return core::Result<>(); })
+            .addPass(name_, rd::PassType::kRaster, [](rd::RenderPassContext &) { return core::Result<>(); })
             .writeColor(builder.resources().sceneColor, rhi::LoadOp::kClear, {value_, value_, value_, 1.0f});
         return {};
     }
 
   private:
     float value_;
+    std::string name_;
+    bool last_;
 };
 
 } // namespace
@@ -218,6 +221,38 @@ TEST_SUITE("app/application-gpu")
             app::ApplicationSettings settings = headless(backend);
             settings.resourceDirectory = directory.path;
             CHECK(tests::valueOf(app::Application::create(settings))->moduleStarted("noise"));
+        }
+    }
+
+    TEST_CASE("M11 a feature of the displayed picture stays after the bloom and the tonemapping, even when they are made later")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            const Modules modules;
+            REQUIRE_GPU_ALLOWED();
+            gNoise = [](app::ModuleContext &module) -> core::Result<>
+            {
+                auto added = module.app().scene().addFeature(std::make_unique<Fill>(0.2f, "test.displayed", true));
+                return added ? core::Result<>() : std::unexpected(added.error());
+            };
+            // Démarré ensuite : refait le tonemapping après lui.
+            gFog = [](app::ModuleContext &module) -> core::Result<>
+            {
+                auto added = module.app().addSceneFeature(std::make_unique<Fill>(0.1f));
+                return added ? core::Result<>() : std::unexpected(added.error());
+            };
+            app::ApplicationSettings settings = headless(backend);
+            settings.hdr = true;
+            const auto made = tests::valueOf(app::Application::create(settings));
+            made->setBloom(app::BloomMode::kOn);
+            CHECK(made->run());
+            const std::vector<std::string> names = made->scene().featureNames();
+            CAPTURE(names.size());
+            REQUIRE(names.size() >= 4);
+            CHECK(names.front() == "test.fill");
+            CHECK(names.back() == "test.displayed");
+            CHECK(std::abs(static_cast<int>(tests::valueOf(made->readOutput()).rgba[0]) - 51) <= 1); // 0,2 affiché tel quel
         }
     }
 

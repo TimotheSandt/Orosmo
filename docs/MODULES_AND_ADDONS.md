@@ -227,7 +227,7 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 | Point d'accroche | Pour |
 | --- | --- |
 | `module.app().addSceneFeature(plugin)` | un effet sur l'image de la scène, avant le bloom et le tonemapping |
-| `module.app().scene().addFeature(plugin)` | tout autre plugin du renderer (`RenderFeature`) ; il passe après eux |
+| `module.app().scene().addFeature(plugin)` | tout autre plugin du renderer (`RenderFeature`) ; un effet de l'image affichée (grain) répond vrai à `staysAfterOthers` pour rester après eux, même s'ils sont refaits |
 | `module.app().world().registerComponent<T>("fog.Volume")` | un composant, que le jeu emploie par son nom |
 | `module.app().simulation().addSystem(...)` | un système, au pas fixe de la simulation |
 | `module.onUpdate`, `onRender`, `onExit` | un rappel par image, dans la passe de la scène, à la fin ; à côté de ceux du programme |
