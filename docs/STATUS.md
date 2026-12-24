@@ -42,7 +42,9 @@ Branche `docs/M11-release` (2026-12-24), vers `milestone/M11`.
   (registre) sont pour M12.
 - **Version 0.11.0** : `mk/config.mk`, `vcpkg.json`, `tools/cui-rs/Cargo.toml`, `tools/engine-init-rs/Cargo.toml`, `tools/Cargo.lock`,
   `tools/vscode-cui/package.json`, pages du site. `film-grain` et `render-addon` demandent `^0.11` : ils emploient des fonctions neuves de cette version.
-- **Notes** : `docs/releases/M11.md`, `docs/releases/M11-MR.md` (vérification depuis un clone propre).
+- **Notes** : `docs/releases/M11.md`, `docs/releases/M11-MR.md`.
+- **Clone propre** : 0 avertissement ; 843 cas sans GPU et 951 cas graphiques réussis ; parité OpenGL et Vulkan ; `make e2e-init` avec une limite de 60 s
+  (6,8 s pour recharger un projet `--simple`, G1497) ; `make addon-cost` mesuré une seconde fois, dans le bruit.
 
 ## M11 lot L10 : guide d'un addon de rendu (`feat/M11-L10-guide`, MOD-11)
 
