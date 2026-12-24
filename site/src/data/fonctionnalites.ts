@@ -70,7 +70,7 @@ export const DOMAINES: Domaine[] = [
       { html: 'Lumières de surface (rectangle, disque) et objets lumineux qui éclairent leurs voisins', etat: 'fait', guide: '/guides/rendu-3d/lumieres/' },
       { html: 'Réflexions écran ; éclairage global par sondes, mises à jour au changement, et sondes de reflet (à valider par l’auteur)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-global/' },
       { html: 'Éclairage précalculé : sondes cuites, lightmaps (UV2, traceur de rayons, rebonds, débruitage), <code>orosmo bake</code>, lumière cuite le long d’un chemin (à valider par l’auteur)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-precalcule/' },
-      { html: 'Verre qui réfracte, vernis, reflet de tissu et relief simulé (extensions glTF)', etat: 'nouveau', guide: '/guides/rendu-3d/materiaux-pbr/' },
+      { html: 'Verre qui réfracte, vernis et reflet de tissu (extensions glTF) ; relief simulé (fichiers d’objet)', etat: 'nouveau', guide: '/guides/rendu-3d/materiaux-pbr/' },
       { html: 'Profondeur de champ et flou de mouvement par objet', etat: 'nouveau', guide: '/guides/rendu-3d/post-traitement/' },
       { html: 'Résolution dynamique et agrandissement de l’image : FSR1 ou TAAU ; SMAA complet', etat: 'nouveau', guide: '/guides/rendu-3d/anticrenelage/' },
       { html: 'Transparence indépendante de l’ordre (OIT)', etat: 'nouveau', guide: '/guides/rendu-3d/transparence/' },
