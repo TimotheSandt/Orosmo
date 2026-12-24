@@ -514,24 +514,21 @@ impl Swap {
         if old.as_deref() == text && (text.is_some() || !dest.exists()) {
             return Ok(());
         }
-        let failed = |e: std::io::Error| format!("failed to write {}: {e}", dest.display());
         let beside = |what: &str| {
             let name = dest.file_name().unwrap_or_default().to_string_lossy();
             dest.with_file_name(format!(".{name}.{what}-{}", std::process::id()))
         };
         let (new, aside) = (beside("new"), beside("old"));
+        let failed = |e: std::io::Error| {
+            let _ = fs::remove_file(&new);
+            format!("failed to write {}: {e}", dest.display())
+        };
         if let Some(text) = text {
-            fs::write(&new, text).map_err(|e| {
-                let _ = fs::remove_file(&new);
-                failed(e)
-            })?;
+            fs::write(&new, text).map_err(failed)?;
         }
         let kept = dest.exists();
         if kept {
-            fs::rename(dest, &aside).map_err(|e| {
-                let _ = fs::remove_file(&new);
-                failed(e)
-            })?;
+            fs::rename(dest, &aside).map_err(failed)?;
         }
         self.moved.push((dest.to_path_buf(), kept.then_some(aside)));
         if text.is_some() { fs::rename(&new, dest).map_err(failed) } else { Ok(()) }
