@@ -400,7 +400,7 @@ $(OBJ_DIR_TYPE)/Libraries/%.o: $(LIBRARIES_SRC_DIR)/%.c
 # cui is built as part of the normal engine build (engine-tool is separate to
 # avoid circular deps: engine-tool embeds the dist zip which requires dist).
 
-$(CUI_EXE): $(TOOLS_WORKSPACE) $(TOOLS_RS_SRCS)
+$(CUI_EXE): $(TOOLS_WORKSPACE) $(TOOLS_MANIFESTS) $(TOOLS_RS_SRCS)
 	CARGO_TARGET_DIR="$(abspath $(CARGO_TARGET_DIR))" \
 	    $(CARGO) build --release --manifest-path $(TOOLS_WORKSPACE) --bin cui
 
