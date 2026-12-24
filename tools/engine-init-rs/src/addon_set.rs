@@ -1044,6 +1044,24 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Les modules du dépôt sont valides, sans avertissement, et acceptent la version du moteur avec laquelle ils partent.
+    #[test]
+    fn the_modules_of_the_repository_are_ready_to_ship() {
+        let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules");
+        let version = Version::parse(env!("ENGINE_VERSION")).unwrap();
+        let mut found = 0;
+        for entry in fs::read_dir(&modules).unwrap() {
+            let dir = entry.unwrap().path();
+            let (m, problems) = addon::check(&dir);
+            assert_eq!(problems, [], "{}", dir.display());
+            let m = m.unwrap();
+            assert!(m.engine.matches(&version), "{}: engine {} does not accept {version}: test it, then widen the range", m.name, m.engine);
+            assert!(dir.ends_with(&m.name) && dir.join("README.md").is_file(), "{}", dir.display());
+            found += 1;
+        }
+        assert!(found > 0);
+    }
+
     #[test]
     fn a_packed_module_installs_and_is_the_same_every_time() {
         let root = temp_dir("addons-pack");

@@ -93,6 +93,11 @@ Pour décider vous-même du moment, nommez le module dans `ApplicationSettings::
 Préférez les **sources** : elles sont compilées avec le jeu, aux mêmes options que le moteur, et marchent sur toutes les plateformes.
 Les **archives** servent au code fermé. Elles ne valent que pour une seule version du moteur, que `engine` doit nommer (`"=0.11.0"`).
 
+## Partir d'un exemple
+
+Le module [`film-grain`](https://github.com/TimotheSandt/Orosmo/tree/dev/modules/film-grain), livré avec le moteur, est un module complet et
+court : un effet plein écran, son shader, sa texture, un composant pour le régler. Copiez son dossier pour écrire le vôtre.
+
 ## Vérifier un module
 
 ```bash

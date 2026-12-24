@@ -1,5 +1,5 @@
 #!/bin/sh
-# Formate include/, src/ et tests/ avec clang-format (équivalent POSIX de format_sources.ps1), ou vérifie le formatage.
+# Formate include/, src/, tests/ et modules/ avec clang-format (équivalent POSIX de format_sources.ps1), ou vérifie le formatage.
 #
 # Usage :
 #   sh tools/format_sources.sh [clang-format]
@@ -44,7 +44,7 @@ if ! command -v "$CF" >/dev/null 2>&1; then
 fi
 
 if [ "$CHECK" -eq 0 ]; then
-    for d in include src tests; do
+    for d in include src tests modules; do
         [ -d "$ROOT/$d" ] || continue
         find "$ROOT/$d" -type f \( -name '*.h' -o -name '*.hpp' -o -name '*.c' -o -name '*.cpp' \) -exec "$CF" -i {} +
     done
@@ -69,7 +69,7 @@ if [ $# -gt 0 ]; then
         printf '%s\n' "$f"
     done > "$list"
 elif [ -n "$BASE" ]; then
-    git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$BASE" -- include src tests > "$list"
+    git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$BASE" -- include src tests modules > "$list"
 else
     find include src tests -type f 2>/dev/null > "$list" || true
 fi

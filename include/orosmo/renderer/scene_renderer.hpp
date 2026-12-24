@@ -285,7 +285,8 @@ class SceneRenderer
     const glm::vec3 &cameraOrigin() const noexcept { return cameraOrigin_; }
 
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
-    // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
+    // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement (les plugins qui
+    // répondent vrai à `staysAfterOthers` passent après tous les autres). Refusé
     // (kUnsupported) si `supports` est faux, (kAlreadyExists) si un plugin du même nom existe, (kBusy) pendant une image (entre
     // beginFrame et la fin d'endFrame). Renvoie le plugin (non possédé).
     core::Result<RenderFeature *> addFeature(std::unique_ptr<RenderFeature> feature);
