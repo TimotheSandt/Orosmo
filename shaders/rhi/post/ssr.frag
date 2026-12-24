@@ -147,7 +147,8 @@ Hit trace(SsrRay ray, int steps, float thickness)
     float t = min(abs(invD.x), abs(invD.y)); // un pixel
     float nudge = 0.01 * t;                  // passe la frontière d'une case
     ivec2 texel = ivec2(p0 + d * t);
-    int level = 0;
+    int level = 2;              // kStartLevel (ssr.cpp)
+    bool parentFailed = false; // la case au-dessus a déjà été essayée : inutile d'y remonter avant d'en sortir (G1354)
 #ifdef OROSMO_SSR_GUIDED
     vec2 corner = (floor((gl_FragCoord.xy - 0.5) / pc.target.z) + 1.0) / vec2(textureSize(guides, 0)); // entre les quatre guides
     vec4 guideX = textureGather(guides, corner, 0);
@@ -165,6 +166,8 @@ Hit trace(SsrRay ray, int steps, float thickness)
         vec4 along = ((guideX * pc.size.x - p0.x) * d.x + (guideY * pc.size.y - p0.y) * d.y) / dot(d, d);
         t = max(t, min(min(along.x, along.y), min(along.z, along.w)) - t);
         texel = ivec2(p0 + d * t);
+        level = 1;
+        parentFailed = true;
     }
 #endif
     // Deux boucles (G1417) : l'intérieure suit la pyramide jusqu'à ce que chaque rayon du groupe de pixels attende au niveau 0, l'extérieure
@@ -179,18 +182,29 @@ Hit trace(SsrRay ray, int steps, float thickness)
             ivec2 cell = texel >> level;
             vec2 exits = vec2((cell + forward) << level) * invD + exit0;
             float tExit = max(min(exits.x, exits.y), t);
+            float tEnd = min(tExit, tMax);
             vec2 range = texelFetch(hiz, cell, level - 1).rg; // la plus proche, la plus lointaine avec l'épaisseur
-            vec2 ends = s.x + s.y * vec2(t, min(tExit, tMax));
-            // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut.
+            vec2 ends = s.x + s.y * vec2(t, tEnd);
+            // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut, sauf si la case
+            // au-dessus a échoué et que le rayon y est encore.
             if (min(ends.x, ends.y) > range.x || max(ends.x, ends.y) < range.y)
             {
                 t = tExit + nudge;
-                texel = ivec2(p0 + d * t);
-                level = t < tMax ? min(level + 1, maxLevel) : 0; // 0 : bout du rayon, sort des deux boucles
+                ivec2 next = ivec2(p0 + d * t);
+                ivec2 crossed = next ^ texel;
+                parentFailed = parentFailed && ((crossed.x | crossed.y) >> (level + 1)) == 0;
+                texel = next;
+                level = t < tMax ? (parentFailed ? level : min(level + 1, maxLevel)) : 0; // 0 : bout du rayon, sort des deux boucles
             }
             else
             {
+                // Rien à toucher avant la plus proche (ou, en revenant, la plus lointaine) : le rayon y va tout droit, puis descend. À
+                // profondeur constante, il peut toucher dès maintenant : il descend sur place.
+                float plane = s.y < 0.0 ? range.x : range.y;
+                t = abs(s.y) < 1e-20 ? t : min(max(t, (plane - s.x) * invS), tEnd);
+                texel = ivec2(p0 + d * t);
                 --level;
+                parentFailed = true;
             }
         }
         if (left > 0 && t < tMax)
@@ -211,8 +225,11 @@ Hit trace(SsrRay ray, int steps, float thickness)
                 return Hit(t, (p0 + travelled) * pc.size.zw, max(depths.x - depths.y, 0.0), max(abs(travelled.x), abs(travelled.y)));
             }
             t = tExit + nudge;
-            texel = ivec2(p0 + d * t);
-            level = 1; // la pyramide a toujours huit niveaux (kPyramidLevels, ssr.cpp), quelle que soit l'image
+            ivec2 next = ivec2(p0 + d * t);
+            ivec2 crossed = next ^ texel;
+            parentFailed = parentFailed && ((crossed.x | crossed.y) >> 1) == 0;
+            texel = next;
+            level = parentFailed ? 0 : 1; // la pyramide a toujours huit niveaux (kPyramidLevels, ssr.cpp), quelle que soit l'image
         }
     }
     return kMiss;

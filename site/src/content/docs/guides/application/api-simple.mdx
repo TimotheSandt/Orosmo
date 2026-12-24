@@ -1016,9 +1016,9 @@ void start() override
 - Avec `game.enableShadows()`, elle projette l'ombre d'un projecteur placé en son centre (75° autour de l'axe) : un bord net,
   rien derrière une lumière double face. `setShadow`, `setShadowResolution`, `setShadowPriority` et `setActive` marchent
   comme pour les autres lumières.
-- Beaucoup de lumières coûtent cher au GPU : `game.setAreaLightHalfResolution(true)` calcule celles **sans ombre** (lampes de surface, objets
+- Beaucoup de lumières coûtent cher au GPU : le moteur calcule celles **sans ombre** (lampes de surface, objets
   lumineux qui éclairent, ponctuelles et projecteurs) pour un pixel sur quatre, puis agrandit le résultat en suivant les surfaces
-  (*half resolution*), sans différence visible. Éteint par défaut ; allumé, le moteur ne s'en sert qu'à partir de 10 lampes de surface ou de 32
+  (*half resolution*), sans différence visible. `game.setAreaLightHalfResolution(false)` l'éteint. Le moteur ne s'en sert qu'à partir de 10 lampes de surface ou de 32
   ponctuelles et projecteurs (3 ou 6 si l'éclairage global ou les ombres sont déjà à demi-résolution ; le double en forward+) : en dessous, calculer chaque pixel coûte moins cher. Une fois en service, elle le reste tant que
   leur nombre ne descend pas d'un quart sous ce seuil. Une lampe a une ombre d'office avec `enableShadows()` : `lampe.setShadow(Shadow::NoCast)` si elle n'en a pas besoin.
 

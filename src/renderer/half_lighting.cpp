@@ -187,7 +187,8 @@ void HalfLighting::declareTile(RenderGraph &graph, PipelineCache &pipelines, con
                 {
                     return std::unexpected(group.error());
                 }
-                const HalfLightingPush push = halfLightingPush(tileSize_, tile);
+                HalfLightingPush push = halfLightingPush(tileSize_, tile);
+                push.emptied = emptied_ ? 1u : 0u;
                 rhi::CommandEncoder &e = ctx.encoder();
                 e.bindComputePipeline(*pipeline);
                 e.setBindGroup(0, ctx.frame()->group);

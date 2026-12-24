@@ -1133,16 +1133,17 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("G1400 a shadowed area light beside others that have none : its shadow is seen, the same with half-resolution shadows (its "
-              "own channel) and beyond four shadowed lights ; G1380 setAreaLightHalfResolution : off by default, almost the same picture")
+    TEST_CASE(
+        "G1400 a shadowed area light beside others that have none : its shadow is seen, the same with half-resolution shadows (its "
+        "own channel) and beyond four shadowed lights ; G1380 setAreaLightHalfResolution : on by default, almost the same picture off")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
-            d.game.enableShadows().setSoftShadows();
-            CHECK_FALSE(d.game.areaLightHalfResolution());
+            CHECK(d.game.areaLightHalfResolution());
+            d.game.enableShadows().setSoftShadows().setAreaLightHalfResolution(false);
             Entity panel{};
             d.steps().start = [&](Scene &scene)
             {
@@ -1236,7 +1237,6 @@ TEST_SUITE("app/simple/gpu")
         {
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
-            d.game.setAreaLightHalfResolution(true);
             Entity panel{};
             d.steps().start = [&](Scene &scene)
             {
@@ -1247,6 +1247,7 @@ TEST_SUITE("app/simple/gpu")
                 s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
             };
             d.start();
+            CHECK(d.application->scene().halfAreaLights());                       // on by default : nothing was asked for
             d.application->scene().setHalfAreaMinimum({.alone = 1, .shared = 1}); // the tile from the first light on (G1422)
             CHECK_FALSE(d.application->lights().realtimeShadows());               // known before the first picture
             // Asked for in the component itself : the simple API asks for nothing without enableShadows.

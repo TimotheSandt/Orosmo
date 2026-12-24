@@ -74,8 +74,8 @@ struct TaauSettings
     std::uint32_t baseJitterPhases = 8;
     std::uint32_t maxJitterPhases = 64;
     // G1495 : écrêtage de l'historique insensible aux arrondis, et moins cher dans les zones unies (voir `TaaSettings::stableClip`). Plus
-    // proche d'une image de référence, mais des pixels de contours changent : éteint par défaut.
-    bool stableClip = false;
+    // proche d'une image de référence.
+    bool stableClip = true;
 };
 
 // Longueur de la suite de Halton pour l'échelle `renderScale` : ceil(base / s²) dans [base, maxPhases] (Unreal : 8 phases par pixel

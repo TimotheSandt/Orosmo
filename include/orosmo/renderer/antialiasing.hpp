@@ -111,11 +111,10 @@ struct SmaaSettings
     float predicationThreshold = 0.01f; // écart relatif de profondeur de vue qui fait un contour géométrique
     float predicationScale = 2.0f;      // seuil hors contour géométrique : threshold × scale
     float predicationStrength = 0.4f;   // sur un contour géométrique : threshold × scale × (1 - strength)
-    // G1491 : dernier effet de l'image, vrai : l'effet d'avant (tonemapping, FXAA) écrit lui-même la sortie, et le SMAA y corrige sur place
-    // les seuls carrés qui ont un contour (moins cher ; sortie RGBA8 échantillonnable, `SceneRenderer::setRenderIntoOutput`). Il lit alors
-    // des valeurs arrondies à 8 bits : un contour dont le contraste tombe juste au seuil peut basculer. Éteint par défaut : image
-    // inchangée.
-    bool onOutput = false;
+    // G1491 : dernier effet de l'image, vrai (défaut) : l'effet d'avant (tonemapping, FXAA) écrit lui-même la sortie, et le SMAA y corrige
+    // sur place les seuls carrés qui ont un contour (moins cher ; sortie RGBA8 échantillonnable, `SceneRenderer::setRenderIntoOutput`). Il
+    // lit alors des valeurs arrondies à 8 bits : un contour dont le contraste tombe juste au seuil peut basculer.
+    bool onOutput = true;
 };
 
 class SmaaFeature final : public PostEffect
@@ -168,16 +167,16 @@ struct TaaSettings
     bool clampHistory = true;                // faux : aucun écrêtage (debug et tests du rejet)
     float depthTolerance = 0.1f;             // écart relatif de profondeur linéaire toléré entre l'historique reprojeté et le pixel
     float motionTolerancePixels = 2.0f;      // écart de mouvement (pixels) au-delà duquel l'historique est rejeté progressivement
-    // G1436 : vrai : lit la profondeur de la scène au lieu de l'AOV de profondeur linéaire (une cible R32F de moins dans la passe de
-    // scène). Elle contient aussi ce qui n'écrit pas les AOV (foules, programmes à une seule sortie), que l'AOV ne voit pas : l'image
-    // change là. À changer entre deux images ; comme pour tout changement d'AOV, les programmes de maillage chargés à la main sont à
-    // recharger avec `SceneRenderer::aovShaderDefines()`.
-    bool sceneDepth = false;
-    // G1495 : vrai : la boîte d'écrêtage est élargie d'un pas de l'historique (demi-flottants). Sans cette marge, dans un voisinage où un
-    // canal YCoCg ne varie pas, l'arrondi de l'historique suffit à le sortir de la boîte, et l'écrêtage l'efface en partie : contours
-    // moins lissés, sensibles au moindre arrondi. L'historique n'est alors pas lu non plus dans un voisinage presque uni (moins cher).
-    // Des pixels de contours changent : éteint par défaut. Même réglage : `TaauSettings::stableClip`.
-    bool stableClip = false;
+    // G1436 : vrai (défaut) : lit la profondeur de la scène au lieu de l'AOV de profondeur linéaire (une cible R32F de moins dans la passe
+    // de scène). Elle contient aussi ce qui n'écrit pas les AOV (foules, programmes à une seule sortie), que l'AOV ne voit pas. À changer
+    // entre deux images ; comme pour tout changement d'AOV, les programmes de maillage chargés à la main sont à recharger avec
+    // `SceneRenderer::aovShaderDefines()`.
+    bool sceneDepth = true;
+    // G1495 : vrai (défaut) : la boîte d'écrêtage est élargie d'un pas de l'historique (demi-flottants). Sans cette marge, dans un
+    // voisinage où un canal YCoCg ne varie pas, l'arrondi de l'historique suffit à le sortir de la boîte, et l'écrêtage l'efface en partie
+    // : contours moins lissés, sensibles au moindre arrondi. L'historique n'est alors pas lu non plus dans un voisinage presque uni (moins
+    // cher). Même réglage : `TaauSettings::stableClip`.
+    bool stableClip = true;
 };
 
 // Historique propre au plugin (deux couleurs et deux informations RGBA16F en double tampon, à la résolution de rendu) :

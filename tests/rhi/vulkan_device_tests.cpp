@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 using namespace orosmo::rhi;
@@ -55,6 +56,39 @@ TEST_SUITE("rhi/vulkan/device")
         CHECK(caps.maxTextureSize >= 4096);
         CHECK(caps.maxPushConstantSize >= 128);
         CHECK(device->validationErrorCount() == 0);
+    }
+
+    TEST_CASE("G1374 synchronization and thread validation are chosen apart: a frame runs with each, without a message")
+    {
+        if (!isBackendCompiled(Backend::kVulkan))
+        {
+            MESSAGE("no Vulkan backend: skipped");
+            return;
+        }
+        CHECK(DeviceDesc{}.threadValidation);
+        for (const auto &[sync, threads] : {std::pair{true, false}, std::pair{false, true}, std::pair{false, false}})
+        {
+            CAPTURE(sync);
+            CAPTURE(threads);
+            DeviceDesc desc;
+            desc.backend = Backend::kVulkan;
+            desc.surface.size = {8, 8};
+            desc.syncValidation = sync;
+            desc.threadValidation = threads;
+            auto created = createDevice(desc);
+            if (!created)
+            {
+                MESSAGE("no Vulkan 1.3 device: ", created.error().message);
+            }
+            SKIP_TEST_IF_NULL(created ? created->get() : nullptr, "Vulkan 1.3 device");
+            Device &device = **created;
+            auto frame = device.beginFrame();
+            REQUIRE(frame.has_value());
+            CHECK(device.readTexture(*frame).has_value());
+            REQUIRE(device.present().has_value());
+            device.waitIdle();
+            CHECK(device.validationErrorCount() == 0);
+        }
     }
 
     TEST_CASE("buffers: GPU-only and upload buffers round-trip, ranges are checked, stale handles are refused")

@@ -24,7 +24,7 @@ Seul endroit (avec `src/rhi/opengl/`) où existent `Vk*`, `vk*`, volk et VMA. M�
   `hostQueryReset`. Un GPU qui ne les a pas est écarté avec la raison (liste dans le message d'erreur). Choix du GPU : discret,
   puis intégré, puis processeur (lavapipe) ; `ENGINE_VULKAN_DEVICE=<indice ou fragment du nom>` force un GPU.
 - **Couches de validation** (`DeviceDesc::validation`) : `VK_LAYER_KHRONOS_validation`, plus la validation de synchronisation si
-  `DeviceDesc::syncValidation` (vrai par défaut, chère : G1307) ; `ENGINE_VULKAN_SYNC_VALIDATION=0` ou `1` l'emporte. Chaque message d'erreur ou d'avertissement est compté
+  `DeviceDesc::syncValidation` (vrai par défaut, chère : G1307) ; `ENGINE_VULKAN_SYNC_VALIDATION=0` ou `1` l'emporte. `DeviceDesc::threadValidation` (vrai par défaut ; `app::Application` et la démo la coupent en fenêtre : G1374) : de même avec `ENGINE_VULKAN_THREAD_VALIDATION`. Chaque message d'erreur ou d'avertissement est compté
   (`Device::validationErrorCount`) ; les tests exigent 0.
 
 ## Séries et libération différée

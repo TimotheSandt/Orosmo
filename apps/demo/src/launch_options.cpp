@@ -391,6 +391,9 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
 {
     LaunchOptions options;
     bool simSeedGiven = false;
+    bool sceneDepthGiven = false; // ces trois réglages ne se donnent qu'avec leur effet
+    bool stableClipGiven = false;
+    bool onOutputGiven = false;
     bool perfFramesGiven = false; // M10 bis L15
     bool simStepsGiven = false;
     std::string_view lightingOptionGiven; // M10 L9 : dernière option propre à --scene lighting (exige la scène)
@@ -694,6 +697,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --taa-scene-depth (expected on or off)");
             }
             options.taaSceneDepth = *value == "on";
+            sceneDepthGiven = true;
         }
         else if (matchOption("--taa-stable-clip", value))
         {
@@ -702,6 +706,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --taa-stable-clip (expected on or off)");
             }
             options.taaStableClip = *value == "on";
+            stableClipGiven = true;
         }
         else if (matchOption("--smaa-on-output", value))
         {
@@ -710,6 +715,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --smaa-on-output (expected on or off)");
             }
             options.smaaOnOutput = *value == "on";
+            onOutputGiven = true;
         }
         else if (matchOption("--upscale", value))
         {
@@ -1062,20 +1068,20 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         return makeError(ErrorCode::kInvalidArgument, "--sim-agents runs without window nor graphics device: it cannot be combined with --headless or --capture");
     }
 
-    if (options.taaSceneDepth &&
+    if (sceneDepthGiven &&
         (options.antiAliasing != orosmo::renderer::AntiAliasingMode::kTaa || options.upscale == UpscaleChoice::kTaau))
     {
-        return makeError(ErrorCode::kInvalidArgument, "--taa-scene-depth on requires --aa taa, without --upscale taau (which replaces it)");
+        return makeError(ErrorCode::kInvalidArgument, "--taa-scene-depth requires --aa taa, without --upscale taau (which replaces it)");
     }
-    if (options.taaStableClip && options.antiAliasing != orosmo::renderer::AntiAliasingMode::kTaa && options.upscale != UpscaleChoice::kTaau)
+    if (stableClipGiven && options.antiAliasing != orosmo::renderer::AntiAliasingMode::kTaa && options.upscale != UpscaleChoice::kTaau)
     {
-        return makeError(ErrorCode::kInvalidArgument, "--taa-stable-clip on requires --aa taa or --upscale taau");
+        return makeError(ErrorCode::kInvalidArgument, "--taa-stable-clip requires --aa taa or --upscale taau");
     }
 
-    if (options.smaaOnOutput &&
+    if (onOutputGiven &&
         (options.antiAliasing != orosmo::renderer::AntiAliasingMode::kSmaa || options.upscale == UpscaleChoice::kTaau))
     {
-        return makeError(ErrorCode::kInvalidArgument, "--smaa-on-output on requires --aa smaa, without --upscale taau (which replaces it)");
+        return makeError(ErrorCode::kInvalidArgument, "--smaa-on-output requires --aa smaa, without --upscale taau (which replaces it)");
     }
 
     if (!options.clickId.empty() && options.captureFrames < 3)
@@ -1145,7 +1151,7 @@ void printUsage(std::ostream &out)
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
         << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters] [--freeze-frustum]\n"
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
-        << "              [--aa none|fxaa|smaa|taa] [--taa-scene-depth off|on] [--taa-stable-clip off|on] [--smaa-on-output off|on] [--upscale bilinear|fsr1|taau] [--render-scale S] [--dynamic-resolution MS]\n"
+        << "              [--aa none|fxaa|smaa|taa] [--taa-scene-depth on|off] [--taa-stable-clip on|off] [--smaa-on-output on|off] [--upscale bilinear|fsr1|taau] [--render-scale S] [--dynamic-resolution MS]\n"
         << "              [--dof D,N[,F]] [--motion-blur S]\n"
         << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades|--half-gi|--half-shadows|--half-area-lights|--half-exact-edges|--area-shadows|--glass on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
@@ -1202,10 +1208,9 @@ void printUsage(std::ostream &out)
     out << "          a color grading LUT and a vignette. none (default) keeps the LDR scene unchanged.\n";
     out << "AA:       --aa fxaa|smaa run on the displayed values (after tonemapping); taa jitters the camera and accumulates\n";
     out << "          the HDR scene before the post-processing (motion vectors, history rejection). none (default): no AA.\n";
-    out << "          --taa-scene-depth on: the TAA reads the scene depth (cheaper; sees the crowd of --scene anim, whose pixels change).\n";
-    out << "          --taa-stable-clip on: with --aa taa or --upscale taau, a history clamp that rounding cannot upset: closer to a supersampled\n";
-    out << "          image and cheaper on plain areas, but some edge pixels change.\n";
-    out << "          --smaa-on-output on: SMAA corrects the finished image in place (cheaper; an edge right at the threshold may flip).\n";
+    out << "          --taa-scene-depth off: the TAA reads its own depth target instead of the scene depth (dearer; does not see a crowd).\n";
+    out << "          --taa-stable-clip off: with --aa taa or --upscale taau, the former history clamp, upset by rounding (dearer, less smooth edges).\n";
+    out << "          --smaa-on-output off: SMAA rewrites the whole image instead of correcting the finished one in place (dearer).\n";
     out << "Upscale : --render-scale S (0.25 to 1) renders the scene at S times the output size; --upscale picks how it is brought\n";
     out << "          back: bilinear (default), fsr1 (AMD FSR1: edge-adaptive upsampling + sharpening) or taau (temporal upsampling:\n";
     out << "          jittered samples accumulated in an output-size history; replaces --aa, also anti-aliases at scale 1).\n";

@@ -140,6 +140,9 @@ struct DeviceDesc
     // restent fausses, sans erreur). Faux (défaut) : mêmes extensions et même allocateur qu'avant, `Capabilities::rayQuery` faux.
     // Sans effet sur OpenGL (jamais de ray queries).
     bool enableRayQuery = false;
+    // Avec `validation`, sous Vulkan : contrôle des objets utilisés par deux fils à la fois (« thread safety »). Environ 18 % du travail du
+    // processeur d'une image en debug (G1374). La variable ENGINE_VULKAN_THREAD_VALIDATION, si elle est posée, l'emporte.
+    bool threadValidation = true;
 };
 
 // Compteurs de ressources vivantes (diagnostic et tests de fuite). `pendingDestruction` : détruites mais pas encore libérées.

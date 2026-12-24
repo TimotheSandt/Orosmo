@@ -1271,3 +1271,13 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   5. TEST-02 : un job clang-tidy indicatif sera ajouté plus tard ; clang-tidy reste dans le critère, TEST-02 reste Partiel.
   6. REN-35 et UI-09 : « Fait, limite justifiée » (G1288, G1277) ; le tableau « Limites justifiées » du site reçoit aussi RHI-08, RHI-11, TOOL-03 et TEST-03.
   7. REN-15, REN-16 et REN-43 : passent à Fait si l'essai de l'auteur est bon ; états gardés en attendant.
+
+- **A165. Choix après les phases 3 et 4 des performances (2026-12-23 ; appliqués).** Réponse de l'auteur à la liste des options mesurées : **« oui pour tout »**.
+  1. Lumières sans ombre à demi-résolution : allumées par défaut dans l'API simple (`Game::setAreaLightHalfResolution`, G1380, G1470).
+  2. TAA : profondeur de la scène par défaut (`TaaSettings::sceneDepth`, G1436).
+  3. TAA et TAAU : `stableClip` par défaut (G1495).
+  4. SMAA : corrige l'image finale sur place par défaut (`SmaaSettings::onOutput`, G1491).
+  5. Réflexions écran : marche corrigée (G1354).
+  6. Éclairage global : transition plus rapide gardée (G1330).
+  7. Debug en fenêtre : contrôle Vulkan des accès entre fils coupé (`DeviceDesc::threadValidation`, G1374).
+  8. Laissés de côté : forward+ choisi tout seul (G1424), éclairage dans une seule tuile (G1403), rayons guides (G1353), plus d'ombres dédiées (G1454) ou à demi-résolution (G1455).

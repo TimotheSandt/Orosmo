@@ -630,6 +630,8 @@ struct Application::Impl
         desc.backend = wanted;
         desc.validation = settings.validation;
         desc.syncValidation = settings.syncValidation;
+        desc.threadValidation =
+            settings.headless; // en fenêtre, trop chère pour jouer (G1374) ; les contrôles et captures sont sans fenêtre
         desc.vsync = settings.vsync;
         desc.appName = settings.title;
         if (settings.headless)

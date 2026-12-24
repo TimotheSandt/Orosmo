@@ -257,11 +257,11 @@ TEST_SUITE("Demo launch options")
         const char *missing[] = {"Orosmo", "--aa"};
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--aa needs a value");
         // G1436 : profondeur du TAA.
-        CHECK_FALSE(parsed->taaSceneDepth);
-        const char *depth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "on"};
+        CHECK(parsed->taaSceneDepth); // défaut
+        const char *depth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "off"};
         const auto withDepth = demo::parseLaunchOptions(5, depth);
         REQUIRE(withDepth.has_value());
-        CHECK(withDepth->taaSceneDepth);
+        CHECK_FALSE(withDepth->taaSceneDepth);
         const char *alone[] = {"Orosmo", "--taa-scene-depth", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(3, alone).has_value());
         const char *replaced[] = {"Orosmo", "--aa", "taa", "--upscale", "taau", "--taa-scene-depth", "on"};
@@ -269,31 +269,31 @@ TEST_SUITE("Demo launch options")
         const char *badDepth[] = {"Orosmo", "--aa", "taa", "--taa-scene-depth", "maybe"};
         CHECK_FALSE(demo::parseLaunchOptions(5, badDepth).has_value());
         // G1495 : écrêtage stable, pour le TAA et pour le TAAU.
-        CHECK_FALSE(parsed->taaStableClip);
+        CHECK(parsed->taaStableClip); // défaut
         for (const auto &[option, mode] : {std::pair{"--aa", "taa"}, std::pair{"--upscale", "taau"}})
         {
-            const char *stable[] = {"Orosmo", option, mode, "--taa-stable-clip", "on"};
+            const char *stable[] = {"Orosmo", option, mode, "--taa-stable-clip", "off"};
             const auto withClip = demo::parseLaunchOptions(5, stable);
             REQUIRE(withClip.has_value());
-            CHECK(withClip->taaStableClip);
+            CHECK_FALSE(withClip->taaStableClip);
         }
         const char *clipAlone[] = {"Orosmo", "--taa-stable-clip", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(3, clipAlone).has_value());
         const char *badClip[] = {"Orosmo", "--aa", "taa", "--taa-stable-clip", "maybe"};
         CHECK_FALSE(demo::parseLaunchOptions(5, badClip).has_value());
         // G1491 : SMAA sur l'image déjà affichable.
-        CHECK_FALSE(parsed->smaaOnOutput);
-        const char *onOutput[] = {"Orosmo", "--aa", "smaa", "--smaa-on-output", "on"};
+        CHECK(parsed->smaaOnOutput); // défaut
+        const char *onOutput[] = {"Orosmo", "--aa", "smaa", "--smaa-on-output", "off"};
         const auto withOutput = demo::parseLaunchOptions(5, onOutput);
         REQUIRE(withOutput.has_value());
-        CHECK(withOutput->smaaOnOutput);
+        CHECK_FALSE(withOutput->smaaOnOutput);
         const char *outputAlone[] = {"Orosmo", "--smaa-on-output", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(3, outputAlone).has_value());
         // Le TAAU remplace `--aa` : `stableClip` vaut alors pour lui ; le SMAA, lui, n'est plus là.
-        const char *clipReplaced[] = {"Orosmo", "--aa", "taa", "--upscale", "taau", "--taa-stable-clip", "on"};
+        const char *clipReplaced[] = {"Orosmo", "--aa", "taa", "--upscale", "taau", "--taa-stable-clip", "off"};
         const auto clipForTaau = demo::parseLaunchOptions(7, clipReplaced);
         REQUIRE(clipForTaau.has_value());
-        CHECK(clipForTaau->taaStableClip);
+        CHECK_FALSE(clipForTaau->taaStableClip);
         const char *outputReplaced[] = {"Orosmo", "--aa", "smaa", "--upscale", "taau", "--smaa-on-output", "on"};
         CHECK_FALSE(demo::parseLaunchOptions(7, outputReplaced).has_value());
     }

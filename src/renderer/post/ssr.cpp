@@ -30,6 +30,7 @@ template <typename T> std::span<const std::byte> asBytes(const T &value) { retur
 constexpr std::uint32_t kPyramidGroupTexels = 16;
 constexpr std::uint32_t kPyramidDispatchLevels = 4;
 constexpr std::uint32_t kPyramidLevels = 2 * kPyramidDispatchLevels;
+constexpr int kStartLevel = 2;               // niveau de départ de la marche Hi-Z (ssr.frag)
 constexpr std::uint32_t kDrawnTileMarks = 4; // carrés marqués par côté d'un carré dessiné (ssr_tiles.vert)
 constexpr std::uint32_t kMaxSteps = 256;
 constexpr std::uint32_t kRefineSteps = 6; // dichotomie de la marche linéaire
@@ -432,44 +433,57 @@ SsrHit ssrTraceHiZ(const SsrRay &ray, std::span<const SsrDepthImage> pyramid, st
     const float nudge = 0.01f * onePixel; // passe la frontière d'une case
     const int maxLevel = static_cast<int>(pyramid.size()) - 1;
     const auto texelAt = [&](float t) { return glm::clamp(glm::ivec2(p0 + d * t), glm::ivec2(0), last); };
+    // Profondeur du rayon : (n.x + n.y t) / (k.x + k.y t) ; elle dépasse z quand a.x + a.y t > 0, avec a = n - z k.
+    const glm::vec2 n(-ray.q0, ray.q0 - ray.q1);
+    const glm::vec2 k(ray.k0, ray.k1 - ray.k0);
+    const bool away = ray.q1 * ray.k0 <= ray.q0 * ray.k1; // s'éloigne de la caméra
     float t = std::max(start, onePixel);
-    int level = 0;
+    int level = std::min(start > 0.0f ? 1 : kStartLevel, maxLevel);
+    bool parentFailed = start > 0.0f; // la case au-dessus a déjà été essayée : inutile d'y remonter avant d'en sortir
     for (std::uint32_t i = 0; i < count && t < ray.tMax; ++i)
     {
         ++result.iterations;
         const SsrDepthImage &image = pyramid[static_cast<std::size_t>(level)];
-        const glm::uvec2 cell(texelAt(t) >> level);
+        const glm::ivec2 texel = texelAt(t);
+        const glm::uvec2 cell(texel >> level);
         const glm::vec2 exits = (glm::vec2((glm::ivec2(cell) + forward) << level) - p0) * inverseD;
         const float tExit = std::max(std::min(exits.x, exits.y), t);
         const float tEnd = std::min(tExit, ray.tMax);
-        const float closest = image.at(cell.x, cell.y);
-        const float r0 = ssrRayDepth(ray, t);
-        const float r1 = ssrRayDepth(ray, tEnd);
-        // Devant tout ce que couvre la case, ou derrière tout, au-delà de l'épaisseur (pyramide la plus lointaine ; au niveau 0,
-        // le texel lui-même) : la case est sautée et le rayon remonte d'un niveau. Le shader compare des ssrScreenDepth.
+        const float closestDepth = image.at(cell.x, cell.y);
+        // Sans pyramide lointaine, une case n'est sautée par derrière qu'au niveau 0 (le texel lui-même).
         const float farthestDepth =
-            !farthest.empty() ? farthest[static_cast<std::size_t>(level)].at(cell.x, cell.y) : (level == 0 ? closest : kSsrFar);
-        const bool inFront = std::max(r0, r1) < closest;
-        const bool behind = std::min(r0, r1) - farthestDepth > thickness;
+            !farthest.empty() ? farthest[static_cast<std::size_t>(level)].at(cell.x, cell.y) : (level == 0 ? closestDepth : kSsrFar);
+        const glm::vec2 closestPlane = n - closestDepth * k;
+        const glm::vec2 farthestPlane = n - (farthestDepth + thickness) * k;
+        const float tNear = away ? t : tEnd; // le bout du rayon le plus près de la caméra, dans la case
+        const float tFar = away ? tEnd : t;
+        // Devant tout ce que couvre la case, ou derrière tout, au-delà de l'épaisseur : la case est sautée et le rayon remonte d'un
+        // niveau, sauf si la case au-dessus a déjà échoué et qu'il y est encore.
+        const bool inFront = closestPlane.x + closestPlane.y * tFar < 0.0f;
+        const bool behind = farthestPlane.x + farthestPlane.y * tNear > 0.0f;
         if (inFront || behind)
         {
             t = tExit + nudge;
-            if (inFront || !farthest.empty()) // sans pyramide lointaine, derrière : le texel suivant au même niveau
+            parentFailed = parentFailed && (texelAt(t) >> (level + 1)) == (texel >> (level + 1));
+            if (!parentFailed && (inFront || !farthest.empty())) // sans pyramide lointaine, derrière : le texel suivant au même niveau
             {
                 level = std::min(level + 1, maxLevel);
             }
             continue;
         }
-        if (level > 0)
+        if (level == 0)
         {
-            --level;
-            continue;
+            result.hit = true;
+            result.t = std::clamp(ssrRayTAtDepth(ray, closestDepth, t), t, tEnd); // bornée à la traversée du texel
+            result.uv = ray.s0 + (ray.s1 - ray.s0) * result.t;
+            result.penetration = std::max(ssrRayDepth(ray, tNear) - closestDepth, 0.0f);
+            return result;
         }
-        result.hit = true;
-        result.t = std::clamp(ssrRayTAtDepth(ray, closest, t), t, tEnd); // bornée à la traversée du texel
-        result.uv = ray.s0 + (ray.s1 - ray.s0) * result.t;
-        result.penetration = std::max(std::min(r0, r1) - closest, 0.0f);
-        return result;
+        // Rien à toucher avant que le rayon n'atteigne la plus proche (ou, en revenant, la plus lointaine) : il y va tout droit.
+        const float plane = away ? closestDepth : farthestDepth + thickness;
+        t = std::clamp(ssrRayTAtDepth(ray, plane, t), t, tEnd);
+        --level;
+        parentFailed = true;
     }
     return result;
 }

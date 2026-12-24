@@ -16,5 +16,5 @@ void main()
     {
         return;
     }
-    halfStore(surface ? vec4(octEncode(normal), -(frame.view * vec4(position, 1.0)).z, 1.0) : vec4(0.0));
+    halfStore(surface && halfPush.emptied == 0u ? vec4(octEncode(normal), -(frame.view * vec4(position, 1.0)).z, 1.0) : vec4(0.0));
 }

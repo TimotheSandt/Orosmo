@@ -4,10 +4,10 @@
 // en espace écran (interpolation correcte en perspective, McGuire et Mara 2014) et compare sa profondeur à la profondeur linéaire
 // de la scène. Le point touché donne la couleur réfléchie (couleur de la scène de cette image, avant les effets suivants).
 // Deux marches (règle 11, `ssrTraceFor`) :
-//   - Hi-Z : une pyramide construite en compute, la profondeur la plus PROCHE et la plus LOINTAINE de chaque case. Le rayon monte
-//     d'un niveau quand il passe devant toute la case ou derrière toute la case au-delà de l'épaisseur, et descend sinon ; au
-//     niveau 0, le point touché est l'intersection avec la profondeur du texel (sous-pixel). Chemin choisi si le périphérique a
-//     le compute (`Capabilities::compute`) et si `preferHiZ` ;
+//   - Hi-Z : une pyramide construite en compute, la profondeur la plus PROCHE et la plus LOINTAINE de chaque case. Le rayon saute la
+//     case et monte d'un niveau quand il passe devant tout ce qu'elle couvre, ou derrière tout au-delà de l'épaisseur ; sinon il avance
+//     jusqu'à la profondeur la plus proche de la case et descend (G1354) ; au niveau 0, le point touché est l'intersection avec la
+//     profondeur du texel (sous-pixel). Chemin choisi si le périphérique a le compute (`Capabilities::compute`) et si `preferHiZ` ;
 //   - linéaire : pas réguliers d'au moins un pixel (le pas grandit avec la longueur du rayon à l'écran pour tenir en `steps` pas),
 //     puis recherche par dichotomie entre les deux derniers pas. Chemin de repli, sans compute ni mip de profondeur.
 // Un rayon qui passe derrière une surface plus loin que `thickness` continue (il peut toucher ce qui est derrière un objet fin).
