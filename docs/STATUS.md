@@ -30,8 +30,25 @@ Mis à jour pour la fin du jalon M10 bis (`v0.10.0` préparée, 2026-12-24), pou
 | **API simple** (jeux en scènes, `oro::` ; A100, hors des jalons de `docs/05`) | **Fusionné dans `main` (PR #74, 2026-12-08) ; `v0.8.0` préparée, tag et release par l'auteur** ; aucun son écouté, aucun essai en fenêtre | `docs/releases/API.md`, `docs/releases/API-MR.md` |
 | **M10 Éclairage avancé** | **Livré côté code sur `milestone/M10` (lots L1 à L9, PR #81 à #141), fusionné dans `dev` (PR #142, 2026-12-11), correctifs #143 et #144 ; publié en `v0.9.0` (2026-12-13)** ; REN-15, REN-16 et REN-43 à valider par l'auteur (A166) | `docs/releases/M10.md`, `docs/releases/M10-MR.md` ; sections « M10 lot … » ci-dessous ; en fin de M10 : REN-42 Fait, REN-43 Fait (pas encore essayé par l'auteur à ce moment), REN-09, REN-15, REN-16 Partiel (REN-09 passe à « Fait, limite justifiée » en M10 bis L17) |
 | **M10 bis Finition** | **Tous les lots fusionnés dans `milestone/M10bis`** (L1 à L21 et L4b, PR #96 à #158), jalon fusionné dans `dev` (PR #159) et validé par l'auteur ; corrections de validation (PR #161 à #185, A157 point 7, A159 à A164) et performances (PR #186 à #212, A165) dans `dev` ; `v0.10.0` préparée, tag et release par l'auteur | Sections « M10 bis, corrections de validation … » et « M10 bis lot … » ci-dessous ; `docs/releases/M10bis.md`, `docs/releases/M10bis-MR.md` ; totaux de `docs/02` : Fait 105, Partiel 19, Absent 33 (au lot L19 : Fait 84, Partiel 39, Absent 33) |
+| **M11 Modules et addons** | **En cours sur `milestone/M11`** : lot L1 (format de `module.json`) ; suite en attente des réponses à A167 | Section « M11 lot L1 … » ci-dessous ; `docs/05`, « Découpage de M11 en lots » |
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
+
+## M11 lot L1 : format de `module.json` et vérification (`feat/M11-L1-manifeste`, MOD-01)
+
+Branche `feat/M11-L1-manifeste` (2026-12-24), vers `milestone/M11`. Découpage du jalon : `docs/05` ; questions : A167.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Format, `schema` 1 | Fait | `docs/MODULES_AND_ADDONS.md` ; `tools/engine-init-rs/src/manifest.rs` (`parse`) : toutes les erreurs d'un coup, clé inconnue refusée avec la plus proche |
+| Manifeste comparé aux fichiers | Fait | `check_files` : dossiers absents ou vides, liens symboliques, noms que `make` découperait, noms égaux à la casse près |
+| `orosmo addon check [dossier] [--json]` | Fait | `tools/engine-init-rs/src/addon.rs` ; code 0 ou 1 |
+| Points d'accroche (`entry`, `provides`) | Déclarés seulement | branchés au lot L4, après A167 point 3 |
+
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` (aussi dans `make cui-test`) : 59 cas, dont 12 pour le manifeste et 2 pour la
+  commande ; les exemples de la documentation sont relus par un test.
+- **Dépendance** : crate `semver` 1 (versions et contraintes, règles de Cargo ; MIT ou Apache-2.0, sans dépendance), dans l'outil seulement.
+- **Limite** : G1500. Totaux de `docs/02` : Fait 105, Partiel 20, Absent 34 sur 159 lignes suivies (177 identifiants, avec MOD-10 et MOD-11).
 
 ## M10 bis, fin du jalon : version 0.10.0 (`docs/M10bis-release`, A166)
 

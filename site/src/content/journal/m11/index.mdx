@@ -1,0 +1,37 @@
+---
+title: "M11 · Modules et addons"
+description: "Journal du jalon M11 (en cours) : le format d'un module, sa vérification, puis l'installation d'un addon dans un jeu et sa compilation avec lui, sans modifier le moteur."
+jalon: M11
+nom: Modules et addons
+libelle: Synthèse
+ordre: 0
+etat: en cours
+debut: "2026-12-24T11:05:12-05:00"
+maj: 2026-12-24
+enBref:
+  - "Un jeu pourra recevoir une fonction en plus, comme un effet de rendu, par une seule commande."
+  - "Un addon sera compilé avec le jeu, donc aussi rapide que le code du moteur."
+  - "Pour l'instant, seul le format d'un module et l'outil qui le vérifie existent."
+---
+
+## Où en est le jalon
+
+Le jalon a commencé le 24 décembre 2026, sur la branche `milestone/M11`. Il donne au moteur un moyen d'ajouter des fonctions
+optionnelles sans grossir : un **module** est livré avec le moteur, un **addon** est distribué à part. Les deux ont le même format.
+
+L'installation attend cinq choix de l'auteur (question A167 du dépôt) : où ranger les addons, sources ou archives, comment ils se
+branchent au jeu, quelles versions du moteur ils acceptent, et quel addon servira de preuve.
+
+## Les lots
+
+| Lot | Ce qui change | Comment l'utiliser |
+| --- | --- | --- |
+| [L1](/journal/m11/l1-manifeste/) | Le format `module.json` et sa vérification | `orosmo addon check [dossier]` |
+
+## Ce qui vient ensuite
+
+1. Installer un addon depuis un dossier ou une archive, puis le retirer.
+2. Le compiler avec le jeu, sans rien éditer à la main.
+3. Le brancher au démarrage : plugins de rendu, composants, systèmes.
+4. Un addon pilote, testé de bout en bout par la CI, et une mesure : même vitesse que du code écrit dans le moteur.
+5. Plusieurs modèles de départ pour `orosmo init`, et un guide pour écrire un addon de rendu.

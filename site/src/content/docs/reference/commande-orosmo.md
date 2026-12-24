@@ -28,6 +28,8 @@ Projets
   orosmo bake [scène…] [--quality q] [--api a] [--lightmapper l] [-C dossier]
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
+Addons
+  orosmo addon check [dossier] [--json]          vérifie le module.json d'un module et ses fichiers
 Outil
   orosmo self-update [--force]                   remplace l'outil par celui de la dernière release
   orosmo doctor [--json] [--fix] [chemin]        contrôle de l'environnement
@@ -300,5 +302,5 @@ exemple de forme.
 
 ## Limites
 
-Pas de gestion de modules ni d'addons (`orosmo addon …`) pour l'instant. Windows et macOS ne sont pas vérifiés (G216 dans
+`orosmo addon` ne sait que vérifier un module ; l'installation d'un addon n'existe pas encore. Windows et macOS ne sont pas vérifiés (G216 dans
 [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Voir [État du moteur](/projet/etat/).

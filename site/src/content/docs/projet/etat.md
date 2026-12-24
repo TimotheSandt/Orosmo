@@ -44,9 +44,9 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
-| M. Modules et addons | 11 | 0 | 0 | 11 | |
+| M. Modules et addons | 11 | 0 | 1 | 10 | |
 | N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 177 | 105 | 19 | 35 | 11 archivés, 7 hors moteur |
+| Total | 177 | 105 | 20 | 34 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -100,6 +100,7 @@ Chaque ligne cite l'identifiant de la checklist.
   l'auteur reste attendu avant de les passer à Fait.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : rendu économe sans cache par couche (UI-13).
+- Modules et addons : le [format du manifeste](/reference/manifeste-module/) et sa vérification existent, pas encore l'installation (MOD-01, M11 en cours).
 - Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent (job indicatif prévu, TEST-02, G1190) ; le formatage est contrôlé en CI sur tout l'arbre, bloquant (G1260 corrigé) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
 
 ## Absent
