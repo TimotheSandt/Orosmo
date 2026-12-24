@@ -394,11 +394,12 @@ preload-release: $(TARGET) $(ASSETS_GOAL) | $(_PRELOAD_TEST)
 # run-debug / run-dev / run-release: build the requested variant if needed, then run it.
 # BUILD_TYPE is set at parse time via the findstring block above, so $(TARGET) already
 # points to the correct binary (bin/debug/main or bin/release/<name>).
+# ARGS (run too): options given to the program, e.g. `make run ARGS="--api opengl"`.
 run-debug run-dev: $(TARGET) $(GAME_MODULE)
-	@./$(TARGET)
+	@./$(TARGET) $(ARGS)
 
 run-release: $(TARGET)
-	@./$(TARGET)
+	@./$(TARGET) $(ARGS)
 
 # run: launch the most recently compiled binary (debug or release).
 # Recompiles it if sources are out-of-date. Builds debug from scratch if nothing exists.
@@ -408,11 +409,11 @@ run:
 	if [ -f "$$REL" ] && { [ ! -f "$$DBG" ] || [ "$$REL" -nt "$$DBG" ]; }; then \
 	    $(MAKE) release; \
 	    printf "Running [release] $$REL\n"; \
-	    "./$$REL"; \
+	    "./$$REL" $(ARGS); \
 	else \
 	    $(MAKE) debug; \
 	    printf "Running [debug]   $$DBG\n"; \
-	    "./$$DBG"; \
+	    "./$$DBG" $(ARGS); \
 	fi
 
 # ── Link ──────────────────────────────────────────────────────────────────────

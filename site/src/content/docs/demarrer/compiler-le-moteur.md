@@ -69,7 +69,7 @@ make run           # lance la démo
 
 `make run` lance le dernier binaire construit (debug ou release, le plus récent) et reconstruit au besoin. La démo
 utilise Vulkan par défaut et retombe sur OpenGL si Vulkan ne démarre pas. Dans la démo, `Échap` ouvre et ferme l'interface
-(le bouton `Quit` quitte). Pour passer des options, voir [Explorer la démo](/demarrer/demo/).
+(le bouton `Quit` quitte). Pour passer des options, `make run ARGS="--scene lighting"` ; voir [Explorer la démo](/demarrer/demo/).
 
 Dans un terminal, `make` affiche une barre de progression à la place des commandes. `make V=1` montre les commandes
 complètes, `ORS_NO_PROGRESS=1 make …` garde l'affichage habituel, `WERROR=0` rend les avertissements non bloquants.
