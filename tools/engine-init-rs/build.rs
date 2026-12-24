@@ -32,14 +32,16 @@ fn main() {
     zip_dir(&src_dir, &src_dir, &mut writer, opts);
     writer.finish().expect("failed to finalize src.zip");
 
-    // Programme de départ de `orosmo init --simple` (API-09) : tools/engine-sdk/template-simple/src/ → templates/simple.zip
-    let simple_dir = root.join("tools").join("engine-sdk").join("template-simple").join("src");
-    let simple_file = fs::File::create(tpl_dir.join("simple.zip")).expect("failed to create simple.zip");
-    let mut simple = zip::ZipWriter::new(simple_file);
-    zip_dir(&simple_dir, &simple_dir, &mut simple, opts);
-    simple.finish().expect("failed to finalize simple.zip");
-    println!("cargo:rerun-if-changed={}", simple_dir.display());
-    visit_files(&simple_dir, &mut |p| println!("cargo:rerun-if-changed={}", p.display()));
+    // Autres modèles de `orosmo init --template` (MOD-09 ; `simple` : API-09) : tools/engine-sdk/template-<nom>/src/ → templates/<nom>.zip
+    for name in ["simple", "minimal"] {
+        let dir = root.join("tools").join("engine-sdk").join(format!("template-{name}")).join("src");
+        let file = fs::File::create(tpl_dir.join(format!("{name}.zip"))).unwrap_or_else(|e| panic!("failed to create {name}.zip: {e}"));
+        let mut zip = zip::ZipWriter::new(file);
+        zip_dir(&dir, &dir, &mut zip, opts);
+        zip.finish().unwrap_or_else(|e| panic!("failed to finalize {name}.zip: {e}"));
+        println!("cargo:rerun-if-changed={}", dir.display());
+        visit_files(&dir, &mut |p| println!("cargo:rerun-if-changed={}", p.display()));
+    }
 
     // Le dossier lui-même : un fichier AJOUTÉ au modèle refait aussi src.zip (les fichiers listés ci-dessous ne le voient pas).
 

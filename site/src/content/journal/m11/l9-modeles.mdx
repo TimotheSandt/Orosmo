@@ -1,0 +1,47 @@
+---
+title: "M11 · L9 : plusieurs modèles de départ"
+description: "Lot L9 du jalon M11 : orosmo init --template choisit entre un projet minimal, le projet de départ, un projet en scènes et un jeu complet ; orosmo template enregistre un de vos projets comme modèle."
+jalon: M11
+lot: L9
+libelle: "L9 · Modèles de départ"
+ordre: 9
+etat: en relecture
+maj: 2026-12-24
+---
+
+Ce lot (`feat/M11-L9-modeles`) est fait avant les autres, car il ne dépend d'aucune décision en attente. Il ne touche pas au moteur : aucune
+image ne change.
+
+## Ce qui change
+
+`orosmo init` avait un seul point de départ, plus `--simple`. Il y en a maintenant quatre, et les vôtres :
+
+| Commande | Ce que vous obtenez |
+| --- | --- |
+| `orosmo init monjeu --template minimal` | une scène dans un seul fichier de vingt lignes |
+| `orosmo init monjeu` | le projet de départ habituel (`starter`) |
+| `orosmo init monjeu --template simple` | des scènes rechargées pendant le jeu (`--simple` marche toujours) |
+| `orosmo init monjeu --template demo` | un jeu complet à lire et à modifier : menu, scènes, réglages, sons |
+| `orosmo init monjeu --template base` | une copie d'un de vos projets, enregistré sous le nom « base » |
+
+```bash
+orosmo template add base ~/jeux/MonJeu   # enregistre un projet
+orosmo template set-default base         # init part maintenant de lui
+```
+
+## Trois choix
+
+- **Le jeu complet vient du moteur installé**, pas de l'outil : il correspond toujours à la version du moteur utilisée. Avant, il fallait
+  copier trois dossiers à la main et réunir deux dossiers de ressources.
+- **Un projet enregistré garde sa version du moteur.** Il se compile avec elle ; passer à une version plus récente reste un geste à part,
+  `orosmo update`.
+- **Rien n'est écrasé.** Dans un dossier qui contient déjà un des fichiers du modèle, `demo` et vos modèles refusent et n'écrivent rien.
+
+## Vérifié
+
+64 tests de l'outil, dont 5 pour ce lot. L'essai de bout en bout (`make e2e-init`) crée et compile le jeu complet, le projet minimal, puis un
+projet parti d'un modèle enregistré.
+
+## Limite
+
+`orosmo template add` ne lit pas le `.gitignore` du projet : un gros dossier que vous ignorez vous-même entre dans le modèle (G1505).
