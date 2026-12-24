@@ -710,16 +710,16 @@ install install-deps add-dep:
 	else \
 	    [ -f vcpkg.json ] || printf '{\n  "name": "game",\n  "version": "0.1.0",\n  "dependencies": []\n}\n' > vcpkg.json; \
 	    LIBDIR="$(_ADD_DEP_VCPKG_LIBDIR)"; \
-	    for dep in $(_INSTALL_ARGS); do \
+	    for dep in $(foreach d,$(_INSTALL_ARGS),'$(d)'); do \
 	        if command -v jq >/dev/null 2>&1; then \
-	            if jq --arg d "$$dep" -e '.dependencies[] | select((type=="string" and .==$$d) or (.name?==$$d))' vcpkg.json >/dev/null 2>&1; then \
+	            if jq --arg d "$$dep" -e '.dependencies[] | select((type=="string" and .==($$d|sub("\\[.*";""))) or (.name?==($$d|sub("\\[.*";""))))' vcpkg.json >/dev/null 2>&1; then \
 	                printf "  [vcpkg.json] %s already listed\n" "$$dep"; \
 	            else \
-	                tmp=$$(mktemp); jq --arg d "$$dep" '.dependencies += [$$d]' vcpkg.json > "$$tmp" && mv "$$tmp" vcpkg.json; \
+	                tmp=$$(mktemp); jq --arg d "$$dep" '.dependencies += [if ($$d|contains("[")) then {name: ($$d|sub("\\[.*";"")), features: ($$d|sub("^[^\\[]*\\[";"")|sub("\\]$$";"")|split(","))} else $$d end]' vcpkg.json > "$$tmp" && mv "$$tmp" vcpkg.json; \
 	                printf "  [vcpkg.json] Added %s\n" "$$dep"; \
 	            fi; \
 	        elif command -v python3 >/dev/null 2>&1; then \
-	            DEP="$$dep" python3 -c "import json,os; dep=os.environ['DEP']; d=json.load(open('vcpkg.json')); deps=d.setdefault('dependencies',[]); n=[x if isinstance(x,str) else x.get('name','') for x in deps]; deps.append(dep) if dep not in n else None; open('vcpkg.json','w').write(json.dumps(d,indent=2))"; \
+	            DEP="$$dep" python3 -c "import json,os; dep=os.environ['DEP']; d=json.load(open('vcpkg.json')); deps=d.setdefault('dependencies',[]); n=[x if isinstance(x,str) else x.get('name','') for x in deps]; name,_,f=dep.rstrip(']').partition('['); deps.append({'name':name,'features':f.split(',')} if f else name) if name not in n else None; open('vcpkg.json','w').write(json.dumps(d,indent=2))"; \
 	            printf "  [vcpkg.json] Updated (%s)\n" "$$dep"; \
 	        else \
 	            printf "Error: jq or python3 required to edit vcpkg.json\n"; exit 1; \

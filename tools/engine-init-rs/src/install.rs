@@ -81,31 +81,46 @@ fn refuse_symlinks(dest_root: &Path, rel: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Bornes de l'archive d'un module, qui peut venir de n'importe qui : au-delà, elle est refusée avant de remplir le disque.
+pub const MODULE_LIMITS: Limits = Limits { files: 20_000, bytes: 1 << 30 };
+
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    pub files: usize,
+    /// Taille totale une fois extraite.
+    pub bytes: u64,
+}
+
 /// Extrait un module dans `dest_root` : `marker` (son manifeste) est à la racine de l'archive, ou dans son seul dossier de tête.
-pub fn extract_module_zip(bytes: &[u8], dest_root: &Path, marker: &str) -> Result<usize, String> {
+pub fn extract_module_zip(bytes: &[u8], dest_root: &Path, marker: &str, limits: Limits) -> Result<usize, String> {
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip archive: {e}"))?;
     let names: Vec<String> = (0..archive.len()).filter_map(|i| archive.by_index_raw(i).ok().map(|e| e.name().to_string())).collect();
     if names.iter().any(|n| n == marker) {
-        return extract_entries(bytes, dest_root, |n| n);
+        return extract_entries(bytes, dest_root, |n| n, Some(limits));
     }
     let heads: std::collections::BTreeSet<&str> = names.iter().map(|n| n.split('/').next().unwrap_or(n)).collect();
     if heads.len() == 1 && names.iter().any(|n| strip_top_dir(n) == marker) {
-        return extract_entries(bytes, dest_root, strip_top_dir);
+        return extract_entries(bytes, dest_root, strip_top_dir, Some(limits));
     }
     Err(format!("no {marker} at the root of the archive, nor in its single top folder"))
 }
 
 /// Extrait le paquet du moteur, sans son dossier de tête.
 pub fn extract_zip_into(bytes: &[u8], dest_root: &Path) -> Result<usize, String> {
-    extract_entries(bytes, dest_root, strip_top_dir)
+    extract_entries(bytes, dest_root, strip_top_dir, None)
 }
 
 /// Extrait l'archive dans `dest_root` (créé au besoin) ; `rel_of` donne le chemin de chaque entrée. Chacune doit rester dans
 /// `dest_root` (paquet non fiable), sans passer par un lien symbolique déjà présent dans `dest_root` (dossier existant non fiable).
-fn extract_entries(bytes: &[u8], dest_root: &Path, rel_of: fn(&str) -> &str) -> Result<usize, String> {
+fn extract_entries(bytes: &[u8], dest_root: &Path, rel_of: fn(&str) -> &str, limits: Option<Limits>) -> Result<usize, String> {
     refuse_symlinks(dest_root, Path::new(""))?;
     fs::create_dir_all(dest_root).map_err(|e| format!("failed to create {}: {e}", dest_root.display()))?;
     let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("failed to open the zip archive: {e}"))?;
+    let too_big = |l: Limits| format!("the archive is too big for a module (more than {} files or {} MiB)", l.files, l.bytes >> 20);
+    if let Some(l) = limits.filter(|l| archive.len() > l.files) {
+        return Err(too_big(l));
+    }
+    let mut left = limits.map_or(u64::MAX, |l| l.bytes);
     let mut count = 0;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("failed to read zip entry {i}: {e}"))?;
@@ -125,7 +140,13 @@ fn extract_entries(bytes: &[u8], dest_root: &Path, rel_of: fn(&str) -> &str) -> 
             fs::create_dir_all(p).map_err(|e| format!("failed to create {}: {e}", p.display()))?;
         }
         let mut out = fs::File::create(&dest).map_err(|e| format!("failed to create {}: {e}", dest.display()))?;
-        io::copy(&mut entry, &mut out).map_err(|e| format!("failed to write {}: {e}", dest.display()))?;
+        // La taille annoncée par l'archive peut mentir : c'est celle écrite qui compte.
+        let written = io::copy(&mut (&mut entry).take(left.saturating_add(1)), &mut out).map_err(|e| format!("failed to write {}: {e}", dest.display()))?;
+        left = match (left.checked_sub(written), limits) {
+            (Some(left), _) => left,
+            (None, Some(l)) => return Err(too_big(l)),
+            (None, None) => 0,
+        };
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
