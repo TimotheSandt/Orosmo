@@ -23,7 +23,12 @@ vers `dev` : vingt en tout, de #161 à #180. Ce lot (`docs/M10bis-etats-correcti
 checklist, `docs/STATUS.md`, le brouillon de la version `v0.10.0` et ce journal.
 
 Rien ne change l'image d'un programme qui n'active pas les nouveautés, sauf la correction des réflexions écran
-(*screen-space reflections*, SSR) : elle change le reflet quand les réflexions sont allumées.
+(*screen-space reflections*, SSR), qui change le reflet quand les réflexions sont allumées, et quatre réglages choisis par l'auteur après les
+mesures : lumières sans ombre à demi-résolution, TAA qui lit la profondeur de la scène, écrêtage plus stable du TAA et du TAAU (`stableClip`), SMAA qui
+corrige l'image finale sur place.
+
+Le coût de chaque effet est dans la documentation, avant et après les optimisations. Le point de départ (`e3faee37`, après la PR #192) a déjà la
+demi-résolution des ombres et de l'éclairage global : [Coût des effets](/guides/rendu-3d/cout-des-effets/).
 
 ## Ce qui change
 
@@ -270,8 +275,8 @@ par défaut.
 
 **Moins de reflets manquants.** Un rayon a droit à 64 étapes. Le long d'une arête verticale, comme le socle de la boule de verre, 7 % des rayons les
 épuisaient sans rien toucher, et le reflet avait des colonnes vides. Le rayon avance maintenant tout droit jusqu'au premier endroit où quelque
-chose peut l'arrêter, et n'essaie plus deux fois la même case. Pour le même temps, trois fois moins de pixels s'écartent d'une image calculée avec
-huit fois plus d'étapes.
+chose peut l'arrêter, et n'essaie plus deux fois la même case. Avec cent miroirs, 64 pixels s'écartent d'une image calculée avec huit fois plus
+d'étapes, au lieu de 400, pour 0,07 ms de plus.
 
 ## Un verre qui ne calcule que ce qui se voit
 

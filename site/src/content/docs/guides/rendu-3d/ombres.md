@@ -425,6 +425,7 @@ Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Lumières](/guides/rendu-3d/lumieres/)
 - [Objets transparents](/guides/rendu-3d/transparence/)
 - [Instancing et culling](/guides/rendu-3d/instancing-culling/) (`addObjectCasters`)

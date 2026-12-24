@@ -186,6 +186,7 @@ Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/)
 - [Environnement (IBL)](/guides/rendu-3d/environnement-ibl/)
 - [Lumières](/guides/rendu-3d/lumieres/)

@@ -233,6 +233,7 @@ les objets se sont beaucoup déplacés. `ObjectSet` fait ce choix seul. La coupu
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Niveaux de détail (LOD)](/guides/rendu-3d/lod/)
 - [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/)
 - [Foules instanciées](/guides/animation/foules/)
