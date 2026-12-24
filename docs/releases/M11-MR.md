@@ -39,7 +39,9 @@ make debug && make run
 ## Tests
 
 Linux x64, Pop!_OS 24.04 (base Ubuntu 24.04), g++ 13.3, Intel Arc intégré (Mesa 26.1.6), OpenGL 4.6 et Vulkan, depuis un **clone propre** de
-`docs/M11-release` (`86611449` ; les commits suivants ne touchent que la documentation), vcpkg épinglé :
+`docs/M11-release`, vcpkg épinglé. Les tests graphiques, la parité et la vitesse sont ceux de `86611449`, après lequel seule la documentation change ; les autres
+lignes viennent du même code, à une annotation près dans un fichier de test.
+
 
 | Contrôle | Résultat |
 | --- | --- |
