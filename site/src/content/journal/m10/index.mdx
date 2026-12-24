@@ -5,9 +5,10 @@ jalon: M10
 nom: Éclairage avancé
 libelle: Synthèse
 ordre: 0
-etat: en relecture
+etat: terminé
 debut: "2026-12-09T00:46:24-05:00"
-maj: 2026-12-12
+fin: "2026-12-13T04:38:36+01:00"
+maj: 2026-12-24
 enBref:
   - "Les ampoules et les lampes posées dans une pièce font maintenant de vraies ombres."
   - "La lumière rebondit sur les murs : un mur rouge teinte le sol à côté de lui."
@@ -53,7 +54,7 @@ GPU de chaque passe est mesuré ([L9](/journal/m10/l9-demo-couts/)).
 
 Le jalon est fusionné dans `dev` (PR #142, 2026-12-11), suivi de deux correctifs : les remarques de revue de L9 (PR #143) et un
 changement de scène préparé redevenu rapide, trouvé par la vérification depuis un clone propre ([correctif](/journal/m10/correctif-changement-scene/), PR #144).
-La version 0.9.0 est prête ; la fusion dans `main` et le tag reviennent à l'auteur.
+La version 0.9.0 est publiée depuis le 13 décembre 2026.
 
 ## Ce que le jalon apporte
 
@@ -341,5 +342,5 @@ G1025 à G1029, G1035 à G1039 et G1055 à G1059, pour L7d G1045 à G1049, et po
 
 - **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : les huit sous-lots sont fusionnés ; restent les limites
   notées (ombres nettes cuites G970, G1090 à G1094 pour les modèles).
-- **L9** (fusionné, PR #133) : les coûts sont à refaire sur un GPU au repos (G1127).
-- **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.
+- **L9** (fusionné, PR #133) : les coûts ont été refaits sur un GPU au repos pendant M10 bis ([coût des effets](/guides/rendu-3d/cout-des-effets/)).
+- **Validation** : les défauts trouvés par l'auteur sont corrigés dans [M10 bis](/journal/m10bis/) ; les réflexions, l'éclairage global, l'éclairage précalculé et les objets lumineux attendent son dernier essai.

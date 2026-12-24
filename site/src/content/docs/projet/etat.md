@@ -5,10 +5,10 @@ sidebar:
   order: 3
 ---
 
-Cette page résume l'état du moteur après la version 0.9.0 (jalon M10, éclairage avancé), avec les lots du jalon M10 bis
-(finition du rendu). La passe de confirmation du lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune
-ligne « Fait » sans preuve. Les changements d'état qu'elle proposait (A162), acceptés par l'auteur le même jour, sont
-appliqués pour la plupart ; les autres attendaient un lot de correction ; ses réponses du 2026-12-14 (A163, A164) sont appliquées, et REN-15, REN-16 et REN-43 attendent son essai. La référence est le dépôt :
+Cette page résume l'état du moteur à la version 0.10.0 (jalon M10 bis, finition du rendu). La passe de confirmation du
+lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune ligne « Fait » sans preuve. Les réponses de l'auteur
+(A162 à A164) sont appliquées ; les réflexions et l'éclairage global (REN-15), l'éclairage précalculé (REN-16) et les objets
+lumineux (REN-43) attendent encore son essai. La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;
@@ -64,6 +64,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | M8 | scène (entités, sauvegarde), simulation à pas fixe rejouable et son thread, logique de jeu et vues rechargées à chaud, navigation au clavier et à la manette, outils de debug, façade `app::Application`, API de rendu et de contenus simplifiées | `v0.7.0` |
 | API simple | jeux écrits en scènes avec `oro::Game` et `oro::Scene` : formes, lumières et lueur, ombres, actions, son, objets et groupes en fichiers, préparation et chargement en arrière-plan, scènes modifiées en direct, animations, calcul sur le GPU (lots API-01 à API-42) | `v0.8.0` |
 | M10 | éclairage avancé : ombres des lumières ponctuelles et des projecteurs larges, pénombre variable, ombres dédiées sous toutes les lumières et ombres des foules, lumières de surface, objets lumineux qui éclairent, réflexions écran, éclairage global par sondes et sondes de reflet, éclairage précalculé (sondes cuites, lightmaps, `orosmo bake`), démo `--scene lighting` et coût GPU par passe | `v0.9.0` |
+| M10 bis | finition du rendu : ray tracing matériel accessible depuis le RHI, verre, vernis, tissu et relief, profondeur de champ, flou de mouvement, résolution dynamique, FSR1, TAAU, SMAA complet, transparence indépendante de l'ordre, plusieurs grilles de sondes, lightmaps sur le GPU, LOD animé, démo à télécharger ; [coût de chaque effet](/guides/rendu-3d/cout-des-effets/) mesuré et réduit | `v0.10.0` |
 
 Notes détaillées de chaque jalon : `docs/releases/`. Le jalon M7 a été supprimé (le moteur reste générique) et son numéro
 n'est pas réattribué.
@@ -93,11 +94,10 @@ Chaque ligne cite l'identifiant de la checklist.
 - Plateformes (PLAT-01 à 05) : manettes limitées à la navigation de l'interface (PLAT-03, G223) ; Windows et macOS sont compilés par la CI mais pas vérifiés pour le code récent ;
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
-- Rendu : réflexions et éclairage global (REN-15 : réflexions écran, éclairage global par sondes du jalon M10 et grilles
-  multiples de M10 bis, à valider ; limites G960 à G968) ; éclairage précalculé (REN-16 : sondes cuites, lightmaps et
-  `orosmo bake` du jalon M10, tracé sur GPU de M10 bis, à valider ; limites G970 à G1094). Les défauts trouvés à la validation
-  sont corrigés (réflexions écran sans marches, #174 ; éclairage global éteint puis rallumé sans erreur, #170 ; cuisson lue
-  par la version finale, #168) ; l'essai de l'auteur reste attendu avant de les passer à Fait.
+- Rendu : réflexions et éclairage global (REN-15 : réflexions écran, sondes du jalon M10, grilles multiples de M10 bis ;
+  limites G960 à G968) ; éclairage précalculé (REN-16 : sondes cuites, lightmaps et `orosmo bake` du jalon M10, tracé sur
+  GPU de M10 bis ; limites G970 à G1094). Les défauts trouvés à la validation sont corrigés (#168, #170, #174) ; l'essai de
+  l'auteur reste attendu avant de les passer à Fait.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : rendu économe sans cache par couche (UI-13).
 - Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent (job indicatif prévu, TEST-02, G1190) ; le formatage est contrôlé en CI sur tout l'arbre, bloquant (G1260 corrigé) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).

@@ -1281,3 +1281,7 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   6. Éclairage global : transition plus rapide gardée (G1330).
   7. Debug en fenêtre : contrôle Vulkan des accès entre fils coupé (`DeviceDesc::threadValidation`, G1374).
   8. Laissés de côté : forward+ choisi tout seul (G1424), éclairage dans une seule tuile (G1403), rayons guides (G1353), plus d'ombres dédiées (G1454) ou à demi-résolution (G1455).
+
+- **A166. Essai de l'auteur : réflexions, éclairage global, objets lumineux (2026-12-24 ; à confirmer).** L'auteur a répondu **« j'ai tester et c'est correcte »** à la demande d'essayer `make run ARGS="--scene lighting"` avec les touches 3 (réflexions), 5 (objets lumineux) et 6 (éclairage global). Mais `make run` ignorait `ARGS` jusqu'à #214 : l'essai a pu porter sur la scène par défaut, qui ne montre pas ces effets. Les états de `docs/02` ne changent donc pas encore (règle 1). **Questions à l'auteur** :
+  1. REN-15 et REN-43 : l'essai était-il dans la pièce au mur rouge à gauche et au mur vert à droite ? Si oui et si c'est correct, les deux lignes passent à Fait sans réserve (A164 point 7).
+  2. REN-16 (éclairage précalculé), à essayer à part : `apps/demo/bin/release/Orosmo --scene lighting --headless --bake-lighting`, puis `apps/demo/bin/release/Orosmo --scene lighting --baked-lighting on --gi off`.

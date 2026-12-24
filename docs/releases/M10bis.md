@@ -1,14 +1,10 @@
-# M10 bis : finition du rendu (brouillon)
+# M10 bis : finition du rendu
 
-> **Brouillon** préparé par le lot L18 (2026-12-13), complété par le lot L19 et par les corrections de validation
-> (2026-12-14), à finir à la fusion du jalon : version, numéros
-> de PR manquants, totaux de `docs/02` et commande du clone propre. Les lignes marquées « à venir » ne sont pas faites.
-
-Version prévue : **`v0.10.0`** (les ajouts d'API sont compatibles ; fichiers de version à mettre à jour à la fin du jalon,
-comme pour `v0.9.0` ; tag et release par l'auteur). Jalon de `docs/05-PLAN_PAR_JALONS.md`, « M10 bis · Finition » (décidé par l'auteur le
-2026-12-06 ; découpage et choix techniques : A139, réponses du 2026-12-11). Développé sur `milestone/M10bis`, un lot par PR,
-depuis `milestone/M10`. Aucun module neuf ; aucune dépendance neuve (FSR1 est du code porté, licence MIT,
-`THIRD_PARTY_NOTICES.md`).
+Version : **`v0.10.0`** (ajouts d'API compatibles ; fichiers de version mis à jour sur `docs/M10bis-release` ; ni tag ni release,
+G1151). Jalon de `docs/05-PLAN_PAR_JALONS.md`, « M10 bis · Finition » (décidé par l'auteur le 2026-12-06 ; découpage et choix
+techniques : A139, réponses du 2026-12-11). Développé sur `milestone/M10bis`, un lot par PR (#96 à #158), fusionné dans `dev` par la
+PR #159 (2026-12-13), suivi des corrections de validation (#161 à #185) et du travail de performance (#186 à #212). Aucun module
+neuf ; aucune dépendance neuve (FSR1 est du code porté, licence MIT, `THIRD_PARTY_NOTICES.md`).
 
 **Règle 2** : comme dans M10, chaque effet est **éteint par défaut**. Un programme qui ne l'active pas garde la même image ;
 la seule image de référence qui change est celle de la scène `lighting` de la démo, où le lot L18 pose une boule de verre
@@ -105,6 +101,7 @@ par seconde. Mesures : page du site « Coût des effets », `docs/PERF_BUDGETS.m
 | #209 | Beaucoup d'objets | boîte des personnages animés connue du renderer ; rejet hors champ |
 | #210 | Beaucoup de lumières | ponctuelles et projecteurs à demi-résolution ; bords calculés une fois |
 | #211 | Choix de l'auteur (A165) | réglages allumés par défaut ; réflexions sans colonnes manquantes |
+| #214 | Makefiles | `make run ARGS="…"` transmet ses options à la démo ; `cui` reconstruit quand ses manifestes changent |
 
 ## Captures
 
@@ -141,20 +138,16 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 
 ## Identifiants
 
-Après les corrections de validation et les décisions de l'auteur (#178, A162, A163, A164) : **Fait 105, Partiel 19, Absent 33** sur
-157 lignes suivies. WEB-03 et RHI-14 passent à Fait (critères amendés, A163 et A164) ; REN-35 et UI-09 à « Fait, limite justifiée ». Passent à Fait par les corrections : RHI-05, REN-35, UI-07, REN-20 et REN-21 (limites justifiées) et la
-nouvelle ligne ANIM-07 ; RHI-15 passe à « Fait (OpenGL et Vulkan) ». REN-15, REN-16 et REN-43 attendent l'essai de l'auteur.
-
-Au lot L19 (`site/scripts/etat.mjs`) : **Fait 84, Partiel 39, Absent 33**, inchangés : la passe de confirmation ne change aucun état
-sans l'auteur et propose ses changements en A162 (RHI-01, RHI-05, RHI-07 à Fait, limites justifiées du rendu, etc.). Au lot L18 : **Fait 84, Partiel 39, Absent 33**
-sur 156 lignes suivies (WEB-04 passe à Fait, A158 point 4) ; avant le jalon (`v0.9.0`) : Fait 70, Partiel 48, Absent 32 sur
-150 lignes.
+`docs/02` (175 identifiants, 157 suivis) : **Fait 105, Partiel 19, Absent 33** (`v0.9.0` : 70, 48 et 32 sur 150 lignes).
+Passent à Fait ou à « Fait, limite justifiée » pendant le jalon, entre autres : REN-12, REN-20, REN-21, REN-35, REN-38,
+REN-40, RHI-01, RHI-05, RHI-14, UI-07, UI-09, WEB-02 à WEB-04, ANIM-07 (ligne neuve). **REN-15 et REN-16 restent Partiel**, et REN-43
+« Fait, à valider » : l'essai de l'auteur est à confirmer (A166).
 
 ## Commande de démo
 
 ```bash
 make all-debug
-apps/demo/bin/debug/main --scene lighting                  # touches 1 à 7 : un effet chacun ; boule de verre sur un socle
+make run ARGS="--scene lighting"                           # touches 1 à 7 : un effet chacun ; boule de verre sur un socle
 apps/demo/bin/debug/main --aa smaa --upscale fsr1 --render-scale 0.67
 apps/demo/bin/debug/main --upscale taau --render-scale 0.5
 make demo-package                                          # dist/orosmo-demo-<plateforme>.tar.gz : la démo à télécharger
@@ -162,21 +155,11 @@ make demo-package                                          # dist/orosmo-demo-<p
 
 ## Tests
 
-À remplir à la fin du jalon (`docs/releases/M10bis-MR.md` : clone propre et CI).
+Vérification depuis un clone propre : tableau de `docs/releases/M10bis-MR.md`. La suite complète, ASan + UBSan, TSan, Windows et
+macOS sont vérifiés par la CI de chaque PR ; dernier passage complet : `dev` après #214 (`eaaeee0c`, run `51578570001`), vert.
+Résultats lot par lot : `docs/STATUS.md`, sections « M10 bis … ».
 
-Après les corrections (détail : `docs/STATUS.md`, « M10 bis, corrections de validation … ») : `dev` à `b782291c` (même code que
-`f9695768`, où le compte a été fait) compte **1712 cas** (`apps/demo/bin/tests/tests -ltc --no-skip` ; 1704 sans `--no-skip`, qui écarte les cas marqués `skip`), dont ceux de #167 et #170. Chaque PR donne ses cas et
-leur résultat ; la suite complète, ASan + UBSan, Windows et macOS sont vérifiés par la CI de chaque PR.
-
-Au lot L19 (détail : `docs/STATUS.md`, « M10 bis lot L19 ») : suite doctest complète **1631 / 1631 cas, 2 932 866 assertions**
-(avant L20), puis les 9 cas de L20 sur l'état final (1640 cas) ; démo debug, OpenGL et Vulkan, six scènes et 17 cas de parité :
-0 message de validation ; `make check` 6 / 6 ; ASan + UBSan, TSan, Windows et macOS verts à la CI de la PR #156.
-
-Au lot L18 (détail : `docs/STATUS.md`, « M10 bis lot L18 ») : `make demo-package` donne `orosmo-demo-linux-x64.tar.gz`
-(13,9 Mo ; `libc` et `libm` seulement), décompressée dans un dossier vide et lancée d'ailleurs sous OpenGL et Vulkan (Intel Arc,
-puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan à 0 message.
-
-## Non fait, limites et bugs connus (au lot L18)
+## Non fait, limites et bugs connus
 
 - **Démo à télécharger** : pas d'archive macOS (G1235) ; archive Windows construite par la CI, jamais lancée (G1236) ;
   Linux : glibc 2.38 ou plus récente (G1237) ; liens « dernière release » valables à partir de la première release qui
@@ -186,8 +169,13 @@ puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan 
   (G1265 à G1267) ; cuisson et `.asset` (G1273, G1274) ; défilement au focus vertical seulement (G1277) ; `-C` sans `~`
   (G1280) ; effets de caméra (G1283 à G1287) ; vues de debug sans les foules (G1288) ; copie de texture (G1293) ; réflexions
   écran (G1298 à G1300). Bloom et tonemapping recréés avant d'être retirés (G1304, corrigé).
-- Liste complète : `docs/GAPS.md`, sections « Ajouts de M10 bis lot … » (G1015 à G1244) et sections des corrections
-  (G1250 à G1304).
+- **Performances** : beaucoup de transparents ou de verres sous beaucoup de lampes restent chers (cent de chaque : 13 et 10 ms sur
+  Intel Arc), chaque couche recalcule chaque lampe (G1472) ; la foule de 1000 de la démo coûte 0,1 ms de plus qu'avant le travail de
+  performance ; la première lampe de surface ajoutée en cours de partie coûte une image de 190 à 320 ms, une fois par machine
+  (`SceneRenderer::keepAreaLights()` l'évite).
+- **Rechargement à chaud d'un projet `--simple`** : 6,5 s, au-dessus de la limite de 5 s ; l'en-tête de l'API simple a grossi (G1497).
+- Liste complète : `docs/GAPS.md`, sections « Ajouts de M10 bis lot … » (G1015 à G1244), sections des corrections (G1250 à G1304) et
+  des performances (G1306 à G1497).
 
 ## Questions à l'auteur
 
@@ -197,4 +185,5 @@ puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan 
   de référence. Réponses de l'auteur le 2026-12-13, appliquées par les corrections ci-dessus.
 - **A163, A164** : réponses de l'auteur du 2026-12-14 (WEB-03 et RHI-14 Fait, critères amendés ; REN-35 et UI-09 « Fait,
   limite justifiée » ; G1304 corrigé ; reformatage de l'arbre en un commit puis contrôle bloquant ; clang-tidy indicatif plus tard).
-- **Encore ouverte** : essai de REN-15, REN-16 et REN-43 par l'auteur.
+- **A165** : réglages de performance choisis par l'auteur (« oui pour tout »), appliqués par #211.
+- **A166**, encore ouverte : confirmer l'essai de REN-15, REN-16 et REN-43 (commandes dans A166).

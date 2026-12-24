@@ -403,7 +403,7 @@ $(OBJ_DIR_TYPE)/Libraries/%.o: $(LIBRARIES_SRC_DIR)/%.c
 $(CUI_EXE): $(TOOLS_WORKSPACE) $(TOOLS_MANIFESTS) $(TOOLS_RS_SRCS)
 	CARGO_TARGET_DIR="$(abspath $(CARGO_TARGET_DIR))" \
 	    $(CARGO) build --release --manifest-path $(TOOLS_WORKSPACE) --bin cui
-	@touch "$@"
+	@touch -c "$@"
 
 $(_CUI_INSTALLED): $(CUI_EXE)
 ifeq ($(DETECTED_OS),Windows)
@@ -533,7 +533,7 @@ $(ENGINE_INIT_EXE): $(TOOLS_WORKSPACE) $(TOOLS_MANIFESTS) $(TOOLS_RS_SRCS) $(TOO
 	ENGINE_HOMEPAGE="$(ENGINE_HOMEPAGE)" \
 	CARGO_TARGET_DIR="$(abspath $(CARGO_TARGET_DIR))" \
 	    $(CARGO) build --release --manifest-path $(TOOLS_WORKSPACE) --bin orosmo
-	@touch "$@"
+	@touch -c "$@"
 	@echo "Built: $(ENGINE_INIT_EXE)"
 
 $(ENGINE_TOOL_EXE): $(ENGINE_INIT_EXE)

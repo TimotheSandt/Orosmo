@@ -1,18 +1,18 @@
 ---
 title: "M10 bis · Finition du rendu"
-description: "Journal du jalon M10 bis (validé, version 0.10.0 à venir) : ray tracing matériel, matériaux glTF avancés, profondeur de champ, flou de mouvement, résolution dynamique, FSR1, TAAU et SMAA complet, puis les corrections après la validation, avec images avant / après."
+description: "Journal du jalon M10 bis (version 0.10.0) : ray tracing matériel, matériaux glTF avancés, profondeur de champ, flou de mouvement, résolution dynamique, FSR1, TAAU et SMAA complet, puis les corrections après la validation et les optimisations, avec images avant / après et mesures."
 jalon: M10 bis
 nom: Finition du rendu
 libelle: Synthèse
 ordre: 0
-etat: en cours
+etat: en relecture
 debut: "2026-12-10T04:37:59-05:00"
-maj: 2026-12-14
+maj: 2026-12-24
 enBref:
-  - "Les effets d'appareil photo arrivent : profondeur de champ physique et flou de mouvement par objet."
-  - "La résolution dynamique ajuste la taille de rendu au budget GPU, complétée par la mise à l'échelle FSR1."
+  - "Les effets d'appareil photo arrivent : profondeur de champ, flou de mouvement, et une résolution qui s'adapte à la carte graphique."
   - "Les bases du ray tracing matériel et des matériaux glTF avancés (vernis, tissu, verre) sont posées."
-  - "Après l'essai de l'auteur, vingt corrections : reflets plus propres, effets de caméra dans l'API simple, LOD des modèles animés."
+  - "Après l'essai de l'auteur : reflets plus propres, effets de caméra dans l'API simple, LOD des modèles animés."
+  - "Une image de jeu complète demande trois fois moins de temps à la carte graphique qu'avant les optimisations."
 apercu:
   avant: ../../../assets/journal/m10bis/l2-dof-avant.webp
   apres: ../../../assets/journal/m10bis/l2-dof-apres.webp
@@ -24,6 +24,7 @@ apercu:
 ---
 
 import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
 import l2DofAvant from '../../../assets/journal/m10bis/l2-dof-avant.webp';
 import l2DofApres from '../../../assets/journal/m10bis/l2-dof-apres.webp';
 import l2MbAvant from '../../../assets/journal/m10bis/l2-motion-blur-avant.webp';
@@ -53,9 +54,11 @@ import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp'
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Les vingt-deux lots sont fusionnés dans `milestone/M10bis` (L1 à L21 et L4b) ; L19, la passe de confirmation, clôt le jalon, qui passe dans `dev` (PR #159). L'auteur l'a essayé et a répondu aux questions ouvertes : vingt PR de [corrections](/journal/m10bis/corrections-validation/) vers `dev` (#161 à #180) en sortent. La version prévue est la 0.10.0. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Les vingt-deux lots (L1 à L21 et L4b) sont dans `dev` depuis la PR #159. L'auteur a essayé le jalon et répondu aux questions ouvertes : des [corrections](/journal/m10bis/corrections-validation/) en sont sorties (PR #161 à #185), puis un long travail de vitesse (PR #186 à #212).
 
-## Les lots en cours et fusionnés
+**Tout est livré.** La version 0.10.0 est prête ; la fusion dans `main` et le tag reviennent à l'auteur. Comme dans M10, les effets nouveaux ne changent pas l'image tant qu'on ne les active pas.
+
+## Les lots
 
 | Lot | Ce qui change | Comment l'utiliser | Par défaut |
 | --- | --- | --- | --- |
@@ -263,16 +266,27 @@ Après l'essai de l'auteur, les réflexions écran (SSR) ne s'arrêtent plus sur
   Correction #174 : reflet de la boule bleue dans la scène `lighting`, extrait agrandi trois fois (Vulkan, 1280 × 720).
 </Comparaison>
 
-## Ce qui reste
+## Trois fois moins de temps par image
 
-Le jalon M10 bis se poursuit avec les lots suivants :
+Une fois les effets en place, chacun a été mesuré, puis optimisé, seul et avec les autres. L'image de jeu complète réunit l'éclairage global, les réflexions, les ombres, le TAA, la profondeur de champ, le flou de mouvement, le bloom, cinq miroirs et trois verres.
 
-- **L9 · Transmission et volume** : fusionné (PR #150, voir plus haut).
-- **L12 · Éclairage global à plusieurs grilles** : fusionné (PR #148, voir plus haut).
-- **L14 · Lightmaps sur GPU** : fusionné (PR #152, voir plus haut).
-- **L15 · Passe de performance** : fusionné (PR #153, voir plus haut).
-- **L16 · Nettoyage** : fusionné (PR #151, voir plus haut).
-- **L20 · Réponses sur l'API** : fusionné (PR #156, voir plus haut).
-- **L19 · Passe de confirmation** : fusionné (PR #158) ; l'auteur a répondu à ses changements d'état (A162, 2026-12-13).
-- **Corrections après la validation** : PR #161 à #185 vers `dev` ; l'auteur essaie encore REN-15, REN-16 et REN-43 ; l'arbre est reformaté en un commit et le contrôle du formatage bloque (G1260).
-- **Version 0.10.0** : brouillon `docs/releases/M10bis.md` ; tag et release par l'auteur.
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, GPU au repos ; « avant » : dev après la PR #192" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Image entière, temps GPU | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Pièce simple, bloom | 1,88 | 0,90 |
+| Image de jeu complète | 23,02 | 7,91 |
+| 100 lumières ponctuelles, éclairage global, ombres | 29,86 | 4,29 |
+| 1000 personnages, éclairage global, ombres | 38,14 | 5,31 |
+
+</Mesures>
+
+En fenêtre, la scène `lighting` de la démo passe de 63 à 160 images par seconde. Le détail, effet par effet : [Coût des effets](/guides/rendu-3d/cout-des-effets/) ; comment chaque gain a été obtenu : [page des corrections](/journal/m10bis/corrections-validation/).
+
+## Ce qui est livré, ce qui ne l'est pas
+
+- **Livré** : tous les lots du tableau, les corrections et les optimisations. La checklist compte 105 lignes Fait, 19 Partiel et 33 Absent (70, 48 et 32 à la version 0.9.0).
+- **À valider** : les réflexions et l'éclairage global (REN-15), l'éclairage précalculé (REN-16) et les objets lumineux (REN-43) attendent l'essai de l'auteur.
+- **Non vérifié** : un seul GPU (Intel Arc) ; Windows et macOS par la CI seulement ; l'archive Windows de la démo est construite, jamais lancée (G1236).
+- **Ce qui coûte encore** : beaucoup de transparents ou de verres sous beaucoup de lampes, car chaque couche recalcule chaque lampe. Dans une image de jeu normale, cela reste sous 0,2 ms.
+- **Notes complètes** : [`docs/releases/M10bis.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/releases/M10bis.md).
