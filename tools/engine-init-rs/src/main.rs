@@ -616,6 +616,16 @@ fn update_template_files(project_dir: &Path) -> Result<(), String> {
 
 /// Projet Orosmo : moteur vendorisé (`orosmo/` avec `make/engine.mk` ou `VERSION`), `OROSMO_VERSION` dans `config.mk`, ou
 /// `Makefile` écrit par `orosmo init` (ligne d'empreinte du gabarit). Un simple `config.mk` ne suffit pas.
+/// Dossier du moteur d'un projet : celui copié dans `orosmo/`, sinon le moteur installé que nomme `config.mk`.
+fn project_engine_dir(project_dir: &Path) -> Option<PathBuf> {
+    let vendored = project_dir.join("orosmo");
+    if vendored.join("make").join("engine.mk").is_file() {
+        return Some(vendored);
+    }
+    let version = project::read_orosmo_version(&fs::read_to_string(project_dir.join("config.mk")).ok()?)?;
+    engine_path(&orosmo_home().ok()?, &version)
+}
+
 fn is_orosmo_project(dir: &Path) -> bool {
     let vendored = dir.join("orosmo");
     if vendored.join("make").join("engine.mk").is_file() || vendored.join("VERSION").is_file() {
@@ -650,6 +660,7 @@ fn cmd_update(args: &[String]) -> Result<(), String> {
         update_template_files(&project_dir)?;
         write_project_version(&project_dir, &version)?;
         update_tool_binary(&project_dir, release.as_ref())?;
+        addon_set::after_engine_update(&project_dir, &project_dir.join("orosmo"), platform())?.iter().for_each(|l| println!("  {l}"));
         println!("Done. This project vendors the engine in orosmo/; `orosmo migrate` switches it to the shared engines in OROSMO_HOME.");
         return Ok(());
     }
@@ -658,6 +669,7 @@ fn cmd_update(args: &[String]) -> Result<(), String> {
     let (version, path) = latest_engine(&home)?;
     update_template_files(&project_dir)?;
     let old = write_project_version(&project_dir, &version)?;
+    addon_set::after_engine_update(&project_dir, &path, platform())?.iter().for_each(|l| println!("  {l}"));
     match old {
         Some(o) if o != version => println!("Done: engine {o} -> {version} ({})", path.display()),
         _ => println!("Done: engine {version} ({})", path.display()),
@@ -1562,10 +1574,12 @@ fn print_usage() {
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
     eprintln!("Addons:");
-    eprintln!("  orosmo addon add <folder|zip>... [-C dir] [--force]   install modules into addons/ of the project (all or none)");
-    eprintln!("  orosmo addon list [-C dir] [--json]                  addons of the project: version, state, engine");
+    eprintln!("  orosmo addon add <folder|zip|name>... [-C dir] [--force]   install modules into addons/ of the project (all or none);");
+    eprintln!("                                    a name takes a module that comes with the engine");
+    eprintln!("  orosmo addon list [--available] [-C dir] [--json]   addons of the project, or the modules of its engine");
     eprintln!("  orosmo addon remove <name> [-C dir] [--force]");
     eprintln!("  orosmo addon sync [-C dir]        match orosmo.lock with addons/ after a change by hand");
+    eprintln!("  orosmo addon pack [dir] [-o folder]   write orosmo-addon-<name>-<version>.zip, to share a module");
     eprintln!("  orosmo addon check [dir] [--json] check the module.json of a module and its files (docs/MODULES_AND_ADDONS.md)");
     eprintln!();
     eprintln!("Tool:");

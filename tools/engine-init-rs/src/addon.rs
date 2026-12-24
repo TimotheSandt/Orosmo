@@ -6,26 +6,30 @@ use std::path::{Path, PathBuf};
 use semver::Version;
 use serde_json::json;
 
-use crate::addon_set::{self, State};
+use crate::addon_set::{self, Source, State};
 use crate::manifest::{self, FILE_NAME, Level, Manifest, Problem};
 
-const USAGE: &str = "usage: orosmo addon add <folder|zip>... | list | remove <name> | sync [-C project] | check [dir]";
+const USAGE: &str = "usage: orosmo addon add <folder|zip|name>... | list | remove <name> | sync [-C project] | check [dir] | pack [dir]";
 
 pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Result<i32, String> {
     let Some((command, rest)) = args.split_first() else { return Err(USAGE.to_string()) };
     if command == "check" {
         return cmd_check(rest, engine_version);
     }
+    if command == "pack" {
+        return cmd_pack(rest);
+    }
     let mut args = rest.to_vec();
     let force = crate::take_flag(&mut args, "--force");
     let json_mode = crate::take_flag(&mut args, "--json");
+    let available = crate::take_flag(&mut args, "--available");
     let dir = crate::take_value(&mut args, "-C", "a project directory")?.unwrap_or_else(|| ".".to_string());
     let project = Path::new(&dir);
     crate::reject_unknown_options(&args, "addon")?;
     if !["add", "list", "remove", "sync"].contains(&command.as_str()) {
         return Err(format!("unknown addon command: {command}\n{USAGE}"));
     }
-    if (json_mode && command != "list") || (force && !["add", "remove"].contains(&command.as_str())) {
+    if ((json_mode || available) && command != "list") || (force && !["add", "remove"].contains(&command.as_str())) {
         return Err(format!("this option does not apply to addon {command}"));
     }
     if !crate::is_orosmo_project(project) {
@@ -33,13 +37,15 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
     }
     match (command.as_str(), args.as_slice()) {
         ("add", sources) if !sources.is_empty() => {
-            let sources: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+            let engine = crate::project_engine_dir(project);
+            let sources = sources.iter().map(|s| Source::from_argument(s, engine.as_deref())).collect::<Result<Vec<_>, _>>()?;
             addon_set::add(project, &sources, platform, force)?.iter().for_each(|l| println!("{l}"));
             // Makefile d'un projet créé avant les addons : rien ne serait compilé, sans un mot.
             if std::fs::read_to_string(project.join("Makefile")).is_ok_and(|m| !m.contains("ENGINE_ADDON_OBJS")) {
                 eprintln!("warning: the Makefile of this project does not build addons yet: run `orosmo update`, or add $(ENGINE_ADDON_OBJS) to the objects it links");
             }
         }
+        ("list", []) if available => print!("{}", list_available(project, json_mode)?),
         ("list", []) => print!("{}", list(project, json_mode)?),
         ("remove", [name]) => {
             addon_set::remove(project, name, force)?;
@@ -53,6 +59,38 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
         _ => return Err(USAGE.to_string()),
     }
     Ok(0)
+}
+
+fn cmd_pack(args: &[String]) -> Result<i32, String> {
+    let mut args = args.to_vec();
+    let out = crate::take_value(&mut args, "-o", "a folder")?.unwrap_or_else(|| ".".to_string());
+    crate::reject_unknown_options(&args, "addon pack")?;
+    if args.len() > 1 {
+        return Err("usage: orosmo addon pack [dir] [-o folder]".to_string());
+    }
+    let (path, sha256, files) = addon_set::pack(Path::new(args.first().map_or(".", String::as_str)), Path::new(&out))?;
+    println!("{} ({files} files)", path.display());
+    println!("sha256 {sha256}");
+    Ok(0)
+}
+
+/// Modules livrés avec le moteur du projet.
+fn list_available(project: &Path, json_mode: bool) -> Result<String, String> {
+    let engine: PathBuf = crate::project_engine_dir(project).ok_or("the engine of this project is not installed (`orosmo install`)")?;
+    let modules = addon_set::engine_modules(&engine);
+    let set = addon_set::installed(project)?;
+    if json_mode {
+        let list: Vec<_> = modules
+            .values()
+            .map(|m| json!({"name": m.name, "version": m.version.to_string(), "title": m.title, "description": m.description, "installed": set.contains_key(&m.name)}))
+            .collect();
+        return Ok(serde_json::to_string_pretty(&json!({"modules": list})).map_err(|e| e.to_string())? + "\n");
+    }
+    if modules.is_empty() {
+        return Ok("this engine has no module\n".to_string());
+    }
+    let line = |m: &Manifest| format!("{} {:<22} {:<10} {}\n", if set.contains_key(&m.name) { '*' } else { ' ' }, m.name, m.version.to_string(), m.description);
+    Ok(modules.values().map(line).collect::<String>() + "* : in this project. `orosmo addon add <name>` adds one\n")
 }
 
 fn list(project: &Path, json_mode: bool) -> Result<String, String> {

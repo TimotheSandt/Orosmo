@@ -5,7 +5,8 @@ moteur. Un **addon** est un module distribué à part ; un module **livré avec 
 `docs/05` ; décisions : `docs/QUESTIONS.md`, A167.
 
 **État** : un module se vérifie (L1), s'installe dans un projet (L2), se compile et se lie avec le jeu (L3), et se branche tout seul au
-démarrage (L4). À venir : `orosmo addon pack` et les modules livrés avec le moteur (L5), les adresses Internet et `update` (L6).
+démarrage (L4). Il s'empaquette pour être partagé, ou se livre avec le moteur (L5). À venir : les adresses Internet, `update` et les paquets
+vcpkg (L6).
 
 ## Le dossier d'un module
 
@@ -105,8 +106,8 @@ orosmo addon remove fog
 - **Où** : `addons/<nom>/`, à garder dans le dépôt du jeu. Un clone se compile sans rien réinstaller.
 - **Quoi** : `module.json`, les dossiers et archives qu'il nomme, et à la racine `README*`, `LICENSE*`, `COPYING*`, `NOTICE*`, `CHANGELOG*`. Le reste du
   dossier d'origine (essais, dépôt git) n'est pas copié.
-- **Tout ou rien** : si un des modules donnés est refusé, aucun n'est installé. Une panne pendant la copie (disque plein) peut en laisser une
-  partie en place ; le message les nomme et le verrou les contient.
+- **Tout ou rien** : si un des modules donnés est refusé, aucun n'est installé. Une panne pendant l'installation (disque plein, fichier ouvert)
+  remet les dossiers et le verrou comme avant.
 
 `add` refuse, et dit pourquoi d'un seul coup :
 
@@ -117,7 +118,7 @@ orosmo addon remove fog
 | une dépendance manque ou n'a pas la bonne version ; deux modules dépendent l'un de l'autre | installé, avec un avertissement |
 | deux modules apportent le même plugin de rendu ou le même composant (`provides`) | installé, avec un avertissement |
 | `libs` n'a pas d'archive debug et release pour cette plateforme | installé, avec un avertissement |
-| l'addon déjà là a été modifié à la main | remplacé, ses changements sont perdus |
+| l'addon déjà là a été changé à la main : fichier modifié, ajouté ou effacé | remplacé, ses changements sont perdus |
 
 `remove` refuse de même un addon modifié, ou dont un autre dépend.
 
@@ -128,9 +129,33 @@ les contenus ; les fins de ligne d'un texte ne comptent pas, car git les change 
 son nom, jamais son chemin complet.
 
 Les dossiers font foi, le verrou les décrit. `orosmo addon list` montre un addon modifié ou ajouté à la main ; `orosmo addon sync` accepte ces
-changements. C'est aussi la façon d'écrire un addon directement dans un jeu : créer `addons/<nom>/`, puis `sync`.
+changements. Il refuse tant que les modules ne vont pas ensemble (dépendance manquante après un `add --force`, par exemple) : installer ce qui
+manque d'abord. C'est aussi la façon d'écrire un addon directement dans un jeu : créer `addons/<nom>/`, puis `sync`.
 
 Une archive a son `module.json` à la racine, ou dans son unique dossier de tête. Un chemin qui sortirait du dossier d'installation est refusé.
+
+## Partager un module
+
+```bash
+orosmo addon pack fog -o dist   # dist/orosmo-addon-fog-1.0.0.zip, et son empreinte SHA-256
+```
+
+L'archive contient les fichiers du module sous un dossier de tête, et marche sur toutes les plateformes. Un module sans sources, qui n'a
+d'archives `.a` que pour une plateforme, la porte dans son nom (`-linux-x64`). Les mêmes fichiers donnent toujours les mêmes octets :
+l'empreinte publiée avec l'archive se vérifie. Un module fautif n'est pas empaqueté.
+
+## Modules livrés avec le moteur
+
+Un module rangé dans `modules/<nom>/` du dépôt du moteur part dans chaque release, sans rien déclarer ailleurs. Un projet l'ajoute par son nom :
+
+```bash
+orosmo addon list --available   # modules du moteur de ce projet
+orosmo addon add grain
+```
+
+Il est alors copié dans `addons/`, comme un addon : même format, même façon de se brancher, et un projet neuf reste générique. `orosmo update`
+fait suivre ces modules au nouveau moteur, sauf ceux que vous avez changés, qu'il garde et signale ; il prévient aussi pour un addon que le
+nouveau moteur ne convient plus. Un dossier ou une archive du même nom dans le dossier courant passe avant le module du moteur.
 
 ## Compiler avec le jeu
 
