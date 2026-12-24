@@ -90,8 +90,8 @@ app::ApplicationSettings headless(rhi::Backend backend)
 // Vue la plus simple.
 struct NoView
 {
-    static constexpr const char *cui_name = "NoView";
-    static constexpr std::uint64_t cui_bindings = 0;
+    [[maybe_unused]] static constexpr const char *cui_name = "NoView";
+    [[maybe_unused]] static constexpr std::uint64_t cui_bindings = 0;
     std::unique_ptr<orosmo::ui::Widget> build(orosmo::ui::Ui &) const { return nullptr; } // jamais montée
 };
 
