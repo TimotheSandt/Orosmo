@@ -616,8 +616,12 @@ fn update_template_files(project_dir: &Path) -> Result<(), String> {
 
 /// Projet Orosmo : moteur vendorisé (`orosmo/` avec `make/engine.mk` ou `VERSION`), `OROSMO_VERSION` dans `config.mk`, ou
 /// `Makefile` écrit par `orosmo init` (ligne d'empreinte du gabarit). Un simple `config.mk` ne suffit pas.
-/// Dossier du moteur d'un projet : celui copié dans `orosmo/`, sinon le moteur installé que nomme `config.mk`.
+/// Dossier du moteur d'un projet, dans l'ordre de son Makefile : `ENGINE_DIR` (`config.local.mk`, `config.mk`, environnement), celui
+/// copié dans `orosmo/`, sinon le moteur installé que nomme `config.mk`.
 fn project_engine_dir(project_dir: &Path) -> Option<PathBuf> {
+    if let Some((dir, _)) = doctor::engine_dir_override(project_dir) {
+        return dir.join("make").join("engine.mk").is_file().then_some(dir);
+    }
     let vendored = project_dir.join("orosmo");
     if vendored.join("make").join("engine.mk").is_file() {
         return Some(vendored);
@@ -1632,6 +1636,24 @@ fn print_usage() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_of_a_project_is_the_one_its_makefile_uses() {
+        let root = std::env::temp_dir().join(format!("orosmo_project_engine_{}", std::process::id()));
+        let (project, engine) = (root.join("game"), root.join("engine"));
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(engine.join("make")).unwrap();
+        fs::write(engine.join("make/engine.mk"), "").unwrap();
+        fs::write(engine.join("VERSION"), "0.12.3\n").unwrap();
+        fs::write(project.join("config.mk"), "OROSMO_VERSION := 0.1.0\n").unwrap();
+        let version = || addon_set::project_engine(&project).unwrap().to_string();
+        assert_eq!((project_engine_dir(&project), version()), (None, "0.1.0".to_string())); // pas installé
+        fs::write(project.join("config.local.mk"), format!("ENGINE_DIR := {}\n", engine.display())).unwrap();
+        assert_eq!((project_engine_dir(&project), version()), (Some(engine.clone()), "0.12.3".to_string()));
+        fs::write(project.join("config.local.mk"), "ENGINE_DIR := ../nowhere\n").unwrap();
+        assert_eq!(project_engine_dir(&project), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn build_game_option() {

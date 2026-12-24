@@ -658,14 +658,15 @@ class Application
 
   private:
     core::Result<> startProjectModules();
+    core::Result<> canSetView() const;
     explicit Application(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
 };
 
 template <class View> core::Result<> Application::setView(View view)
 {
-    if (!hasUi())
-        return core::makeError(core::ErrorCode::kUnsupported, "Application::setView: created with settings.ui = false");
+    if (auto ready = canSetView(); !ready)
+        return ready;
 #if defined(OROSMO_CUI_RELOADABLE)
     // Sans jeu, ou jeu lié statiquement (`GameSource::fromApi`) : rien d'où recharger, la vue liée dans l'exécutable.
     if (game() == nullptr || !game()->hotReloadable())

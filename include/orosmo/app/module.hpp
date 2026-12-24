@@ -38,7 +38,8 @@ class ModuleContext
     ModuleContext(const ModuleContext &) = delete;
     ModuleContext &operator=(const ModuleContext &) = delete;
 
-    // Tout le moteur : `renderContext()`, `addSceneFeature`, `scene()`, `world()`, `simulation()`...
+    // Tout le moteur : `renderContext()`, `addSceneFeature`, `scene()`, `world()`, `simulation()`... Seule la vue de l'interface attend
+    // (`setView`, `views()`) : elle vient avec le jeu, après les modules ; un module la pose dans `onUpdate`.
     Application &app() const noexcept { return app_; }
     const std::string &name() const noexcept { return name_; }
 

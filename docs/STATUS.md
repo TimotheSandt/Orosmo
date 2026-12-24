@@ -60,7 +60,9 @@ Branche `feat/M11-L8-vitesse` (2026-12-24), vers `milestone/M11`. Aucun changeme
 | Même temps | Fait | tableau de `docs/MODULES_AND_ADDONS.md`, « Vitesse » : tous les écarts dans le bruit, OpenGL et Vulkan |
 | Appels par image, jamais par objet | Fait | `tests/app/module_tests.cpp` : 4 images, 4 appels de chaque rappel et de chaque passe, avec 1 puis 100 objets |
 
-- **Tests** : `M11*` : 7 cas, 306 vérifications ; `tests/tools/test_addon_cost.py` : 4 cas, dont la copie du bloom actuel du moteur.
+- **Tests** : `M11*` : 9 cas, 334 vérifications ; `tests/tools/test_addon_cost.py` : 6 cas, dont la copie du bloom actuel du moteur.
+- **Revue de #225**, sur les lots déjà fusionnés : rappels des modules libérés avant le périphérique, `setView` trop tôt refusé, `SceneRenderer::findFeature`,
+  retour arrière complet d'`orosmo addon` (verrou compris), modules du moteur mis à jour ensemble, `ENGINE_DIR` suivi ; 81 tests de l'outil.
 - **Limite** : G1510. MOD-10 passe à Fait. Totaux de `docs/02` : Fait 111, Partiel 19, Absent 29.
 
 ## M11 lot L6 : adresses, mises à jour, paquets vcpkg (`feat/M11-L6-internet`, MOD-03)

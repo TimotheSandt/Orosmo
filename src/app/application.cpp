@@ -557,7 +557,7 @@ struct Application::Impl
     core::SteadyClock steadyClock;
     std::optional<core::FrameTimer> timer;
 
-    // M11 : modules démarrés, dans l'ordre. Détruits avant le jeu, l'interface et le périphérique, comme les rappels ci-dessous.
+    // M11 : modules démarrés, dans l'ordre. Leurs rappels partent avec ceux du programme, avant le jeu, l'interface et le périphérique.
     std::vector<std::unique_ptr<ModuleContext>> modules;
     std::shared_ptr<UpdateCallback> onUpdate;
     // Par pointeur partagé : l'appelant en tient une référence, un rappel peut se remplacer sans se détruire en cours d'appel,
@@ -584,6 +584,12 @@ struct Application::Impl
         if (device)
             device->waitIdle();
         // Les rappels d'abord : leurs captures peuvent tenir des ressources du périphérique.
+        for (const auto &module : modules)
+        {
+            module->onUpdate_ = nullptr;
+            module->onRender_ = nullptr;
+            module->onExit_ = nullptr;
+        }
         onRender = nullptr;
         onFrameStart = nullptr;
         onExit = nullptr;
@@ -2718,6 +2724,15 @@ renderer::ShadowFeature *Application::shadows() noexcept { return impl_->shadows
 renderer::LightManager &Application::lights() noexcept { return impl_->system->lights(); }
 SceneRenderSystem &Application::sceneSystem() noexcept { return *impl_->system; }
 bool Application::hasUi() const noexcept { return impl_->ui != nullptr; }
+core::Result<> Application::canSetView() const
+{
+    if (!hasUi())
+        return makeError(ErrorCode::kUnsupported, "Application::setView: created with settings.ui = false");
+    if (impl_->views == nullptr) // le jeu, qui recharge les vues, n'est pas encore là
+        return makeError(ErrorCode::kInvalidArgument,
+                         "Application::setView: too early in the start of a module, call it from its onUpdate");
+    return {};
+}
 ui::Ui &Application::ui() noexcept
 {
     ENGINE_ASSERT(impl_->ui != nullptr, "Application::ui: created with settings.ui = false");
