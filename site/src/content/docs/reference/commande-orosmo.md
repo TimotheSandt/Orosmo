@@ -165,6 +165,9 @@ Un module est refusé si la version du moteur ne lui convient pas, s'il lui manq
 composant déjà apporté par un autre, ou s'il remplacerait un addon que vous avez modifié. Toutes les raisons sont données d'un coup, et rien
 n'est installé. `--force` passe outre, sauf si le module lui-même est fautif.
 
+L'addon est compilé avec le jeu à la prochaine construction ; il suffit d'inclure son en-tête. Un projet créé avant la 0.11 a d'abord besoin
+d'`orosmo update`.
+
 Vous pouvez modifier un addon, ou en écrire un directement dans `addons/` : `orosmo addon sync` met ensuite `orosmo.lock` d'accord.
 
 ## update
@@ -359,5 +362,5 @@ exemple de forme.
 
 ## Limites
 
-`orosmo addon` installe un addon dans `addons/`, mais il n'est pas encore compilé avec le jeu. Windows et macOS ne sont pas vérifiés (G216 dans
+Un addon s'installe depuis un dossier ou une archive, pas encore depuis une adresse Internet. Windows et macOS ne sont pas vérifiés (G216 dans
 [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Voir [État du moteur](/projet/etat/).

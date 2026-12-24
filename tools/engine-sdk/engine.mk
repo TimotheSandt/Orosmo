@@ -25,6 +25,12 @@
 #   GEN_REDIRECT_SOURCES — .cui redirect shims (must exist before compilation)
 #   ENGINE_GEN_DIR       — output of the CUI precompiler, in the PROJECT (default: Generated, overridable; already included in
 #                          ENGINE_INCLUDES). Nothing is ever written under ENGINE_DIR: one installed engine serves every project.
+#   ENGINE_ADDON_OBJS    — objects of the addons of the project (addons/, `orosmo addon add`): compiled by the rules below, to link
+#                          with the program like its own objects. Empty without addons.
+#   ENGINE_ADDON_LIBS    — link flags of their prebuilt archives, for this platform and BUILD_TYPE
+#   engine_copy_addons   — $(call engine_copy_addons,<res dir>): commands that copy their shaders and resources to
+#                          <res dir>/addons/<name>/shader and <res dir>/addons/<name>/res ; $(call engine_clean_addons,<res dir>)
+#                          first, before the resources of the game are copied
 #   ENGINE_MODULE_EXT, ENGINE_MODULE_CXXFLAGS, engine_host_ldflags, engine_module_ldflags, engine_count_exports
 #                        — a library loaded at run time that uses the host's engine (see "Library loaded at run time" below)
 #
@@ -55,6 +61,7 @@
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
+_eng_comma := ,
 ENGINE_DIR   ?= .
 GAME_SRC_DIR ?= src
 BUILD_TYPE   ?= release
@@ -236,6 +243,54 @@ ENGINE_LIBS := \
 # Wrap archives for cross-archive symbol resolution (--start-group / --end-group).
 # Use ENGINE_LINK_LIBS in your link command instead of ENGINE_LIBS directly.
 ENGINE_LINK_LIBS := $(_ENG_LD_START) $(ENGINE_LIBS) $(_ENG_LD_END)
+
+# ── Addons of the project (MOD-03) ────────────────────────────────────────────
+# addons/addons.mk is written by `orosmo addon` from addons/*/module.json (GNU make cannot read JSON) and versioned with the
+# project: a clone builds without the tool. Addon sources are compiled with the project, with the options of the engine, and linked
+# as objects: nothing dynamic between the game and an addon. Their warnings stay visible but never stop the build of a game that
+# only uses them (no -Werror).
+ENGINE_ADDONS_DIR     ?= addons
+ENGINE_ADDON_OBJ_DIR  ?= obj/$(BUILD_TYPE)/addons
+ENGINE_ADDON_CXXFLAGS ?=
+ADDONS                :=
+ADDON_INCLUDE_DIRS    :=
+ADDON_SOURCE_DIRS     :=
+ADDON_COPIES          :=
+-include $(ENGINE_ADDONS_DIR)/addons.mk
+_ENG_ADDONS_FOUND := $(sort $(patsubst $(ENGINE_ADDONS_DIR)/%/module.json,%,$(wildcard $(ENGINE_ADDONS_DIR)/*/module.json)))
+ifneq ($(_ENG_ADDONS_FOUND),$(sort $(ADDONS)))
+    $(warning $(ENGINE_ADDONS_DIR)/ and $(ENGINE_ADDONS_DIR)/addons.mk differ (found: $(or $(_ENG_ADDONS_FOUND),none) ; built: $(or $(sort $(ADDONS)),none)): run "orosmo addon sync")
+endif
+
+_ENG_PLATFORM       := $(if $(filter Windows,$(ENGINE_OS)),windows-x64,$(if $(filter Darwin,$(ENGINE_OS)),macos,linux)-$(if $(filter arm64 aarch64,$(_ENG_ARCH)),arm64,x64))
+_ENG_ADDON_SRCS     := $(if $(ADDON_SOURCE_DIRS),$(sort $(shell find $(addprefix $(ENGINE_ADDONS_DIR)/,$(ADDON_SOURCE_DIRS)) -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)))
+_ENG_ADDON_ARCHIVES := $(addprefix $(ENGINE_ADDONS_DIR)/,$(ADDON_LIBS_$(_ENG_PLATFORM)_$(if $(filter release,$(BUILD_TYPE)),release,debug)))
+ENGINE_ADDON_OBJS   := $(_ENG_ADDON_SRCS:$(ENGINE_ADDONS_DIR)/%=$(ENGINE_ADDON_OBJ_DIR)/%.o)
+# Whole archives: a function that only the reloadable game library calls must be in the program too.
+ENGINE_ADDON_LIBS   := $(if $(_ENG_ADDON_ARCHIVES),$(if $(filter Darwin,$(ENGINE_OS)),$(addprefix -Wl$(_eng_comma)-force_load$(_eng_comma),$(_ENG_ADDON_ARCHIVES)),-Wl$(_eng_comma)--whole-archive $(_ENG_ADDON_ARCHIVES) -Wl$(_eng_comma)--no-whole-archive))
+ENGINE_INCLUDES     += $(addprefix -I$(ENGINE_ADDONS_DIR)/,$(ADDON_INCLUDE_DIRS))
+_ENG_ADDON_FLAGS     = $(filter-out -Werror,$(ENGINE_CXXFLAGS)) $(ENGINE_ADDON_CXXFLAGS)
+
+$(ENGINE_ADDON_OBJ_DIR)/%.cpp.o: $(ENGINE_ADDONS_DIR)/%.cpp
+	@mkdir -p "$(dir $@)"
+	$(call ors_compile,CXX)
+	$(ORS_Q)$(CCACHE) $(CXX) $(_ENG_ADDON_FLAGS) -MMD -MP $(ENGINE_INCLUDES) -c $< -o $@
+	$(ors_end)
+
+$(ENGINE_ADDON_OBJ_DIR)/%.c.o: $(ENGINE_ADDONS_DIR)/%.c
+	@mkdir -p "$(dir $@)"
+	$(call ors_compile,CC)
+	$(ORS_Q)$(CCACHE) $(CC) $(filter-out -std=%,$(_ENG_ADDON_FLAGS)) -MMD -MP $(ENGINE_INCLUDES) -c $< -o $@
+	$(ors_end)
+
+-include $(wildcard $(ENGINE_ADDON_OBJS:.o=.d))
+
+# ADDON_COPIES: words <addon>:<shader|res>:<folder under addons/>. engine_clean_addons goes BEFORE the copy of the resources of the
+# game: in release, nothing of a removed addon ships with the game, and a game that has its own res/addons/ gets it back whole. Nothing
+# is emptied in debug: a running game watches its shaders.
+engine_clean_addons = $(if $(filter release,$(BUILD_TYPE)),rm -rf "$(1)/addons",:)
+_eng_copy_word = mkdir -p "$(1)/addons/$(word 1,$(2))/$(word 2,$(2))" && cp -r "$(ENGINE_ADDONS_DIR)/$(word 3,$(2))/." "$(1)/addons/$(word 1,$(2))/$(word 2,$(2))/" &&
+engine_copy_addons = $(foreach c,$(ADDON_COPIES),$(call _eng_copy_word,$(1),$(subst :, ,$(c)))) :
 
 comma := ,
 # Assets (M6 lot G) : KTX2 (libktx, qui dépend d'astcenc et de zstd) et meshoptimizer ; xatlas (UV2 des lightmaps, M10 L7c-1 :

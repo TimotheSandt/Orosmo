@@ -4,8 +4,8 @@ Un **module** ajoute une fonction optionnelle à un jeu Orosmo (effet de rendu, 
 moteur. Un **addon** est un module distribué à part ; un module **livré avec le moteur** (*bundled*) a le même format. Jalon M11,
 `docs/05` ; décisions : `docs/QUESTIONS.md`, A167.
 
-**État** : le format et sa vérification (L1) et l'installation dans un projet (L2) existent. Un addon installé n'est **pas encore compilé**
-avec le jeu : build (L3) et points d'accroche (L4) à venir.
+**État** : un module se vérifie (L1), s'installe dans un projet (L2), se compile et se lie avec le jeu (L3). Le jeu l'appelle lui-même ; les points
+d'accroche automatiques (`entry`, L4) sont à venir.
 
 ## Le dossier d'un module
 
@@ -105,7 +105,8 @@ orosmo addon remove fog
 - **Où** : `addons/<nom>/`, à garder dans le dépôt du jeu. Un clone se compile sans rien réinstaller.
 - **Quoi** : `module.json`, les dossiers et archives qu'il nomme, et à la racine `README*`, `LICENSE*`, `COPYING*`, `NOTICE*`, `CHANGELOG*`. Le reste du
   dossier d'origine (essais, dépôt git) n'est pas copié.
-- **Tout ou rien** : si un des modules donnés est refusé, aucun n'est installé.
+- **Tout ou rien** : si un des modules donnés est refusé, aucun n'est installé. Une panne pendant la copie (disque plein) peut en laisser une
+  partie en place ; le message les nomme et le verrou les contient.
 
 `add` refuse, et dit pourquoi d'un seul coup :
 
@@ -130,6 +131,31 @@ Les dossiers font foi, le verrou les décrit. `orosmo addon list` montre un addo
 changements. C'est aussi la façon d'écrire un addon directement dans un jeu : créer `addons/<nom>/`, puis `sync`.
 
 Une archive a son `module.json` à la racine, ou dans son unique dossier de tête. Un chemin qui sortirait du dossier d'installation est refusé.
+
+## Compiler avec le jeu
+
+Rien à faire : `orosmo build` ou `make` compilent les addons installés avec le jeu. Le code du jeu les utilise comme une bibliothèque :
+
+```cpp
+#include <fog/fog.hpp>   // include/fog/fog.hpp de addons/fog
+```
+
+- **Sources** : compilées avec les options du moteur (`ENGINE_CXXFLAGS`) et liées en objets dans l'exécutable, en debug comme en release. Aucune
+  bibliothèque dynamique entre le jeu et un addon ; la partie rechargeable du jeu (`src/game/`) l'appelle dans l'exécutable.
+- **Avertissements** : affichés, jamais bloquants (pas de `-Werror`) : ils ne doivent pas arrêter un jeu qui ne fait qu'utiliser l'addon.
+- **Archives** (`libs`) : liées en entier, pour qu'une fonction appelée seulement par la partie rechargeable du jeu soit bien là.
+- **Shaders et ressources** : copiés dans `bin/<type>/res/addons/<nom>/shader/` et `res/addons/<nom>/res/`. Deux addons ne peuvent donc pas
+  s'écraser un fichier. En release, ce dossier est vidé avant la copie des ressources du jeu : un addon retiré ne part pas avec lui, et un `res/addons/` du jeu y reste.
+- **Moteur** : un addon n'en modifie aucun fichier.
+
+`addons/addons.mk` fait le lien : `orosmo addon` l'écrit d'après les `module.json`, car GNU make ne lit pas le JSON. Il se garde dans le dépôt
+du jeu, qui se compile ainsi sans l'outil. `orosmo build` et `orosmo run` le remettent à jour si un `module.json` a changé ; avec `make` seul,
+un avertissement demande `orosmo addon sync` quand un addon manque ou est en trop.
+
+Un projet créé avant la 0.11 a un `Makefile` qui ne connaît pas les addons : `orosmo update` le met à jour, et `orosmo addon add` prévient.
+
+Un Makefile écrit à la main utilise les variables d'`engine.mk` : `ENGINE_ADDON_OBJS` (objets à lier), `ENGINE_ADDON_LIBS` et
+`$(call engine_copy_addons,<dossier res>)`. Limites : CMake (G1503), vues `.cui` d'un addon (G1504).
 
 Code : `tools/engine-init-rs/src/manifest.rs` (format), `addon_set.rs` (addons d'un projet) et `addon.rs` (commandes). Tests : `cargo test --manifest-path tools/Cargo.toml
 -p orosmo`.

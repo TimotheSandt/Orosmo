@@ -11,7 +11,7 @@ maj: 2026-12-24
 enBref:
   - "Un jeu pourra recevoir une fonction en plus, comme un effet de rendu, par une seule commande."
   - "Un addon sera compilé avec le jeu, donc aussi rapide que le code du moteur."
-  - "Pour l'instant, un addon s'installe et se retire ; il n'est pas encore compilé avec le jeu."
+  - "Un addon s'installe et se compile avec le jeu ; le jeu doit encore l'appeler lui-même."
   - "Un nouveau jeu peut déjà partir d'un exemple complet, ou d'un de vos projets."
 ---
 
@@ -30,11 +30,11 @@ servira de preuve.
 | --- | --- | --- |
 | [L1](/journal/m11/l1-manifeste/) | Le format `module.json` et sa vérification | `orosmo addon check [dossier]` |
 | [L2](/journal/m11/l2-installer/) | Installer un addon dans un jeu, le lister, le retirer | `orosmo addon add <dossier ou archive>` |
+| [L3](/journal/m11/l3-compiler/) | Un addon installé est compilé et lié avec le jeu | `orosmo build`, puis `#include <fog/fog.hpp>` |
 | [L9](/journal/m11/l9-modeles/) | Plusieurs modèles de départ, dont vos propres projets | `orosmo init <nom> --template demo` |
 
 ## Ce qui vient ensuite
 
-1. Compiler un addon installé avec le jeu, sans rien éditer à la main.
-2. Le brancher au démarrage : plugins de rendu, composants, systèmes.
-3. Un addon pilote, testé de bout en bout par la CI, et une mesure : même vitesse que du code écrit dans le moteur.
-4. Un guide pour écrire un addon de rendu.
+1. Brancher un addon au démarrage : plugins de rendu, composants, systèmes.
+2. Un addon pilote, testé de bout en bout par la CI, et une mesure : même vitesse que du code écrit dans le moteur.
+3. Un guide pour écrire un addon de rendu.

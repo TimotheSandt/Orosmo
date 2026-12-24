@@ -35,6 +35,10 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
         ("add", sources) if !sources.is_empty() => {
             let sources: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
             addon_set::add(project, &sources, platform, force)?.iter().for_each(|l| println!("{l}"));
+            // Makefile d'un projet créé avant les addons : rien ne serait compilé, sans un mot.
+            if std::fs::read_to_string(project.join("Makefile")).is_ok_and(|m| !m.contains("ENGINE_ADDON_OBJS")) {
+                eprintln!("warning: the Makefile of this project does not build addons yet: run `orosmo update`, or add $(ENGINE_ADDON_OBJS) to the objects it links");
+            }
         }
         ("list", []) => print!("{}", list(project, json_mode)?),
         ("remove", [name]) => {

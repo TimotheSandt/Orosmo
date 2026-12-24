@@ -30,9 +30,26 @@ Mis à jour pour la fin du jalon M10 bis (`v0.10.0` préparée, 2026-12-24), pou
 | **API simple** (jeux en scènes, `oro::` ; A100, hors des jalons de `docs/05`) | **Fusionné dans `main` (PR #74, 2026-12-08) ; `v0.8.0` préparée, tag et release par l'auteur** ; aucun son écouté, aucun essai en fenêtre | `docs/releases/API.md`, `docs/releases/API-MR.md` |
 | **M10 Éclairage avancé** | **Livré côté code sur `milestone/M10` (lots L1 à L9, PR #81 à #141), fusionné dans `dev` (PR #142, 2026-12-11), correctifs #143 et #144 ; publié en `v0.9.0` (2026-12-13)** ; REN-15, REN-16 et REN-43 à valider par l'auteur (A166) | `docs/releases/M10.md`, `docs/releases/M10-MR.md` ; sections « M10 lot … » ci-dessous ; en fin de M10 : REN-42 Fait, REN-43 Fait (pas encore essayé par l'auteur à ce moment), REN-09, REN-15, REN-16 Partiel (REN-09 passe à « Fait, limite justifiée » en M10 bis L17) |
 | **M10 bis Finition** | **Tous les lots fusionnés dans `milestone/M10bis`** (L1 à L21 et L4b, PR #96 à #158), jalon fusionné dans `dev` (PR #159) et validé par l'auteur ; corrections de validation (PR #161 à #185, A157 point 7, A159 à A164) et performances (PR #186 à #212, A165) dans `dev` ; `v0.10.0` préparée, tag et release par l'auteur | Sections « M10 bis, corrections de validation … » et « M10 bis lot … » ci-dessous ; `docs/releases/M10bis.md`, `docs/releases/M10bis-MR.md` ; totaux de `docs/02` : Fait 105, Partiel 19, Absent 33 (au lot L19 : Fait 84, Partiel 39, Absent 33) |
-| **M11 Modules et addons** | **En cours sur `milestone/M11`** : lots L1 (format de `module.json`), L2 (installation) et L9 (modèles de départ) ; A167 décidée | Sections « M11 lot … » ci-dessous ; `docs/05`, « Découpage de M11 en lots » |
+| **M11 Modules et addons** | **En cours sur `milestone/M11`** : lots L1 (format de `module.json`), L2 (installation), L3 (compilation avec le jeu) et L9 (modèles de départ) ; A167 décidée | Sections « M11 lot … » ci-dessous ; `docs/05`, « Découpage de M11 en lots » |
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
+
+## M11 lot L3 : compiler les addons avec le jeu (`feat/M11-L3-build`, MOD-03)
+
+Branche `feat/M11-L3-build` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur : règles de construction et outil seulement.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Sources, archives, en-têtes | Fait | `tools/engine-sdk/engine.mk` (« Addons of the project ») ; `apps/demo/Makefile`, modèle des projets, lie `ENGINE_ADDON_OBJS` et `ENGINE_ADDON_LIBS` |
+| Shaders et ressources | Fait | `engine_copy_addons` : `bin/<type>/res/addons/<nom>/shader` et `res/` |
+| `addons/addons.mk` | Fait | `addon_set.rs` (`make_text`, `refresh_make`) : écrit par `add`, `remove`, `sync`, relu avant `orosmo build` et `run` ; écart signalé par `make` |
+| `compile_commands.json` | Fait | `tools/gen_compile_commands.py` (`read_addons`) |
+
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` : 69 cas ; `python3 -m unittest discover -s tests/tools` : 70 ; `make e2e-init`
+  construit un jeu avec deux addons (`tools/e2e/addon`), en debug et en release, puis les retire.
+- **Essai local** : installation et construction debug et release de ces deux addons, programme et bibliothèque de jeu lancés. L'essai complet
+  avec le retrait est fait par la CI.
+- **Limites** : G1503, G1504.
 
 ## M11 lot L2 : installer un addon (`feat/M11-L2-installer`, MOD-03)
 

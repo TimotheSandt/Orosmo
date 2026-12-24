@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "tint",
+  "version": "1.0.0",
+  "engine": ">=0.10.0",
+  "description": "Fixture of make e2e-init: C++ and C sources, shaders and resources.",
+  "license": "Apache-2.0",
+  "include": ["include"],
+  "sources": ["src"],
+  "shaders": ["shaders"],
+  "resources": ["res"]
+}

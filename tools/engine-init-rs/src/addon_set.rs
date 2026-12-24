@@ -18,6 +18,8 @@ use crate::project;
 
 pub const ADDONS_DIR: &str = "addons";
 pub const LOCK_NAME: &str = "orosmo.lock";
+/// Lu par `make/engine.mk` : make ne sait pas lire du JSON.
+const MAKE_NAME: &str = "addons.mk";
 const LOCK_SCHEMA: u64 = 1;
 
 /// Modules d'un projet, par nom.
@@ -206,6 +208,63 @@ pub fn write_lock(project: &Path, lock: &Lock) -> Result<(), String> {
     fs::write(&path, text + "\n").map_err(failed)
 }
 
+/// Contenu d'`addons/addons.mk` : ce que `engine.mk` compile, lie et copie, dans l'ordre d'initialisation. Les chemins, relatifs à
+/// `addons/`, n'ont aucun caractère spécial pour make (`manifest::valid_path`).
+fn make_text(set: &Set) -> Result<String, String> {
+    let names = order(set).map_err(|cycle| format!("these modules depend on each other: {}", cycle.join(", ")))?;
+    let mut out = String::from("# Written by `orosmo addon` from addons/*/module.json. Do not edit: `orosmo addon sync` rewrites it.\n");
+    let mut line = |var: &str, values: Vec<String>| {
+        if !values.is_empty() {
+            out += &format!("{var} := {}\n", values.join(" "));
+        }
+    };
+    let modules: Vec<&Manifest> = names.iter().map(|n| &set[n]).collect();
+    let dirs = |list: fn(&Manifest) -> &Vec<String>| -> Vec<String> {
+        modules.iter().flat_map(|m| list(m).iter().map(|d| format!("{}/{d}", m.name))).collect()
+    };
+    line("ADDONS", names.clone());
+    line("ADDON_INCLUDE_DIRS", dirs(|m| &m.include));
+    line("ADDON_SOURCE_DIRS", dirs(|m| &m.sources));
+    let copies = |kind: &str, list: fn(&Manifest) -> &Vec<String>| -> Vec<String> {
+        modules.iter().flat_map(|m| list(m).iter().map(move |d| format!("{0}:{kind}:{0}/{d}", m.name))).collect()
+    };
+    line("ADDON_COPIES", [copies("shader", |m| &m.shaders), copies("res", |m| &m.resources)].concat());
+    for platform in manifest::PLATFORMS {
+        for build in manifest::BUILDS {
+            let files = modules.iter().flat_map(|m| {
+                m.libs.iter().filter(|l| l.platform == platform && l.build == build).flat_map(|l| l.files.iter().map(|f| format!("{}/{f}", m.name)))
+            });
+            line(&format!("ADDON_LIBS_{platform}_{build}"), files.collect());
+        }
+    }
+    Ok(out)
+}
+
+/// Accorde `addons/addons.mk` aux modules ; écrit seulement s'il change (sa date fait partie de la compilation).
+fn write_make(project: &Path, set: &Set) -> Result<(), String> {
+    let path = addons_dir(project).join(MAKE_NAME);
+    let failed = |e: std::io::Error| format!("failed to write {}: {e}", path.display());
+    if set.is_empty() {
+        return if path.exists() { fs::remove_file(&path).map_err(failed) } else { Ok(()) };
+    }
+    let text = make_text(set)?;
+    if fs::read_to_string(&path).is_ok_and(|old| old.replace("\r\n", "\n") == text) { Ok(()) } else { fs::write(&path, text).map_err(failed) }
+}
+
+/// Avant une compilation : un `module.json` changé à la main est pris en compte, sans toucher au verrou.
+pub fn refresh_make(project: &Path) -> Result<(), String> {
+    if !addons_dir(project).is_dir() {
+        return Ok(());
+    }
+    let set = installed(project)?;
+    let problems = conflicts(&set);
+    if let Some(cycle) = problems.iter().find(|p| p.contains("depend on each other")) {
+        return Err(cycle.clone());
+    }
+    problems.iter().for_each(|p| eprintln!("warning: {p}"));
+    write_make(project, &set)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
     Ok,
@@ -320,12 +379,15 @@ pub fn add(project: &Path, sources: &[PathBuf], platform: &str, force: bool) -> 
         refused.iter().for_each(|r| eprintln!("warning: {r}"));
     }
 
-    let mut done = Vec::new();
+    let mut done: Vec<String> = Vec::new();
     for s in staged {
         let (name, version) = (s.manifest.name.clone(), s.manifest.version.to_string());
         let sha256 = fingerprint(&s.dir, &s.manifest)?;
         let count = module_files(&s.dir, &s.manifest)?.len();
-        replace_dir(&s.dir, &addons.join(&name))?;
+        // Disque plein, fichier ouvert sous Windows : ce qui est déjà en place y reste, et le verrou le dit.
+        replace_dir(&s.dir, &addons.join(&name)).map_err(|e| {
+            if done.is_empty() { e } else { format!("{e}\nalready installed, run the command again for the others:\n  {}", done.join("\n  ")) }
+        })?;
         done.push(match before.get(&name) {
             Some(old) if old.version == s.manifest.version => format!("{name} {version}: installed again in {ADDONS_DIR}/{name} ({count} files)"),
             Some(old) => format!("{name} {} -> {version} in {ADDONS_DIR}/{name} ({count} files)", old.version),
@@ -334,6 +396,7 @@ pub fn add(project: &Path, sources: &[PathBuf], platform: &str, force: bool) -> 
         lock.insert(name, Locked { version, source: s.source, sha256 });
         write_lock(project, &lock)?; // après chaque module : le verrou suit toujours les dossiers
     }
+    write_make(project, &after)?;
     Ok(done)
 }
 
@@ -360,9 +423,11 @@ pub fn remove(project: &Path, name: &str, force: bool) -> Result<(), String> {
         }
     }
     fs::remove_dir_all(&dir).map_err(|e| format!("failed to remove {}: {e}", dir.display()))?;
-    let _ = fs::remove_dir(addons_dir(project)); // seulement s'il est vide
     lock.remove(name);
-    write_lock(project, &lock)
+    write_lock(project, &lock)?;
+    write_make(project, &installed(project)?)?;
+    let _ = fs::remove_dir(addons_dir(project)); // seulement s'il est vide
+    Ok(())
 }
 
 /// Accorde le verrou aux dossiers : addons ajoutés, modifiés ou effacés à la main. Rend ce qui a changé.
@@ -388,6 +453,7 @@ pub fn sync(project: &Path) -> Result<Vec<String>, String> {
     }
     changes.extend(old.keys().filter(|n| !set.contains_key(*n)).map(|n| format!("{n}: removed")));
     write_lock(project, &lock)?;
+    write_make(project, &set)?;
     Ok(changes)
 }
 
@@ -489,7 +555,7 @@ mod tests {
         write(&root, "d.zip", "text");
         assert!(add(&project, &[root.join("d.zip")], PLATFORM, false).unwrap_err().contains("not a zip archive"));
         assert_eq!(versions(&project), ["fog 1.0.0"]);
-        assert_eq!(fs::read_dir(project.join("addons")).unwrap().count(), 1); // aucun dossier temporaire
+        assert_eq!(fs::read_dir(project.join("addons")).unwrap().count(), 2); // fog/ et addons.mk : aucun dossier temporaire
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -531,6 +597,46 @@ mod tests {
         assert!(e.contains("closed has no debug archive for linux-x64") && !e.contains("no release"), "{e}");
         assert!(add(&project, &[closed], "windows-x64", false).unwrap_err().contains("no release archive for windows-x64"));
         assert_eq!(versions(&project), ["fog 1.0.0", "noise 1.2.0"]);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn make_gets_the_addons_in_dependency_order() {
+        let root = temp_dir("addons-make");
+        let project = game(&root);
+        let mk = || fs::read_to_string(project.join("addons/addons.mk")).unwrap();
+        let noise = module(&root, "noise", "1.0.0", "");
+        let fog = module(&root, "fog", "1.0.0", r#", "include": ["include"], "shaders": ["shaders"], "resources": ["res"], "dependencies": {"noise": "^1.0"}"#);
+        for f in ["include/fog/fog.hpp", "shaders/fog.comp", "res/a.png"] {
+            write(&fog, f, "x");
+        }
+        add(&project, &[fog, noise], PLATFORM, false).unwrap();
+        let expected = "ADDONS := noise fog\nADDON_INCLUDE_DIRS := fog/include\nADDON_SOURCE_DIRS := noise/src fog/src\n\
+                        ADDON_COPIES := fog:shader:fog/shaders fog:res:fog/res\n";
+        assert_eq!(mk().split_once('\n').unwrap().1, expected);
+        // Manifeste changé à la main : pris à la compilation suivante, sans toucher au verrou.
+        let lock = read_lock(&project).unwrap();
+        let path = project.join("addons/noise/module.json");
+        write(&project, "addons/noise/extra/more.cpp", "x");
+        fs::write(&path, fs::read_to_string(&path).unwrap().replace(r#"["src"]"#, r#"["src", "extra"]"#)).unwrap();
+        refresh_make(&project).unwrap();
+        assert!(mk().contains("ADDON_SOURCE_DIRS := noise/src noise/extra fog/src\n"));
+        assert_eq!(read_lock(&project).unwrap(), lock);
+
+        write(&project, "config.mk", "OROSMO_VERSION := 0.11.0\n");
+        let closed = root.join("modules/closed");
+        write(&closed, "lib/a.a", "!<arch>");
+        write(&closed, FILE_NAME, r#"{"schema": 1, "name": "closed", "version": "1.0.0", "engine": "=0.11.0", "libs": [
+            {"platform": "linux-x64", "build": "release", "files": ["lib/a.a"]}, {"platform": "linux-x64", "build": "debug", "files": ["lib/a.a"]}]}"#);
+        add(&project, &[closed], PLATFORM, false).unwrap();
+        assert!(mk().contains("ADDON_LIBS_linux-x64_debug := closed/lib/a.a\nADDON_LIBS_linux-x64_release := closed/lib/a.a\n"));
+        for name in ["closed", "fog"] {
+            remove(&project, name, false).unwrap();
+        }
+        assert!(mk().contains("ADDONS := noise\n"));
+        remove(&project, "noise", true).unwrap(); // modifié plus haut
+        assert!(!project.join("addons").exists());
+        assert_eq!(refresh_make(&project), Ok(()));
         fs::remove_dir_all(&root).unwrap();
     }
 

@@ -890,6 +890,7 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
         return Err("build takes no program arguments (see `orosmo run -- …`)".to_string());
     }
     ensure_project_name(&o.dir, o.name.as_deref())?;
+    addon_set::refresh_make(&o.dir)?;
     let goals = if o.game { make_goals("game") } else { build_goals(o.release) };
     makerun::run_make(&o.dir, &goals, if o.json { Output::Json } else { Output::Human })
 }
@@ -907,6 +908,7 @@ fn cmd_build_assets(args: &[String]) -> Result<i32, String> {
 fn cmd_run(args: &[String]) -> Result<i32, String> {
     let o = parse_build_options(args, "run", false)?;
     ensure_project_name(&o.dir, o.name.as_deref())?;
+    addon_set::refresh_make(&o.dir)?;
     let code = makerun::run_make(&o.dir, &build_goals(o.release), Output::Human)?;
     if code != 0 {
         return Ok(code);
