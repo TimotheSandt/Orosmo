@@ -1,0 +1,48 @@
+---
+title: "M11 · L10 : écrire un addon de rendu"
+description: "Lot L10 du jalon M11 : un guide qui suit la construction d'un monde de voxels, et un exemple livré avec le moteur, un million de colonnes dessinées en un appel."
+jalon: M11
+lot: L10
+libelle: "L10 · Guide de rendu"
+ordre: 10
+etat: en relecture
+maj: 2026-12-24
+---
+import { Image } from 'astro:assets';
+import colonnes from '../../../assets/journal/m11/l10-colonnes.webp';
+
+Ce lot (`feat/M11-L10-guide`) ne change pas le moteur. Il explique comment lui ajouter un rendu complet, et le montre.
+
+<Image src={colonnes} alt="Un paysage de collines fait de colonnes carrées ; deux sphères flottent au-dessus et y projettent leur ombre." />
+
+*L'exemple du guide. Le paysage vient de l'addon, les sphères du jeu : les deux partagent les lumières, la profondeur et les ombres.*
+
+## Le guide
+
+[Écrire un addon de rendu](/guides/avance/addon-de-rendu/) part d'un but : un monde de voxels. À chaque étape (générer un morceau, le garder,
+écarter ce qui ne se voit pas, dessiner, éclairer), il dit ce que le moteur donne et ce qui reste à écrire. Les voxels eux-mêmes ne sont pas
+dedans : c'est un travail prévu par l'auteur.
+
+## L'exemple
+
+`block-field` dessine un paysage de colonnes. Tout se passe sur la carte graphique : elle calcule les colonnes une fois, les garde, choisit à
+chaque image celles que la caméra voit, et les dessine en un appel. Le processeur n'en connaît aucune.
+
+| Colonnes | Processeur, par image | Carte graphique, tri | Carte graphique, scène |
+|---:|---:|---:|---:|
+| 65 536 | 0,21 ms | 0,09 ms | 4,3 ms |
+| 1 048 576 | 0,34 ms | 0,39 ms | 11,5 ms |
+
+*Intel Arc intégrée, 1920×1080, Vulkan.*
+
+L'addon n'a pas d'éclairage à lui. Il réutilise celui des objets du moteur : lumières, éclairage global et ombres reçues viennent avec.
+
+## Ce qui garde le guide juste
+
+Un guide vieillit quand le code change. Ici, chaque extrait est comparé à l'exemple à chaque modification du site, et l'exemple est installé,
+construit et lancé par les tests du moteur.
+
+## Limites
+
+Le paysage reçoit l'éclairage global mais n'y participe pas : une colline verte ne teinte pas ce qui l'entoure (G1511). Il ne projette pas
+d'ombre non plus ; le guide dit comment faire.

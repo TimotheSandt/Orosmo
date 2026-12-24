@@ -148,12 +148,13 @@ ne les suppose jamais. C'est ce que font `GpuDrivenFeature::supportedBy` et `Cro
 
 ## Limites
 
-- Il n'existe pas encore de plugin voxel ni de tracé de rayons ; ils s'écriraient avec le mécanisme de cette page, en addon
-  (l'auteur prévoit de les écrire lui-même).
+- Il n'existe pas encore de plugin voxel : il s'écrirait en addon (l'auteur prévoit de l'écrire lui-même). La marche à suivre est dans
+  [Écrire un addon de rendu](/guides/avance/addon-de-rendu/).
 - Détail : [État du moteur](/projet/etat/).
 
 ## Voir aussi
 
+- [Écrire un addon de rendu](/guides/avance/addon-de-rendu/) : un exemple complet, du calcul au dessin indirect
 - [Calcul sur le GPU depuis l'API simple](/guides/application/calcul-gpu/) : un effet sur l'image sans écrire de plugin (`addEffect`)
 - [Renderer et graphe de passes](/interne/renderer/)
 - [Écrire et recharger des shaders](/guides/avance/shaders/)

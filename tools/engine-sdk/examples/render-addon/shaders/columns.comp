@@ -1,0 +1,26 @@
+#version 450
+// Makes the columns, once: one invocation per column. In a voxel world, this is where a chunk is generated.
+#include "orosmo/noise.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, std430) writeonly buffer Columns { vec4 columns[]; }; // xyz: foot of the column, w: height
+
+layout(push_constant) uniform Push
+{
+    uint side;
+    uint seed;
+    float height;
+} pc;
+
+void main()
+{
+    const uvec2 cell = gl_GlobalInvocationID.xy;
+    if (any(greaterThanEqual(cell, uvec2(pc.side))))
+        return;
+    // Only the cell and the seed decide: no clock, no order of execution (same landscape at each run).
+    const vec2 offset = vec2(hash11(pc.seed), hash11(pc.seed + 1u)) * 512.0;
+    const float relief = fbm(vec2(cell) / 48.0 + offset, 5, 2.0, 0.5);
+    const vec2 place = vec2(cell) - 0.5 * float(pc.side);
+    columns[cell.y * pc.side + cell.x] = vec4(place.x, 0.0, place.y, 0.5 + pc.height * relief * relief);
+}

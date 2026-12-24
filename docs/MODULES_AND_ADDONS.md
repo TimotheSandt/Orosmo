@@ -245,6 +245,12 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 `addons.mk`. Deux modules ne peuvent pas nommer la même fonction. Aucune bibliothèque dynamique, aucune recherche par nom à l'exécution : le
 coût d'un addon est celui de ces appels, une fois ou une fois par image.
 
+## Écrire un addon de rendu
+
+Le guide du site, « Écrire un addon de rendu » (`site/src/content/docs/guides/avance/addon-de-rendu.mdx`), suit la construction d'un monde de voxels étape
+par étape et montre l'accroche du moteur pour chacune. Son exemple est livré avec le moteur : `examples/render-addon`, un paysage de colonnes fait,
+trié et dessiné par la carte graphique. `orosmo addon add <moteur>/examples/render-addon` l'installe dans un projet.
+
 ## Vitesse
 
 Un addon en sources est compilé avec les options du moteur et lié dans le programme (MOD-10). `make addon-cost` le vérifie : l'outil recopie

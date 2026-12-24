@@ -1,0 +1,206 @@
+---
+title: "Écrire un addon de rendu"
+description: "Dessiner un monde entier depuis la carte graphique, dans un addon : tampons gardés, calcul, culling, dessin indirect, éclairage du moteur, règles de vitesse. Les voxels servent de fil conducteur."
+sidebar:
+  order: 3
+  label: Addon de rendu
+---
+import { Image } from 'astro:assets';
+import colonnes from '../../../../assets/journal/m11/l10-colonnes.webp';
+
+Un addon peut ajouter au moteur un rendu complet : des voxels, de l'herbe, de l'eau, des nuages. Cette page suit la construction d'un
+monde de voxels, étape par étape, et montre pour chacune ce que le moteur donne. Elle n'en contient pas : l'exemple est plus simple, un
+paysage de colonnes, mais il passe par les mêmes endroits.
+
+<Image src={colonnes} alt="Un paysage de collines fait de colonnes carrées vertes et brunes ; deux sphères flottent au-dessus et y projettent leur ombre." />
+
+*262 144 colonnes, dessinées en un appel. Le processeur n'en connaît aucune. Les sphères sont des objets ordinaires du moteur : leur ombre tombe sur l'addon.*
+
+L'exemple est livré avec le moteur. Pour l'essayer dans un projet :
+
+```bash
+orosmo addon add "$(orosmo path 0.11.0)/examples/render-addon"
+orosmo run
+```
+
+À lire avant : [Plugin de rendu](/guides/avance/plugin-de-rendu/) (déclarer des passes), [Shaders](/guides/avance/shaders/) et
+[module.json](/reference/manifeste-module/) (les fichiers d'un addon).
+
+## Un monde de voxels, étape par étape
+
+| Étape | Dans l'exemple | Ce que le moteur donne |
+|---|---|---|
+| Générer un morceau de monde (*chunk*) | `columns.comp`, une seule fois | passe de calcul, `orosmo/noise.glsl` |
+| Le garder sur la carte graphique | tampon `columns_` | `GpuBuffer` |
+| Modifier un bloc | absent | `GpuBuffer::update` sur une petite plage, puis refaire ce morceau |
+| Faire sa géométrie (*meshing*) | 36 sommets tirés de leur numéro | tampon à la fois `kStorage` et `kVertex` : écrit par un calcul, lu par le dessin |
+| Écarter ce qui ne se voit pas (*culling*) | `cull.comp`, à chaque image | `CullView`, `Frustum`, profondeur de l'image d'avant |
+| Dessiner | un seul `drawIndirect` | `SceneRenderer::drawCustom` |
+| Éclairer, recevoir les ombres | `mesh.frag`, le shader du moteur | `SceneDrawInfo::defines`, `ShadowFeature::receiverGroup` |
+| Projeter des ombres | absent | `ShadowFeature::addSourceCaster` |
+| Se cogner dedans | absent | [simulation](/guides/scene/simulation/) : le jeu garde ses propres données pour ses collisions |
+
+## 1. Demander ce qu'il faut à la carte graphique
+
+Une capacité se lit, elle ne se suppose pas. Si elle manque, l'addon rend `kUnsupported` : il est laissé de côté avec un avertissement et le
+jeu tourne sans lui.
+
+```cpp title="src/block_field.cpp"
+    static bool supportedBy(const rhi::Capabilities &capabilities) noexcept
+    {
+        return capabilities.compute && capabilities.indirectDraw && capabilities.maxStorageBufferBindings >= 3;
+    }
+```
+
+Demandez-la **avant** d'enregistrer quoi que ce soit : ce qui est déjà ajouté au moteur y reste.
+
+## 2. Garder le monde sur la carte
+
+Les données qui restent d'une image à l'autre vivent dans des `GpuBuffer`. Créez-les une fois, et ne les recréez que si leur taille change.
+
+```cpp title="src/block_field.cpp"
+        auto visible = rd::GpuBuffer::create(
+            device, {.size = size, .usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kVertex, .debugName = "block-field.visible"});
+```
+
+Pour un monde de voxels, un tampon par morceau devient vite trop. Mieux vaut quelques grands tampons, découpés en places de taille fixe : charger
+un morceau, c'est prendre une place ; le décharger, c'est la rendre. Tous les morceaux se dessinent alors sans rien relier entre deux.
+
+- Données qui changent à chaque image : `FrameRing`, un tampon par image en vol. Écrire dans un tampon que la carte lit encore force une copie.
+- Rien ne doit remonter vers le processeur pendant le jeu : `GpuBuffer::read` attend la carte graphique.
+
+## 3. Calculer avant la scène
+
+Le plugin déclare une passe générique et dit ce qu'elle écrit. `addSceneInput` la place avant la scène ; le graphe s'occupe de l'ordre, et le moteur
+des barrières.
+
+```cpp title="src/block_field.cpp"
+        graph.addPass("block-field.cull", rd::PassType::kGeneric, [this](rd::RenderPassContext &ctx) { return compute(ctx); })
+            .write(columns)
+            .write(visible)
+            .write(command);
+        // The scene reads them: the pass goes before it.
+        builder.addSceneInput(visible);
+        builder.addSceneInput(command);
+```
+
+`passSignature` permet de garder ce graphe d'une image à l'autre. Il change ici seulement si un tampon change :
+
+```cpp title="src/block_field.cpp"
+        return rd::mixPassSignature(rd::mixPassSignature(rd::mixPassSignature(1, columns_.handle()), visible_.handle()), command_.handle());
+```
+
+Le paysage n'est calculé que si ses réglages ont changé. Il ne dépend que de la case et de la graine, jamais de l'heure ni de l'ordre
+d'exécution : même graine, même monde.
+
+```glsl title="shaders/columns.comp"
+    const vec2 offset = vec2(hash11(pc.seed), hash11(pc.seed + 1u)) * 512.0;
+    const float relief = fbm(vec2(cell) / 48.0 + offset, 5, 2.0, 0.5);
+```
+
+## 4. Écarter ce qui ne se voit pas
+
+Un calcul teste chaque colonne contre la pyramide de vue, recopie celles qui restent, et les compte **dans la commande de dessin**.
+
+```glsl title="shaders/cull.comp"
+    for (int p = 0; p < int(pc.origin.w); ++p)
+        if (dot(pc.planes[p].xyz, center) + pc.planes[p].w + dot(abs(pc.planes[p].xyz), extent) < 0.0)
+            return;
+    visible[atomicAdd(command.instanceCount, 1u)] = vec4(column.xyz - pc.origin.xyz, column.w);
+```
+
+Pour des voxels, testez des morceaux entiers, pas des blocs : un test pour 32 768 blocs au lieu d'un par bloc. Une seconde étape écarte les morceaux
+**cachés** par d'autres. Elle a besoin de la profondeur de l'image d'avant : répondez vrai à `samplesSceneDepth()`, puis réduisez
+`resources().sceneDepth` après la scène, comme le fait [le culling du moteur](/guides/rendu-3d/rendu-gpu/#occlusion-hi-z).
+
+## 5. Dessiner en un appel
+
+Le dessin s'enregistre dans le rappel `onRender` du module. Il ne donne aucun nombre d'objets : la carte le lit dans la commande qu'elle vient de
+remplir.
+
+```cpp title="src/block_field.cpp"
+        return frame.scene.drawCustom(
+// …
+                encoder.setPipeline(pipeline);
+                encoder.setBindGroup(0, frameGroup);
+// …
+                encoder.setVertexBuffer(0, visible);
+                encoder.drawIndirect(command, 0, 1);
+```
+
+Des morceaux de tailles différentes prennent chacun leur commande ; `drawIndirect` et `drawIndexedIndirect` en jouent plusieurs d'un coup. Avec une
+commande par morceau, lisez aussi `Capabilities::drawIndirectFirstInstance` si `firstInstance` n'est pas nul.
+
+## 6. Recevoir la lumière du moteur
+
+Rien n'oblige à réécrire un éclairage. L'exemple écrit son shader de sommets, et prend le shader de pixels des maillages du moteur, compilé avec les
+définitions de l'image :
+
+```cpp title="src/block_field.cpp"
+            auto program = context_->library().loadGraphics(vertexShader_, context_->shaderDirectory() / "mesh.frag", defines);
+```
+
+Les colonnes ont alors les lumières de la scène, l'éclairage global, et les sorties que lisent l'anticrénelage temporel et les réflexions
+(`aovColorTargets`). Il suffit que le shader de sommets donne ce que `mesh.frag` attend : normale, position, couleur, et le mouvement si
+`OROSMO_AOV_MOTION` est défini.
+
+Pour **recevoir** les ombres, il faut une définition de plus et le groupe que lit le shader, lié au groupe 1 :
+
+```cpp title="src/block_field.cpp"
+        const rd::ShadowFeature *shadows = app_->shadows();
+        const rhi::BindGroupHandle shadowGroup = shadows != nullptr ? shadows->receiverGroup() : rhi::BindGroupHandle{};
+        std::vector<rd::Define> defines = info->defines;
+        if (!shadowGroup.isNull())
+            defines.emplace_back("OROSMO_SHADOWS", "1");
+```
+
+Pour en **projeter**, donnez une `ShadowCasterSource` à `addSourceCaster` : le moteur demande alors à l'addon de dessiner ses morceaux dans
+chaque vue d'ombre, comme pour [les foules](/guides/animation/foules/).
+
+## Ce que ça coûte
+
+Mesuré sur une Intel Arc intégrée, en 1920×1080, sous Vulkan. La caméra voit une grande partie du paysage.
+
+| Colonnes | Processeur, image entière | Culling (carte) | Scène (carte) |
+|---:|---:|---:|---:|
+| 65 536 | 0,21 ms | 0,09 ms | 4,3 ms |
+| 262 144 | 0,20 ms | 0,14 ms | 5,4 ms |
+| 1 048 576 | 0,34 ms | 0,39 ms | 11,5 ms |
+
+Seize fois plus de colonnes, et presque rien de plus pour le processeur. Le temps part dans la scène : les pixels sont éclairés plusieurs fois, car
+les colonnes arrivent dans le désordre. C'est là qu'un vrai monde de voxels gagne, avec les règles qui suivent.
+
+## Les règles de vitesse
+
+1. **Jamais de travail par bloc sur le processeur.** Il choisit des morceaux, au plus.
+2. **Ne calculez que ce qui change.** Un morceau modifié se refait ; les autres ne bougent pas.
+3. **Étalez les chargements.** Générez quelques morceaux par image plutôt que cent d'un coup. La lecture de fichiers et la préparation vont sur les
+   tâches du moteur (`core::TaskSystem`).
+4. **Ne dessinez pas les faces cachées.** Entre deux blocs pleins, il n'y a rien à voir : c'est le plus gros gain du *meshing*.
+5. **Du plus proche au plus loin.** Trier les morceaux évite d'éclairer un pixel caché ensuite. `drawCustom` prend aussi un second rappel pour la
+   [pré-passe de profondeur](/interne/renderer/), qui règle le problème d'une autre façon.
+6. **Des données serrées.** Une position dans un morceau de 32 tient sur 15 bits ; un sommet entier sur 8 octets.
+7. **Moins de détails au loin.** Un morceau lointain peut avoir des blocs deux, quatre ou huit fois plus gros.
+8. **Mesurez chaque passe** : `--perf-report fichier.json` donne le temps de `block-field.cull`, celui de la scène et la mémoire.
+
+Un addon n'a pas de coût propre : [le même effet dans le moteur et en addon](/journal/m11/l8-vitesse/) prend le même temps.
+
+## Et le lancer de rayons ?
+
+Un monde de voxels peut aussi se dessiner sans triangles : un shader avance dans la grille, bloc par bloc, pour chaque pixel. Les accroches sont
+les mêmes, avec une passe plein écran qui écrit la couleur et la profondeur. Pour des rayons contre des triangles, le moteur a déjà
+[le tracé de rayons](/guides/avance/trace-de-rayons/), matériel ou calculé.
+
+## Limites
+
+- L'exemple ne projette pas d'ombres. Les sondes de l'éclairage global l'éclairent, mais elles ne le voient pas : elles
+  ne capturent que les maillages du moteur (G1511).
+- Le moteur n'a pas de nombre de commandes lu sur la carte (*draw indirect count*), ni de *mesh shaders*, ni de textures sans liaison
+  (*bindless*) : `Capabilities` répond faux.
+- Un addon n'appelle jamais Vulkan ou OpenGL lui-même : tout passe par le RHI, et le même code tourne sur les deux.
+
+## Voir aussi
+
+- [Plugin de rendu](/guides/avance/plugin-de-rendu/)
+- [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/)
+- [module.json](/reference/manifeste-module/) et [`orosmo addon`](/reference/commande-orosmo/#addon)
