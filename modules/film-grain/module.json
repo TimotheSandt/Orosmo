@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "name": "film-grain",
+  "version": "1.0.0",
+  "engine": ">=0.10.0, <0.12.0",
+  "title": "Film grain",
+  "description": "Grain of a film over the picture, the same at each run.",
+  "authors": ["Orosmo"],
+  "license": "Apache-2.0",
+  "entry": "film_grain::registerModule",
+  "include": ["include"],
+  "sources": ["src"],
+  "shaders": ["shaders"],
+  "resources": ["res"],
+  "provides": { "renderFeatures": ["film-grain"], "components": ["film_grain.FilmGrain"] }
+}

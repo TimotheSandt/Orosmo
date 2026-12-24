@@ -515,6 +515,27 @@ e2e-init:
 	cp -r "$(E2E_ENGINE)/res" $(E2E_RUN)/addongame/res && chmod -R u+w $(E2E_RUN)/addongame/res && mkdir -p $(E2E_RUN)/addongame/res/addons \
 	    && echo mine > $(E2E_RUN)/addongame/res/addons/mine.txt
 	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && test -s bin/release/res/addons/mine.txt
+	@# MOD-04 (M11 L7) : le module pilote, film-grain, dans un projet générique. Sans lui, aucun module ; ajouté par son nom (mode livré
+	@# avec le moteur), l'image change et reste la même d'un lancement à l'autre ; empaqueté puis installé depuis l'archive (mode addon),
+	@# ce sont les mêmes fichiers.
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init graingame --template minimal && test ! -e graingame/addons
+	cd $(E2E_RUN)/graingame && $(E2E_SH) orosmo addon list --available | grep -q "film-grain"
+	cd $(E2E_RUN)/graingame && $(E2E_ENV) $(MAKE) debug
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/graingame && ./bin/debug/main$(E2E_EXE) --api opengl --headless --capture "$(abspath $(E2E_RUN))/grain-off" --capture-frames 5; \
+	  fi
+	cd $(E2E_RUN)/graingame && $(E2E_SH) orosmo addon add film-grain && $(E2E_ENV) $(MAKE) debug && test -s bin/debug/res/addons/film-grain/res/grain.png
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    for i in 1 2; do (cd $(E2E_RUN)/graingame && ./bin/debug/main$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/grain-on-$$i" --capture-frames 5) || exit 1; done; \
+	    python3 tools/compare_png.py $(E2E_RUN)/grain-on-1/scene.png $(E2E_RUN)/grain-on-2/scene.png --tolerance 0 || exit 1; \
+	    out=$$(python3 tools/compare_png.py $(E2E_RUN)/grain-off/scene.png $(E2E_RUN)/grain-on-1/scene.png); rc=$$?; \
+	    if [ $$rc -ne 1 ] || ! printf '%s\n' "$$out" | grep -q '^DIFFERENT'; then echo "e2e-init : film-grain ne change pas l'image ($$out)"; exit 1; fi; \
+	  fi
+	cp $(E2E_RUN)/graingame/orosmo.lock $(E2E_RUN)/grain-bundled.lock
+	cd $(E2E_RUN) && $(E2E_SH) orosmo addon pack "$(CURDIR)/modules/film-grain" -o packed && $(E2E_SH) orosmo addon add -C graingame packed/orosmo-addon-film-grain-*.zip
+	@test "$$(grep sha256 $(E2E_RUN)/grain-bundled.lock)" = "$$(grep sha256 $(E2E_RUN)/graingame/orosmo.lock)" \
+	    || { echo "e2e-init : le module empaqueté n'est pas celui du moteur"; exit 1; }
 	@# M10 L7b : `orosmo bake` sur un projet --simple à trois scènes (tools/e2e/bake/src) : deux fichiers d'éclairage cuits, mêmes
 	@# octets au second bake, scène inconnue et scène sans fichier refusées (tools/e2e_bake.py ; aussi `make e2e-bake`).
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
