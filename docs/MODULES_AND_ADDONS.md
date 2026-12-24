@@ -4,8 +4,8 @@ Un **module** ajoute une fonction optionnelle à un jeu Orosmo (effet de rendu, 
 moteur. Un **addon** est un module distribué à part ; un module **livré avec le moteur** (*bundled*) a le même format. Jalon M11,
 `docs/05` ; décisions : `docs/QUESTIONS.md`, A167.
 
-**État** : un module se vérifie (L1), s'installe dans un projet (L2), se compile et se lie avec le jeu (L3). Le jeu l'appelle lui-même ; les points
-d'accroche automatiques (`entry`, L4) sont à venir.
+**État** : un module se vérifie (L1), s'installe dans un projet (L2), se compile et se lie avec le jeu (L3), et se branche tout seul au
+démarrage (L4). À venir : `orosmo addon pack` et les modules livrés avec le moteur (L5), les adresses Internet et `update` (L6).
 
 ## Le dossier d'un module
 
@@ -55,7 +55,7 @@ fog/
 | `sources` | (1) | dossiers dont tous les `.cpp` et `.c` sont compilés avec le jeu |
 | `libs` | (1) | archives déjà compilées, voir plus bas |
 | `shaders`, `resources` | (1) | dossiers copiés avec ceux du jeu |
-| `entry` | non | fonction C++ appelée au démarrage, dans un espace de noms ; demande `sources` ou `libs` |
+| `entry` | non | fonction C++ appelée au démarrage ([Se brancher au démarrage](#se-brancher-au-démarrage)), dans un espace de noms ; demande `sources` ou `libs` |
 | `dependencies` | non | autres modules, `nom: versions` |
 | `vcpkg` | non | paquets vcpkg nécessaires, avec leurs fonctions : `imgui[docking-experimental]` |
 | `provides` | non | noms des plugins de rendu et des composants apportés. L'installation refuse deux modules qui annoncent le même nom |
@@ -156,6 +156,45 @@ Un projet créé avant la 0.11 a un `Makefile` qui ne connaît pas les addons : 
 
 Un Makefile écrit à la main utilise les variables d'`engine.mk` : `ENGINE_ADDON_OBJS` (objets à lier), `ENGINE_ADDON_LIBS` et
 `$(call engine_copy_addons,<dossier res>)`. Limites : CMake (G1503), vues `.cui` d'un addon (G1504).
+
+## Se brancher au démarrage
+
+`"entry": "fog::registerModule"` nomme une fonction du module. `app::Application` l'appelle à sa création : installer l'addon suffit, le jeu n'a
+rien à écrire.
+
+```cpp
+#include <orosmo/app/module.hpp>
+
+orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
+{
+    auto feature = FogFeature::create(module.app().renderContext(), module.shaderPath("fog.comp"));
+    if (!feature)
+        return std::unexpected(feature.error());
+    auto added = module.app().addSceneFeature(std::move(*feature));
+    return added ? orosmo::core::Result<>() : std::unexpected(added.error());
+}
+```
+
+| Point d'accroche | Pour |
+| --- | --- |
+| `module.app().addSceneFeature(plugin)` | un effet sur l'image de la scène, avant le bloom et le tonemapping |
+| `module.app().scene().addFeature(plugin)` | tout autre plugin du renderer (`RenderFeature`) ; il passe après eux |
+| `module.app().world().registerComponent<T>("fog.Volume")` | un composant, que le jeu emploie par son nom |
+| `module.app().simulation().addSystem(...)` | un système, au pas fixe de la simulation |
+| `module.onUpdate`, `onRender`, `onExit` | un rappel par image, dans la passe de la scène, à la fin ; à côté de ceux du programme |
+| `module.shaderPath("fog.comp")`, `resourcePath("noise.png")` | ses fichiers ; ses shaders incluent ceux du moteur (`frame_data.glsl`, `orosmo/noise.glsl`) |
+
+- **Ordre** : chaque module après ceux dont il dépend, avant le jeu et le premier maillage. Les rappels `onExit` vont dans l'ordre inverse.
+- **Capacité absente** (règle 11) : rendre `kUnsupported`. Le module est laissé de côté avec un avertissement, ceux qui en dépendent aussi, et
+  le jeu tourne sans eux ; `app.moduleStarted("fog")` le dit.
+- **Autre erreur** : l'application ne démarre pas, et le message nomme le module.
+- **Démarrage à la main** : `ApplicationSettings::manualModules = {"fog"}`, puis `app.startModule("fog")` quand le jeu le veut. Un module qui dépend de
+  `fog` doit alors y être aussi. Avec l'API simple : `auto s = oro::Game::simpleSettings("Jeu"); s.manualModules = {"fog"}; oro::Game game(s, argc, argv);`,
+  puis `app().startModule("fog")` dans une scène.
+
+`orosmo addon` écrit la liste de ces fonctions dans `addons/addons.cpp`, compilé avec le jeu ; il se garde dans le dépôt du jeu, comme
+`addons.mk`. Deux modules ne peuvent pas nommer la même fonction. Aucune bibliothèque dynamique, aucune recherche par nom à l'exécution : le
+coût d'un addon est celui de ces appels, une fois ou une fois par image.
 
 Code : `tools/engine-init-rs/src/manifest.rs` (format), `addon_set.rs` (addons d'un projet) et `addon.rs` (commandes). Tests : `cargo test --manifest-path tools/Cargo.toml
 -p orosmo`.

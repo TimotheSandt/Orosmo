@@ -20,6 +20,8 @@ pub const ADDONS_DIR: &str = "addons";
 pub const LOCK_NAME: &str = "orosmo.lock";
 /// Lu par `make/engine.mk` : make ne sait pas lire du JSON.
 const MAKE_NAME: &str = "addons.mk";
+/// Compilé avec le jeu : dit au moteur quelles fonctions d'entrée appeler (`orosmo/app/module.hpp`).
+const CPP_NAME: &str = "addons.cpp";
 const LOCK_SCHEMA: u64 = 1;
 
 /// Modules d'un projet, par nom.
@@ -151,6 +153,12 @@ pub fn conflicts(set: &Set) -> Vec<String> {
         }
         found
     };
+    let mut entries: BTreeMap<&String, &String> = BTreeMap::new();
+    for (module, m) in set.iter().filter(|(_, m)| !m.entry.is_empty()) {
+        if let Some(other) = entries.insert(&m.entry, module) {
+            out.push(format!("{other} and {module} have the same entry function {}", m.entry));
+        }
+    }
     out.extend(list("render feature", |m| &m.render_features));
     out.extend(list("component", |m| &m.components));
     out
@@ -240,15 +248,53 @@ fn make_text(set: &Set) -> Result<String, String> {
     Ok(out)
 }
 
-/// Accorde `addons/addons.mk` aux modules ; écrit seulement s'il change (sa date fait partie de la compilation).
-fn write_make(project: &Path, set: &Set) -> Result<(), String> {
-    let path = addons_dir(project).join(MAKE_NAME);
-    let failed = |e: std::io::Error| format!("failed to write {}: {e}", path.display());
-    if set.is_empty() {
-        return if path.exists() { fs::remove_file(&path).map_err(failed) } else { Ok(()) };
+/// Contenu d'`addons/addons.cpp` : les fonctions d'entrée, dans l'ordre de démarrage. `None` : aucun module n'en a.
+fn cpp_text(set: &Set) -> Result<Option<String>, String> {
+    let names = order(set).map_err(|cycle| format!("these modules depend on each other: {}", cycle.join(", ")))?;
+    let modules: Vec<&Manifest> = names.iter().map(|n| &set[n]).filter(|m| !m.entry.is_empty()).collect();
+    if modules.is_empty() {
+        return Ok(None);
     }
-    let text = make_text(set)?;
-    if fs::read_to_string(&path).is_ok_and(|old| old.replace("\r\n", "\n") == text) { Ok(()) } else { fs::write(&path, text).map_err(failed) }
+    let mut out = String::from("// Written by `orosmo addon` from addons/*/module.json. Do not edit: `orosmo addon sync` rewrites it.\n");
+    out += "// The entry functions of the modules: orosmo::app::Application::create calls them (orosmo/app/module.hpp).\n";
+    out += "#include <orosmo/app/module.hpp>\n\n";
+    for m in &modules {
+        // `manifest::parse` garantit un espace de noms et des identifiants valides.
+        let (space, function) = m.entry.rsplit_once("::").unwrap_or(("", &m.entry));
+        out += &format!("namespace {space}\n{{\n::orosmo::core::Result<> {function}(::orosmo::app::ModuleContext &);\n}}\n");
+    }
+    out += "\nnamespace\n{\n";
+    let mut lines = String::new();
+    for (i, m) in modules.iter().enumerate() {
+        // Seules les dépendances qui ont elles-mêmes une fonction d'entrée ont quelque chose à démarrer avant.
+        let needed: Vec<String> = m.dependencies.iter().filter(|(d, _)| modules.iter().any(|o| o.name == *d)).map(|(d, _)| format!("\"{d}\"")).collect();
+        if needed.is_empty() {
+            lines += &format!("    {{\"{}\", &::{}}},\n", m.name, m.entry);
+        } else {
+            out += &format!("constexpr const char *kNeeds{i}[] = {{{}}};\n", needed.join(", "));
+            lines += &format!("    {{\"{}\", &::{}, kNeeds{i}}},\n", m.name, m.entry);
+        }
+    }
+    out += &format!("constexpr ::orosmo::app::ModuleEntry kModules[] = {{\n{lines}}};\n");
+    out += "[[maybe_unused]] const bool kKnown = ::orosmo::app::detail::setProjectModules(kModules);\n} // namespace\n";
+    Ok(Some(out))
+}
+
+/// Accorde `addons/addons.mk` et `addons/addons.cpp` aux modules ; écrits seulement s'ils changent (leur date fait partie de la
+/// compilation).
+fn write_make(project: &Path, set: &Set) -> Result<(), String> {
+    let make = if set.is_empty() { None } else { Some(make_text(set)?) };
+    for (name, text) in [(MAKE_NAME, make), (CPP_NAME, cpp_text(set)?)] {
+        let path = addons_dir(project).join(name);
+        let old = fs::read_to_string(&path).ok().map(|t| t.replace("\r\n", "\n"));
+        let done = match text {
+            Some(text) if old.as_ref() != Some(&text) => fs::write(&path, text),
+            None if path.exists() => fs::remove_file(&path),
+            _ => Ok(()),
+        };
+        done.map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+    }
+    Ok(())
 }
 
 /// Avant une compilation : un `module.json` changé à la main est pris en compte, sans toucher au verrou.
@@ -637,6 +683,30 @@ mod tests {
         remove(&project, "noise", true).unwrap(); // modifié plus haut
         assert!(!project.join("addons").exists());
         assert_eq!(refresh_make(&project), Ok(()));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn entry_functions_are_listed_in_dependency_order() {
+        let root = temp_dir("addons-entry");
+        let project = game(&root);
+        let path = project.join("addons/addons.cpp");
+        let plain = module(&root, "plain", "1.0.0", "");
+        add(&project, std::slice::from_ref(&plain), PLATFORM, false).unwrap();
+        assert!(!path.exists());
+        let noise = module(&root, "noise", "1.0.0", r#", "entry": "noise::start""#);
+        let fog = module(&root, "fog", "1.0.0", r#", "entry": "my::fog::start", "dependencies": {"noise": "^1.0", "plain": "^1.0"}"#);
+        add(&project, &[fog, noise], PLATFORM, false).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        assert!(text.contains("namespace my::fog\n{\n::orosmo::core::Result<> start(::orosmo::app::ModuleContext &);\n}\n"), "{text}");
+        assert!(text.contains("constexpr const char *kNeeds1[] = {\"noise\"};\n"), "{text}"); // plain n'a rien à démarrer
+        assert!(text.contains("{\n    {\"noise\", &::noise::start},\n    {\"fog\", &::my::fog::start, kNeeds1},\n};\n"), "{text}");
+        let again = module(&root, "again", "1.0.0", r#", "entry": "noise::start""#);
+        assert!(add(&project, &[again], PLATFORM, false).unwrap_err().contains("again and noise have the same entry function"));
+        for name in ["fog", "noise"] {
+            remove(&project, name, false).unwrap();
+        }
+        assert!(!path.exists() && project.join("addons/addons.mk").exists());
         fs::remove_dir_all(&root).unwrap();
     }
 

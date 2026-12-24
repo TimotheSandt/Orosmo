@@ -2035,6 +2035,13 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | --- | --- | --- | --- |
 | G1505 | Modèle de l'utilisateur : fichiers écartés par une liste fixe | `orosmo template add` ne lit pas le `.gitignore` du projet : seules les sorties connues du gabarit sont écartées (`NOT_COPIED`, `tools/engine-init-rs/src/template.rs`). Un gros dossier que le projet ignore lui-même (données, captures) entre dans le modèle ; le nombre de fichiers affiché le montre. | plus tard |
 
+## M11 lot L4 : points d'accroche (`feat/M11-L4-accroche`) (G1506, G1507)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1506 | Module qui échoue à moitié | Une fonction d'entrée qui ajoute un plugin puis rend `kUnsupported` laisse ce plugin en place : le moteur ne défait pas ce que le module a enregistré. À lui de vérifier `Capabilities` d'abord. | plus tard |
+| G1507 | Arrêter un module en cours de jeu | Pas d'inverse de `startModule` : un module se désactive par ses propres réglages. | plus tard |
+
 ## M11 lot L3 : compiler les addons avec le jeu (`feat/M11-L3-build`) (G1503, G1504)
 
 | ID | Sujet | Détail | Quand |

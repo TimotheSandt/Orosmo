@@ -263,6 +263,8 @@ endif
 
 _ENG_PLATFORM       := $(if $(filter Windows,$(ENGINE_OS)),windows-x64,$(if $(filter Darwin,$(ENGINE_OS)),macos,linux)-$(if $(filter arm64 aarch64,$(_ENG_ARCH)),arm64,x64))
 _ENG_ADDON_SRCS     := $(if $(ADDON_SOURCE_DIRS),$(sort $(shell find $(addprefix $(ENGINE_ADDONS_DIR)/,$(ADDON_SOURCE_DIRS)) -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)))
+# addons.cpp (written by `orosmo addon` too): the entry functions of the addons, called when the application starts.
+_ENG_ADDON_SRCS     += $(wildcard $(ENGINE_ADDONS_DIR)/addons.cpp)
 _ENG_ADDON_ARCHIVES := $(addprefix $(ENGINE_ADDONS_DIR)/,$(ADDON_LIBS_$(_ENG_PLATFORM)_$(if $(filter release,$(BUILD_TYPE)),release,debug)))
 ENGINE_ADDON_OBJS   := $(_ENG_ADDON_SRCS:$(ENGINE_ADDONS_DIR)/%=$(ENGINE_ADDON_OBJ_DIR)/%.o)
 # Whole archives: a function that only the reloadable game library calls must be in the program too.

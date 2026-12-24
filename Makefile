@@ -502,7 +502,8 @@ e2e-init:
 	    && test -s bin/debug/res/addons/tint/shader/tint.frag && test -s bin/debug/res/addons/tint/res/tint.txt
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN)/addongame && ./bin/debug/main$(E2E_EXE) --api opengl --headless --capture "$(abspath $(E2E_RUN))/capture-addon" \
-	        --capture-frames 2 > ../addon-run.txt 2>&1 && grep -q "game: tint 7, closed 5" ../addon-run.txt; \
+	        --capture-frames 2 > ../addon-run.txt 2>&1 && grep -q "module: tint started" ../addon-run.txt \
+	      && grep -q "game: tint 7, closed 5" ../addon-run.txt; \
 	  fi
 	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && ./bin/release/addongame$(E2E_EXE) | grep -q "program: tint 42" \
 	    && test -d bin/release/res/addons/tint
