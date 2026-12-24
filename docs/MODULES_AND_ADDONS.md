@@ -234,6 +234,9 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 | `module.shaderPath("fog.comp")`, `resourcePath("noise.png")` | ses fichiers ; ses shaders incluent ceux du moteur (`frame_data.glsl`, `orosmo/noise.glsl`) |
 
 - **Ordre** : chaque module après ceux dont il dépend, avant le jeu et le premier maillage. Les rappels `onExit` vont dans l'ordre inverse.
+- **Régler son plugin dans un rappel** : le chercher à chaque image, `app.scene().findFeature("fog")`, au lieu d'en garder l'adresse. Le jeu peut l'avoir
+  retiré (`removeFeature`).
+- **Vue de l'interface** : `setView` est refusé pendant la fonction d'entrée ; un module la pose dans `onUpdate`.
 - **Capacité absente** (règle 11) : rendre `kUnsupported`. Le module est laissé de côté avec un avertissement, ceux qui en dépendent aussi, et
   le jeu tourne sans eux ; `app.moduleStarted("fog")` le dit.
 - **Autre erreur** : l'application ne démarre pas, et le message nomme le module.
@@ -244,6 +247,23 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 `orosmo addon` écrit la liste de ces fonctions dans `addons/addons.cpp`, compilé avec le jeu ; il se garde dans le dépôt du jeu, comme
 `addons.mk`. Deux modules ne peuvent pas nommer la même fonction. Aucune bibliothèque dynamique, aucune recherche par nom à l'exécution : le
 coût d'un addon est celui de ces appels, une fois ou une fois par image.
+
+## Vitesse
+
+Un addon en sources est compilé avec les options du moteur et lié dans le programme (MOD-10). `make addon-cost` le vérifie : l'outil recopie
+le bloom du moteur dans un addon, puis compare les deux dans le même programme.
+
+| 1920×1080, Intel Arc (MTL), Mesa 26.1.6 | API | Dans le moteur | En addon | Écart (intervalle à 95 %) |
+| --- | --- | ---: | ---: | ---: |
+| 10 passes de l'effet, carte graphique (ms) | Vulkan | 0,670 | 0,680 | −0,005 ± 0,037 |
+| | OpenGL | 0,674 | 0,671 | −0,012 ± 0,057 |
+| 10 passes de l'effet, processeur (ms) | Vulkan | 0,035 | 0,035 | −0,0005 ± 0,0012 |
+| | OpenGL | 0,029 | 0,029 | −0,0001 ± 0,0007 |
+| travail du processeur, image entière (ms) | Vulkan | 0,221 | 0,220 | +0,001 ± 0,016 |
+| | OpenGL | 0,274 | 0,271 | −0,008 ± 0,035 |
+
+Médianes de 6 lancements de 600 images ; l'écart est la moyenne des 6 différences, pas celle des deux médianes. L'image est la même octet pour octet, et les
+15 fonctions de l'effet ont les mêmes instructions. Une archive `.a` garde les options de son auteur : cette mesure ne dit rien d'elle.
 
 Code : `tools/engine-init-rs/src/manifest.rs` (format), `addon_set.rs` (addons d'un projet) et `addon.rs` (commandes). Tests : `cargo test --manifest-path tools/Cargo.toml
 -p orosmo`.

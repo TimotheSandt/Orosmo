@@ -204,10 +204,11 @@ pub fn conflicts(set: &Set) -> Vec<String> {
     out
 }
 
-/// Version du moteur du projet : `config.mk`, sinon le moteur copié dans `orosmo/`.
+/// Version du moteur du projet : celle du moteur que désigne `ENGINE_DIR`, sinon `config.mk`, sinon le moteur copié dans `orosmo/`.
 pub fn project_engine(project: &Path) -> Option<Version> {
-    let config = fs::read_to_string(project.join("config.mk")).ok().and_then(|c| project::read_orosmo_version(&c));
-    let version = config.or_else(|| fs::read_to_string(project.join("orosmo").join("VERSION")).ok())?;
+    let given = crate::doctor::engine_dir_override(project).and_then(|(dir, _)| fs::read_to_string(dir.join("VERSION")).ok());
+    let config = || fs::read_to_string(project.join("config.mk")).ok().and_then(|c| project::read_orosmo_version(&c));
+    let version = given.or_else(config).or_else(|| fs::read_to_string(project.join("orosmo").join("VERSION")).ok())?;
     Version::parse(&normalize_version(&version).ok()?).ok()
 }
 
@@ -245,21 +246,11 @@ pub fn read_lock(project: &Path) -> Result<Lock, String> {
     Ok(out)
 }
 
-pub fn write_lock(project: &Path, lock: &Lock) -> Result<(), String> {
-    let path = project.join(LOCK_NAME);
-    let failed = |e: std::io::Error| format!("failed to write {}: {e}", path.display());
-    if lock.is_empty() {
-        return if path.exists() { fs::remove_file(&path).map_err(failed) } else { Ok(()) };
-    }
+/// Contenu d'`orosmo.lock`. `None` : aucun addon, pas de fichier.
+fn lock_text(lock: &Lock) -> Option<String> {
     let addons: Vec<Value> =
         lock.iter().map(|(n, l)| json!({"name": n, "version": l.version, "source": l.source, "sha256": l.sha256})).collect();
-    let text = serde_json::to_string_pretty(&json!({"schema": LOCK_SCHEMA, "addons": addons})).map_err(|e| e.to_string())?;
-    // À côté, puis renommé : un disque plein laisse le verrou précédent entier.
-    let tmp = project.join(format!(".{LOCK_NAME}.tmp-{}", std::process::id()));
-    fs::write(&tmp, text + "\n").and_then(|()| fs::rename(&tmp, &path)).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        failed(e)
-    })
+    (!lock.is_empty()).then(|| format!("{:#}\n", json!({"schema": LOCK_SCHEMA, "addons": addons})))
 }
 
 /// Contenu d'`addons/addons.mk` : ce que `engine.mk` compile, lie et copie, dans l'ordre d'initialisation. Les chemins, relatifs à
@@ -326,21 +317,19 @@ fn cpp_text(set: &Set) -> Result<Option<String>, String> {
     Ok(Some(out))
 }
 
-/// Accorde `addons/addons.mk` et `addons/addons.cpp` aux modules ; écrits seulement s'ils changent (leur date fait partie de la
-/// compilation).
-fn write_make(project: &Path, set: &Set) -> Result<(), String> {
+/// Fichiers de compilation accordés aux modules, `addons/addons.mk` et `addons/addons.cpp`, avec leur contenu (`None` : pas de fichier).
+fn make_files(project: &Path, set: &Set) -> Result<[(PathBuf, Option<String>); 2], String> {
     let make = if set.is_empty() { None } else { Some(make_text(set)?) };
-    for (name, text) in [(MAKE_NAME, make), (CPP_NAME, cpp_text(set)?)] {
-        let path = addons_dir(project).join(name);
-        let old = fs::read_to_string(&path).ok().map(|t| t.replace("\r\n", "\n"));
-        let done = match text {
-            Some(text) if old.as_ref() != Some(&text) => fs::write(&path, text),
-            None if path.exists() => fs::remove_file(&path),
-            _ => Ok(()),
-        };
-        done.map_err(|e| format!("failed to write {}: {e}", path.display()))?;
-    }
-    Ok(())
+    Ok([(addons_dir(project).join(MAKE_NAME), make), (addons_dir(project).join(CPP_NAME), cpp_text(set)?)])
+}
+
+/// Écrit ces fichiers, tous ou aucun, et seulement ceux qui changent (leur date fait partie de la compilation).
+fn write_files(project: &Path, files: &[(PathBuf, Option<String>)]) -> Result<(), String> {
+    all_or_nothing(Swap::new(addons_dir(project)), |swap| files.iter().try_for_each(|(path, text)| swap.write(path, text.as_deref())))
+}
+
+fn write_make(project: &Path, set: &Set) -> Result<(), String> {
+    write_files(project, &make_files(project, set)?)
 }
 
 /// Avant une compilation : un `module.json` changé à la main est pris en compte, sans toucher au verrou.
@@ -385,6 +374,8 @@ enum Content {
 pub struct Source {
     content: Content,
     origin: String,
+    /// Module attendu, pour une mise à jour : une adresse qui en donne un autre est refusée.
+    expected: Option<String>,
 }
 
 /// Adresse d'une archive : `https` seulement, et sans mot de passe, puisque le verrou qui la garde est publié avec le jeu.
@@ -407,16 +398,16 @@ impl Source {
     pub fn local(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         let name = path.canonicalize().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-        Source { content: Content::Path(path), origin: format!("local:{name}") }
+        Source { content: Content::Path(path), origin: format!("local:{name}"), expected: None }
     }
 
     fn of_engine(path: PathBuf) -> Self {
-        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string() }
+        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string(), expected: None }
     }
 
     fn url(url: &str, download: Download) -> Result<Self, String> {
         check_url(url)?;
-        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string() })
+        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string(), expected: None })
     }
 
     /// Empreinte de l'archive ; `None` pour un dossier.
@@ -500,15 +491,56 @@ fn stage(from: &Source, tmp: &Path, index: usize) -> Result<Staged, String> {
     Ok(Staged { manifest, dir, source: from.origin.clone() })
 }
 
-/// Dossiers d'addons échangés, avec ce qu'il faut pour revenir en arrière si la suite échoue.
+/// Dossiers et fichiers échangés, avec ce qu'il faut pour revenir en arrière si la suite échoue : seulement par des renommages, qui
+/// marchent aussi sur un disque plein.
 struct Swap {
-    /// Dossier caché de `addons/`, sur le même disque : un renommage suffit.
+    /// Dossier caché de `addons/`, sur le même disque.
     tmp: PathBuf,
-    /// Emplacement, et où l'ancien dossier est mis de côté.
+    /// Emplacement, et où l'ancien contenu est mis de côté.
     moved: Vec<(PathBuf, Option<PathBuf>)>,
 }
 
 impl Swap {
+    fn new(tmp: PathBuf) -> Self {
+        Swap { tmp, moved: Vec::new() }
+    }
+
+    /// Donne au fichier `dest` le contenu `text` (`None` : plus de fichier). Le nouveau est écrit à côté, l'ancien y est gardé.
+    fn write(&mut self, dest: &Path, text: Option<&str>) -> Result<(), String> {
+        if dest.is_dir() {
+            return Err(format!("{} is a folder: a file is expected there", dest.display()));
+        }
+        let old = fs::read_to_string(dest).ok().map(|t| t.replace("\r\n", "\n"));
+        if old.as_deref() == text && (text.is_some() || !dest.exists()) {
+            return Ok(());
+        }
+        let beside = |what: &str| {
+            let name = dest.file_name().unwrap_or_default().to_string_lossy();
+            dest.with_file_name(format!(".{name}.{what}-{}", std::process::id()))
+        };
+        let (new, aside) = (beside("new"), beside("old"));
+        let failed = |e: std::io::Error| {
+            let _ = fs::remove_file(&new);
+            format!("failed to write {}: {e}", dest.display())
+        };
+        if let Some(text) = text {
+            fs::write(&new, text).map_err(failed)?;
+        }
+        let kept = dest.exists();
+        if kept {
+            fs::rename(dest, &aside).map_err(failed)?;
+        }
+        self.moved.push((dest.to_path_buf(), kept.then_some(aside)));
+        if text.is_some() { fs::rename(&new, dest).map_err(failed) } else { Ok(()) }
+    }
+
+    /// Tout a réussi : les anciens fichiers partent (les anciens dossiers sont dans `tmp`, effacé par son propriétaire).
+    fn done(self) {
+        for old in self.moved.into_iter().filter_map(|(_, old)| old).filter(|o| o.is_file()) {
+            let _ = fs::remove_file(old);
+        }
+    }
+
     /// Met `new` (rien pour un retrait) à la place de `dest`, dont l'ancien contenu est mis de côté.
     fn place(&mut self, new: Option<&Path>, dest: &Path) -> Result<(), String> {
         let failed = |e: std::io::Error| format!("failed to replace {}: {e}", dest.display());
@@ -527,8 +559,10 @@ impl Swap {
     fn undo(self) -> Result<(), String> {
         let mut lost = Vec::new();
         for (i, (dest, old)) in self.moved.iter().enumerate().rev() {
-            if dest.exists() {
+            if dest.is_dir() {
                 let _ = fs::rename(dest, self.tmp.join(format!("undone-{i}")));
+            } else if old.is_none() {
+                let _ = fs::remove_file(dest); // un ancien fichier, lui, prend la place du nouveau en une fois
             }
             if let Some(old) = old && let Err(e) = fs::rename(old, dest) {
                 lost.push(format!("{} could not be put back ({e}): it is in {}", dest.display(), old.display()));
@@ -538,19 +572,32 @@ impl Swap {
     }
 }
 
+/// Ce que `change` échange, en entier ou pas du tout. L'erreur dit si quelque chose n'a pas pu revenir, et où le trouver.
+fn all_or_nothing(mut swap: Swap, change: impl FnOnce(&mut Swap) -> Result<(), String>) -> Result<(), String> {
+    let Err(e) = change(&mut swap) else {
+        swap.done();
+        return Ok(());
+    };
+    match swap.undo() {
+        Ok(()) => Err(format!("{e}\n{UNCHANGED}")),
+        Err(lost) => Err(format!("{e}\n  {lost}")),
+    }
+}
+const UNCHANGED: &str = "nothing was changed";
+
 /// Change les dossiers de `addons/` avec `change`, puis le verrou et les fichiers de compilation : tout, ou rien. `tmp` est effacé, sauf
 /// s'il garde un dossier qui n'a pas pu revenir à sa place.
-fn commit(project: &Path, tmp: Cleanup, before: (&Set, &Lock), after: (&Set, &Lock), change: impl FnOnce(&mut Swap) -> Result<(), String>) -> Result<(), String> {
-    let mut swap = Swap { tmp: tmp.0.clone(), moved: Vec::new() };
-    let result = change(&mut swap).and_then(|()| write_lock(project, after.1)).and_then(|()| write_make(project, after.0));
-    let Err(e) = result else { return Ok(()) };
-    if let Err(lost) = swap.undo() {
+fn commit(project: &Path, tmp: Cleanup, after: (&Set, &Lock), change: impl FnOnce(&mut Swap) -> Result<(), String>) -> Result<(), String> {
+    let files = make_files(project, after.0)?;
+    let done = all_or_nothing(Swap::new(tmp.0.clone()), |swap| {
+        change(swap)?;
+        swap.write(&project.join(LOCK_NAME), lock_text(after.1).as_deref())?;
+        files.iter().try_for_each(|(path, text)| swap.write(path, text.as_deref()))
+    });
+    if done.as_ref().is_err_and(|e| !e.ends_with(UNCHANGED)) {
         std::mem::forget(tmp);
-        return Err(format!("{e}\n  {lost}"));
     }
-    let _ = write_lock(project, before.1);
-    let _ = write_make(project, before.0);
-    Err(format!("{e}\nnothing was changed"))
+    done
 }
 
 /// Dossier temporaire dans `addons/`, créé au besoin.
@@ -577,6 +624,9 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
     let (mut staged, mut broken): (Vec<Staged>, Vec<String>) = (Vec::new(), Vec::new());
     for (i, source) in sources.iter().enumerate() {
         match stage(source, &tmp.0, i) {
+            Ok(s) if source.expected.as_ref().is_some_and(|n| *n != s.manifest.name) => {
+                broken.push(format!("{} now gives the module \"{}\", not \"{}\"", s.source, s.manifest.name, source.expected.as_deref().unwrap_or("")));
+            }
             Ok(s) if staged.iter().any(|o| o.manifest.name == s.manifest.name) => broken.push(format!("\"{}\" is given twice", s.manifest.name)),
             Ok(s) => staged.push(s),
             Err(e) => broken.push(e),
@@ -645,7 +695,7 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
         });
         lock.insert(name, Locked { version, source: s.source.clone(), sha256 });
     }
-    commit(project, tmp, before, (&after, &lock), |swap| placed.iter().try_for_each(|s| swap.place(Some(&s.dir), &addons.join(&s.manifest.name))))?;
+    commit(project, tmp, (&after, &lock), |swap| placed.iter().try_for_each(|s| swap.place(Some(&s.dir), &addons.join(&s.manifest.name))))?;
     Ok(done)
 }
 
@@ -653,15 +703,28 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
 /// changé à la main est gardé.
 pub fn after_engine_update(project: &Path, engine: &Path, platform: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
-    for (name, _) in read_lock(project)?.into_iter().filter(|(_, l)| l.source == FROM_ENGINE) {
-        let path = engine.join(ENGINE_MODULES).join(&name);
+    let (lock, set) = (read_lock(project)?, installed(project)?);
+    let mut paths: Vec<(String, PathBuf)> = Vec::new();
+    for name in lock.iter().filter(|(_, l)| l.source == FROM_ENGINE).map(|(n, _)| n) {
+        let path = engine.join(ENGINE_MODULES).join(name);
         if !path.join(FILE_NAME).is_file() {
             out.push(format!("warning: {name} is no longer a module of the engine: {ADDONS_DIR}/{name} is kept as it is"));
-            continue;
+        } else if set.get(name).is_some_and(|m| state(project, m, &lock) != Ok(State::Ok)) {
+            out.push(format!("warning: {name} was not updated: {ADDONS_DIR}/{name} was changed by hand"));
+        } else {
+            paths.push((name.clone(), path));
         }
-        match add(project, &[Source::of_engine(path)], platform, false) {
-            Ok(done) => out.extend(done.into_iter().filter(|l| !l.ends_with(": up to date"))),
-            Err(e) => out.push(format!("warning: {name} was not updated: {e}")),
+    }
+    // Ensemble : la nouvelle version de l'un peut demander celle de l'autre. Si l'ensemble ne va pas, chacun à son tour.
+    let sources = |paths: &[(String, PathBuf)]| paths.iter().map(|(_, p)| Source::of_engine(p.clone())).collect::<Vec<_>>();
+    let told = |done: Vec<String>| done.into_iter().filter(|l| !l.ends_with(": up to date"));
+    let together = if paths.is_empty() { Ok(Vec::new()) } else { add(project, &sources(&paths), platform, false) };
+    let alone = if together.is_err() { paths.chunks(1) } else { [].chunks(1) };
+    out.extend(told(together.unwrap_or_default()));
+    for one in alone {
+        match add(project, &sources(one), platform, false) {
+            Ok(done) => out.extend(told(done)),
+            Err(e) => out.push(format!("warning: {} was not updated: {e}", one[0].0)),
         }
     }
     if let Some(version) = project_engine(project) {
@@ -689,8 +752,7 @@ pub fn update(project: &Path, names: &[String], engine: Option<&Path>, platform:
                 out.push(format!("{name} {}: no longer a module of the engine, kept", locked.version));
             }
         } else if locked.source.starts_with("https://") {
-            let source = Source::url(&locked.source, download)?;
-            sources.push(source);
+            sources.push(Source { expected: Some(name.clone()), ..Source::url(&locked.source, download)? });
         } else {
             out.push(format!("{name} {}: installed from a local file, `orosmo addon add` a newer one", locked.version));
         }
@@ -791,12 +853,11 @@ pub fn remove(project: &Path, name: &str, force: bool) -> Result<(), String> {
     }
     // `--force` retire aussi un module illisible, qui empêche de lire les autres : la liste est relue après.
     let tmp = temporary(project)?;
-    let old_lock = lock.clone();
     lock.remove(name);
     let before = installed(project).unwrap_or_default();
     let mut after = before.clone();
     after.remove(name);
-    commit(project, tmp, (&before, &old_lock), (&after, &lock), |swap| swap.place(None, &dir))?;
+    commit(project, tmp, (&after, &lock), |swap| swap.place(None, &dir))?;
     if before.is_empty() {
         write_make(project, &installed(project)?)?;
     }
@@ -826,8 +887,8 @@ pub fn sync(project: &Path) -> Result<Vec<String>, String> {
         lock.insert(name.clone(), new);
     }
     changes.extend(old.keys().filter(|n| !set.contains_key(*n)).map(|n| format!("{n}: removed")));
-    write_lock(project, &lock)?;
-    write_make(project, &set)?;
+    let [make, cpp] = make_files(project, &set)?;
+    write_files(project, &[(project.join(LOCK_NAME), lock_text(&lock)), make, cpp])?;
     Ok(changes)
 }
 
@@ -1026,12 +1087,41 @@ mod tests {
         let staged = stage(&Source::local(&wind), &tmp.0, 0).unwrap();
         let lock = Lock::from([("wind".to_string(), Locked { version: "1.0.0".into(), source: "local:wind".into(), sha256: String::new() })]);
         let fog = project.join("addons/fog");
-        let e = commit(&project, tmp, (&before, &Lock::new()), (&before, &lock), |swap| {
+        let e = commit(&project, tmp, (&before, &lock), |swap| {
             swap.place(Some(&staged.dir), &project.join("addons/wind"))?;
             swap.place(None, &fog)
         });
         assert!(e.unwrap_err().contains("nothing was changed"));
         assert_eq!((files(&project), versions(&project)), (old_files, old_version));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Une panne au dernier fichier (revue de #225) : le verrou et les fichiers de compilation reviennent par renommage, sans rien écrire
+    /// (un disque plein ne l'empêche pas) : leur date est celle d'avant.
+    #[test]
+    fn a_failure_brings_back_the_lock_and_the_build_files_too() {
+        let root = temp_dir("addons-rollback");
+        let project = game(&root);
+        add_local(&project, &[module(&root, "fog", "1.0.0", "")], PLATFORM, false).unwrap();
+        let kept = [LOCK_NAME, "addons/addons.mk", "addons/fog/src/fog.cpp"];
+        let past = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        for file in kept {
+            fs::File::options().write(true).open(project.join(file)).unwrap().set_modified(past).unwrap();
+        }
+        let now = || kept.map(|f| (fs::read(project.join(f)).unwrap(), fs::metadata(project.join(f)).unwrap().modified().unwrap()));
+        let before = now();
+        fs::create_dir_all(project.join("addons/addons.cpp")).unwrap(); // écrit en dernier
+        let e = add_local(&project, &[module(&root, "fog", "1.1.0", ""), module(&root, "rain", "1.0.0", "")], PLATFORM, false).unwrap_err();
+        assert!(e.contains("addons.cpp is a folder") && e.ends_with("nothing was changed"), "{e}");
+        assert_eq!(now(), before);
+        assert_eq!(versions(&project), ["fog 1.0.0"]);
+        let hidden = |dir: &Path| fs::read_dir(dir).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().starts_with('.')).count();
+        assert_eq!((hidden(&project), hidden(&project.join("addons"))), (0, 0));
+
+        fs::remove_dir(project.join("addons/addons.cpp")).unwrap();
+        add_local(&project, &[module(&root, "wind", "1.0.0", "")], PLATFORM, false).unwrap();
+        assert_eq!((hidden(&project), hidden(&project.join("addons"))), (0, 0));
+        assert_eq!(read_lock(&project).unwrap().len(), 2);
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1168,6 +1258,26 @@ mod tests {
 
         let new = engine("0.11.4", Some("1.1.0"));
         assert_eq!(after_engine_update(&project, &new, PLATFORM).unwrap(), ["grain 1.0.0 -> 1.1.0 in addons/grain (3 files)"]);
+        // Deux modules dont la nouvelle version de l'un demande celle de l'autre : ensemble (revue de #225).
+        let pair = |version: &str, major: u32| {
+            let dir = root.join(format!("pair-{version}"));
+            let needs = format!(r#", "dependencies": {{"zz": "^{major}"}}"#);
+            fs::create_dir_all(dir.join("modules")).unwrap();
+            fs::rename(module(&root, "aa", version, &needs), dir.join("modules/aa")).unwrap();
+            fs::rename(module(&root, "zz", version, ""), dir.join("modules/zz")).unwrap();
+            dir
+        };
+        let other = root.join("other");
+        write(&other, "config.mk", "OROSMO_VERSION := 0.11.3\n");
+        let first = pair("1.0.0", 1);
+        let both: Vec<Source> = ["aa", "zz"].iter().map(|n| Source::from_argument(n, Some(&first), &no_network).unwrap()).collect();
+        add(&other, &both, PLATFORM, false).unwrap();
+        assert_eq!(after_engine_update(&other, &pair("2.0.0", 2), PLATFORM).unwrap().len(), 2);
+        assert_eq!(versions(&other), ["aa 2.0.0", "zz 2.0.0"]);
+        assert_eq!(after_engine_update(&other, &pair("2.0.1", 3), PLATFORM).unwrap(), [
+            "warning: aa was not updated: aa needs zz ^3: 2.0.0 is installed\nnothing was installed (--force installs anyway)",
+            "zz 2.0.0 -> 2.0.1 in addons/zz (3 files)"]);
+
         // Changé à la main : gardé, et dit. Moteur devenu incompatible, module disparu : dits aussi.
         write(&project, "addons/grain/src/grain.cpp", "// mine");
         let kept = after_engine_update(&project, &new, PLATFORM).unwrap();
@@ -1248,6 +1358,11 @@ mod tests {
         assert!(update(&project, &["fog".to_string()], None, PLATFORM, false, &serve(&first[..40].to_vec())).unwrap_err().contains(url));
         assert_eq!(versions(&project), ["fog 1.1.0"]);
         assert!(update(&project, &["rain".to_string()], None, PLATFORM, false, &no_network).unwrap_err().contains("no addon \"rain\""));
+        // L'adresse donne maintenant un autre module : rien n'est installé à sa place (revue de #225).
+        let rain = fs::read(pack(&module(&root, "rain", "2.0.0", ""), &root.join("dist")).unwrap().0).unwrap();
+        let e = update(&project, &["fog".to_string()], None, PLATFORM, true, &serve(&rain)).unwrap_err();
+        assert!(e.contains(url) && e.contains("now gives the module \"rain\", not \"fog\""), "{e}");
+        assert_eq!(versions(&project), ["fog 1.1.0"]);
 
         add_local(&project, &[module(&root, "wind", "1.0.0", "")], PLATFORM, false).unwrap();
         let told = update(&project, &["wind".to_string()], None, PLATFORM, false, &no_network).unwrap();

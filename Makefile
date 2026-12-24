@@ -31,6 +31,7 @@
 # ── Simple API example (tools/engine-sdk/examples/complet) ─────────────────────────
 #   make exemple               build it as a user project (build/exemple/projet), only what changed ; EXEMPLE_TYPE=release
 #   make exemple-run           same, then run it : ARGS="--api opengl"
+#   make addon-cost            MOD-10: the same effect in the engine and as an addon: picture, instructions and time compared (GPU)
 #
 # ── Architecture checks (docs/03 §8) — all blocking since M2: layers, API isolation (graphics APIs, GLFW, <windows.h>),
 #    self-contained headers. Each script exits 1 on a violation (same commands as the CI). ──
@@ -682,6 +683,40 @@ exemple:
 
 exemple-run: exemple
 	cd "$(EXEMPLE_PROJECT)" && ./$(EXEMPLE_BIN) $(ARGS)
+
+# ── MOD-10 (M11 L8) : un addon est-il aussi rapide que le moteur ? ──────────
+#   make addon-cost      moteur release recopié dans un OROSMO_HOME stable (build/addon-cost/home), projet créé une fois par `orosmo
+#                        init --template minimal`, où tools/addon_cost.py recopie le bloom du moteur dans un addon ; construit en
+#                        release, puis image, instructions et temps comparés : le même effet dans le moteur et en addon. Il faut un GPU ;
+#                        rien d'autre ne doit l'occuper. ADDON_COST_ARGS="--api vulkan --runs 12 --out FICHIER.json".
+#   make addon-cost-build / make addon-cost-run : l'un puis l'autre.
+ADDON_COST_DIR     := build/addon-cost
+ADDON_COST_HOME     = $(abspath $(ADDON_COST_DIR))/home
+ADDON_COST_PROJECT  = $(abspath $(ADDON_COST_DIR))/projet
+ADDON_COST_SH       = env -u ENGINE_DIR -u MAKEFLAGS -u MFLAGS -u MAKELEVEL OROSMO_HOME="$(ADDON_COST_HOME)" \
+                      OROSMO_DOWNLOAD_BASE="$(abspath $(ADDON_COST_DIR))/release"
+ADDON_COST_ARGS    ?=
+.PHONY: addon-cost addon-cost-build addon-cost-run
+addon-cost: addon-cost-build
+	$(MAKE) addon-cost-run
+
+addon-cost-build:
+	$(MAKE) -f $(ENGINE_MK) dist DIST_TYPES=release
+	$(MAKE) -f $(ENGINE_MK) "dist/orosmo-$(E2E_PLATFORM)$(E2E_EXE)"
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && python3 tools/sync_tree.py --keep lib "$(ADDON_COST_HOME)/engines/$$v" "$(EXEMPLE_STAGING)"
+	@mkdir -p "$(ADDON_COST_DIR)/release"
+	@if [ ! -f "$(ADDON_COST_PROJECT)/Makefile" ]; then \
+	    test ! -e "$(ADDON_COST_PROJECT)" || { echo "addon-cost : $(ADDON_COST_PROJECT) existe sans Makefile : l'effacer"; exit 1; }; \
+	    cd "$(ADDON_COST_DIR)" && $(ADDON_COST_SH) "$(EXEMPLE_TOOL)" init projet --template minimal || exit 1; fi
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && printf 'ENGINE_DIR := %s\n' "$(ADDON_COST_HOME)/engines/$$v" > "$(ADDON_COST_DIR)/config.local.mk" \
+	    && { cmp -s "$(ADDON_COST_DIR)/config.local.mk" "$(ADDON_COST_PROJECT)/config.local.mk" || cp "$(ADDON_COST_DIR)/config.local.mk" "$(ADDON_COST_PROJECT)/config.local.mk"; }
+	python3 tools/addon_cost.py copy --project "$(ADDON_COST_PROJECT)"
+	cd "$(ADDON_COST_PROJECT)" && $(ADDON_COST_SH) "$(EXEMPLE_TOOL)" addon sync && $(ADDON_COST_SH) $(MAKE) release OROSMO_PRELOAD=learn
+
+addon-cost-run:
+	@# L'archive comparée est celle liée dans le programme : ENGINE_DIR de config.local.mk, écrit par addon-cost-build.
+	e=$$(sed -n 's/^ENGINE_DIR := //p' "$(ADDON_COST_PROJECT)/config.local.mk") && python3 tools/addon_cost.py measure \
+	    --exe "$(ADDON_COST_PROJECT)/bin/release/projet$(E2E_EXE)" --project "$(ADDON_COST_PROJECT)" --library "$$e/lib/release/librenderer.a" $(ADDON_COST_ARGS)
 
 # ── M10 L7b : `orosmo bake` de bout en bout, vite refait ─────────────────────
 #   make e2e-bake        comme `make exemple` (moteur debug recopié dans un OROSMO_HOME stable, build/e2e-bake/home ; projet créé

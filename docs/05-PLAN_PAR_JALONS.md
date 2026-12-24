@@ -298,7 +298,7 @@ Un lot par PR vers `milestone/M11`. Version prévue : `v0.11.0`. Les questions d
 | L5 | MOD-02 | `orosmo addon pack` ; modules livrés avec le moteur (`bundled`), activés par le projet | L3 | |
 | L6 | MOD-03 | `add` depuis une URL, `update`, dépendances vcpkg d'un addon | L2, L3 | |
 | L7 | MOD-04 | Addon pilote et preuve de bout en bout en CI : projet générique, puis avec l'addon, puis sans | L4, L5 | point 5 |
-| L8 | MOD-10 | Mesure : le même effet écrit dans le moteur et en addon, écart dans le bruit | L7 | |
+| L8 | MOD-10 | Mesure : le même effet écrit dans le moteur et en addon, écart dans le bruit (`make addon-cost`) | L7 | |
 | L9 | MOD-09 | `orosmo init --template minimal\|starter\|demo\|<nom>`, modèle par défaut de l'utilisateur | | |
 | L10 | MOD-11 | Guide d'écriture d'un addon de rendu, avec les voxels comme fil conducteur | L4 | |
 | L11 | | Passe de confirmation, notes de version, clone propre | tous | |

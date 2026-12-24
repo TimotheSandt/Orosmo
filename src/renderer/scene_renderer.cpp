@@ -462,6 +462,12 @@ void SceneRenderer::removeFeature(const std::string &name)
     featureFrameBindings_.clear(); // les liaisons d'un plugin retiré ne doivent plus entrer dans le groupe 0 (redéclarées à chaque image)
 }
 
+RenderFeature *SceneRenderer::findFeature(std::string_view name) const noexcept
+{
+    const auto found = std::ranges::find_if(features_, [&](const auto &feature) { return feature->name() == name; });
+    return found == features_.end() ? nullptr : found->get();
+}
+
 std::vector<std::string> SceneRenderer::featureNames() const
 {
     std::vector<std::string> names;

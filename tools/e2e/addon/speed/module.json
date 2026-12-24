@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "name": "bloom-copy",
+  "version": "1.0.0",
+  "engine": ">=0.10.0",
+  "description": "Fixture of make addon-cost: the bloom of the engine, copied into an addon by tools/addon_cost.py.",
+  "license": "Apache-2.0",
+  "entry": "bloom_cost::registerModule",
+  "include": ["include"],
+  "sources": ["src"],
+  "shaders": ["shaders"]
+}

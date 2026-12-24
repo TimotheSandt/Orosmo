@@ -42,7 +42,8 @@ class FilmGrainFeature final : public rd::PostEffect
         return feature;
     }
 
-    std::string name() const override { return "film-grain"; }
+    static constexpr const char *kName = "film-grain";
+    std::string name() const override { return kName; }
     bool needsHdr() const noexcept override { return false; }
     // Le grain est celui de l'image affichée : après le bloom et le tonemapping, même créés plus tard.
     bool staysAfterOthers() const noexcept override { return true; }
@@ -56,7 +57,8 @@ class FilmGrainFeature final : public rd::PostEffect
 
     core::Result<> prepare(const rd::FrameData &frame) override
     {
-        // Règle 9 : le décalage ne dépend que du numéro de l'image (multiplicateurs premiers, sans périodicité visible).
+        // Règle 9 : le décalage ne dépend que du numéro de l'image, `time.z` (multiplicateurs premiers, sans périodicité visible). Exact
+        // jusqu'à 2^24 images, 77 heures à 60 images par seconde ; ensuite, le grain change une image sur deux.
         const auto number = static_cast<std::uint32_t>(std::max(frame.time.z, 0.0f));
         const auto step = [&](std::uint32_t factor, std::uint32_t size)
         { return static_cast<float>((number * factor) % std::max(size, 1u)); };
@@ -131,10 +133,13 @@ core::Result<> registerModule(app::ModuleContext &module)
     auto added = application.scene().addFeature(std::move(*made));
     if (!added)
         return std::unexpected(added.error());
-    auto *feature = static_cast<FilmGrainFeature *>(*added);
     module.onUpdate(
-        [feature, type = *type](app::Application &self, const app::FrameTime &)
+        [type = *type](app::Application &self, const app::FrameTime &)
         {
+            // Cherché à chaque image : le jeu peut l'avoir retiré (`removeFeature`).
+            auto *const feature = dynamic_cast<FilmGrainFeature *>(self.scene().findFeature(FilmGrainFeature::kName));
+            if (feature == nullptr)
+                return;
             FilmGrain settings;
             self.world().view(type).each([&](orosmo::scene::Entity, const FilmGrain &grain) { settings = grain; });
             feature->set(settings);

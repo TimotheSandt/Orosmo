@@ -71,14 +71,14 @@ if [ $# -gt 0 ]; then
 elif [ -n "$BASE" ]; then
     git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$BASE" -- include src tests modules > "$list"
 else
-    find include src tests -type f 2>/dev/null > "$list" || true
+    find include src tests modules -type f 2>/dev/null > "$list" || true
 fi
 
 checked=0
 failed=0
 while IFS= read -r f; do
     case "$f" in
-        include/*|src/*|tests/*) ;;
+        include/*|src/*|tests/*|modules/*) ;;
         *) continue ;;
     esac
     case "$f" in

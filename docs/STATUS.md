@@ -30,9 +30,25 @@ Mis à jour pour la fin du jalon M10 bis (`v0.10.0` préparée, 2026-12-24), pou
 | **API simple** (jeux en scènes, `oro::` ; A100, hors des jalons de `docs/05`) | **Fusionné dans `main` (PR #74, 2026-12-08) ; `v0.8.0` préparée, tag et release par l'auteur** ; aucun son écouté, aucun essai en fenêtre | `docs/releases/API.md`, `docs/releases/API-MR.md` |
 | **M10 Éclairage avancé** | **Livré côté code sur `milestone/M10` (lots L1 à L9, PR #81 à #141), fusionné dans `dev` (PR #142, 2026-12-11), correctifs #143 et #144 ; publié en `v0.9.0` (2026-12-13)** ; REN-15, REN-16 et REN-43 à valider par l'auteur (A166) | `docs/releases/M10.md`, `docs/releases/M10-MR.md` ; sections « M10 lot … » ci-dessous ; en fin de M10 : REN-42 Fait, REN-43 Fait (pas encore essayé par l'auteur à ce moment), REN-09, REN-15, REN-16 Partiel (REN-09 passe à « Fait, limite justifiée » en M10 bis L17) |
 | **M10 bis Finition** | **Tous les lots fusionnés dans `milestone/M10bis`** (L1 à L21 et L4b, PR #96 à #158), jalon fusionné dans `dev` (PR #159) et validé par l'auteur ; corrections de validation (PR #161 à #185, A157 point 7, A159 à A164) et performances (PR #186 à #212, A165) dans `dev` ; `v0.10.0` préparée, tag et release par l'auteur | Sections « M10 bis, corrections de validation … » et « M10 bis lot … » ci-dessous ; `docs/releases/M10bis.md`, `docs/releases/M10bis-MR.md` ; totaux de `docs/02` : Fait 105, Partiel 19, Absent 33 (au lot L19 : Fait 84, Partiel 39, Absent 33) |
-| **M11 Modules et addons** | **En cours sur `milestone/M11`** : lots L1 (format de `module.json`), L2 (installation), L3 (compilation avec le jeu), L4 (branchement au démarrage), L5 (empaquetage), L6 (adresses et mises à jour), L7 (module pilote) et L9 (modèles de départ) ; A167 décidée | Sections « M11 lot … » ci-dessous ; `docs/05`, « Découpage de M11 en lots » |
+| **M11 Modules et addons** | **En cours sur `milestone/M11`** : lots L1 (format de `module.json`), L2 (installation), L3 (compilation avec le jeu), L4 (branchement au démarrage), L5 (empaquetage), L6 (adresses et mises à jour), L7 (module pilote), L8 (vitesse mesurée) et L9 (modèles de départ) ; A167 décidée | Sections « M11 lot … » ci-dessous ; `docs/05`, « Découpage de M11 en lots » |
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
+
+## M11 lot L8 : aussi rapide que le moteur (`feat/M11-L8-vitesse`, MOD-10)
+
+Branche `feat/M11-L8-vitesse` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur : une mesure et un test.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Le même effet dans le moteur et en addon | Fait | `make addon-cost` : `tools/addon_cost.py` recopie `src/renderer/post/bloom.cpp`, sa déclaration et ses shaders dans un addon ; `tools/e2e/addon/speed` (module et jeu de mesure) |
+| Même image, mêmes instructions | Fait | octets de `scene.png` égaux ; `objdump` : 15 fonctions sur 15 identiques (`create`, qui charge les shaders d'ailleurs, à part) |
+| Même temps | Fait | tableau de `docs/MODULES_AND_ADDONS.md`, « Vitesse » : tous les écarts dans le bruit, OpenGL et Vulkan |
+| Appels par image, jamais par objet | Fait | `tests/app/module_tests.cpp` : 4 images, 4 appels de chaque rappel et de chaque passe, avec 1 puis 100 objets |
+
+- **Tests** : `M11*` : 9 cas, 334 vérifications ; `tests/tools/test_addon_cost.py` : 6 cas, dont la copie du bloom actuel du moteur.
+- **Revue de #225**, sur les lots déjà fusionnés : rappels des modules libérés avant le périphérique, `setView` trop tôt refusé, `SceneRenderer::findFeature`,
+  retour arrière complet d'`orosmo addon` (verrou compris), modules du moteur mis à jour ensemble, `ENGINE_DIR` suivi ; 81 tests de l'outil.
+- **Limite** : G1510. MOD-10 passe à Fait. Totaux de `docs/02` : Fait 111, Partiel 19, Absent 29.
 
 ## M11 lot L6 : adresses, mises à jour, paquets vcpkg (`feat/M11-L6-internet`, MOD-03)
 
