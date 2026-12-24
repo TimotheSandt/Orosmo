@@ -34,6 +34,11 @@ Projets
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
 Addons
+  orosmo addon add <dossier|zip>… [-C projet] [--force]
+                                                 installe des modules dans addons/ du projet, tous ou aucun
+  orosmo addon list [-C projet] [--json]         addons du projet : version, modifications
+  orosmo addon remove <nom> [-C projet] [--force]
+  orosmo addon sync [-C projet]                  accorde orosmo.lock à addons/ après un changement à la main
   orosmo addon check [dossier] [--json]          vérifie le module.json d'un module et ses fichiers
 Outil
   orosmo self-update [--force]                   remplace l'outil par celui de la dernière release
@@ -144,6 +149,23 @@ remplacé par le nom. Dans un dossier qui a déjà un des fichiers du modèle, `
 
 Supprimer le modèle par défaut remet `starter`. Un nom suit les mêmes règles que celui d'un
 [module](/reference/manifeste-module/#les-clés).
+
+## addon
+
+`orosmo addon add` copie un ou plusieurs [modules](/reference/manifeste-module/) dans `addons/<nom>/`, depuis un dossier ou une archive
+`.zip`. Gardez `addons/` et `orosmo.lock` dans le dépôt de votre jeu.
+
+```bash
+orosmo addon add ../fog noise-1.2.0.zip
+orosmo addon list
+orosmo addon remove fog
+```
+
+Un module est refusé si la version du moteur ne lui convient pas, s'il lui manque une dépendance, s'il apporte un plugin de rendu ou un
+composant déjà apporté par un autre, ou s'il remplacerait un addon que vous avez modifié. Toutes les raisons sont données d'un coup, et rien
+n'est installé. `--force` passe outre, sauf si le module lui-même est fautif.
+
+Vous pouvez modifier un addon, ou en écrire un directement dans `addons/` : `orosmo addon sync` met ensuite `orosmo.lock` d'accord.
 
 ## update
 
@@ -337,5 +359,5 @@ exemple de forme.
 
 ## Limites
 
-`orosmo addon` ne sait que vérifier un module ; l'installation d'un addon n'existe pas encore. Windows et macOS ne sont pas vérifiés (G216 dans
+`orosmo addon` installe un addon dans `addons/`, mais il n'est pas encore compilé avec le jeu. Windows et macOS ne sont pas vérifiés (G216 dans
 [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Voir [État du moteur](/projet/etat/).

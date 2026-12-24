@@ -1,0 +1,52 @@
+---
+title: "M11 · L2 : installer un addon"
+description: "Lot L2 du jalon M11 : orosmo addon add copie un module dans addons/ du jeu, après avoir vérifié la version du moteur, les dépendances et les conflits ; orosmo.lock garde versions et empreintes."
+jalon: M11
+lot: L2
+libelle: "L2 · Installer un addon"
+ordre: 2
+etat: en relecture
+maj: 2026-12-24
+---
+
+Ce lot (`feat/M11-L2-installer`) ajoute les commandes qui gèrent les addons d'un jeu. Il ne touche pas au moteur : aucune image ne change.
+Un addon installé n'est pas encore compilé avec le jeu ; c'est le lot suivant.
+
+## Ce qui change
+
+```bash
+orosmo addon add ../fog noise-1.2.0.zip   # dossiers ou archives
+orosmo addon list
+orosmo addon remove fog
+```
+
+L'addon est copié dans `addons/<nom>/`, avec le code du jeu. Un collègue qui clone le jeu a donc tout, même si l'archive d'origine a disparu.
+
+## Refuser tôt, et tout dire
+
+Avant d'écrire quoi que ce soit, la commande vérifie que les modules vont ensemble et avec le jeu :
+
+```text
+error: fog 1.0.0 needs the engine ^0.11: this project uses 0.10.0
+  fog needs noise ^1.0: not installed
+nothing was installed (--force installs anyway)
+```
+
+Elle refuse aussi deux addons qui apportent le même effet, et des addons qui dépendent l'un de l'autre en rond.
+
+## Ne pas perdre votre travail
+
+Vous pouvez modifier un addon installé. `orosmo.lock` garde l'empreinte de ce que l'outil a copié : si les fichiers ne sont plus les mêmes,
+ni une mise à jour ni un retrait ne les efface sans `--force`. Les fins de ligne ne comptent pas, car git les change entre Windows et Linux.
+
+Ce fichier part avec le jeu : il ne contient donc aucun chemin de votre machine.
+
+## Vérifié
+
+68 tests de l'outil, dont 4 pour ce lot, chacun sur un vrai projet dans un dossier temporaire : installer, remplacer, retirer, archives
+fautives, dépendances, changements à la main.
+
+## Limites
+
+La taille d'une archive n'est pas encore bornée (G1501) ; elle le sera avant d'accepter une adresse Internet. Deux commandes lancées en même
+temps dans le même jeu peuvent se gêner (G1502).

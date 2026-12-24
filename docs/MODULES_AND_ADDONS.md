@@ -2,10 +2,10 @@
 
 Un **module** ajoute une fonction optionnelle à un jeu Orosmo (effet de rendu, génération, utilitaire métier) sans toucher au
 moteur. Un **addon** est un module distribué à part ; un module **livré avec le moteur** (*bundled*) a le même format. Jalon M11,
-`docs/05` ; décisions en attente : `docs/QUESTIONS.md`, A167.
+`docs/05` ; décisions : `docs/QUESTIONS.md`, A167.
 
-**État** : seuls le format et sa vérification existent (`orosmo addon check`, lot L1). Installation (L2), build (L3) et points
-d'accroche (L4) : à venir.
+**État** : le format et sa vérification (L1) et l'installation dans un projet (L2) existent. Un addon installé n'est **pas encore compilé**
+avec le jeu : build (L3) et points d'accroche (L4) à venir.
 
 ## Le dossier d'un module
 
@@ -58,7 +58,7 @@ fog/
 | `entry` | non | fonction C++ appelée au démarrage, dans un espace de noms ; demande `sources` ou `libs` |
 | `dependencies` | non | autres modules, `nom: versions` |
 | `vcpkg` | non | paquets vcpkg nécessaires, avec leurs fonctions : `imgui[docking-experimental]` |
-| `provides` | non | noms des plugins de rendu et des composants apportés. L'installation (L2) s'en servira pour refuser deux modules qui annoncent le même nom |
+| `provides` | non | noms des plugins de rendu et des composants apportés. L'installation refuse deux modules qui annoncent le même nom |
 
 (1) Au moins une de ces clés.
 
@@ -94,5 +94,42 @@ Toutes les erreurs sont données d'un coup, avec leur place (`libs[0].files[1]`,
 avec des avertissements ; 1 sinon. `--json` : `ok`, `module` (le manifeste relu), `engineCompatible` (avec la version de l'outil) et
 `problems` (`level`, `place`, `message`).
 
-Code : `tools/engine-init-rs/src/manifest.rs` (format) et `addon.rs` (commande). Tests : `cargo test --manifest-path tools/Cargo.toml
+## Installer dans un projet
+
+```bash
+orosmo addon add ../fog noise-1.2.0.zip   # dossiers ou archives, dans n'importe quel ordre
+orosmo addon list
+orosmo addon remove fog
+```
+
+- **Où** : `addons/<nom>/`, à garder dans le dépôt du jeu. Un clone se compile sans rien réinstaller.
+- **Quoi** : `module.json`, les dossiers et archives qu'il nomme, et à la racine `README*`, `LICENSE*`, `COPYING*`, `NOTICE*`, `CHANGELOG*`. Le reste du
+  dossier d'origine (essais, dépôt git) n'est pas copié.
+- **Tout ou rien** : si un des modules donnés est refusé, aucun n'est installé.
+
+`add` refuse, et dit pourquoi d'un seul coup :
+
+| Refus | Avec `--force` |
+| --- | --- |
+| le module n'est pas valide (`orosmo addon check`) | toujours refusé |
+| la version du moteur du projet ne convient pas à `engine` | installé, avec un avertissement |
+| une dépendance manque ou n'a pas la bonne version ; deux modules dépendent l'un de l'autre | installé, avec un avertissement |
+| deux modules apportent le même plugin de rendu ou le même composant (`provides`) | installé, avec un avertissement |
+| `libs` n'a pas d'archive debug et release pour cette plateforme | installé, avec un avertissement |
+| l'addon déjà là a été modifié à la main | remplacé, ses changements sont perdus |
+
+`remove` refuse de même un addon modifié, ou dont un autre dépend.
+
+### `orosmo.lock`
+
+Écrit par l'outil, à garder dans le dépôt du jeu : version, provenance et empreinte SHA-256 de chaque addon. L'empreinte porte sur les noms et
+les contenus ; les fins de ligne d'un texte ne comptent pas, car git les change d'une plateforme à l'autre. La provenance d'un fichier local est
+son nom, jamais son chemin complet.
+
+Les dossiers font foi, le verrou les décrit. `orosmo addon list` montre un addon modifié ou ajouté à la main ; `orosmo addon sync` accepte ces
+changements. C'est aussi la façon d'écrire un addon directement dans un jeu : créer `addons/<nom>/`, puis `sync`.
+
+Une archive a son `module.json` à la racine, ou dans son unique dossier de tête. Un chemin qui sortirait du dossier d'installation est refusé.
+
+Code : `tools/engine-init-rs/src/manifest.rs` (format), `addon_set.rs` (addons d'un projet) et `addon.rs` (commandes). Tests : `cargo test --manifest-path tools/Cargo.toml
 -p orosmo`.

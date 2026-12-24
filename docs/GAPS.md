@@ -2035,6 +2035,13 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | --- | --- | --- | --- |
 | G1505 | Modèle de l'utilisateur : fichiers écartés par une liste fixe | `orosmo template add` ne lit pas le `.gitignore` du projet : seules les sorties connues du gabarit sont écartées (`NOT_COPIED`, `tools/engine-init-rs/src/template.rs`). Un gros dossier que le projet ignore lui-même (données, captures) entre dans le modèle ; le nombre de fichiers affiché le montre. | plus tard |
 
+## M11 lot L2 : installation d'un addon (`feat/M11-L2-installer`) (G1501, G1502)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1501 | Archive d'un addon : taille non bornée | `extract_module_zip` écrit tout ce que l'archive contient : une archive piégée peut remplir le disque. À borner avant d'accepter une URL (L6). | M11 L6 |
+| G1502 | Empreinte : deux lancements d'`orosmo addon` en même temps | Aucun verrou entre processus : deux `add` lancés ensemble dans un projet peuvent écrire `orosmo.lock` l'un après l'autre et perdre une ligne ; `orosmo addon sync` la remet. | plus tard |
+
 ## M11 lot L1 : format de `module.json` (`feat/M11-L1-manifeste`) (G1500)
 
 | ID | Sujet | Détail | Quand |

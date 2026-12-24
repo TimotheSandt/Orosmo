@@ -10,8 +10,8 @@ Un **module** ajoute une fonction optionnelle à un jeu, par exemple un effet de
 module distribué à part. Tous deux se décrivent dans un fichier `module.json`, à la racine de leur dossier.
 
 :::caution[En construction]
-Le jalon M11 est en cours. Aujourd'hui, `orosmo` sait lire et vérifier un manifeste. Il ne sait pas encore installer un addon ni le
-compiler avec un jeu.
+Le jalon M11 est en cours. Aujourd'hui, `orosmo` vérifie un module et l'[installe](/reference/commande-orosmo/#addon) dans un projet. Il ne
+le compile pas encore avec le jeu.
 :::
 
 ## Un manifeste complet
