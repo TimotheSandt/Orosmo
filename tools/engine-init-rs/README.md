@@ -16,17 +16,19 @@ make e2e-init                                           # de bout en bout depuis
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/main.rs` | commandes (`install`, `list`, `remove`, `path`, `init`, `update`, `migrate`, `build`, `build-assets`, `run`, `bake`, `clean`, `self-update`), usage ; `init`, `build`, `run` et leurs sœurs acceptent `-C dossier` (projet traité comme si la commande y était lancée) |
+| `src/main.rs` | commandes (`install`, `list`, `remove`, `path`, `init`, `update`, `migrate`, `build`, `build-assets`, `run`, `bake`, `addon`, `clean`, `self-update`), usage ; `init`, `build`, `run` et leurs sœurs acceptent `-C dossier` (projet traité comme si la commande y était lancée) |
 | `src/home.rs`, `src/install.rs` | dossier des moteurs (`OROSMO_HOME`), installation atomique, vérification SHA-256 |
 | `src/project.rs` | `config.mk` du projet (`OROSMO_VERSION`) |
 | `src/makerun.rs` | `make` avec la barre de progression (`@@ors begin` / `end`), sortie humaine ou `--json` |
 | `src/bake.rs` | **M10 L7b** `orosmo bake [scène…] [--quality low\|medium\|high] [--api vulkan\|opengl] [-C dossier]` : construit le jeu (debug), lui demande ses scènes (`--list-scenes`), puis le lance une fois par scène (`--bake-scene <scène> --headless`) ; lit les lignes `@@ors scene`, `@@ors baked <ms> <fichier>`, `@@ors bake-none` (variable `ORS_PROGRESS=1`) ; code 1 si une scène échoue, 0 si rien n'est à cuire |
+| `src/manifest.rs` | **M11 L1** format de `module.json` : lecture, vérification, comparaison avec les fichiers (`docs/MODULES_AND_ADDONS.md`) |
+| `src/addon.rs` | **M11 L1** `orosmo addon check [dossier] [--json]` |
 | `src/doctor.rs` | `orosmo doctor` |
 | `build.rs` | gabarits embarqués (`Makefile`, `config.mk`, `src/` de `orosmo init` et `--simple`) |
 
 ## Dépendances
 
-`zip`, `ureq`, `serde_json`, `ring`. Aucune bibliothèque du moteur : `orosmo bake` lance le jeu, qui cuit lui-même (règle des
+`zip`, `ureq`, `serde_json`, `ring`, `semver`. Aucune bibliothèque du moteur : `orosmo bake` lance le jeu, qui cuit lui-même (règle des
 couches) ; l'outil ne fait que lire ce que le jeu annonce.
 
 ## Limites
