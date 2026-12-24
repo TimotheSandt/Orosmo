@@ -1511,7 +1511,7 @@ core::Result<> Application::startProjectModules()
         }
         if (missing != nullptr)
         {
-            LOG_WARNING("Module ", entry.name, " not started: it depends on ", missing, ", which this device does not support");
+            LOG_WARNING("Module ", entry.name, " not started: it depends on ", missing, ", which is not started");
             continue;
         }
         auto started = startModule(entry.name);
@@ -1558,11 +1558,15 @@ core::Result<renderer::RenderFeature *> Application::addSceneFeature(std::unique
         if (auto made = s.ensurePost("addSceneFeature"); !made)
             return std::unexpected(made.error());
     }
+    const std::string name = feature->name();
     auto added = s.scene->addFeature(std::move(feature));
     if (!added)
         return added;
     if (auto moved = s.reappendBloomAndTonemap(); !moved)
+    {
+        s.scene->removeFeature(name); // une erreur rendue ne laisse pas l'effet en place
         return std::unexpected(moved.error());
+    }
     return added;
 }
 
