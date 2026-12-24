@@ -34,10 +34,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURE = ROOT / "tools/e2e/addon/speed"
-# Quantile 0,975 de la loi de Student, par degrés de liberté (paires - 1) ; au-delà : 2.
-STUDENT = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228, 11: 2.201, 12: 2.179,
-           13: 2.160, 14: 2.145, 15: 2.131, 19: 2.093}
+# Quantile 0,975 de la loi de Student, par degrés de liberté (paires - 1) ; au-delà : `student`.
+STUDENT = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228}
 WHOLE = [("travail du processeur, image entière (ms)", lambda r: r["cpuWorkMs"]["median"])]
+
+
+def measured(report):
+    """Faux si le rapport n'a rien mesuré : ses images étaient toutes dans la chauffe (`--frames` trop petit)."""
+    effect_passes = [p for p in report["passes"] if p["name"].startswith(("post.bloom", "copy.bloom"))]
+    return report["cpuWorkMs"]["samples"] > 0 and all(p["cpuMs"]["samples"] > 0 and (not report["gpuTimers"] or p["gpuMs"]["samples"] > 0)
+                                                      for p in effect_passes)
 
 
 def effect(report, names, which):
@@ -145,12 +151,19 @@ def report_of(exe, variant, api, options, target):
     return json.loads(target.read_text(encoding="utf-8"))
 
 
+def student(degrees):
+    """Quantile 0,975 : table, puis développement autour de la loi normale (juste à 0,001 près au-delà de la table)."""
+    z = 1.959964
+    return STUDENT.get(degrees) or z + (z**3 + z) / (4 * degrees) + (5 * z**5 + 16 * z**3 + 3 * z) / (96 * degrees**2) \
+        + (3 * z**7 + 19 * z**5 + 17 * z**3 - 15 * z) / (384 * degrees**3)
+
+
 def difference(engine, addon):
     """Écart moyen des paires (addon - moteur) et demi-largeur de son intervalle de confiance à 95 %."""
     gaps = [b - a for a, b in zip(engine, addon)]
     if len(gaps) < 2:
         return gaps[0], float("inf")
-    return statistics.mean(gaps), STUDENT.get(len(gaps) - 1, 2.0) * statistics.stdev(gaps) / len(gaps) ** 0.5
+    return statistics.mean(gaps), student(len(gaps) - 1) * statistics.stdev(gaps) / len(gaps) ** 0.5
 
 
 def row(name, engine, addon):
@@ -195,6 +208,8 @@ def measure(options):
             for index in range(options.runs):
                 for variant in (("engine", "addon") if index % 2 == 0 else ("addon", "engine")):
                     pairs[variant].append(report(variant))
+            if not all(measured(r) for r in both + pairs["engine"] + pairs["addon"]):
+                raise SystemExit(f"{api} : un lancement n'a mesuré aucune image : augmenter --frames (les 60 premières ne comptent pas)")
             first = both[0]
             passes = [sum(p["name"].startswith(names) for p in first["passes"]) for names in ("post.bloom", "copy.bloom")]
             if passes[0] == 0 or passes[0] != passes[1]:

@@ -62,7 +62,7 @@ if (!added) { /* added.error().code == kUnsupported ou kAlreadyExists */ }
 La passe est déclarée dans `declarePasses`, pas à l'enregistrement : le graphe est reconstruit à chaque image. Le pipeline se
 crée comme dans [Écrire et recharger des shaders](/guides/avance/shaders/), avec le format de la sortie de `endFrame`.
 `addFeature` renvoie un `RenderFeature *` non possédé (le renderer garde le plugin) ; `static_cast` vers le type concret pour
-l'utiliser ensuite.
+l'utiliser ensuite. Si le plugin peut être retiré entre-temps, cherchez-le à chaque fois : `findFeature(nom)` rend nul quand il n'est plus là.
 
 ## Les méthodes à surcharger
 

@@ -294,6 +294,9 @@ class SceneRenderer
     // définitions de shader et ses liaisons du groupe 0 restent cohérentes avec les dessins déjà enregistrés.
     void removeFeature(const std::string &name);
     std::vector<std::string> featureNames() const;
+    // Plugin enregistré sous ce nom ; nul s'il n'y en a pas. Pour un rappel qui règle son plugin à chaque image : `removeFeature` peut
+    // l'avoir détruit depuis, un pointeur gardé ne vaudrait plus rien.
+    RenderFeature *findFeature(std::string_view name) const noexcept;
     // G1400 : un plugin enregistré dessine des ombres en temps réel (à donner à `LightManager::setRealtimeShadows`).
     bool drawsRealtimeShadows() const noexcept;
 

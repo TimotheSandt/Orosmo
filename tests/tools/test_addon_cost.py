@@ -74,6 +74,20 @@ class AddonCost(unittest.TestCase):
         self.assertIn("mesurable", addon_cost.table([slower])[-1])
         self.assertIn("dans le bruit", addon_cost.table([same])[-1])
 
+    def test_the_quantile_of_student_is_right_beyond_the_table(self):
+        for degrees, expected in ((3, 3.182), (10, 2.228), (11, 2.201), (16, 2.120), (30, 2.042), (120, 1.980)):
+            self.assertAlmostEqual(addon_cost.student(degrees), expected, delta=0.001)
+
+    def test_a_report_without_measured_frames_is_refused(self):
+        times = lambda n: {"median": 0.0, "samples": n}
+        report = {"gpuTimers": True, "cpuWorkMs": times(5), "passes": [{"name": "scene", "cpuMs": times(0), "gpuMs": times(0)},
+                                                                      {"name": "post.bloom.up0", "cpuMs": times(5), "gpuMs": times(5)}]}
+        self.assertTrue(addon_cost.measured(report))
+        self.assertFalse(addon_cost.measured(dict(report, cpuWorkMs=times(0))))
+        report["passes"][1]["gpuMs"] = times(0)
+        self.assertFalse(addon_cost.measured(report))
+        self.assertTrue(addon_cost.measured(dict(report, gpuTimers=False)))
+
     def test_only_the_passes_of_the_effect_are_added(self):
         times = lambda ms: {"median": ms}
         report = {"gpuTimers": True, "passes": [{"name": n, "cpuMs": times(1.0), "gpuMs": times(g)}

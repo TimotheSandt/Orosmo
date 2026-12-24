@@ -42,7 +42,8 @@ class FilmGrainFeature final : public rd::PostEffect
         return feature;
     }
 
-    std::string name() const override { return "film-grain"; }
+    static constexpr const char *kName = "film-grain";
+    std::string name() const override { return kName; }
     bool needsHdr() const noexcept override { return false; }
     // Le grain est celui de l'image affichée : après le bloom et le tonemapping, même créés plus tard.
     bool staysAfterOthers() const noexcept override { return true; }
@@ -132,10 +133,13 @@ core::Result<> registerModule(app::ModuleContext &module)
     auto added = application.scene().addFeature(std::move(*made));
     if (!added)
         return std::unexpected(added.error());
-    auto *feature = static_cast<FilmGrainFeature *>(*added);
     module.onUpdate(
-        [feature, type = *type](app::Application &self, const app::FrameTime &)
+        [type = *type](app::Application &self, const app::FrameTime &)
         {
+            // Cherché à chaque image : le jeu peut l'avoir retiré (`removeFeature`).
+            auto *const feature = dynamic_cast<FilmGrainFeature *>(self.scene().findFeature(FilmGrainFeature::kName));
+            if (feature == nullptr)
+                return;
             FilmGrain settings;
             self.world().view(type).each([&](orosmo::scene::Entity, const FilmGrain &grain) { settings = grain; });
             feature->set(settings);

@@ -234,6 +234,9 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 | `module.shaderPath("fog.comp")`, `resourcePath("noise.png")` | ses fichiers ; ses shaders incluent ceux du moteur (`frame_data.glsl`, `orosmo/noise.glsl`) |
 
 - **Ordre** : chaque module après ceux dont il dépend, avant le jeu et le premier maillage. Les rappels `onExit` vont dans l'ordre inverse.
+- **Régler son plugin dans un rappel** : le chercher à chaque image, `app.scene().findFeature("fog")`, au lieu d'en garder l'adresse. Le jeu peut l'avoir
+  retiré (`removeFeature`).
+- **Vue de l'interface** : `setView` est refusé pendant la fonction d'entrée ; un module la pose dans `onUpdate`.
 - **Capacité absente** (règle 11) : rendre `kUnsupported`. Le module est laissé de côté avec un avertissement, ceux qui en dépendent aussi, et
   le jeu tourne sans eux ; `app.moduleStarted("fog")` le dit.
 - **Autre erreur** : l'application ne démarre pas, et le message nomme le module.

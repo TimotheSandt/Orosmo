@@ -13,12 +13,14 @@
 #include <orosmo/app/module.hpp>
 #include <orosmo/app/render_components.hpp>
 #include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/renderer/gpu_buffer.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_context.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shader_library.hpp>
+#include <orosmo/ui/ui.hpp>
 
 #include <cstdlib>
 #include <functional>
@@ -84,6 +86,14 @@ app::ApplicationSettings headless(rhi::Backend backend)
     s.frames = 2;
     return s;
 }
+
+// Vue la plus simple.
+struct NoView
+{
+    static constexpr const char *cui_name = "NoView";
+    static constexpr std::uint64_t cui_bindings = 0;
+    std::unique_ptr<orosmo::ui::Widget> build(orosmo::ui::Ui &) const { return nullptr; } // jamais montée
+};
 
 // Remplit la scène d'une couleur linéaire.
 class Fill final : public rd::RenderFeature
@@ -264,8 +274,12 @@ TEST_SUITE("app/application-gpu")
             CAPTURE(names.size());
             REQUIRE(names.size() >= 4);
             CHECK(names.front() == "test.fill");
+            rd::RenderFeature *const fill = made->scene().findFeature("test.fill");
+            CHECK((fill != nullptr && fill->name() == "test.fill" && made->scene().findFeature("test.fil") == nullptr));
             CHECK(names.back() == "test.displayed");
             CHECK(std::abs(static_cast<int>(tests::valueOf(made->readOutput()).rgba[0]) - 51) <= 1); // 0,2 affiché tel quel
+            made->scene().removeFeature("test.fill");
+            CHECK(made->scene().findFeature("test.fill") == nullptr);
         }
     }
 
@@ -311,6 +325,63 @@ TEST_SUITE("app/application-gpu")
             };
             CHECK((callsWith(1) == Calls{4, 4, 4}));
             CHECK((callsWith(100) == Calls{4, 4, 4}));
+        }
+    }
+
+    TEST_CASE("M11 an overlay added after a feature of the displayed picture is still drawn over it")
+    {
+        // Revue de #226 : l'interface écrit la sortie, après la mise à l'échelle ; sa place dans la liste des plugins n'y change rien.
+        class Overlay final : public rd::RenderFeature
+        {
+          public:
+            std::string name() const override { return "test.overlay"; }
+            core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+            {
+                builder.graph()
+                    .addPass(name(), rd::PassType::kRaster, [](rd::RenderPassContext &) { return core::Result<>(); })
+                    .writeColor(builder.resources().output, rhi::LoadOp::kClear, {0.6f, 0.6f, 0.6f, 1.0f});
+                return {};
+            }
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            REQUIRE_GPU_ALLOWED();
+            const auto made = tests::valueOf(app::Application::create(headless(backend)));
+            CHECK(made->scene().addFeature(std::make_unique<Fill>(0.2f, "test.displayed", true)).has_value());
+            CHECK(made->scene().addFeature(std::make_unique<Overlay>()).has_value());
+            CHECK(made->scene().featureNames().back() == "test.displayed");
+            CHECK(made->run());
+            CHECK(std::abs(static_cast<int>(tests::valueOf(made->readOutput()).rgba[0]) - 153) <= 1);
+        }
+    }
+
+    TEST_CASE("M11 a module can hold GPU resources in its callbacks, and is told when it asks for the view too early")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            const Modules modules;
+            REQUIRE_GPU_ALLOWED();
+            app::ApplicationSettings settings = headless(backend);
+            settings.ui = true;
+            gNoise = [](app::ModuleContext &module) -> core::Result<>
+            {
+                const auto early = module.app().setView(NoView{});
+                REQUIRE_FALSE(early.has_value());
+                CHECK((early.error().code == ErrorCode::kInvalidArgument));
+                CHECK(early.error().message.find("onUpdate") != std::string::npos);
+                // Les rappels sont les derniers à tenir ce tampon : il doit partir avant le périphérique.
+                auto made = rd::GpuBuffer::create(module.app().device(), {.size = 16, .usage = rhi::BufferUsage::kStorage});
+                if (!made)
+                    return std::unexpected(made.error());
+                const auto held = std::make_shared<rd::GpuBuffer>(std::move(*made));
+                module.onUpdate([held](app::Application &, const app::FrameTime &) {});
+                module.onRender([held](app::Application &, app::RenderFrame &) { return core::Result<>(); });
+                module.onExit([held](app::Application &) {});
+                return {};
+            };
+            CHECK(tests::valueOf(app::Application::create(settings))->run());
         }
     }
 
