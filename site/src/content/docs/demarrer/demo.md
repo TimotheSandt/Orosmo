@@ -33,8 +33,9 @@ commande de la CI de release.
 ## Lancer
 
 ```bash
-make run                                   # sans option (`make run` ne transmet aucun argument)
-apps/demo/bin/debug/main --shadows on      # avec options : lancer le binaire
+make run                                   # sans option
+make run ARGS="--scene lighting"           # avec options (aussi run-debug et run-release)
+apps/demo/bin/debug/main --shadows on      # ou lancer le binaire
 ```
 
 Par défaut la démo affiche la scène et le panneau de performances. Les touches :
