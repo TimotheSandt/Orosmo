@@ -11,7 +11,7 @@ module distribué à part. Tous deux se décrivent dans un fichier `module.json`
 
 :::caution[En construction]
 Le jalon M11 est en cours. Un module s'[installe](/reference/commande-orosmo/#addon) dans un projet, se compile avec lui et se branche au
-démarrage. L'installation depuis une adresse Internet viendra ensuite.
+démarrage. Un registre pour les trouver viendra avec le jalon M12.
 :::
 
 ## Un manifeste complet
@@ -53,7 +53,7 @@ installer.
 | `entry` | fonction C++ [appelée au démarrage](#se-brancher-au-démarrage), dans un espace de noms |
 | `libs` | archives `.a` déjà compilées, une entrée par plateforme et par type de build |
 | `dependencies` | autres modules, avec leurs versions |
-| `vcpkg` | paquets vcpkg nécessaires |
+| `vcpkg` | paquets vcpkg nécessaires, ajoutés au jeu à l'installation (`make add-dep`) |
 | `provides` | noms des plugins de rendu (`renderFeatures`) et des composants (`components`) apportés |
 
 Une clé inconnue est refusée. Si c'est une faute de frappe, la bonne clé est proposée :

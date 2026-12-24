@@ -1248,6 +1248,34 @@ fn download_bytes(url: &str, label: &str) -> Result<Vec<u8>, String> {
     download_optional(url, label)?.ok_or_else(|| format!("download of {label} failed: not found (HTTP 404)"))
 }
 
+/// Archive d'un module : l'adresse vient de n'importe qui, sa taille est bornée.
+fn download_module(url: &str) -> Result<Vec<u8>, String> {
+    const MAX: u64 = 256 << 20;
+    println!("  Downloading {url}...");
+    let answer = http_agent().get(url).set("User-Agent", &format!("{ENGINE_NAME}/{ENGINE_VERSION}")).call();
+    let mut bytes = Vec::new();
+    answer.map_err(|e| format!("download failed: {e}"))?.into_reader().take(MAX + 1).read_to_end(&mut bytes).map_err(|e| format!("failed to read {url}: {e}"))?;
+    if bytes.len() as u64 > MAX {
+        return Err(format!("{url}: more than {} MiB, refused", MAX >> 20));
+    }
+    Ok(bytes)
+}
+
+/// Ajoute au jeu les paquets vcpkg que ses addons demandent (`make add-dep` : vcpkg.json, installation, options de liaison). Un échec
+/// (vcpkg absent, pas de réseau) laisse les addons en place et dit quoi faire.
+fn add_packages(project: &Path) {
+    let packages = match addon_set::missing_packages(project) {
+        Ok(p) if p.is_empty() => return,
+        Ok(p) => p.join(" "),
+        Err(e) => return eprintln!("warning: {e}"),
+    };
+    println!("vcpkg packages needed by the addons: {packages}");
+    let done = makerun::run_make(project, &["add-dep".to_string(), format!("DEP={packages}")], Output::Human);
+    if done != Ok(0) {
+        eprintln!("warning: they are not installed: the game will not build before `make add-dep DEP=\"{packages}\"` succeeds");
+    }
+}
+
 /// `Ok(None)` pour une réponse 404 seulement.
 fn download_optional(url: &str, label: &str) -> Result<Option<Vec<u8>>, String> {
     let resp = match http_agent().get(url).set("User-Agent", &format!("{ENGINE_NAME}/{ENGINE_VERSION}")).call() {
@@ -1574,8 +1602,10 @@ fn print_usage() {
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
     eprintln!("Addons:");
-    eprintln!("  orosmo addon add <folder|zip|name>... [-C dir] [--force]   install modules into addons/ of the project (all or none);");
-    eprintln!("                                    a name takes a module that comes with the engine");
+    eprintln!("  orosmo addon add <folder|zip|https address|name>... [-C dir] [--force] [--sha256 hex]");
+    eprintln!("                                    install modules into addons/ of the project (all or none); a name takes a module");
+    eprintln!("                                    that comes with the engine; --sha256 checks the archive");
+    eprintln!("  orosmo addon update [name...] [-C dir] [--force]   take the addons again from the engine or their address");
     eprintln!("  orosmo addon list [--available] [-C dir] [--json]   addons of the project, or the modules of its engine");
     eprintln!("  orosmo addon remove <name> [-C dir] [--force]");
     eprintln!("  orosmo addon sync [-C dir]        match orosmo.lock with addons/ after a change by hand");

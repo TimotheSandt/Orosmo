@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use crate::addon;
 use crate::home::normalize_version;
-use crate::install::{extract_module_zip, sha256_hex};
+use crate::install::{MODULE_LIMITS, extract_module_zip, sha256_hex};
 use crate::manifest::{self, FILE_NAME, Level, Manifest};
 use crate::project;
 
@@ -214,8 +214,8 @@ pub fn project_engine(project: &Path) -> Option<Version> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Locked {
     pub version: String,
-    /// D'où il vient : `engine`, ou `local:<nom du dossier ou de l'archive>` (jamais le chemin complet, le verrou est publié avec
-    /// le jeu).
+    /// D'où il vient : `engine`, une adresse `https://`, ou `local:<nom du dossier ou de l'archive>` (jamais le chemin complet, le
+    /// verrou est publié avec le jeu).
     pub source: String,
     pub sha256: String,
 }
@@ -372,27 +372,78 @@ pub fn state(project: &Path, m: &Manifest, lock: &Lock) -> Result<State, String>
     Ok(if now == locked.sha256 { State::Ok } else { State::Modified })
 }
 
-/// Module demandé : un dossier, une archive, ou un module du moteur.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Content {
+    /// Dossier, ou archive sur le disque.
+    Path(PathBuf),
+    /// Archive téléchargée.
+    Archive(Vec<u8>),
+}
+
+/// Module demandé : un dossier, une archive, un module du moteur ou une adresse. `origin` va dans le verrou.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
-    pub path: PathBuf,
-    pub from_engine: bool,
+    content: Content,
+    origin: String,
 }
+
+/// Adresse d'une archive : `https` seulement, et sans mot de passe, puisque le verrou qui la garde est publié avec le jeu.
+fn check_url(url: &str) -> Result<(), String> {
+    let Some(rest) = url.strip_prefix("https://") else { return Err(format!("{url}: only https:// addresses are accepted")) };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if host.is_empty() {
+        return Err(format!("{url}: no host in this address"));
+    }
+    if host.contains('@') {
+        return Err("an address with a user name or a password is refused: it would be written in orosmo.lock".to_string());
+    }
+    Ok(())
+}
+
+/// Télécharge l'archive d'une adresse `https`.
+pub type Download<'a> = &'a dyn Fn(&str) -> Result<Vec<u8>, String>;
 
 impl Source {
     pub fn local(path: impl Into<PathBuf>) -> Self {
-        Source { path: path.into(), from_engine: false }
+        let path = path.into();
+        let name = path.canonicalize().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
+        Source { content: Content::Path(path), origin: format!("local:{name}") }
     }
 
-    /// `argument` d'`addon add` : un chemin qui existe, sinon le nom d'un module livré avec le moteur du projet.
-    pub fn from_argument(argument: &str, engine: Option<&Path>) -> Result<Self, String> {
+    fn of_engine(path: PathBuf) -> Self {
+        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string() }
+    }
+
+    fn url(url: &str, download: Download) -> Result<Self, String> {
+        check_url(url)?;
+        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string() })
+    }
+
+    /// Empreinte de l'archive ; `None` pour un dossier.
+    pub fn archive_sha256(&self) -> Result<Option<String>, String> {
+        match &self.content {
+            Content::Archive(bytes) => Ok(Some(sha256_hex(bytes))),
+            Content::Path(p) if p.is_file() => fs::read(p).map(|b| Some(sha256_hex(&b))).map_err(|e| format!("cannot read {}: {e}", p.display())),
+            Content::Path(_) => Ok(None),
+        }
+    }
+
+    pub fn is_download(&self) -> bool {
+        matches!(self.content, Content::Archive(_))
+    }
+
+    /// `argument` d'`addon add` : une adresse, un chemin qui existe, sinon le nom d'un module livré avec le moteur du projet.
+    pub fn from_argument(argument: &str, engine: Option<&Path>, download: Download) -> Result<Self, String> {
+        if argument.contains("://") {
+            return Self::url(argument, download);
+        }
         if Path::new(argument).exists() || manifest::valid_name(argument).is_err() {
             return Ok(Self::local(argument));
         }
         let engine = engine.ok_or_else(|| format!("{argument}: no such folder or archive, and the engine of this project is not installed"))?;
         let path = engine.join(ENGINE_MODULES).join(argument);
         if path.join(FILE_NAME).is_file() {
-            return Ok(Source { path, from_engine: true });
+            return Ok(Self::of_engine(path));
         }
         let names: Vec<String> = engine_modules(engine).into_keys().collect();
         let known = if names.is_empty() { "the engine of this project has no module".to_string() } else { format!("modules of the engine: {}", names.join(", ")) };
@@ -423,19 +474,20 @@ impl Drop for Cleanup {
 
 /// Copie le module de `source` (dossier, ou archive `.zip`) dans `tmp`, ses fichiers seulement.
 fn stage(from: &Source, tmp: &Path, index: usize) -> Result<Staged, String> {
-    let source = from.path.as_path();
-    let label = source.canonicalize().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-    let root = if source.is_dir() {
-        source.to_path_buf()
-    } else if source.is_file() {
-        let bytes = fs::read(source).map_err(|e| format!("cannot read {}: {e}", source.display()))?;
-        let extracted = tmp.join(format!("zip-{index}"));
-        extract_module_zip(&bytes, &extracted, FILE_NAME).map_err(|e| format!("{}: {e}", source.display()))?;
-        extracted
-    } else {
-        return Err(format!("{}: no such folder or archive", source.display()));
+    // Nom montré dans les messages : ce que l'utilisateur a donné, pas le dossier temporaire.
+    let (shown, folder, bytes) = match &from.content {
+        Content::Archive(bytes) => (from.origin.clone(), None, Some(bytes.clone())),
+        Content::Path(p) if p.is_dir() => (p.display().to_string(), Some(p.clone()), None),
+        Content::Path(p) if p.is_file() => {
+            (p.display().to_string(), None, Some(fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?))
+        }
+        Content::Path(p) => return Err(format!("{}: no such folder or archive", p.display())),
     };
-    let manifest = read_module(&root).map_err(|e| e.replace(&root.display().to_string(), &source.display().to_string()))?;
+    let root = folder.unwrap_or_else(|| tmp.join(format!("zip-{index}")));
+    if let Some(bytes) = bytes {
+        extract_module_zip(&bytes, &root, FILE_NAME, MODULE_LIMITS).map_err(|e| format!("{shown}: {e}"))?;
+    }
+    let manifest = read_module(&root).map_err(|e| e.replace(&root.display().to_string(), &shown))?;
     let dir = tmp.join(format!("module-{index}"));
     for rel in module_files(&root, &manifest)? {
         let dest = dir.join(&rel);
@@ -445,7 +497,7 @@ fn stage(from: &Source, tmp: &Path, index: usize) -> Result<Staged, String> {
         let data = fs::read(root.join(&rel)).map_err(|e| format!("cannot read {}: {e}", root.join(&rel).display()))?;
         fs::write(&dest, data).map_err(failed)?;
     }
-    Ok(Staged { manifest, dir, source: if from.from_engine { FROM_ENGINE.to_string() } else { format!("local:{label}") } })
+    Ok(Staged { manifest, dir, source: from.origin.clone() })
 }
 
 /// Dossiers d'addons échangés, avec ce qu'il faut pour revenir en arrière si la suite échoue.
@@ -572,17 +624,28 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
 
     let mut lock = before.1.clone();
     let mut done: Vec<String> = Vec::new();
+    let mut placed: Vec<&Staged> = Vec::new();
     for s in &staged {
         let (name, version) = (s.manifest.name.clone(), s.manifest.version.to_string());
         let count = module_files(&s.dir, &s.manifest)?.len();
+        let sha256 = fingerprint(&s.dir)?;
+        // Les mêmes fichiers : rien à écrire, donc rien à recompiler.
+        let same = before.1.get(&name).is_some_and(|l| l.sha256 == sha256)
+            && before.0.get(&name).is_some_and(|m| state(project, m, before.1) == Ok(State::Ok));
+        if same {
+            done.push(format!("{name} {version}: up to date"));
+            lock.insert(name, Locked { version, source: s.source.clone(), sha256 });
+            continue;
+        }
+        placed.push(s);
         done.push(match before.0.get(&name) {
             Some(old) if old.version == s.manifest.version => format!("{name} {version}: installed again in {ADDONS_DIR}/{name} ({count} files)"),
             Some(old) => format!("{name} {} -> {version} in {ADDONS_DIR}/{name} ({count} files)", old.version),
             None => format!("{name} {version}: installed in {ADDONS_DIR}/{name} ({count} files)"),
         });
-        lock.insert(name, Locked { version, source: s.source.clone(), sha256: fingerprint(&s.dir)? });
+        lock.insert(name, Locked { version, source: s.source.clone(), sha256 });
     }
-    commit(project, tmp, before, (&after, &lock), |swap| staged.iter().try_for_each(|s| swap.place(Some(&s.dir), &addons.join(&s.manifest.name))))?;
+    commit(project, tmp, before, (&after, &lock), |swap| placed.iter().try_for_each(|s| swap.place(Some(&s.dir), &addons.join(&s.manifest.name))))?;
     Ok(done)
 }
 
@@ -596,14 +659,83 @@ pub fn after_engine_update(project: &Path, engine: &Path, platform: &str) -> Res
             out.push(format!("warning: {name} is no longer a module of the engine: {ADDONS_DIR}/{name} is kept as it is"));
             continue;
         }
-        match add(project, &[Source { path, from_engine: true }], platform, false) {
-            Ok(done) => out.extend(done),
+        match add(project, &[Source::of_engine(path)], platform, false) {
+            Ok(done) => out.extend(done.into_iter().filter(|l| !l.ends_with(": up to date"))),
             Err(e) => out.push(format!("warning: {name} was not updated: {e}")),
         }
     }
     if let Some(version) = project_engine(project) {
         for m in installed(project)?.values().filter(|m| !m.engine.matches(&version)) {
             out.push(format!("warning: {} {} needs the engine {}: look for a newer version", m.name, m.version, m.engine));
+        }
+    }
+    Ok(out)
+}
+
+/// Reprend à leur provenance les addons `names` (tous, si vide) : le moteur du projet, ou leur adresse. Tous ou aucun.
+pub fn update(project: &Path, names: &[String], engine: Option<&Path>, platform: &str, force: bool, download: Download) -> Result<Vec<String>, String> {
+    let lock = read_lock(project)?;
+    if let Some(unknown) = names.iter().find(|n| !lock.contains_key(*n)) {
+        return Err(format!("no addon \"{unknown}\" in {LOCK_NAME}"));
+    }
+    let (mut sources, mut out) = (Vec::new(), Vec::new());
+    for (name, locked) in lock.iter().filter(|(n, _)| names.is_empty() || names.contains(n)) {
+        if locked.source == FROM_ENGINE {
+            let engine = engine.ok_or("the engine of this project is not installed (`orosmo install`)")?;
+            let path = engine.join(ENGINE_MODULES).join(name);
+            if path.join(FILE_NAME).is_file() {
+                sources.push(Source::of_engine(path));
+            } else {
+                out.push(format!("{name} {}: no longer a module of the engine, kept", locked.version));
+            }
+        } else if locked.source.starts_with("https://") {
+            let source = Source::url(&locked.source, download)?;
+            sources.push(source);
+        } else {
+            out.push(format!("{name} {}: installed from a local file, `orosmo addon add` a newer one", locked.version));
+        }
+    }
+    if !sources.is_empty() {
+        out.extend(add(project, &sources, platform, force)?);
+    }
+    Ok(out)
+}
+
+/// Paquets vcpkg que les addons demandent et que le `vcpkg.json` du jeu n'a pas encore, sans doublon : un paquet demandé par deux
+/// addons a les fonctions des deux ; un paquet déjà listé n'est rendu que s'il lui manque des fonctions, avec celles-ci seulement.
+pub fn missing_packages(project: &Path) -> Result<Vec<String>, String> {
+    let path = project.join("vcpkg.json");
+    let name = |d: &Value| d.as_str().or_else(|| d["name"].as_str()).map(str::to_string);
+    let listed: Vec<(String, Vec<String>)> = match fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        Ok(text) => {
+            let value: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+            let features = |d: &Value| d["features"].as_array().into_iter().flatten().filter_map(name).collect();
+            value["dependencies"].as_array().into_iter().flatten().filter_map(|d| Some((name(d)?, features(d)))).collect()
+        }
+    };
+    let mut wanted: Vec<(String, Vec<String>)> = Vec::new();
+    for port in installed(project)?.values().flat_map(|m| m.vcpkg.iter()) {
+        let (name, features) = port.trim_end_matches(']').split_once('[').unwrap_or((port, ""));
+        let at = wanted.iter().position(|(n, _)| n == name).unwrap_or_else(|| {
+            wanted.push((name.to_string(), Vec::new()));
+            wanted.len() - 1
+        });
+        for feature in features.split(',').filter(|f| !f.is_empty()) {
+            if !wanted[at].1.iter().any(|f| f == feature) {
+                wanted[at].1.push(feature.to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (name, mut features) in wanted {
+        let known: Vec<_> = listed.iter().filter(|(n, _)| *n == name).collect();
+        features.retain(|f| !known.iter().any(|(_, has)| has.contains(f)));
+        match (known.is_empty(), features.is_empty()) {
+            (false, true) => {}
+            (true, true) => out.push(name),
+            _ => out.push(format!("{name}[{}]", features.join(","))),
         }
     }
     Ok(out)
@@ -725,6 +857,10 @@ mod tests {
 
     fn add_local(project: &Path, sources: &[PathBuf], platform: &str, force: bool) -> Result<Vec<String>, String> {
         add(project, &sources.iter().map(Source::local).collect::<Vec<_>>(), platform, force)
+    }
+
+    fn no_network(url: &str) -> Result<Vec<u8>, String> {
+        Err(format!("{url}: no network in this test"))
     }
 
     fn game(root: &Path) -> PathBuf {
@@ -1021,15 +1157,14 @@ mod tests {
         };
         let old = engine("0.11.3", Some("1.0.0"));
         assert_eq!(engine_modules(&old).into_keys().collect::<Vec<_>>(), ["grain"]);
-        let source = Source::from_argument("grain", Some(&old)).unwrap();
-        assert!(source.from_engine);
+        let source = Source::from_argument("grain", Some(&old), &no_network).unwrap();
         add(&project, &[source], PLATFORM, false).unwrap();
         assert_eq!(read_lock(&project).unwrap()["grain"].source, "engine");
         // Un chemin qui existe passe avant ; un nom inconnu montre ceux du moteur.
         let folder = module(&root, "fog", "1.0.0", "");
-        assert_eq!(Source::from_argument(&folder.display().to_string(), None), Ok(Source::local(folder)));
-        assert!(Source::from_argument("grian", Some(&old)).unwrap_err().contains("modules of the engine: grain"));
-        assert!(Source::from_argument("grain", None).unwrap_err().contains("is not installed"));
+        assert_eq!(Source::from_argument(&folder.display().to_string(), None, &no_network), Ok(Source::local(folder)));
+        assert!(Source::from_argument("grian", Some(&old), &no_network).unwrap_err().contains("modules of the engine: grain"));
+        assert!(Source::from_argument("grain", None, &no_network).unwrap_err().contains("is not installed"));
 
         let new = engine("0.11.4", Some("1.1.0"));
         assert_eq!(after_engine_update(&project, &new, PLATFORM).unwrap(), ["grain 1.0.0 -> 1.1.0 in addons/grain (3 files)"]);
@@ -1083,6 +1218,86 @@ mod tests {
             {"platform": "linux-x64", "build": "release", "files": ["lib/a.a"]}, {"platform": "linux-x64", "build": "debug", "files": ["lib/a.a"]}]}"#);
         assert!(pack(&closed, &root).unwrap().0.ends_with("orosmo-addon-closed-2.0.0-linux-x64.zip"));
         assert!(pack(&root, &root).unwrap_err().contains("not a valid module"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_address_is_downloaded_locked_and_updated() {
+        let root = temp_dir("addons-url");
+        let project = game(&root);
+        let url = "https://example.org/fog/latest.zip";
+        let archive = |version: &str| fs::read(pack(&module(&root, "fog", version, ""), &root.join("dist")).unwrap().0).unwrap();
+        let (first, second) = (archive("1.0.0"), archive("1.1.0"));
+        let serve = |bytes: &Vec<u8>| {
+            let bytes = bytes.clone();
+            move |asked: &str| if asked == url { Ok(bytes.clone()) } else { Err(format!("unexpected {asked}")) }
+        };
+        let source = Source::from_argument(url, None, &serve(&first)).unwrap();
+        assert!(source.is_download() && source.archive_sha256().unwrap() == Some(sha256_hex(&first)));
+        assert_eq!(add(&project, &[source], PLATFORM, false).unwrap(), ["fog 1.0.0: installed in addons/fog (3 files)"]);
+        assert_eq!(read_lock(&project).unwrap()["fog"].source, url);
+
+        // Rien de neuf : rien d'écrit, donc rien à recompiler.
+        let date = |f: &str| fs::metadata(project.join(f)).unwrap().modified().unwrap();
+        let before = date("addons/fog/src/fog.cpp");
+        assert_eq!(update(&project, &[], None, PLATFORM, false, &serve(&first)).unwrap(), ["fog 1.0.0: up to date"]);
+        assert_eq!(date("addons/fog/src/fog.cpp"), before);
+        assert_eq!(update(&project, &[], None, PLATFORM, false, &serve(&second)).unwrap(), ["fog 1.0.0 -> 1.1.0 in addons/fog (3 files)"]);
+        // Réseau coupé, archive abîmée : l'addon reste.
+        assert!(update(&project, &[], None, PLATFORM, false, &no_network).unwrap_err().contains("no network"));
+        assert!(update(&project, &["fog".to_string()], None, PLATFORM, false, &serve(&first[..40].to_vec())).unwrap_err().contains(url));
+        assert_eq!(versions(&project), ["fog 1.1.0"]);
+        assert!(update(&project, &["rain".to_string()], None, PLATFORM, false, &no_network).unwrap_err().contains("no addon \"rain\""));
+
+        add_local(&project, &[module(&root, "wind", "1.0.0", "")], PLATFORM, false).unwrap();
+        let told = update(&project, &["wind".to_string()], None, PLATFORM, false, &no_network).unwrap();
+        assert!(told.len() == 1 && told[0].contains("installed from a local file"), "{told:?}");
+        for bad in ["http://example.org/a.zip", "ftp://example.org/a.zip", "https://", "https:///a.zip", "https://me:secret@example.org/a.zip"] {
+            let e = Source::from_argument(bad, None, &|_| panic!("downloaded")).unwrap_err();
+            assert!(!e.contains("secret"), "{e}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn packages_of_the_addons_are_asked_once() {
+        let root = temp_dir("addons-vcpkg");
+        let project = game(&root);
+        assert_eq!(missing_packages(&project), Ok(vec![]));
+        let fog = module(&root, "fog", "1.0.0", r#", "vcpkg": ["fmt", "imgui[docking-experimental]"]"#);
+        let rain = module(&root, "rain", "1.0.0", r#", "vcpkg": ["fmt", "zstd"]"#);
+        add_local(&project, &[fog, rain], PLATFORM, false).unwrap();
+        assert_eq!(missing_packages(&project).unwrap(), ["fmt", "imgui[docking-experimental]", "zstd"]);
+        write(&project, "vcpkg.json", r#"{"dependencies": ["fmt", {"name": "imgui", "features": ["docking-experimental"]}]}"#);
+        assert_eq!(missing_packages(&project).unwrap(), ["zstd"]);
+        // Paquet déjà listé sans les fonctions demandées (revue de #224) : elles seules sont rendues ; deux addons, leur réunion.
+        write(&project, "vcpkg.json", r#"{"dependencies": ["fmt", "imgui", "zstd"]}"#);
+        assert_eq!(missing_packages(&project).unwrap(), ["imgui[docking-experimental]"]);
+        let snow = module(&root, "snow", "1.0.0", r#", "vcpkg": ["imgui[docking-experimental,freetype]"]"#);
+        add_local(&project, &[snow], PLATFORM, false).unwrap();
+        assert_eq!(missing_packages(&project).unwrap(), ["imgui[docking-experimental,freetype]"]);
+        write(&project, "vcpkg.json", r#"{"dependencies": ["fmt", {"name": "imgui", "features": [{"name": "freetype"}]}, "zstd"]}"#);
+        assert_eq!(missing_packages(&project).unwrap(), ["imgui[docking-experimental]"]);
+        write(&project, "vcpkg.json", "{");
+        assert!(missing_packages(&project).unwrap_err().contains("vcpkg.json"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_archive_that_would_fill_the_disk_is_refused() {
+        use crate::install::Limits;
+        let root = temp_dir("addons-bomb");
+        let mut w = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for name in ["module.json", "zeros.bin"] {
+            w.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            w.write_all(&vec![0u8; 100_000]).unwrap();
+        }
+        let bytes = w.finish().unwrap().into_inner();
+        assert!(bytes.len() < 2_000); // 200 000 octets une fois extraite
+        let extract = |name: &str, files, size| extract_module_zip(&bytes, &root.join(name), FILE_NAME, Limits { files, bytes: size });
+        assert_eq!(extract("ok", 2, 200_000), Ok(2));
+        assert!(extract("size", 2, 199_999).unwrap_err().contains("too big"));
+        assert!(extract("files", 1, 200_000).unwrap_err().contains("too big"));
         fs::remove_dir_all(&root).unwrap();
     }
 }

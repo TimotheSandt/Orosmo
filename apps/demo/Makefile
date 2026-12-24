@@ -695,6 +695,24 @@ ifeq ($(firstword $(MAKECMDGOALS)),search)
   endif
 endif
 
+# One package, `name` or `name[feature,feature]`, into vcpkg.json: a new entry, or the missing features into the entry already there
+# (a string or an object). With jq, else Python. n, f: name and features of an entry; $n, $w: those asked for.
+_DEP_JQ = def n: if type=="string" then . else .name end; \
+  def f: if type=="string" then [] else [.features[]? | n] end; \
+  ($$d|sub("\\[.*";"")) as $$n | \
+  (if ($$d|contains("[")) then ($$d|sub("^[^\\[]*\\[";"")|sub("\\]$$";"")|split(",")) else [] end) as $$w |
+_DEP_JQ_ADD = if any(.dependencies[]?; n==$$n) \
+  then .dependencies |= map(if n==$$n and ($$w - f)!=[] \
+    then ($$w - f) as $$m | (if type=="string" then {name: .} else . end) | .features = ((.features // []) + $$m) else . end) \
+  else .dependencies += [if $$w==[] then $$n else {name: $$n, features: $$w} end] end
+_DEP_PY = import json,os; d=json.load(open('vcpkg.json')); deps=d.setdefault('dependencies',[]); \
+  name,_,w=os.environ['DEP'].rstrip(']').partition('['); w=[x for x in w.split(',') if x]; \
+  n=lambda e: e if isinstance(e,str) else e.get('name',''); f=lambda e: [] if isinstance(e,str) else e.get('features',[]); \
+  add=lambda e: [x for x in w if x not in map(n,f(e))]; \
+  new=[dict({} if isinstance(e,str) else e,name=name,features=f(e)+add(e)) if n(e)==name and add(e) else e for e in deps]; \
+  d['dependencies']=new if any(n(e)==name for e in deps) else deps+[{'name':name,'features':w} if w else name]; \
+  open('vcpkg.json','w').write(json.dumps(d,indent=2))
+
 .PHONY: i install install-deps add-dep search search-dep
 
 install install-deps add-dep:
@@ -710,16 +728,16 @@ install install-deps add-dep:
 	else \
 	    [ -f vcpkg.json ] || printf '{\n  "name": "game",\n  "version": "0.1.0",\n  "dependencies": []\n}\n' > vcpkg.json; \
 	    LIBDIR="$(_ADD_DEP_VCPKG_LIBDIR)"; \
-	    for dep in $(_INSTALL_ARGS); do \
+	    for dep in $(foreach d,$(_INSTALL_ARGS),'$(d)'); do \
 	        if command -v jq >/dev/null 2>&1; then \
-	            if jq --arg d "$$dep" -e '.dependencies[] | select((type=="string" and .==$$d) or (.name?==$$d))' vcpkg.json >/dev/null 2>&1; then \
+	            if jq --arg d "$$dep" -e '$(_DEP_JQ) any(.dependencies[]?; n==$$n and ($$w - f)==[])' vcpkg.json >/dev/null 2>&1; then \
 	                printf "  [vcpkg.json] %s already listed\n" "$$dep"; \
 	            else \
-	                tmp=$$(mktemp); jq --arg d "$$dep" '.dependencies += [$$d]' vcpkg.json > "$$tmp" && mv "$$tmp" vcpkg.json; \
+	                tmp=$$(mktemp); jq --arg d "$$dep" '$(_DEP_JQ) $(_DEP_JQ_ADD)' vcpkg.json > "$$tmp" && mv "$$tmp" vcpkg.json; \
 	                printf "  [vcpkg.json] Added %s\n" "$$dep"; \
 	            fi; \
 	        elif command -v python3 >/dev/null 2>&1; then \
-	            DEP="$$dep" python3 -c "import json,os; dep=os.environ['DEP']; d=json.load(open('vcpkg.json')); deps=d.setdefault('dependencies',[]); n=[x if isinstance(x,str) else x.get('name','') for x in deps]; deps.append(dep) if dep not in n else None; open('vcpkg.json','w').write(json.dumps(d,indent=2))"; \
+	            DEP="$$dep" python3 -c "$(_DEP_PY)"; \
 	            printf "  [vcpkg.json] Updated (%s)\n" "$$dep"; \
 	        else \
 	            printf "Error: jq or python3 required to edit vcpkg.json\n"; exit 1; \

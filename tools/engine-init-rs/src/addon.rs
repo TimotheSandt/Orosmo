@@ -9,7 +9,7 @@ use serde_json::json;
 use crate::addon_set::{self, Source, State};
 use crate::manifest::{self, FILE_NAME, Level, Manifest, Problem};
 
-const USAGE: &str = "usage: orosmo addon add <folder|zip|name>... | list | remove <name> | sync [-C project] | check [dir] | pack [dir]";
+const USAGE: &str = "usage: orosmo addon add <folder|zip|https address|name>... | update [name...] | list | remove <name> | sync [-C project] | check [dir] | pack [dir]";
 
 pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Result<i32, String> {
     let Some((command, rest)) = args.split_first() else { return Err(USAGE.to_string()) };
@@ -23,13 +23,14 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
     let force = crate::take_flag(&mut args, "--force");
     let json_mode = crate::take_flag(&mut args, "--json");
     let available = crate::take_flag(&mut args, "--available");
+    let expected = crate::take_value(&mut args, "--sha256", "the fingerprint of the archive")?;
     let dir = crate::take_value(&mut args, "-C", "a project directory")?.unwrap_or_else(|| ".".to_string());
     let project = Path::new(&dir);
     crate::reject_unknown_options(&args, "addon")?;
-    if !["add", "list", "remove", "sync"].contains(&command.as_str()) {
+    if !["add", "update", "list", "remove", "sync"].contains(&command.as_str()) {
         return Err(format!("unknown addon command: {command}\n{USAGE}"));
     }
-    if ((json_mode || available) && command != "list") || (force && !["add", "remove"].contains(&command.as_str())) {
+    if ((json_mode || available) && command != "list") || (force && !["add", "update", "remove"].contains(&command.as_str())) || (expected.is_some() && command != "add") {
         return Err(format!("this option does not apply to addon {command}"));
     }
     if !crate::is_orosmo_project(project) {
@@ -38,12 +39,23 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
     match (command.as_str(), args.as_slice()) {
         ("add", sources) if !sources.is_empty() => {
             let engine = crate::project_engine_dir(project);
-            let sources = sources.iter().map(|s| Source::from_argument(s, engine.as_deref())).collect::<Result<Vec<_>, _>>()?;
+            let sources = sources.iter().map(|s| Source::from_argument(s, engine.as_deref(), &crate::download_module)).collect::<Result<Vec<_>, _>>()?;
+            check_sha256(&sources, expected.as_deref())?;
             addon_set::add(project, &sources, platform, force)?.iter().for_each(|l| println!("{l}"));
             // Makefile d'un projet créé avant les addons : rien ne serait compilé, sans un mot.
             if std::fs::read_to_string(project.join("Makefile")).is_ok_and(|m| !m.contains("ENGINE_ADDON_OBJS")) {
                 eprintln!("warning: the Makefile of this project does not build addons yet: run `orosmo update`, or add $(ENGINE_ADDON_OBJS) to the objects it links");
             }
+            crate::add_packages(project);
+        }
+        ("update", names) => {
+            let engine = crate::project_engine_dir(project);
+            let lines = addon_set::update(project, names, engine.as_deref(), platform, force, &crate::download_module)?;
+            lines.iter().for_each(|l| println!("{l}"));
+            if lines.is_empty() {
+                println!("no addon to update");
+            }
+            crate::add_packages(project);
         }
         ("list", []) if available => print!("{}", list_available(project, json_mode)?),
         ("list", []) => print!("{}", list(project, json_mode)?),
@@ -59,6 +71,23 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
         _ => return Err(USAGE.to_string()),
     }
     Ok(0)
+}
+
+/// Empreinte donnée par l'auteur du module (`--sha256`) comparée à celle de l'archive ; montrée pour un téléchargement, à noter pour la
+/// prochaine fois.
+fn check_sha256(sources: &[Source], expected: Option<&str>) -> Result<(), String> {
+    if let Some(expected) = expected {
+        let [source] = sources else { return Err("--sha256 goes with one archive".to_string()) };
+        let actual = source.archive_sha256()?.ok_or("--sha256 goes with an archive, not a folder")?;
+        if !actual.eq_ignore_ascii_case(expected.trim()) {
+            return Err(format!("fingerprint mismatch: expected {expected}, got {actual} (corrupted or changed archive)\nnothing was installed"));
+        }
+        return Ok(());
+    }
+    for source in sources.iter().filter(|s| s.is_download()) {
+        println!("sha256 {}", source.archive_sha256()?.unwrap_or_default());
+    }
+    Ok(())
 }
 
 fn cmd_pack(args: &[String]) -> Result<i32, String> {
@@ -239,6 +268,20 @@ mod tests {
         assert_eq!(json["module"]["name"], "fog");
         assert_eq!(json["module"]["dependencies"]["noise"], "^1.0");
         assert_eq!(json["problems"].as_array().unwrap().len(), 0);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn the_fingerprint_of_an_archive_is_checked() {
+        let root = temp_dir("addon-sha");
+        fs::write(root.join("a.zip"), "abc").unwrap();
+        let archive = [Source::local(root.join("a.zip"))];
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; // SHA-256 de « abc »
+        assert_eq!(check_sha256(&archive, Some(sha)), Ok(()));
+        assert_eq!(check_sha256(&archive, Some(&sha.to_uppercase())), Ok(()));
+        assert!(check_sha256(&archive, Some("00")).unwrap_err().contains("nothing was installed"));
+        assert!(check_sha256(&[Source::local(&root)], Some(sha)).unwrap_err().contains("not a folder"));
+        assert!(check_sha256(&[archive[0].clone(), archive[0].clone()], Some(sha)).is_err());
         fs::remove_dir_all(&root).unwrap();
     }
 

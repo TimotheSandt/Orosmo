@@ -2035,6 +2035,13 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | --- | --- | --- | --- |
 | G1505 | Modèle de l'utilisateur : fichiers écartés par une liste fixe | `orosmo template add` ne lit pas le `.gitignore` du projet : seules les sorties connues du gabarit sont écartées (`NOT_COPIED`, `tools/engine-init-rs/src/template.rs`). Un gros dossier que le projet ignore lui-même (données, captures) entre dans le modèle ; le nombre de fichiers affiché le montre. | plus tard |
 
+## M11 lot L6 : adresses et mises à jour (`feat/M11-L6-internet`) (G1508, G1509)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1508 | Paquets vcpkg d'un addon : options de liaison devinées | `make add-dep` trouve les bibliothèques à lier en comparant `lib/` avant et après l'installation : un paquet déjà installé pour une autre raison ne donne aucune option. `LIBS=` les donne à la main. | plus tard |
+| G1509 | Téléchargement d'un addon : pas essayé en CI | Le téléchargement est remplacé dans les tests (`Download`) ; seule la réponse d'une vraie adresse `https` a été essayée à la main. | M12 |
+
 ## M11 lot L4 : points d'accroche (`feat/M11-L4-accroche`) (G1506, G1507)
 
 | ID | Sujet | Détail | Quand |
@@ -2053,7 +2060,7 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 
 | ID | Sujet | Détail | Quand |
 | --- | --- | --- | --- |
-| G1501 | Archive d'un addon : taille non bornée | `extract_module_zip` écrit tout ce que l'archive contient : une archive piégée peut remplir le disque. À borner avant d'accepter une URL (L6). | M11 L6 |
+| G1501 | Archive d'un addon : taille non bornée | **Corrigé (L6)** : 256 Mio téléchargés, 1 Gio et 20 000 fichiers extraits au plus (`MODULE_LIMITS`, `download_module`). | fait |
 | G1502 | Empreinte : deux lancements d'`orosmo addon` en même temps | Aucun verrou entre processus : deux `add` lancés ensemble dans un projet peuvent écrire `orosmo.lock` l'un après l'autre et perdre une ligne ; `orosmo addon sync` la remet. | plus tard |
 
 ## M11 lot L1 : format de `module.json` (`feat/M11-L1-manifeste`) (G1500)
