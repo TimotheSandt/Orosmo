@@ -54,7 +54,7 @@ import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp'
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Les vingt-deux lots (L1 à L21 et L4b) sont dans `dev` depuis la PR #159. L'auteur a essayé le jalon et répondu aux questions ouvertes : des [corrections](/journal/m10bis/corrections-validation/) en sont sorties (PR #161 à #185), puis un long travail de vitesse (PR #186 à #212). Il a essayé le résultat le 24 décembre : les réflexions, l'éclairage global et les objets lumineux sont validés.
+Les vingt-deux lots (L1 à L21 et L4b) sont dans `dev` depuis la PR #159. L'auteur a essayé le jalon et répondu aux questions ouvertes : des [corrections](/journal/m10bis/corrections-validation/) en sont sorties (PR #161 à #185), puis un long travail de vitesse (PR #186 à #212).
 
 **Tout est livré.** La version 0.10.0 est prête ; la fusion dans `main` et le tag reviennent à l'auteur. Comme dans M10, les effets nouveaux ne changent pas l'image tant qu'on ne les active pas.
 
@@ -285,8 +285,8 @@ En fenêtre, la scène `lighting` de la démo passe de 63 à 160 images par seco
 
 ## Ce qui est livré, ce qui ne l'est pas
 
-- **Livré** : tous les lots du tableau, les corrections et les optimisations. La checklist compte 106 lignes Fait, 18 Partiel et 33 Absent (70, 48 et 32 à la version 0.9.0).
-- **À valider** : l'éclairage précalculé (REN-16) attend l'essai de l'auteur.
+- **Livré** : tous les lots du tableau, les corrections et les optimisations. La checklist compte 105 lignes Fait, 19 Partiel et 33 Absent (70, 48 et 32 à la version 0.9.0).
+- **À valider** : les réflexions et l'éclairage global (REN-15), l'éclairage précalculé (REN-16) et les objets lumineux (REN-43) attendent l'essai de l'auteur.
 - **Non vérifié** : un seul GPU (Intel Arc) ; Windows et macOS par la CI seulement ; l'archive Windows de la démo est construite, jamais lancée (G1236).
 - **Ce qui coûte encore** : beaucoup de transparents ou de verres sous beaucoup de lampes, car chaque couche recalcule chaque lampe. Dans une image de jeu normale, cela reste sous 0,2 ms.
 - **Notes complètes** : [`docs/releases/M10bis.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/releases/M10bis.md).

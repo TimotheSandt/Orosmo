@@ -101,6 +101,7 @@ par seconde. Mesures : page du site « Coût des effets », `docs/PERF_BUDGETS.m
 | #209 | Beaucoup d'objets | boîte des personnages animés connue du renderer ; rejet hors champ |
 | #210 | Beaucoup de lumières | ponctuelles et projecteurs à demi-résolution ; bords calculés une fois |
 | #211 | Choix de l'auteur (A165) | réglages allumés par défaut ; réflexions sans colonnes manquantes |
+| #214 | Makefiles | `make run ARGS="…"` transmet ses options à la démo ; `cui` reconstruit quand ses manifestes changent |
 
 ## Captures
 
@@ -137,10 +138,10 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 
 ## Identifiants
 
-`docs/02` (175 identifiants, 157 suivis) : **Fait 106, Partiel 18, Absent 33** (`v0.9.0` : 70, 48 et 32 sur 150 lignes).
-Passent à Fait ou à « Fait, limite justifiée » pendant le jalon, entre autres : REN-12, REN-15, REN-20, REN-21, REN-35, REN-38,
-REN-40, REN-43, RHI-01, RHI-05, RHI-14, UI-07, UI-09, WEB-02 à WEB-04, ANIM-07 (ligne neuve). REN-15 et REN-43 : essai de l'auteur
-du 2026-12-24 (A166). **REN-16 reste Partiel** : l'éclairage précalculé attend l'essai de l'auteur.
+`docs/02` (175 identifiants, 157 suivis) : **Fait 105, Partiel 19, Absent 33** (`v0.9.0` : 70, 48 et 32 sur 150 lignes).
+Passent à Fait ou à « Fait, limite justifiée » pendant le jalon, entre autres : REN-12, REN-20, REN-21, REN-35, REN-38,
+REN-40, RHI-01, RHI-05, RHI-14, UI-07, UI-09, WEB-02 à WEB-04, ANIM-07 (ligne neuve). **REN-15 et REN-16 restent Partiel**, et REN-43
+« Fait, à valider » : l'essai de l'auteur est à confirmer (A166).
 
 ## Commande de démo
 
@@ -155,7 +156,7 @@ make demo-package                                          # dist/orosmo-demo-<p
 ## Tests
 
 Vérification depuis un clone propre : tableau de `docs/releases/M10bis-MR.md`. La suite complète, ASan + UBSan, TSan, Windows et
-macOS sont vérifiés par la CI de chaque PR ; dernier passage complet sur ce code : PR #211 (`c8c1fa4a`, run `51463254296`), vert.
+macOS sont vérifiés par la CI de chaque PR ; dernier passage complet : `dev` après #214 (`eaaeee0c`, run `51578570001`), vert.
 Résultats lot par lot : `docs/STATUS.md`, sections « M10 bis … ».
 
 ## Non fait, limites et bugs connus
@@ -185,5 +186,4 @@ Résultats lot par lot : `docs/STATUS.md`, sections « M10 bis … ».
 - **A163, A164** : réponses de l'auteur du 2026-12-14 (WEB-03 et RHI-14 Fait, critères amendés ; REN-35 et UI-09 « Fait,
   limite justifiée » ; G1304 corrigé ; reformatage de l'arbre en un commit puis contrôle bloquant ; clang-tidy indicatif plus tard).
 - **A165** : réglages de performance choisis par l'auteur (« oui pour tout »), appliqués par #211.
-- **A166** : essai de l'auteur du 2026-12-24 : REN-15 et REN-43 validés. **Encore ouverte** : l'essai de REN-16 (éclairage
-  précalculé, deux commandes dans A166).
+- **A166**, encore ouverte : confirmer l'essai de REN-15, REN-16 et REN-43 (commandes dans A166).

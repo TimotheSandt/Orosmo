@@ -7,8 +7,8 @@ sidebar:
 
 Cette page résume l'état du moteur à la version 0.10.0 (jalon M10 bis, finition du rendu). La passe de confirmation du
 lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune ligne « Fait » sans preuve. Les réponses de l'auteur
-(A162 à A164) sont appliquées, et son essai du 2026-12-24 (A166) fait passer les réflexions et l'éclairage global
-(REN-15) à Fait ; l'éclairage précalculé (REN-16) attend encore le sien. La référence est le dépôt :
+(A162 à A164) sont appliquées ; les réflexions et l'éclairage global (REN-15), l'éclairage précalculé (REN-16) et les objets
+lumineux (REN-43) attendent encore son essai. La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;
@@ -35,7 +35,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
 | C. Couche graphique (RHI) | 19 | 13 | 4 | 2 | |
-| D. Rendu 3D | 48 | 35 | 1 | 12 | |
+| D. Rendu 3D | 48 | 34 | 2 | 12 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 13 | 9 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
@@ -46,7 +46,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 175 | 106 | 18 | 33 | 11 archivés, 7 hors moteur |
+| Total | 175 | 105 | 19 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -94,9 +94,10 @@ Chaque ligne cite l'identifiant de la checklist.
 - Plateformes (PLAT-01 à 05) : manettes limitées à la navigation de l'interface (PLAT-03, G223) ; Windows et macOS sont compilés par la CI mais pas vérifiés pour le code récent ;
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
-- Rendu : éclairage précalculé (REN-16 : sondes cuites, lightmaps et `orosmo bake` du jalon M10, tracé sur GPU de
-  M10 bis ; limites G970 à G1094). Le défaut trouvé à la validation est corrigé (cuisson lue par la version finale,
-  #168) ; l'essai de l'auteur reste attendu avant de le passer à Fait.
+- Rendu : réflexions et éclairage global (REN-15 : réflexions écran, sondes du jalon M10, grilles multiples de M10 bis ;
+  limites G960 à G968) ; éclairage précalculé (REN-16 : sondes cuites, lightmaps et `orosmo bake` du jalon M10, tracé sur
+  GPU de M10 bis ; limites G970 à G1094). Les défauts trouvés à la validation sont corrigés (#168, #170, #174) ; l'essai de
+  l'auteur reste attendu avant de les passer à Fait.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : rendu économe sans cache par couche (UI-13).
 - Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent (job indicatif prévu, TEST-02, G1190) ; le formatage est contrôlé en CI sur tout l'arbre, bloquant (G1260 corrigé) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).

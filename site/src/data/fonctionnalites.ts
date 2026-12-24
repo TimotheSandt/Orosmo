@@ -68,7 +68,7 @@ export const DOMAINES: Domaine[] = [
       { html: 'Dessin de debug : lignes, boîtes, sphères, repères', etat: 'fait', guide: '/guides/rendu-3d/debug-visuel/' },
       { html: 'Ombres des lumières ponctuelles et des projecteurs larges, pénombre variable (ombres douces), ombres dédiées sous toutes les lumières, ombres des foules', etat: 'fait', guide: '/guides/rendu-3d/ombres/' },
       { html: 'Lumières de surface (rectangle, disque) et objets lumineux qui éclairent leurs voisins', etat: 'fait', guide: '/guides/rendu-3d/lumieres/' },
-      { html: 'Réflexions écran ; éclairage global par sondes, mises à jour au changement, et sondes de reflet', etat: 'fait', guide: '/guides/rendu-3d/eclairage-global/' },
+      { html: 'Réflexions écran ; éclairage global par sondes, mises à jour au changement, et sondes de reflet (à valider par l’auteur)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-global/' },
       { html: 'Éclairage précalculé : sondes cuites, lightmaps (UV2, traceur de rayons, rebonds, débruitage), <code>orosmo bake</code>, lumière cuite le long d’un chemin (à valider par l’auteur)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-precalcule/' },
       { html: 'Verre qui réfracte, vernis, reflet de tissu et relief simulé (extensions glTF)', etat: 'nouveau', guide: '/guides/rendu-3d/materiaux-pbr/' },
       { html: 'Profondeur de champ et flou de mouvement par objet', etat: 'nouveau', guide: '/guides/rendu-3d/post-traitement/' },

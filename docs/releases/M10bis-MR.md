@@ -3,7 +3,7 @@
 ## Résumé
 
 Jalon M10 bis de `docs/05`, développé sur `milestone/M10bis` un lot par PR (#96 à #158), fusionné dans `dev` par la PR #159, corrigé
-après l'essai de l'auteur (#161 à #185), puis accéléré (#186 à #212). Le rendu gagne le verre, le vernis, le tissu et le relief, la
+après l'essai de l'auteur (#161 à #185), puis accéléré (#186 à #212) ; `make run` transmet ses options (#214). Le rendu gagne le verre, le vernis, le tissu et le relief, la
 profondeur de champ, le flou de mouvement, la résolution dynamique, FSR1, le TAAU, le SMAA complet, la transparence indépendante de
 l'ordre, plusieurs grilles de sondes, les lightmaps tracées sur le GPU et l'accès au ray tracing matériel depuis le RHI. Une image de
 jeu complète demande trois fois moins de temps GPU qu'avant le travail de performance. Notes complètes : `docs/releases/M10bis.md`.
@@ -30,8 +30,8 @@ jeu complète demande trois fois moins de temps GPU qu'avant le travail de perfo
 
 ## Identifiants
 
-`docs/02` (157 lignes suivies) : **Fait 106, Partiel 18, Absent 33** (`v0.9.0` : 70, 48, 32 sur 150). REN-15 et REN-43 validés par
-l'auteur le 2026-12-24 (A166) ; REN-16 (éclairage précalculé) **Partiel**, attend son essai.
+`docs/02` (157 lignes suivies) : **Fait 105, Partiel 19, Absent 33** (`v0.9.0` : 70, 48, 32 sur 150). REN-15 et REN-16
+(**Partiel**) et REN-43 attendent la confirmation de l'essai de l'auteur (A166).
 
 ## Changements à connaître
 
@@ -54,8 +54,8 @@ make all-release && apps/demo/bin/release/Orosmo --scene lighting # vitesse rée
 ## Tests
 
 Linux x64, Pop!_OS 24.04 (base Ubuntu 24.04), g++ 13.3, Intel Arc intégré (Mesa 26.1.6), OpenGL 4.6 et Vulkan, depuis un **clone propre** de
-`docs/M10bis-release` (`e763fc71` : `dev` à `cdccd2b1` plus la version 0.10.0 ; les commits suivants ne touchent que la documentation et le
-site), vcpkg épinglé :
+`docs/M10bis-release` (`e763fc71` : `dev` à `cdccd2b1` plus la version 0.10.0 ; les commits suivants ne touchent que la documentation, le
+site et des règles de Makefile, #214), vcpkg épinglé :
 
 | Contrôle | Résultat |
 | --- | --- |
@@ -72,8 +72,8 @@ site), vcpkg épinglé :
 Le rechargement d'un projet `--simple` dépassait déjà 5 s à la version 0.9.0 sur cette machine. Compiler `<orosmo/orosmo.hpp>` seul prend
 3,9 s contre 3,4 à 3,5 s avec les en-têtes de `v0.9.0`, mesurés à la suite : une partie vient du jalon, le reste de la machine (G1497).
 
-CI du même code moteur (PR #211, `c8c1fa4a`, run `51463254296`) : verte. Suite complète, ASan + UBSan et TSan sous Linux x64 ; build et tests
-sous Linux arm64, Windows (MinGW) et macOS arm64 ; formatage. Clang 19 ne tourne que sur les pushes vers `dev`.
+CI de `dev` après #214 (`eaaeee0c`, run `51578570001`, même code moteur) : verte. Suite complète, ASan + UBSan et TSan sous Linux x64 ;
+build avec Clang 19 ; build et tests sous Linux arm64, Windows (MinGW), macOS arm64 et x64 ; formatage.
 
 ## Non prouvé
 
@@ -83,7 +83,7 @@ jamais lancée (G1236) ; pas d'archive macOS (G1235) ; TAAU jugé sur des images
 ## À décider
 
 - **G1497** : alléger l'en-tête de l'API simple pour revenir sous 5 s, ou relever la limite.
-- **REN-16** : essai de l'éclairage précalculé par l'auteur (deux commandes dans `docs/QUESTIONS.md`, A166).
+- **REN-15, REN-16, REN-43** : essai de l'auteur à confirmer (commandes dans `docs/QUESTIONS.md`, A166).
 - Ajouter ou non le job « Format » aux contrôles requis du ruleset.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
