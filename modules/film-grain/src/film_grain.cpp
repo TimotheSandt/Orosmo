@@ -56,7 +56,8 @@ class FilmGrainFeature final : public rd::PostEffect
 
     core::Result<> prepare(const rd::FrameData &frame) override
     {
-        // Règle 9 : le décalage ne dépend que du numéro de l'image (multiplicateurs premiers, sans périodicité visible).
+        // Règle 9 : le décalage ne dépend que du numéro de l'image, `time.z` (multiplicateurs premiers, sans périodicité visible). Exact
+        // jusqu'à 2^24 images, 77 heures à 60 images par seconde ; ensuite, le grain change une image sur deux.
         const auto number = static_cast<std::uint32_t>(std::max(frame.time.z, 0.0f));
         const auto step = [&](std::uint32_t factor, std::uint32_t size)
         { return static_cast<float>((number * factor) % std::max(size, 1u)); };

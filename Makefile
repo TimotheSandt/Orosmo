@@ -714,8 +714,9 @@ addon-cost-build:
 	cd "$(ADDON_COST_PROJECT)" && $(ADDON_COST_SH) "$(EXEMPLE_TOOL)" addon sync && $(ADDON_COST_SH) $(MAKE) release OROSMO_PRELOAD=learn
 
 addon-cost-run:
-	python3 tools/addon_cost.py measure --exe "$(ADDON_COST_PROJECT)/bin/release/projet$(E2E_EXE)" --project "$(ADDON_COST_PROJECT)" \
-	    --library "$(EXEMPLE_STAGING)/lib/release/librenderer.a" $(ADDON_COST_ARGS)
+	@# L'archive comparée est celle liée dans le programme (config.local.mk du projet), pas celle du paquet.
+	v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && python3 tools/addon_cost.py measure --exe "$(ADDON_COST_PROJECT)/bin/release/projet$(E2E_EXE)" \
+	    --project "$(ADDON_COST_PROJECT)" --library "$(ADDON_COST_HOME)/engines/$$v/lib/release/librenderer.a" $(ADDON_COST_ARGS)
 
 # ── M10 L7b : `orosmo bake` de bout en bout, vite refait ─────────────────────
 #   make e2e-bake        comme `make exemple` (moteur debug recopié dans un OROSMO_HOME stable, build/e2e-bake/home ; projet créé
