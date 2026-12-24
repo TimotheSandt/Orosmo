@@ -16,8 +16,8 @@ graphique intégrée, avant et après l'optimisation du moteur. « 1,9 → 0,9 �
 - Une valeur est le **temps ajouté à l'image** par l'effet, en millisecondes (ms) de carte graphique, dans une pièce fixe. Un tableau qui donne
   l'image entière le dit.
 - « < 0,05 » : trop petit pour être mesuré.
-- Les ombres, l'éclairage global et les lumières sans ombre sont calculés à **demi-résolution** (*half resolution*), un réglage du jeu : voir
-  [plus bas](#la-demi-résolution).
+- Pour ces mesures, les ombres, l'éclairage global et les lumières sans ombre sont calculés à **demi-résolution** (*half resolution*). Par défaut, seules les
+  lumières sans ombre le sont : voir [plus bas](#la-demi-résolution).
 - Vos temps dépendront de la carte graphique et de la taille de l'image. Une carte dédiée est plus rapide.
 - Tous les tableaux viennent de la même machine et de la même taille d'image, dites sous le premier.
 
@@ -56,8 +56,9 @@ Une partie de l'optimisation est là : la même pièce coûte moitié moins, que
 | FSR 1, scène rendue à 67 % | < 0,05 → 0,11 |
 | TAAU, scène rendue à 67 % | 1,26 → 0,68 |
 
-FSR 1 et le TAAU agrandissent une image rendue plus petite. Dans cette pièce très simple, l'agrandissement coûte plus que ce qu'il fait
-gagner. Ils servent quand la scène elle-même est chère.
+FSR 1 et le TAAU agrandissent une image rendue plus petite. Leur ligne compte le prix de l'agrandissement, moins ce que la petite image fait gagner. Pour
+FSR 1, l'agrandissement coûte deux fois moins qu'avant, mais la pièce aussi : il y a moins à gagner. Ces deux effets servent quand la scène elle-même est
+chère.
 
 ## Effets en plusieurs exemplaires
 
@@ -167,9 +168,10 @@ vous-même ([lumières](/guides/rendu-3d/lumieres/), [ombres](/guides/rendu-3d/o
 | 100 lampes de surface | 4,43 | 11,64 |
 | 10 objets lumineux | 1,33 | 1,48 |
 | 100 objets lumineux | 1,66 | 2,09 |
+| 100 lumières ponctuelles, éclairage global, ombres | 3,39 | 12,30 |
 
 Pour une seule ombre ou quelques lumières, elle ne rapporte presque rien ici, ou coûte un peu. Le moteur ne s'en sert d'ailleurs pour les lumières que
-lorsqu'elles sont assez nombreuses. L'écart se creuse quand les effets s'ajoutent. Cent lumières ponctuelles avec l'éclairage global et les ombres coûtent deux à trois fois plus sans aucune demi-résolution.
+lorsqu'elles sont assez nombreuses. L'écart se creuse quand les effets s'ajoutent, comme le montre la dernière ligne.
 
 ## Choisir pour votre jeu
 
@@ -182,8 +184,9 @@ lorsqu'elles sont assez nombreuses. L'écart se creuse quand les effets s'ajoute
 ## Comment c'est mesuré
 
 - La même scène est lancée avec les deux versions du moteur, l'une après l'autre, sans fenêtre. Chaque temps vient de 150 images, de quelques-unes seulement pour
-  les scènes les plus lentes. Le dixième le plus rapide est écarté, et la valeur suivante retenue (10e centile).
+  les scènes les plus lentes. Le dixième le plus rapide est écarté, et la valeur suivante retenue (10e centile). Une
+  scène mesurée plusieurs fois garde son meilleur lancement : ces temps sont ceux d'une carte au repos, pas une moyenne.
 - Un témoin (une passe du bloom, toujours la même) dit si la carte graphique tournait au ralenti. Dans ce cas, la mesure est refaite.
-- Un écart de moins de 0,05 ms est du bruit.
+- D'un lancement à l'autre, sur une carte au repos, l'écart reste sous 0,05 ms pour une scène légère. Il atteint 10 % pour les plus lourdes.
 - Avec mille objets, l'ancienne version faisait attendre la carte, qui baissait alors sa fréquence. Une partie du gain vient de là.
 - « Avant » : la version du 22 décembre 2026. « Après » : celle du 23 décembre 2026.
