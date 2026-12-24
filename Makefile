@@ -19,6 +19,7 @@
 #   make demo-debug            build demo (debug)
 #   make demo-release          build demo (release)
 #   make run                   run last built binary (debug or release, whichever is newer); builds debug if none exists
+#                              options of the demo : make run ARGS="--scene lighting" (run-debug and run-release too)
 #   make run-debug             build debug if needed, then run it
 #   make run-release           build release if needed, then run it
 #   make demo-run              alias for make run
