@@ -6,6 +6,7 @@
   "description": "Fixture of make e2e-init: C++ and C sources, shaders and resources.",
   "license": "Apache-2.0",
   "include": ["include"],
+  "entry": "tint::registerModule",
   "sources": ["src"],
   "shaders": ["shaders"],
   "resources": ["res"]

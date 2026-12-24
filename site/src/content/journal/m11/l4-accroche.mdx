@@ -1,0 +1,58 @@
+---
+title: "M11 · L4 : un addon se branche tout seul"
+description: "Lot L4 du jalon M11 : l'application appelle au démarrage la fonction d'entrée de chaque addon, dans l'ordre des dépendances ; rappels par image, effets avant le tonemapping, shaders qui incluent ceux du moteur."
+jalon: M11
+lot: L4
+libelle: "L4 · Branchement au démarrage"
+ordre: 4
+etat: en relecture
+maj: 2026-12-24
+---
+
+Avec ce lot (`feat/M11-L4-accroche`), installer un addon suffit : le jeu n'a aucune ligne à écrire. Sans addon, rien ne change, ni l'image ni le
+comportement.
+
+## Ce qui change
+
+Le manifeste d'un module nomme une fonction :
+
+```json
+"entry": "fog::registerModule"
+```
+
+L'application l'appelle à sa création, avec de quoi se brancher :
+
+- **un effet** sur l'image de la scène, placé avant le bloom et le tonemapping, donc sur les couleurs d'origine ;
+- **des composants et des systèmes**, que le jeu emploie par leur nom ;
+- **des rappels** à chaque image et à la fin, à côté de ceux du jeu ;
+- **ses fichiers** : un shader d'addon peut inclure ceux du moteur, comme le bruit ou les données de l'image.
+
+## Pourquoi une liste écrite, et pas une découverte
+
+`orosmo addon` écrit la liste des fonctions dans un petit fichier C++, compilé avec le jeu. Le programme n'ouvre aucune bibliothèque et ne cherche
+rien par son nom pendant qu'il tourne. Le seul coût d'un addon est celui de ses propres appels, une fois au démarrage ou une fois par image.
+
+## Quand la carte graphique ne suit pas
+
+Un addon peut avoir besoin d'une capacité que la machine n'a pas. Il le dit, et le jeu démarre sans lui, avec un avertissement ; les addons qui en
+dépendent sont laissés de côté aussi. Toute autre erreur arrête le démarrage, avec le nom de l'addon : une panne cachée serait pire.
+
+## Garder la main
+
+Un jeu peut démarrer un addon quand il le veut, par exemple à l'entrée d'un niveau :
+
+```cpp
+settings.manualModules = {"fog"};
+// plus tard
+app.startModule("fog");
+```
+
+## Vérifié
+
+Cinq tests, sous OpenGL et Vulkan : ordre et rappels, démarrage à la main, capacité absente, fichiers et shaders, place de l'effet avant le
+tonemapping. L'essai de bout en bout vérifie qu'un addon installé démarre dans un vrai projet.
+
+## Limites
+
+Un addon qui échoue après s'être branché à moitié n'est pas défait (G1506). Il n'y a pas d'arrêt d'un addon en cours de jeu (G1507) : il se désactive
+par ses propres réglages.

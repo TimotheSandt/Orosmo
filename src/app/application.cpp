@@ -1,5 +1,6 @@
 // Façade d'application (A75.1, reste d'A75.9 ; A79 lot L13) : voir include/orosmo/app/application.hpp.
 #include <orosmo/app/application.hpp>
+#include <orosmo/app/module.hpp>
 
 #include "application_lightmaps.hpp"
 
@@ -556,6 +557,8 @@ struct Application::Impl
     core::SteadyClock steadyClock;
     std::optional<core::FrameTimer> timer;
 
+    // M11 : modules démarrés, dans l'ordre. Détruits avant le jeu, l'interface et le périphérique, comme les rappels ci-dessous.
+    std::vector<std::unique_ptr<ModuleContext>> modules;
     std::shared_ptr<UpdateCallback> onUpdate;
     // Par pointeur partagé : l'appelant en tient une référence, un rappel peut se remplacer sans se détruire en cours d'appel,
     // et son état (lambda `mutable`) reste d'une image à l'autre.
@@ -680,9 +683,10 @@ struct Application::Impl
 
         renderer::ShaderLibraryConfig shaderConfig;
         shaderConfig.cacheDirectory = shaderCacheDirectory(settings);
-        context = renderer::RenderContext::create(
-            *device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory,
-            std::move(shaderConfig));
+        const fs::path shaderDirectory = settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory;
+        // M11 : un shader rangé ailleurs (addon) inclut ceux du moteur ; un fichier du même dossier passe toujours d'abord.
+        shaderConfig.includeRoots = {shaderDirectory, shaderDirectory.parent_path() / "include"};
+        context = renderer::RenderContext::create(*device, shaderDirectory, std::move(shaderConfig));
         auto createdScene = renderer::SceneRenderer::create(*context);
         if (!createdScene)
             return makeError(createdScene.error().code, "scene renderer: " + createdScene.error().message);
@@ -1469,19 +1473,97 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
 
     if (auto created = impl->createUi(); !created)
         return std::unexpected(created.error());
-    if (auto started = impl->startGame(); !started)
+    std::unique_ptr<Application> application(new Application(std::move(impl)));
+    Impl &made = *application->impl_;
+    if (auto modules = application->startProjectModules(); !modules) // M11 : avant le jeu, qui peut employer leurs composants
+        return std::unexpected(modules.error());
+    if (auto started = made.startGame(); !started)
         return std::unexpected(started.error());
 
-    if (impl->ui)
+    if (made.ui)
     {
         ViewHostSettings views = s.views;
-        views.game = impl->game ? &*impl->game : nullptr;
-        impl->views = std::make_unique<ViewHost>(*impl->ui, std::move(views));
+        views.game = made.game ? &*made.game : nullptr;
+        made.views = std::make_unique<ViewHost>(*made.ui, std::move(views));
     }
 
-    impl->applyCommandLineEffects(); // REN-20 : avant le jeu et ses premiers maillages (le flou et le TAAU écrivent le mouvement)
-    impl->timer.emplace(s.clock != nullptr ? *s.clock : impl->steadyClock, s.maxFrameDelta);
-    return std::unique_ptr<Application>(new Application(std::move(impl)));
+    made.applyCommandLineEffects(); // REN-20 : avant le jeu et ses premiers maillages (le flou et le TAAU écrivent le mouvement)
+    made.timer.emplace(s.clock != nullptr ? *s.clock : made.steadyClock, s.maxFrameDelta);
+    return application;
+}
+
+core::Result<> Application::startProjectModules()
+{
+    const auto manual = [&](std::string_view name)
+    { return std::ranges::find(impl_->settings.manualModules, name) != impl_->settings.manualModules.end(); };
+    for (const ModuleEntry &entry : projectModules())
+    {
+        if (manual(entry.name))
+            continue;
+        const char *missing = nullptr;
+        for (const char *dependency : entry.dependencies)
+        {
+            if (manual(dependency))
+                return makeError(ErrorCode::kInvalidArgument, std::string("module ") + entry.name + " depends on " + dependency +
+                                                                  ", which the program starts itself: name it in manualModules too");
+            if (!moduleStarted(dependency))
+                missing = dependency;
+        }
+        if (missing != nullptr)
+        {
+            LOG_WARNING("Module ", entry.name, " not started: it depends on ", missing, ", which this device does not support");
+            continue;
+        }
+        auto started = startModule(entry.name);
+        if (!started && started.error().code == ErrorCode::kUnsupported)
+            LOG_WARNING(started.error().message, " (left out)");
+        else if (!started)
+            return started;
+    }
+    return {};
+}
+
+core::Result<> Application::startModule(std::string_view name)
+{
+    const auto modules = projectModules();
+    const auto entry = std::ranges::find(modules, name, [](const ModuleEntry &e) { return std::string_view(e.name); });
+    const std::string label = "module " + std::string(name);
+    if (entry == modules.end())
+        return makeError(ErrorCode::kNotFound, label + ": not in this program (see `orosmo addon list`)");
+    if (moduleStarted(name))
+        return makeError(ErrorCode::kAlreadyExists, label + ": already started");
+    for (const char *dependency : entry->dependencies)
+        if (!moduleStarted(dependency))
+            return makeError(ErrorCode::kInvalidArgument, label + ": " + dependency + ", which it depends on, is not started");
+    auto context = std::make_unique<ModuleContext>(*this, std::string(name), impl_->resourceDirectory / "addons" / name);
+    if (auto registered = entry->registerModule(*context); !registered)
+        return makeError(registered.error().code, label + ": " + registered.error().message);
+    impl_->modules.push_back(std::move(context));
+    LOG_INFO("Module started: ", name);
+    return {};
+}
+
+bool Application::moduleStarted(std::string_view name) const noexcept
+{
+    return std::ranges::any_of(impl_->modules, [&](const auto &module) { return module->name() == name; });
+}
+
+core::Result<renderer::RenderFeature *> Application::addSceneFeature(std::unique_ptr<renderer::RenderFeature> feature)
+{
+    Impl &s = *impl_;
+    if (feature == nullptr)
+        return makeError(ErrorCode::kInvalidArgument, "addSceneFeature: no feature");
+    if (s.bloom != nullptr || s.bloomTonemap != nullptr || s.hdrTonemap != nullptr)
+    {
+        if (auto made = s.ensurePost("addSceneFeature"); !made)
+            return std::unexpected(made.error());
+    }
+    auto added = s.scene->addFeature(std::move(feature));
+    if (!added)
+        return added;
+    if (auto moved = s.reappendBloomAndTonemap(); !moved)
+        return std::unexpected(moved.error());
+    return added;
 }
 
 int Application::main(int argc, char **argv, ApplicationSettings settings, const SetupCallback &setup)
@@ -1545,6 +1627,9 @@ bool Application::run()
     }
     if (const auto callback = impl_->onExit)
         (*callback)(*this);
+    for (std::size_t i = impl_->modules.size(); i-- > 0;)
+        if (const auto callback = impl_->modules[i]->onExit_)
+            (*callback)(*this);
     // M10 bis L15 : boucle arrêtée sans passer par la limite d'images (fenêtre fermée) : rapport des images mesurées. Arrêtée
     // sur une erreur : mesure interrompue, pas de rapport (comme la démo ; revue de la PR #153).
     if (impl_->perf && impl_->perfPending && !ok)
@@ -1638,6 +1723,9 @@ core::Result<bool> Application::frame()
     time.simulationStep = s.simulation->stepIndex();
 
     // 3. Logique de l'application.
+    for (std::size_t i = 0; i < s.modules.size(); ++i) // par indice : un rappel peut démarrer un module
+        if (const auto callback = s.modules[i]->onUpdate_)
+            (*callback)(*this, time);
     if (s.onUpdate)
         (*std::shared_ptr(s.onUpdate))(*this, time);
 
@@ -1775,6 +1863,14 @@ core::Result<bool> Application::frame()
     {
         if (auto drawn = s.system->draw(*s.scene, s.camera); !drawn)
             ok = std::unexpected(drawn.error());
+    }
+    for (std::size_t i = 0; ok && i < s.modules.size(); ++i)
+    {
+        if (const auto callback = s.modules[i]->onRender_)
+        {
+            RenderFrame render{*s.scene, s.camera, *encoder, size};
+            ok = (*callback)(*this, render);
+        }
     }
     if (ok && s.onRender)
     {

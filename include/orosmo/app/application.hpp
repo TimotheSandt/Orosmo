@@ -84,6 +84,7 @@ class Gamepads;
 namespace orosmo::renderer
 {
 class SceneRenderer;
+class RenderFeature;
 class ShadowFeature;
 class SsrFeature;
 class GiFeature;
@@ -250,6 +251,9 @@ struct ApplicationSettings
 
     sim::SimulationSettings simulation{};
     std::optional<GameSource> game; // voir GameSource
+    // M11 (MOD-01) : modules du projet (`addons/`, app/module.hpp) que `create` ne démarre pas : le programme appelle `startModule`.
+    // Un module qui dépend de l'un d'eux doit y être aussi.
+    std::vector<std::string> manualModules;
     // Hôte de la vue racine (`setView`, avec `ui`) : `views.game` est remplacé par le module de jeu de l'application. Développement
     // (`OROSMO_CUI_RELOADABLE`) : `.cui` observés et commande de construction, voir `ViewHostSettings` et `defaultViews()`.
     ViewHostSettings views{};
@@ -401,6 +405,13 @@ class Application
     // Fin de `run`, avant la destruction (l'application existe encore).
     void onExit(std::function<void(Application &)> callback);
 
+    // ── Modules et addons (app/module.hpp) ────────────────────────────────────
+    // Démarre un module de `ApplicationSettings::manualModules`, hors d'une image. kNotFound : aucun module de ce nom dans le
+    // programme ; kAlreadyExists : déjà démarré ; kInvalidArgument : une de ses dépendances ne l'est pas ; sinon l'erreur de sa
+    // fonction d'entrée (il n'est alors pas démarré, et un nouvel essai est permis).
+    core::Result<> startModule(std::string_view name);
+    bool moduleStarted(std::string_view name) const noexcept;
+
     // Arrête l'avance de la simulation (`steps` = 0) ; le rendu et les rappels continuent.
     void pauseSimulation(bool paused) noexcept;
     bool simulationPaused() const noexcept;
@@ -415,6 +426,10 @@ class Application
     void setBloom(BloomMode mode) noexcept;
     BloomMode bloom() const noexcept;
     bool bloomActive() const noexcept; // appliqué à la dernière image
+    // M11 : ajoute un plugin qui modifie l'image de la scène (brouillard, effet plein écran) AVANT le bloom et le tonemapping, refaits
+    // après lui avec les mêmes réglages : avec `hdr`, il travaille sur les couleurs linéaires. `scene().addFeature` l'ajouterait
+    // après eux. Erreurs de `SceneRenderer::addFeature` (kUnsupported : capacités ; kAlreadyExists : nom pris).
+    core::Result<renderer::RenderFeature *> addSceneFeature(std::unique_ptr<renderer::RenderFeature> feature);
     // M10 L3 : réflexions écran (REN-15, `renderer::SsrFeature`). Créées et enregistrées au premier appel, hors d'une image, AVANT
     // le bloom et le tonemapping (s'ils existent déjà, ils sont refaits après elles, mêmes réglages, même état) ; rendues
     // DÉSACTIVÉES (`setEnabled(true)` les montre, `settings()` les règle). Tant qu'elles sont enregistrées, la passe de scène écrit
@@ -642,6 +657,7 @@ class Application
     struct Impl;
 
   private:
+    core::Result<> startProjectModules();
     explicit Application(std::unique_ptr<Impl> impl) noexcept;
     std::unique_ptr<Impl> impl_;
 };
