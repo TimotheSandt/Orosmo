@@ -701,23 +701,41 @@ pub fn update(project: &Path, names: &[String], engine: Option<&Path>, platform:
     Ok(out)
 }
 
-/// Paquets vcpkg que les addons demandent et que le `vcpkg.json` du jeu n'a pas encore, sans doublon.
+/// Paquets vcpkg que les addons demandent et que le `vcpkg.json` du jeu n'a pas encore, sans doublon : un paquet demandé par deux
+/// addons a les fonctions des deux ; un paquet déjà listé n'est rendu que s'il lui manque des fonctions, avec celles-ci seulement.
 pub fn missing_packages(project: &Path) -> Result<Vec<String>, String> {
     let path = project.join("vcpkg.json");
-    let listed: Vec<String> = match fs::read_to_string(&path) {
+    let name = |d: &Value| d.as_str().or_else(|| d["name"].as_str()).map(str::to_string);
+    let listed: Vec<(String, Vec<String>)> = match fs::read_to_string(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
         Ok(text) => {
             let value: Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-            let name = |d: &Value| d.as_str().or_else(|| d["name"].as_str()).map(str::to_string);
-            value["dependencies"].as_array().into_iter().flatten().filter_map(name).collect()
+            let features = |d: &Value| d["features"].as_array().into_iter().flatten().filter_map(name).collect();
+            value["dependencies"].as_array().into_iter().flatten().filter_map(|d| Some((name(d)?, features(d)))).collect()
         }
     };
-    let mut out: Vec<String> = Vec::new();
-    for port in installed(project)?.values().flat_map(|m| m.vcpkg.clone()) {
-        let name = port.split('[').next().unwrap_or(&port).to_string();
-        if !listed.contains(&name) && !out.iter().any(|o| o.split('[').next() == Some(name.as_str())) {
-            out.push(port);
+    let mut wanted: Vec<(String, Vec<String>)> = Vec::new();
+    for port in installed(project)?.values().flat_map(|m| m.vcpkg.iter()) {
+        let (name, features) = port.trim_end_matches(']').split_once('[').unwrap_or((port, ""));
+        let at = wanted.iter().position(|(n, _)| n == name).unwrap_or_else(|| {
+            wanted.push((name.to_string(), Vec::new()));
+            wanted.len() - 1
+        });
+        for feature in features.split(',').filter(|f| !f.is_empty()) {
+            if !wanted[at].1.iter().any(|f| f == feature) {
+                wanted[at].1.push(feature.to_string());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (name, mut features) in wanted {
+        let known: Vec<_> = listed.iter().filter(|(n, _)| *n == name).collect();
+        features.retain(|f| !known.iter().any(|(_, has)| has.contains(f)));
+        match (known.is_empty(), features.is_empty()) {
+            (false, true) => {}
+            (true, true) => out.push(name),
+            _ => out.push(format!("{name}[{}]", features.join(","))),
         }
     }
     Ok(out)
@@ -1252,6 +1270,14 @@ mod tests {
         assert_eq!(missing_packages(&project).unwrap(), ["fmt", "imgui[docking-experimental]", "zstd"]);
         write(&project, "vcpkg.json", r#"{"dependencies": ["fmt", {"name": "imgui", "features": ["docking-experimental"]}]}"#);
         assert_eq!(missing_packages(&project).unwrap(), ["zstd"]);
+        // Paquet déjà listé sans les fonctions demandées (revue de #224) : elles seules sont rendues ; deux addons, leur réunion.
+        write(&project, "vcpkg.json", r#"{"dependencies": ["fmt", "imgui", "zstd"]}"#);
+        assert_eq!(missing_packages(&project).unwrap(), ["imgui[docking-experimental]"]);
+        let snow = module(&root, "snow", "1.0.0", r#", "vcpkg": ["imgui[docking-experimental,freetype]"]"#);
+        add_local(&project, &[snow], PLATFORM, false).unwrap();
+        assert_eq!(missing_packages(&project).unwrap(), ["imgui[docking-experimental,freetype]"]);
+        write(&project, "vcpkg.json", r#"{"dependencies": ["fmt", {"name": "imgui", "features": [{"name": "freetype"}]}, "zstd"]}"#);
+        assert_eq!(missing_packages(&project).unwrap(), ["imgui[docking-experimental]"]);
         write(&project, "vcpkg.json", "{");
         assert!(missing_packages(&project).unwrap_err().contains("vcpkg.json"));
         fs::remove_dir_all(&root).unwrap();
