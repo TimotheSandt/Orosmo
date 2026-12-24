@@ -642,6 +642,7 @@ $(OBJ_DIR)/benchmark/%.o: $(BENCH_DIR)/%.cpp
 .PHONY: copy_res copy_libs
 
 copy_res: | $(BIN_DIR)
+	@$(call engine_clean_addons,$(BIN_DIR)/res)
 ifeq ($(ENGINE_OS),Windows)
 	@if [ -d "$(RES_DIR)" ]; then mkdir -p "$(BIN_DIR)/res"; powershell -NoProfile -Command "Copy-Item -Path '$(RES_DIR)/*' -Destination '$(BIN_DIR)/res' -Recurse -Force"; fi
 	@if [ -n "$(SHADER_DIR)" ] && [ -d "$(SHADER_DIR)" ]; then mkdir -p "$(BIN_DIR)/res/shader"; powershell -NoProfile -Command "Copy-Item -Path '$(SHADER_DIR)/*' -Destination '$(BIN_DIR)/res/shader' -Recurse -Force"; fi
