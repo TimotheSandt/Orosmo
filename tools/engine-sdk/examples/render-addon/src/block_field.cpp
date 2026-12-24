@@ -79,7 +79,13 @@ class BlockFieldFeature final : public rd::RenderFeature
         return feature;
     }
 
-    std::string name() const override { return "block-field"; }
+    static constexpr const char *kName = "block-field";
+    std::string name() const override { return kName; }
+    // Looked for at each frame: the game may have removed the feature (SceneRenderer::removeFeature).
+    static BlockFieldFeature *of(app::Application &application)
+    {
+        return dynamic_cast<BlockFieldFeature *>(application.scene().findFeature(kName));
+    }
     bool supports(const rhi::Capabilities &capabilities) const noexcept override { return supportedBy(capabilities); }
 
     // The field to show from now on. Cheap: called at each frame, it only notes what changed.
@@ -303,15 +309,20 @@ core::Result<> registerModule(app::ModuleContext &module)
     auto added = application.scene().addFeature(std::move(*made));
     if (!added)
         return std::unexpected(added.error());
-    auto *feature = static_cast<BlockFieldFeature *>(*added);
     module.onUpdate(
-        [feature, type = *type](app::Application &self, const app::FrameTime &)
+        [type = *type](app::Application &self, const app::FrameTime &)
         {
             Field field;
             self.world().view(type).each([&](orosmo::scene::Entity, const Field &chosen) { field = chosen; });
-            feature->set(field);
+            if (auto *feature = BlockFieldFeature::of(self))
+                feature->set(field);
         });
-    module.onRender([feature](app::Application &, app::RenderFrame &frame) { return feature->draw(frame); });
+    module.onRender(
+        [](app::Application &self, app::RenderFrame &frame)
+        {
+            auto *feature = BlockFieldFeature::of(self);
+            return feature != nullptr ? feature->draw(frame) : core::Result<>();
+        });
     return {};
 }
 
