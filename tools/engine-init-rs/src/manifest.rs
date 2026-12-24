@@ -367,15 +367,17 @@ pub fn parse(source: &str) -> Result<(Manifest, Vec<Problem>), Vec<Problem>> {
     let vcpkg = list(&o, "vcpkg", "vcpkg", vcpkg_port, &mut p);
     let authors = list(&o, "authors", "authors", not_empty, &mut p);
 
+    // Une liste vide ne compte pas ; une valeur du mauvais type a déjà son erreur.
+    let empty = |key: &str| o.get(key).is_none_or(|v| v.as_array().is_some_and(Vec::is_empty));
     let content = ["include", "sources", "libs", "shaders", "resources"];
-    if !content.iter().any(|k| o.contains_key(*k)) {
+    if content.iter().all(|k| empty(k)) {
         p.error(FILE_NAME, format!("nothing to install: expected at least one of {}", content.join(", ")));
     }
-    if !entry.is_empty() && !o.contains_key("sources") && !o.contains_key("libs") {
+    if !entry.is_empty() && empty("sources") && empty("libs") {
         p.error("entry", format!("\"{entry}\" is defined nowhere: the module has neither sources nor libs"));
     }
     // Une archive C++ n'est utilisable qu'avec le moteur exact qui a servi à la construire (disposition des classes, code inline).
-    if o.contains_key("libs") && !engine_text.is_empty() && !is_exact(&engine) {
+    if !empty("libs") && !engine_text.is_empty() && !is_exact(&engine) {
         p.error("engine", format!("\"{engine_text}\": a module with prebuilt archives (libs) needs one exact engine version, like \"=0.11.0\""));
     }
 
@@ -641,6 +643,9 @@ mod tests {
             assert_eq!(error_places(with(&format!(r#""sources": ["src"], "entry": "{bad}""#))), ["entry"], "{bad}");
         }
         assert_eq!(error_places(with(r#""include": ["include"], "entry": "fog::start""#)), ["entry"]);
+        // Des listes vides ne définissent ni n'installent rien.
+        assert_eq!(error_places(with(r#""include": ["include"], "sources": [], "entry": "fog::start""#)), ["entry"]);
+        assert_eq!(error_places(with(r#""sources": [], "libs": [], "resources": []"#)), ["module.json"]);
     }
 
     #[test]
