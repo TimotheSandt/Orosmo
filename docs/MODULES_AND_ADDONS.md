@@ -5,8 +5,8 @@ moteur. Un **addon** est un module distribué à part ; un module **livré avec 
 `docs/05` ; décisions : `docs/QUESTIONS.md`, A167.
 
 **État** : un module se vérifie (L1), s'installe dans un projet (L2), se compile et se lie avec le jeu (L3), et se branche tout seul au
-démarrage (L4). Il s'empaquette pour être partagé, ou se livre avec le moteur (L5). À venir : les adresses Internet, `update` et les paquets
-vcpkg (L6).
+démarrage (L4). Il s'empaquette pour être partagé, ou se livre avec le moteur (L5) ; il s'installe aussi depuis une adresse, et se met à jour (L6).
+Un registre d'addons viendra avec M12.
 
 ## Le dossier d'un module
 
@@ -133,6 +133,27 @@ changements. Il refuse tant que les modules ne vont pas ensemble (dépendance ma
 manque d'abord. C'est aussi la façon d'écrire un addon directement dans un jeu : créer `addons/<nom>/`, puis `sync`.
 
 Une archive a son `module.json` à la racine, ou dans son unique dossier de tête. Un chemin qui sortirait du dossier d'installation est refusé.
+
+## Depuis une adresse, et mise à jour
+
+```bash
+orosmo addon add https://example.org/orosmo-addon-fog-1.0.0.zip --sha256 03f404…
+orosmo addon update          # tous les addons, ou ceux qu'on nomme
+```
+
+- **Adresse** : `https://` seulement. Elle est écrite dans `orosmo.lock` : une adresse avec un nom d'utilisateur ou un mot de passe est refusée.
+- **Empreinte** : `--sha256` compare l'archive à l'empreinte publiée par l'auteur, donnée par `orosmo addon pack`. Sans elle, l'outil affiche celle
+  de l'archive reçue. Le code d'un addon tourne dans votre jeu avec tous ses droits : n'installez que ce dont vous connaissez l'auteur.
+- **Taille** : une archive de plus de 256 Mio, ou de plus de 1 Gio ou 20 000 fichiers une fois extraite, est refusée.
+- **`update`** reprend chaque addon à sa provenance : son adresse, ou le moteur du projet. Une adresse sans version (« dernière version ») donne
+  donc la nouvelle. Un addon venu d'un fichier local est laissé, avec un message. Les mêmes règles qu'à l'installation s'appliquent, et des
+  fichiers identiques ne sont pas réécrits : rien n'est recompilé.
+
+## Paquets vcpkg
+
+`"vcpkg": ["fmt", "imgui[docking-experimental]"]` : `add` et `update` ajoutent au jeu ceux qui lui manquent, par `make add-dep` (`vcpkg.json`,
+installation, options de liaison dans `config.mk`). Si vcpkg n'est pas là, les addons restent installés et l'outil donne la commande à
+relancer. Retirer un addon ne retire pas ses paquets : le jeu peut s'en servir.
 
 ## Partager un module
 

@@ -34,11 +34,12 @@ Projets
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
 Addons
-  orosmo addon add <dossier|zip|nom>… [-C projet] [--force]
+  orosmo addon add <dossier|zip|adresse|nom>… [-C projet] [--force] [--sha256 empreinte]
                                                  installe des modules dans addons/ du projet, tous ou aucun ;
                                                  un nom prend un module livré avec le moteur
   orosmo addon list [--available] [-C projet] [--json]
                                                  addons du projet, ou modules livrés avec son moteur
+  orosmo addon update [nom…] [-C projet] [--force]   reprend les addons au moteur ou à leur adresse
   orosmo addon remove <nom> [-C projet] [--force]
   orosmo addon sync [-C projet]                  accorde orosmo.lock à addons/ après un changement à la main
   orosmo addon pack [dossier] [-o dossier]       écrit orosmo-addon-<nom>-<version>.zip, pour partager un module
@@ -173,6 +174,16 @@ n'est installé. `--force` passe outre, sauf si le module lui-même est fautif.
 
 L'addon est compilé avec le jeu à la prochaine construction ; il suffit d'inclure son en-tête. Un projet créé avant la 0.11 a d'abord besoin
 d'`orosmo update`.
+
+Un addon s'installe aussi depuis une adresse `https://`, écrite dans `orosmo.lock`. `--sha256` vérifie l'archive avec l'empreinte donnée par son
+auteur. `orosmo addon update` reprend chaque addon à sa provenance.
+
+```bash
+orosmo addon add https://example.org/orosmo-addon-fog-1.0.0.zip --sha256 03f404…
+orosmo addon update
+```
+
+Le code d'un addon tourne dans votre jeu avec tous ses droits : n'installez que ce dont vous connaissez l'auteur.
 
 Pour partager un module, `orosmo addon pack fog` écrit une archive que `orosmo addon add` sait installer, et donne son empreinte SHA-256.
 
@@ -370,5 +381,5 @@ exemple de forme.
 
 ## Limites
 
-Un addon s'installe depuis un dossier ou une archive, pas encore depuis une adresse Internet. Windows et macOS ne sont pas vérifiés (G216 dans
+Il n'y a pas encore de registre d'addons à parcourir (jalon M12). Windows et macOS ne sont pas vérifiés (G216 dans
 [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Voir [État du moteur](/projet/etat/).
