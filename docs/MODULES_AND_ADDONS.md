@@ -150,10 +150,13 @@ Un module rangé dans `modules/<nom>/` du dépôt du moteur part dans chaque rel
 
 ```bash
 orosmo addon list --available   # modules du moteur de ce projet
-orosmo addon add grain
+orosmo addon add film-grain
 ```
 
-Il est alors copié dans `addons/`, comme un addon : même format, même façon de se brancher, et un projet neuf reste générique. `orosmo update`
+Le premier est `film-grain`, un grain de film : son dossier `modules/film-grain/` est aussi l'exemple à copier pour écrire le vôtre (shader,
+texture, composant, rappel).
+
+Un module ajouté par son nom est copié dans `addons/`, comme un addon : même format, même façon de se brancher, et un projet neuf reste générique. `orosmo update`
 fait suivre ces modules au nouveau moteur, sauf ceux que vous avez changés, qu'il garde et signale ; il prévient aussi pour un addon que le
 nouveau moteur ne convient plus. Un dossier ou une archive du même nom dans le dossier courant passe avant le module du moteur.
 
