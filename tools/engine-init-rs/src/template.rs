@@ -8,6 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::home::orosmo_home;
+use crate::install::replace_dir;
 use crate::{is_orosmo_project, is_text_file, manifest, project, render};
 
 pub const STARTER: &str = "starter";
@@ -278,24 +279,6 @@ fn add(home: &Path, name: &str, project: &Path, force: bool) -> Result<(), Strin
     println!("Template \"{name}\" saved ({} files in {})", files.len(), dest.display());
     println!("  orosmo init <project> --template {name}");
     println!("  orosmo template set-default {name}   # used without --template");
-    Ok(())
-}
-
-/// Met `new` à la place de `dest`. L'ancien est mis de côté et n'est effacé qu'après : un échec le remet.
-fn replace_dir(new: &Path, dest: &Path) -> Result<(), String> {
-    let old = new.with_extension("old");
-    let had_old = dest.exists();
-    if had_old {
-        fs::rename(dest, &old).map_err(|e| format!("failed to replace {}: {e}", dest.display()))?;
-    }
-    if let Err(e) = fs::rename(new, dest) {
-        let kept = if had_old { fs::rename(&old, dest) } else { Ok(()) };
-        let lost = kept.err().map(|e| format!("; the previous one is in {} ({e})", old.display())).unwrap_or_default();
-        return Err(format!("failed to create {}: {e}{lost}", dest.display()));
-    }
-    if had_old {
-        let _ = fs::remove_dir_all(&old);
-    }
     Ok(())
 }
 

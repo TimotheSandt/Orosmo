@@ -1,20 +1,94 @@
-//! `orosmo addon …` : modules et addons (M11). Ici : `check` (MOD-01).
+//! `orosmo addon …` : modules et addons (M11). `check` vérifie un module (MOD-01) ; les autres agissent sur ceux d'un projet
+//! (MOD-03, `addon_set.rs`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use semver::Version;
 use serde_json::json;
 
+use crate::addon_set::{self, State};
 use crate::manifest::{self, FILE_NAME, Level, Manifest, Problem};
 
-const USAGE: &str = "usage: orosmo addon check [dir] [--json]";
+const USAGE: &str = "usage: orosmo addon add <folder|zip>... | list | remove <name> | sync [-C project] | check [dir]";
 
-pub fn cmd_addon(args: &[String], engine_version: &str) -> Result<i32, String> {
-    match args.first().map(String::as_str) {
-        Some("check") => cmd_check(&args[1..], engine_version),
-        Some(other) => Err(format!("unknown addon command: {other}\n{USAGE}")),
-        None => Err(USAGE.to_string()),
+pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Result<i32, String> {
+    let Some((command, rest)) = args.split_first() else { return Err(USAGE.to_string()) };
+    if command == "check" {
+        return cmd_check(rest, engine_version);
     }
+    let mut args = rest.to_vec();
+    let force = crate::take_flag(&mut args, "--force");
+    let json_mode = crate::take_flag(&mut args, "--json");
+    let dir = crate::take_value(&mut args, "-C", "a project directory")?.unwrap_or_else(|| ".".to_string());
+    let project = Path::new(&dir);
+    crate::reject_unknown_options(&args, "addon")?;
+    if !["add", "list", "remove", "sync"].contains(&command.as_str()) {
+        return Err(format!("unknown addon command: {command}\n{USAGE}"));
+    }
+    if (json_mode && command != "list") || (force && !["add", "remove"].contains(&command.as_str())) {
+        return Err(format!("this option does not apply to addon {command}"));
+    }
+    if !crate::is_orosmo_project(project) {
+        return Err(format!("{} is not an Orosmo project (give it with -C)", project.display()));
+    }
+    match (command.as_str(), args.as_slice()) {
+        ("add", sources) if !sources.is_empty() => {
+            let sources: Vec<PathBuf> = sources.iter().map(PathBuf::from).collect();
+            addon_set::add(project, &sources, platform, force)?.iter().for_each(|l| println!("{l}"));
+        }
+        ("list", []) => print!("{}", list(project, json_mode)?),
+        ("remove", [name]) => {
+            addon_set::remove(project, name, force)?;
+            println!("{name}: removed");
+        }
+        ("sync", []) => {
+            let changes = addon_set::sync(project)?;
+            changes.iter().for_each(|l| println!("{l}"));
+            println!("{}: {}", addon_set::LOCK_NAME, if changes.is_empty() { "up to date" } else { "updated" });
+        }
+        _ => return Err(USAGE.to_string()),
+    }
+    Ok(0)
+}
+
+fn list(project: &Path, json_mode: bool) -> Result<String, String> {
+    let set = addon_set::installed(project)?;
+    let lock = addon_set::read_lock(project)?;
+    let engine = addon_set::project_engine(project);
+    let mut rows = Vec::new();
+    for m in set.values() {
+        let state = match addon_set::state(project, m, &lock)? {
+            State::Ok => "ok",
+            State::Modified => "modified",
+            State::Unlisted => "unlisted",
+        };
+        rows.push((m, state, engine.as_ref().map(|v| m.engine.matches(v))));
+    }
+    let missing: Vec<&String> = lock.keys().filter(|n| !set.contains_key(*n)).collect();
+    if json_mode {
+        let addons: Vec<_> = rows
+            .iter()
+            .map(|(m, state, compatible)| {
+                json!({"name": m.name, "version": m.version.to_string(), "title": m.title, "state": state,
+                       "engine": m.engine.to_string(), "engineCompatible": compatible, "source": lock.get(&m.name).map(|l| l.source.clone())})
+            })
+            .collect();
+        let value = json!({"addons": addons, "missing": missing, "conflicts": addon_set::conflicts(&set)});
+        return Ok(serde_json::to_string_pretty(&value).map_err(|e| e.to_string())? + "\n");
+    }
+    let mut out = String::new();
+    for (m, state, compatible) in &rows {
+        let note = match *state {
+            "modified" => "  changed by hand (`orosmo addon sync` accepts it)",
+            "unlisted" => "  not in orosmo.lock (`orosmo addon sync` adds it)",
+            _ => "",
+        };
+        let engine = if *compatible == Some(false) { format!("  needs the engine {}", m.engine) } else { String::new() };
+        out += &format!("{:<24} {:<10}{note}{engine}\n", m.name, m.version.to_string());
+    }
+    out.extend(missing.iter().map(|n| format!("{n:<24} missing from addons/ (`orosmo addon sync` forgets it)\n")));
+    out.extend(addon_set::conflicts(&set).iter().map(|c| format!("error: {c}\n")));
+    Ok(if out.is_empty() { "no addon in this project\n".to_string() } else { out })
 }
 
 /// Lit et vérifie le module du dossier `root` : le manifeste, puis ses fichiers si le manifeste se lit.
@@ -106,17 +180,17 @@ mod tests {
         // Sans module.json : une erreur qui nomme le fichier, code 1.
         let (none, problems) = check(&root);
         assert!(none.is_none() && problems.len() == 1 && problems[0].place == FILE_NAME, "{problems:?}");
-        assert_eq!(cmd_addon(&args(&["check"]), "0.11.2"), Ok(1));
+        assert_eq!(cmd_addon(&args(&["check"]), "0.11.2", "linux-x64"), Ok(1));
 
         let text = r#"{"schema": 1, "name": "fog", "version": "1.2.0", "engine": "^0.11", "description": "Fog", "license": "MIT",
                        "sources": ["src"], "dependencies": {"noise": "^1.0"}}"#;
         fs::write(root.join(FILE_NAME), text).unwrap();
-        assert_eq!(cmd_addon(&args(&["check"]), "0.11.2"), Ok(1)); // src/ absent
+        assert_eq!(cmd_addon(&args(&["check"]), "0.11.2", "linux-x64"), Ok(1)); // src/ absent
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/fog.cpp"), "").unwrap();
-        assert_eq!(cmd_addon(&args(&["check", "--json"]), "0.11.2"), Ok(0));
+        assert_eq!(cmd_addon(&args(&["check", "--json"]), "0.11.2", "linux-x64"), Ok(0));
         // Un moteur incompatible se lit dans le rapport, sans rendre le module fautif.
-        assert_eq!(cmd_addon(&args(&["check"]), "0.12.0"), Ok(0));
+        assert_eq!(cmd_addon(&args(&["check"]), "0.12.0", "linux-x64"), Ok(0));
 
         let (m, problems) = check(&root);
         let json: serde_json::Value = serde_json::from_str(&report(true, m.as_ref(), Some(true), &problems)).unwrap();
@@ -129,9 +203,9 @@ mod tests {
     #[test]
     fn unknown_commands_and_options_are_refused() {
         let args = |a: &[&str]| -> Vec<String> { a.iter().map(|s| s.to_string()).collect() };
-        assert!(cmd_addon(&args(&[]), "0.11.0").is_err());
-        assert!(cmd_addon(&args(&["chek"]), "0.11.0").unwrap_err().contains("chek"));
-        assert!(cmd_addon(&args(&["check", "--strict"]), "0.11.0").is_err());
-        assert!(cmd_addon(&args(&["check", "a", "b"]), "0.11.0").is_err());
+        assert!(cmd_addon(&args(&[]), "0.11.0", "linux-x64").is_err());
+        assert!(cmd_addon(&args(&["chek"]), "0.11.0", "linux-x64").unwrap_err().contains("chek"));
+        assert!(cmd_addon(&args(&["check", "--strict"]), "0.11.0", "linux-x64").is_err());
+        assert!(cmd_addon(&args(&["check", "a", "b"]), "0.11.0", "linux-x64").is_err());
     }
 }
