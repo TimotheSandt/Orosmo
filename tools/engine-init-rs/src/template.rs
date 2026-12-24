@@ -95,8 +95,14 @@ pub fn engine_version(dir: &Path) -> Option<String> {
     project::read_orosmo_version(&fs::read_to_string(dir.join("config.mk")).ok()?)
 }
 
-/// Fichiers de `root` à copier (chemins relatifs), triés. Un lien symbolique est refusé : sa cible n'irait pas avec la copie.
-fn files_to_copy(root: &Path) -> Result<Vec<PathBuf>, String> {
+/// Fichiers d'un projet à copier : tous, sauf `NOT_COPIED` et les dossiers cachés de sa racine (.git, .vscode, .cache…).
+fn files_to_copy(project: &Path) -> Result<Vec<PathBuf>, String> {
+    files_under(project, |name, is_dir| NOT_COPIED.contains(&name) || (is_dir && name.starts_with('.')))
+}
+
+/// Fichiers sous `root` (chemins relatifs), triés, sauf ce que `skip(nom, dossier)` écarte à sa racine et tout `.git`
+/// (sous-module). Un lien symbolique est refusé : sa cible n'irait pas avec la copie.
+fn files_under(root: &Path, skip: impl Fn(&str, bool) -> bool) -> Result<Vec<PathBuf>, String> {
     let mut out = Vec::new();
     let mut todo = vec![PathBuf::new()];
     while let Some(dir) = todo.pop() {
@@ -106,8 +112,7 @@ fn files_to_copy(root: &Path) -> Result<Vec<PathBuf>, String> {
             let entry = entry.map_err(|e| format!("cannot read {}: {e}", full.display()))?;
             let name = entry.file_name().to_string_lossy().into_owned();
             let kind = entry.file_type().map_err(|e| format!("cannot read {}: {e}", entry.path().display()))?;
-            // Dossiers cachés à la racine : .git, .vscode, .cache… ; .git aussi plus bas (sous-module).
-            if name == ".git" || (at_root && (NOT_COPIED.contains(&name.as_str()) || (kind.is_dir() && name.starts_with('.')))) {
+            if name == ".git" || (at_root && skip(&name, kind.is_dir())) {
                 continue;
             }
             let rel = dir.join(entry.file_name());
@@ -162,8 +167,9 @@ fn demo_plan(engine: &Path) -> Result<Plan, String> {
     }
     let mut plan = Plan::new();
     // Le res/ d'un projet remplace celui du moteur : on y met d'abord la police et les thèmes du moteur.
-    for (from, to) in [(engine.join("res"), "res"), (example.clone(), "")] {
-        for rel in files_to_copy(&from)? {
+    // Le README de l'exemple parle du dépôt du moteur : seuls ces dossiers vont dans le projet.
+    for (from, to) in [(engine.join("res"), "res"), (example.join("res"), "res"), (example.join("assets"), "assets"), (example.join("src"), "src")] {
+        for rel in files_under(&from, |_, _| false)? {
             let dest = Path::new(to).join(&rel);
             plan.retain(|(d, _)| *d != dest);
             plan.push((dest, from.join(rel)));
@@ -265,19 +271,31 @@ fn add(home: &Path, name: &str, project: &Path, force: bool) -> Result<(), Strin
         let source = project.join(rel);
         write_file(&tmp.join(rel), &read_file(&source)?, &source)
     });
-    let moved = copied.and_then(|()| {
-        if dest.exists() {
-            fs::remove_dir_all(&dest).map_err(|e| format!("failed to replace {}: {e}", dest.display()))?;
-        }
-        fs::rename(&tmp, &dest).map_err(|e| format!("failed to create {}: {e}", dest.display()))
-    });
-    if moved.is_err() {
+    if let Err(e) = copied.and_then(|()| replace_dir(&tmp, &dest)) {
         let _ = fs::remove_dir_all(&tmp);
+        return Err(e);
     }
-    moved?;
     println!("Template \"{name}\" saved ({} files in {})", files.len(), dest.display());
     println!("  orosmo init <project> --template {name}");
     println!("  orosmo template set-default {name}   # used without --template");
+    Ok(())
+}
+
+/// Met `new` à la place de `dest`. L'ancien est mis de côté et n'est effacé qu'après : un échec le remet.
+fn replace_dir(new: &Path, dest: &Path) -> Result<(), String> {
+    let old = new.with_extension("old");
+    let had_old = dest.exists();
+    if had_old {
+        fs::rename(dest, &old).map_err(|e| format!("failed to replace {}: {e}", dest.display()))?;
+    }
+    if let Err(e) = fs::rename(new, dest) {
+        let kept = if had_old { fs::rename(&old, dest) } else { Ok(()) };
+        let lost = kept.err().map(|e| format!("; the previous one is in {} ({e})", old.display())).unwrap_or_default();
+        return Err(format!("failed to create {}: {e}{lost}", dest.display()));
+    }
+    if had_old {
+        let _ = fs::remove_dir_all(&old);
+    }
     Ok(())
 }
 
@@ -386,6 +404,10 @@ mod tests {
         write(&source, "src/new.cpp", "x");
         add(&home, "mine", &source, true).unwrap();
         assert!(home.join("templates/mine/src/new.cpp").is_file());
+        // Un remplacement qui échoue garde l'ancien, et rien ne traîne.
+        assert!(replace_dir(&home.join("absent"), &home.join("templates/mine")).is_err());
+        assert!(home.join("templates/mine/src/new.cpp").is_file());
+        assert_eq!(fs::read_dir(home.join("templates")).unwrap().count(), 1);
         assert!(named(Some("nope")).unwrap_err().contains("demo, mine"));
 
         // Défaut : choisi, montré, puis remis à `starter` quand son modèle est retiré.
@@ -413,6 +435,7 @@ mod tests {
         for (f, text) in [
             ("res/fonts/a.ttf", "font"), ("res/themes/dark.json", "engine"), ("examples/complet/res/themes/dark.json", "example"),
             ("examples/complet/res/sons/a.ogg", "ogg"), ("examples/complet/src/main.cpp", "main"), ("examples/complet/assets/b.json", "{}"),
+            ("examples/complet/README.md", "make exemple"), ("examples/complet/src/build/c.cpp", "c"),
         ] {
             write(&engine, f, text);
         }
@@ -421,8 +444,11 @@ mod tests {
         let mut rights = fs::metadata(&theme).unwrap().permissions();
         rights.set_readonly(true);
         fs::set_permissions(&theme, rights.clone()).unwrap();
+        // Sur place, dans un dépôt qui a déjà son README.
         let dir = root.join("game");
+        write(&dir, "README.md", "mine");
         create_demo(&engine, &dir).unwrap();
+        assert_eq!((read(&dir, "README.md").as_str(), read(&dir, "src/build/c.cpp").as_str()), ("mine", "c"));
         assert_eq!((read(&dir, "res/fonts/a.ttf").as_str(), read(&dir, "res/themes/dark.json").as_str()), ("font", "example"));
         assert_eq!((read(&dir, "src/main.cpp").as_str(), read(&dir, "assets/b.json").as_str()), ("main", "{}"));
         assert!(!fs::metadata(dir.join("res/themes/dark.json")).unwrap().permissions().readonly());

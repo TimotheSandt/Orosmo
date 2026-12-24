@@ -453,7 +453,11 @@ fn init_project(home: Option<&Path>, given: Option<&str>, dir_arg: Option<&str>,
         // Échec d'acquisition : le premier dossier créé par cet appel est retiré — le dossier du projet, ou le premier
         // parent absent créé par `-C` avec lui (jamais un dossier qui existait déjà, `init` sur place).
         let cleanup = created_root.or_else(|| (!dir_pre_existed).then(|| dir.clone()));
-        let v = remove_dir_on_error(cleanup.as_deref(), extract_engine(&dir, release.as_ref()))?;
+        let extracted = extract_engine(&dir, release.as_ref()).and_then(|v| match template {
+            Template::Demo => template::check_demo(&dir.join("orosmo")).map(|()| v),
+            _ => Ok(v),
+        });
+        let v = remove_dir_on_error(cleanup.as_deref(), extracted)?;
         (v.clone(), format!("{v}, vendored in orosmo/"), dir.join("orosmo"))
     } else {
         let home = home.map_or_else(orosmo_home, |h| Ok(h.to_path_buf()))?;
@@ -1791,6 +1795,8 @@ mod tests {
         // Le paquet d'essai n'a pas d'exemple complet : refusé sans laisser de dossier.
         assert!(init("Four", Some("demo")).unwrap_err().contains("no complete example"));
         assert!(!root.join("Four").exists());
+        assert!(init_project(Some(&home), Some("Five"), Some(&base), true, Some("demo")).unwrap_err().contains("no complete example"));
+        assert!(!root.join("Five").exists());
         let both = ["--simple", "--template", "minimal"].map(String::from);
         assert!(cmd_init(&both).unwrap_err().contains("only one"));
         fs::remove_dir_all(&root).unwrap();
