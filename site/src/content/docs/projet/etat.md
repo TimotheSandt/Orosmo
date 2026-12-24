@@ -44,9 +44,9 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
-| M. Modules et addons | 11 | 0 | 1 | 10 | |
+| M. Modules et addons | 11 | 1 | 1 | 9 | |
 | N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 177 | 105 | 20 | 34 | 11 archivés, 7 hors moteur |
+| Total | 177 | 106 | 20 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 

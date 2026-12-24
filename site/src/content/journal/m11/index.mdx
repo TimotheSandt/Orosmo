@@ -12,6 +12,7 @@ enBref:
   - "Un jeu pourra recevoir une fonction en plus, comme un effet de rendu, par une seule commande."
   - "Un addon sera compilé avec le jeu, donc aussi rapide que le code du moteur."
   - "Pour l'instant, seul le format d'un module et l'outil qui le vérifie existent."
+  - "Un nouveau jeu peut déjà partir d'un exemple complet, ou d'un de vos projets."
 ---
 
 ## Où en est le jalon
@@ -27,6 +28,7 @@ branchent au jeu, quelles versions du moteur ils acceptent, et quel addon servir
 | Lot | Ce qui change | Comment l'utiliser |
 | --- | --- | --- |
 | [L1](/journal/m11/l1-manifeste/) | Le format `module.json` et sa vérification | `orosmo addon check [dossier]` |
+| [L9](/journal/m11/l9-modeles/) | Plusieurs modèles de départ, dont vos propres projets | `orosmo init <nom> --template demo` |
 
 ## Ce qui vient ensuite
 
@@ -34,4 +36,4 @@ branchent au jeu, quelles versions du moteur ils acceptent, et quel addon servir
 2. Le compiler avec le jeu, sans rien éditer à la main.
 3. Le brancher au démarrage : plugins de rendu, composants, systèmes.
 4. Un addon pilote, testé de bout en bout par la CI, et une mesure : même vitesse que du code écrit dans le moteur.
-5. Plusieurs modèles de départ pour `orosmo init`, et un guide pour écrire un addon de rendu.
+5. Un guide pour écrire un addon de rendu.

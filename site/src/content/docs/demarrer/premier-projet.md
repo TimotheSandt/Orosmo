@@ -24,9 +24,12 @@ Le projet de démarrage ouvre une fenêtre avec un cube coloré, une lumière et
 compilation sans vcpkg, lancement sans fenêtre) est vérifié par `make e2e-init` en CI Linux.
 
 Pour un programme de départ plus court, en scènes ([API simple](/guides/application/api-simple/)) :
-`orosmo init mygame --simple`. Ses scènes sont listées dans `src/game/scenes.cpp` : en debug, une scène modifiée est
+`orosmo init mygame --template simple` (ou `--simple`). Ses scènes sont listées dans `src/game/scenes.cpp` : en debug, une scène modifiée est
 recompilée et rechargée sans fermer le jeu (F5, ou `--reload auto` à chaque enregistrement ; voir
 [Modifier les scènes en direct](/guides/application/api-simple/#modifier-les-scènes-en-direct)).
+
+Deux autres modèles existent : `--template minimal`, une scène dans un seul fichier, et `--template demo`, un jeu complet à lire et à
+modifier. Vous pouvez aussi partir d'un de vos projets : voir [`orosmo template`](/reference/commande-orosmo/#template).
 
 `orosmo init` sans nom initialise le dossier courant, qui donne son nom au projet. Quand un nom est donné, le dossier ne doit
 pas exister. Avec `-C dossier` (même écriture que `orosmo build -C`, sens de `git -C` et `make -C`), le projet est créé ou

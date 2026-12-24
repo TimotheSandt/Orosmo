@@ -17,8 +17,13 @@ Moteurs
   orosmo remove <version>                        supprime une version installée
   orosmo path <version>                          chemin du moteur (code 1 s'il n'est pas installé)
 Projets
-  orosmo init [nom] [-C dossier] [--vendor] [--simple]   crée un projet (dossier/<nom>, ou le dossier lui-même sans nom) ;
-                                                         installe le moteur au besoin (--simple : API simple)
+  orosmo init [nom] [-C dossier] [--vendor] [--template modèle] [--simple]
+                                                 crée un projet (dossier/<nom>, ou le dossier lui-même sans nom) ;
+                                                 installe le moteur au besoin
+  orosmo template list                           modèles de départ ; * : celui d'init sans --template
+  orosmo template add <nom> [projet] [--force]   enregistre un projet comme modèle
+  orosmo template remove <nom>                   supprime un de vos modèles
+  orosmo template set-default <nom>              modèle d'init sans --template
   orosmo update [chemin]                         passe le projet à la dernière version du moteur
   orosmo migrate [chemin]                        ancien projet avec orosmo/ -> moteur installé
   orosmo build [--release] [--json] [-C dossier] compile avec make (debug par défaut)
@@ -97,18 +102,48 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$(orosmo path 0.6.2)"
 | `nom` | texte | nom du dossier courant, ou du dossier `-C` | nom du projet ; le dossier `<cible>/<nom>` est créé et ne doit pas exister. Sans `nom`, le dossier cible est initialisé et donne son nom au projet. |
 | `-C dossier` | chemin | dossier courant | crée ou initialise le projet dans `dossier`, comme si la commande y était lancée (sens de `git -C` et `make -C`). Le dossier est créé s'il manque, avec ses parents ; un chemin qui existe sans être un dossier est refusé. |
 | `--vendor` | drapeau | absent | copie le moteur dans `orosmo/` du projet au lieu d'utiliser le moteur installé (mode d'avant la `v0.6.2`) |
+| `--template` | nom | `starter`, ou celui de `orosmo template set-default` | modèle de départ, voir ci-dessous |
+| `--simple` | drapeau | absent | raccourci de `--template simple` |
 | `--package` | chemin | absent | paquet local au lieu de la dernière release |
+
+| Modèle | Contenu |
+|---|---|
+| `minimal` | une scène dans un seul fichier, avec l'[API simple](/guides/application/api-simple/) |
+| `starter` | fenêtre, renderer et logique de jeu rechargée, avec [`app::Application`](/guides/application/facade/) |
+| `simple` | des scènes de l'API simple, un fichier chacune, rechargées pendant le jeu |
+| `demo` | un jeu complet : menu, scènes, réglages, sons, objets en fichiers. C'est l'exemple `examples/complet` du moteur installé |
+| le vôtre | un projet enregistré avec `orosmo template add` |
 
 Le nom ne peut pas contenir `/ \ : * ? " < > |`. Le moteur est préparé d'abord (dernière version, installée si elle manque ;
 hors ligne, la plus récente déjà installée) : un échec ne laisse pas de projet à moitié créé.
 
 | Créé | Écrit à nouveau par `update` ? |
 |---|---|
-| `src/` (projet de démarrage) | non |
+| `src/` (modèle de départ ; `demo` : aussi `assets/` et `res/`) | non |
 | `Makefile`, `.gitignore` | oui, s'ils sont intacts ; sinon confirmation `y/N` |
 | `config.mk` (avec `OROSMO_VERSION`) | `OROSMO_VERSION` et nouveaux champs seulement |
 | `config.local.mk` | non (écrit une fois) |
 | `orosmo/` (avec `--vendor` seulement) | oui, écrit par-dessus |
+
+## template
+
+`orosmo template add <nom> [projet]` (défaut : le dossier courant) copie un projet dans `$OROSMO_HOME/templates/<nom>/`. La copie prend
+les sources, les ressources et les réglages, pas ce que la compilation produit (`bin/`, `obj/`, `build/`, `Generated/`,
+`vcpkg_installed/`), ni `.git`, `config.local.mk` ou un moteur copié dans `orosmo/`. Modifier le projet ensuite ne change pas le modèle :
+`--force` l'enregistre de nouveau. Un lien symbolique est refusé.
+
+```bash
+orosmo template add base ~/jeux/MonJeu     # enregistre MonJeu sous le nom « base »
+orosmo template set-default base           # `orosmo init` part maintenant de lui
+orosmo init NouveauJeu
+```
+
+Le nouveau projet reçoit son nom dans `config.mk` (`PROJECT_NAME`, `PACKAGE`) et garde **la version du moteur du modèle**, avec laquelle il
+se compile ; `orosmo update` le fait avancer. Vos sources ne sont pas modifiées, sauf un texte qui contient `{{PROJECT_NAME}}`,
+remplacé par le nom. Dans un dossier qui a déjà un des fichiers du modèle, `init` refuse et n'écrit rien (de même pour `demo`).
+
+Supprimer le modèle par défaut remet `starter`. Un nom suit les mêmes règles que celui d'un
+[module](/reference/manifeste-module/#les-clés).
 
 ## update
 
