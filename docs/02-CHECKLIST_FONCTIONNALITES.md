@@ -246,6 +246,8 @@ C'est la liste de référence. L'IA ne la modifie pas sans accord, sauf pour rem
 | MOD-07 | Installation depuis le registre | P2 | `orosmo addon search/info/add <nom>[@version]` : versions compatibles, dépendances entre addons, empreintes vérifiées, `orosmo.lock`. | Absent |
 | MOD-08 | Interface du gestionnaire d'addons | P2 | Application `orosmo::ui` : liste et détails du registre, état d'un projet, installer / mettre à jour / retirer, registres multiples ; mêmes fonctions que la CLI. | Absent |
 | MOD-09 | Modèles de démarrage multiples et projet par défaut utilisateur | P1 | `orosmo init --template <minimal\|starter\|demo\|<nom>>` permet de choisir le modèle de départ (dont la démo complète pour découvrir le moteur), et l'utilisateur peut enregistrer un de ses propres projets comme modèle par défaut (`orosmo template set-default`). | Absent |
+| MOD-10 | Addon aussi rapide que le code du moteur | P1 | Un addon est compilé et lié statiquement avec le jeu, mêmes options d'optimisation ; ses points d'accroche sont appelés par passe ou par image, jamais par objet. Mesure : le même travail écrit dans le moteur et en addon, écart dans le bruit. | Absent |
+| MOD-11 | Guide d'écriture d'un addon de rendu | P1 | Points d'accroche (plugin du graphe de passes, compute, dessin indirect, tampons persistants, culling GPU, `Capabilities`) et règles d'optimisation, avec les voxels comme fil conducteur, sans les implémenter. | Absent |
 
 ## N. Site vitrine, wiki et déploiement web (M14, décision A43)
 

@@ -25,7 +25,7 @@ rechargeable (livré en `v0.7.0`) ; M9, macOS et Metal ; M10, l'éclairage avanc
 
 ## Décompte par section
 
-175 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
+177 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
 sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (existe mais viole l'architecture). Une ligne
 « Fait, limite justifiée » compte comme Fait : une partie du critère est écartée exprès, avec sa raison et son renvoi à
 `docs/GAPS.md` (voir [Limites justifiées](#limites-justifiées)).
@@ -44,9 +44,9 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
-| M. Modules et addons | 9 | 0 | 0 | 9 | |
+| M. Modules et addons | 11 | 0 | 0 | 11 | |
 | N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 175 | 105 | 19 | 33 | 11 archivés, 7 hors moteur |
+| Total | 177 | 105 | 19 | 35 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
