@@ -2035,6 +2035,13 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | --- | --- | --- | --- |
 | G1505 | Modèle de l'utilisateur : fichiers écartés par une liste fixe | `orosmo template add` ne lit pas le `.gitignore` du projet : seules les sorties connues du gabarit sont écartées (`NOT_COPIED`, `tools/engine-init-rs/src/template.rs`). Un gros dossier que le projet ignore lui-même (données, captures) entre dans le modèle ; le nombre de fichiers affiché le montre. | plus tard |
 
+## M11 lot L3 : compiler les addons avec le jeu (`feat/M11-L3-build`) (G1503, G1504)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1503 | Projet CMake : addons non compilés | `tools/engine-sdk/cmake/OrosmoConfig.cmake` ne lit ni `addons/addons.mk` ni les `module.json` : un projet CMake ajoute lui-même les sources et les en-têtes de ses addons. | plus tard |
+| G1504 | Vues `.cui` d'un addon | Le précompilateur ne parcourt que `src/` du jeu : un addon ne peut pas apporter de vue `.cui` (son C++ peut construire des widgets). | plus tard |
+
 ## M11 lot L2 : installation d'un addon (`feat/M11-L2-installer`) (G1501, G1502)
 
 | ID | Sujet | Détail | Quand |
