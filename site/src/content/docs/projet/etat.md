@@ -114,7 +114,7 @@ Chaque ligne cite l'identifiant de la checklist.
   en ray tracing comme addons. L'accès au ray tracing est fait (EXT-03, M10 bis L1 et L7) : structures d'accélération et ray
   queries matérielles sous Vulkan, tracé logiciel en compute ailleurs
   ([RHI](/interne/rhi/#ray-queries-et-structures-daccélération), [Tracé de rayons](/guides/avance/trace-de-rayons/)).
-- Modules, addons et registre (MOD-01 à MOD-09).
+- Modules, addons et registre (MOD-01 à MOD-11).
 
 Le réseau est hors périmètre pour l'instant. Un éditeur de scènes est prévu en fin de plan (jalon M16). Le son existe dans
 l'API simple (fichiers WAV, MP3, FLAC et OGG, sons 3D, musique), sans ligne de la checklist et pas encore écouté en fenêtre.
