@@ -224,7 +224,7 @@ TOOLS_MANIFESTS   := $(wildcard tools/Cargo.lock tools/*/Cargo.toml)
 TOOLS_RS_SRCS     := $(shell find tools/cui-rs/src tools/engine-init-rs/src -type f -name "*.rs" 2>/dev/null) $(TOOLS_BUILD_RS)
 # Project templates (`orosmo init`, `orosmo init --simple`) embedded in the orosmo tool by its build.rs: a change must rebuild it.
 TOOLS_TEMPLATE    := $(wildcard apps/demo/Makefile apps/demo/config.mk apps/demo/.gitignore) \
-                     $(shell find tools/engine-sdk/template/src tools/engine-sdk/template-simple/src -type f 2>/dev/null)
+                     $(shell find tools/engine-sdk/template/src tools/engine-sdk/template-simple/src tools/engine-sdk/template-minimal/src -type f 2>/dev/null)
 CARGO_TARGET_DIR  ?= build/cargo-tools
 
 ifeq ($(DETECTED_OS),Windows)

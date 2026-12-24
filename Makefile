@@ -423,13 +423,12 @@ e2e-init:
 	cd $(E2E_RUN)/mygame && $(E2E_ENV) $(MAKE) debug
 	test -n "$$(find $(E2E_RUN)/mygame/Generated -name '*.gen.cpp')"   # sortie de cui dans le projet
 	@# API-07 : l'exemple complet de l'API simple, livré dans le paquet, se construit comme un projet (et se lance avec un GPU).
-	cd $(E2E_RUN) && $(E2E_SH) orosmo init exemple
-	rm -rf $(E2E_RUN)/exemple/src && cp -r "$(E2E_ENGINE)/examples/complet/src" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/src
-	@# API-17 : les sons de l'exemple (res/sons) ; un `res/` de projet remplace celui du paquet : on y remet la police et les thèmes.
-	cp -r "$(E2E_ENGINE)/examples/complet/res" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/res && cp -rn "$(E2E_ENGINE)/res/." $(E2E_RUN)/exemple/res/ && chmod -R u+w $(E2E_RUN)/exemple/res
+	@# MOD-09 : `--template demo` prend cet exemple dans le moteur : src/, assets/ (API-22) et res/ (ses sons, API-17, et la police et les
+	@# thèmes du moteur), modifiables même si le moteur est en lecture seule.
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init exemple --template demo
+	test -w $(E2E_RUN)/exemple/src/main.cpp && test -d $(E2E_RUN)/exemple/res/fonts && test -d $(E2E_RUN)/exemple/res/themes
 	test -s $(E2E_RUN)/exemple/res/sons/rebond.ogg && test -s $(E2E_RUN)/exemple/res/sons/menu.ogg
 	@# API-22 : les objets et le groupe de l'exemple (assets/) ; `make release` les compile, le programme final lit les `.asset`.
-	cp -r "$(E2E_ENGINE)/examples/complet/assets" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/assets
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
 	cd $(E2E_RUN)/exemple && test -s bin/release/assets/rochers.asset && test -s bin/release/assets/props/rocher.asset && test -s bin/release/assets/props/borne.asset
 	@# API-33, API-36 : `make release` a joué les scènes jamais analysées (debug, sans fenêtre) avant la version finale : un fichier
@@ -477,6 +476,20 @@ e2e-init:
 	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-simple/ui.png"; \
 	  fi
+	@# MOD-09 : modèle `minimal`, puis ce projet enregistré comme modèle par défaut : un projet neuf en part, sans les sorties de
+	@# compilation, et se construit.
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init minimalgame --template minimal
+	cd $(E2E_RUN)/minimalgame && $(E2E_ENV) $(MAKE) debug
+	cd $(E2E_RUN) && $(E2E_SH) orosmo template add mine minimalgame && $(E2E_SH) orosmo template set-default mine && $(E2E_SH) orosmo template list
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init frommine && test ! -e frommine/bin && test ! -e frommine/obj \
+	    && grep -q "^PROJECT_NAME  *?= frommine$$" frommine/config.mk
+	cd $(E2E_RUN)/frommine && $(E2E_ENV) $(MAKE) debug
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/frommine && ./bin/debug/main$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/capture-frommine" --capture-frames 5 \
+	      && test -s "$(abspath $(E2E_RUN))/capture-frommine/scene.png"; \
+	  fi
+	cd $(E2E_RUN) && $(E2E_SH) orosmo template remove mine
 	@# M10 L7b : `orosmo bake` sur un projet --simple à trois scènes (tools/e2e/bake/src) : deux fichiers d'éclairage cuits, mêmes
 	@# octets au second bake, scène inconnue et scène sans fichier refusées (tools/e2e_bake.py ; aussi `make e2e-bake`).
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \

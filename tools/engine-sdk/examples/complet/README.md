@@ -42,14 +42,10 @@ Le projet est dans `build/exemple/projet` (créé une fois par `orosmo init`) et
 inchangé garde sa date, donc modifier une scène ne recompile que le jeu, et modifier le moteur le reprend. Rien n'a changé : quelques
 secondes.
 
-Sans le dépôt, créez un projet, puis remplacez son dossier `src/` par celui-ci (sans `src/game/`, le projet se construit en release) :
+Sans le dépôt, partez de cet exemple pour créer un projet :
 
 ```bash
-orosmo init exemple && cd exemple
-rm -rf src && cp -r <ce dossier>/src .
-cp -r <ce dossier>/res .                      # les sons ; un `res/` du projet remplace celui du moteur...
-cp -r <ce dossier>/assets .                   # les objets et le groupe décrits par des fichiers
-cp -rn "$(orosmo path "$(sed -n 's/^OROSMO_VERSION *:= *//p' config.mk)")"/res/. res/ && chmod -R u+w res   # ...on y remet la police et les thèmes
+orosmo init exemple --template demo && cd exemple
 make run
 ```
 
