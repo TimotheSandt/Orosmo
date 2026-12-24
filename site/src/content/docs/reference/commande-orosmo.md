@@ -34,11 +34,14 @@ Projets
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
 Addons
-  orosmo addon add <dossier|zip>… [-C projet] [--force]
-                                                 installe des modules dans addons/ du projet, tous ou aucun
-  orosmo addon list [-C projet] [--json]         addons du projet : version, modifications
+  orosmo addon add <dossier|zip|nom>… [-C projet] [--force]
+                                                 installe des modules dans addons/ du projet, tous ou aucun ;
+                                                 un nom prend un module livré avec le moteur
+  orosmo addon list [--available] [-C projet] [--json]
+                                                 addons du projet, ou modules livrés avec son moteur
   orosmo addon remove <nom> [-C projet] [--force]
   orosmo addon sync [-C projet]                  accorde orosmo.lock à addons/ après un changement à la main
+  orosmo addon pack [dossier] [-o dossier]       écrit orosmo-addon-<nom>-<version>.zip, pour partager un module
   orosmo addon check [dossier] [--json]          vérifie le module.json d'un module et ses fichiers
 Outil
   orosmo self-update [--force]                   remplace l'outil par celui de la dernière release
@@ -161,12 +164,17 @@ orosmo addon list
 orosmo addon remove fog
 ```
 
+Certains modules sont livrés avec le moteur : `orosmo addon list --available` les montre, `orosmo addon add <nom>` en ajoute un.
+`orosmo update` les fait suivre au nouveau moteur.
+
 Un module est refusé si la version du moteur ne lui convient pas, s'il lui manque une dépendance, s'il apporte un plugin de rendu ou un
 composant déjà apporté par un autre, ou s'il remplacerait un addon que vous avez modifié. Toutes les raisons sont données d'un coup, et rien
 n'est installé. `--force` passe outre, sauf si le module lui-même est fautif.
 
 L'addon est compilé avec le jeu à la prochaine construction ; il suffit d'inclure son en-tête. Un projet créé avant la 0.11 a d'abord besoin
 d'`orosmo update`.
+
+Pour partager un module, `orosmo addon pack fog` écrit une archive que `orosmo addon add` sait installer, et donne son empreinte SHA-256.
 
 Vous pouvez modifier un addon, ou en écrire un directement dans `addons/` : `orosmo addon sync` met ensuite `orosmo.lock` d'accord.
 
