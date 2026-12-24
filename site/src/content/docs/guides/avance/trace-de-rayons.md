@@ -2,7 +2,7 @@
 title: "Tracé de rayons dans un plugin"
 description: "Tracer des rayons depuis un plugin ou un addon (ombres, occlusion ambiante, voxels) avec RayTracingScene et ray_query.glsl : matériel (ray queries Vulkan) ou logiciel (compute, OpenGL compris), même résultat, sans toucher au cœur."
 sidebar:
-  order: 3
+  order: 4
   label: Tracé de rayons
 ---
 

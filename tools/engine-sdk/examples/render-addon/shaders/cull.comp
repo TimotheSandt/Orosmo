@@ -1,0 +1,34 @@
+#version 450
+// At each frame: keeps the columns that the camera can see, and counts them in the draw command.
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, std430) readonly buffer Columns { vec4 columns[]; };
+layout(set = 0, binding = 1, std430) writeonly buffer Visible { vec4 visible[]; }; // read by the draw, one per instance
+layout(set = 0, binding = 2, std430) buffer Command // rhi::DrawIndirectCommand
+{
+    uint vertexCount;
+    uint instanceCount;
+    uint firstVertex;
+    uint firstInstance;
+} command;
+
+layout(push_constant) uniform Push
+{
+    vec4 planes[6]; // of the view frustum, in world space
+    vec4 origin;    // xyz: origin of the camera-relative rendering, w: number of planes
+    uint count;
+} pc;
+
+void main()
+{
+    const uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.count)
+        return;
+    const vec4 column = columns[i];
+    const vec3 extent = vec3(0.5, 0.5 * column.w, 0.5);
+    const vec3 center = column.xyz + vec3(0.0, extent.y, 0.0);
+    for (int p = 0; p < int(pc.origin.w); ++p)
+        if (dot(pc.planes[p].xyz, center) + pc.planes[p].w + dot(abs(pc.planes[p].xyz), extent) < 0.0)
+            return;
+    visible[atomicAdd(command.instanceCount, 1u)] = vec4(column.xyz - pc.origin.xyz, column.w);
+}

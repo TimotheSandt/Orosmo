@@ -134,6 +134,10 @@ L'ordre des passes est l'ordre des appels d'`addFeature` ; seul `staysAfterOther
 transparents, 2D du monde), puis post-traitements, puis superpositions, puis interface et présentation. Réenregistrez les plugins
 d'interface après les autres (`removeFeature`, puis `addFeature`), comme le fait la démo.
 
+Cet ordre ne compte qu'entre deux passes qui touchent la même ressource. Une interface écrit la sortie : elle passe donc après un effet
+`staysAfterOthers()`, qui écrit la couleur de la scène, même si elle est avant lui dans la liste. Un plugin ordinaire qui **lit** la couleur de
+la scène la voit sans cet effet.
+
 ## Lire FrameData dans un shader
 
 `#include "frame_data.glsl"` donne `frame.view`, `frame.viewProj`, `frame.time` (secondes, delta, numéro d'image, graine de bruit),
@@ -148,12 +152,13 @@ ne les suppose jamais. C'est ce que font `GpuDrivenFeature::supportedBy` et `Cro
 
 ## Limites
 
-- Il n'existe pas encore de plugin voxel ni de tracé de rayons ; ils s'écriraient avec le mécanisme de cette page, en addon
-  (l'auteur prévoit de les écrire lui-même).
+- Il n'existe pas encore de plugin voxel : il s'écrirait en addon (l'auteur prévoit de l'écrire lui-même). La marche à suivre est dans
+  [Écrire un addon de rendu](/guides/avance/addon-de-rendu/).
 - Détail : [État du moteur](/projet/etat/).
 
 ## Voir aussi
 
+- [Écrire un addon de rendu](/guides/avance/addon-de-rendu/) : un exemple complet, du calcul au dessin indirect
 - [Calcul sur le GPU depuis l'API simple](/guides/application/calcul-gpu/) : un effet sur l'image sans écrire de plugin (`addEffect`)
 - [Renderer et graphe de passes](/interne/renderer/)
 - [Écrire et recharger des shaders](/guides/avance/shaders/)

@@ -44,9 +44,9 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
-| M. Modules et addons | 11 | 6 | 0 | 5 | |
+| M. Modules et addons | 11 | 7 | 0 | 4 | |
 | N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 177 | 111 | 19 | 29 | 11 archivés, 7 hors moteur |
+| Total | 177 | 112 | 19 | 28 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -88,7 +88,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Logique de jeu : bibliothèque rechargée sans perte d'état, migration des composants, gestionnaires par nom, paramètres
   JSON, construction incrémentale, version finale statique (GAME-01 à GAME-07). Façade `app::Application`.
 - Outillage : installeurs, `orosmo install`, `init`, `update`, `migrate`, `build`, `run`, `doctor`, paquet avec `deps/`, `engine.mk` et `OrosmoConfig.cmake` (`make e2e-init`). Windows et macOS non essayés (G216).
-- Modules et addons : [format d'un module](/reference/manifeste-module/), installation, compilation avec le jeu, branchement au démarrage, mise à jour (MOD-01 à MOD-04), modèles de départ (MOD-09), même vitesse que le moteur (MOD-10, [mesurée](/journal/m11/l8-vitesse/)).
+- Modules et addons : [format d'un module](/reference/manifeste-module/), installation, compilation avec le jeu, branchement au démarrage, mise à jour (MOD-01 à MOD-04), modèles de départ (MOD-09), même vitesse que le moteur (MOD-10, [mesurée](/journal/m11/l8-vitesse/)), [guide d'un addon de rendu](/guides/avance/addon-de-rendu/) (MOD-11).
 
 ## Partiel
 
@@ -114,7 +114,7 @@ Chaque ligne cite l'identifiant de la checklist.
   en ray tracing comme addons. L'accès au ray tracing est fait (EXT-03, M10 bis L1 et L7) : structures d'accélération et ray
   queries matérielles sous Vulkan, tracé logiciel en compute ailleurs
   ([RHI](/interne/rhi/#ray-queries-et-structures-daccélération), [Tracé de rayons](/guides/avance/trace-de-rayons/)).
-- Modules, addons et registre (MOD-05 à MOD-08, MOD-11).
+- Registre d'addons (MOD-05 à MOD-08).
 
 Le réseau est hors périmètre pour l'instant. Un éditeur de scènes est prévu en fin de plan (jalon M16). Le son existe dans
 l'API simple (fichiers WAV, MP3, FLAC et OGG, sons 3D, musique), sans ligne de la checklist et pas encore écouté en fenêtre.
