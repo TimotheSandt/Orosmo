@@ -58,7 +58,7 @@ fog/
 | `entry` | non | fonction C++ appelée au démarrage, dans un espace de noms ; demande `sources` ou `libs` |
 | `dependencies` | non | autres modules, `nom: versions` |
 | `vcpkg` | non | paquets vcpkg nécessaires, avec leurs fonctions : `imgui[docking-experimental]` |
-| `provides` | non | noms des plugins de rendu et des composants apportés ; deux modules qui annoncent le même nom sont en conflit |
+| `provides` | non | noms des plugins de rendu et des composants apportés. L'installation (L2) s'en servira pour refuser deux modules qui annoncent le même nom |
 
 (1) Au moins une de ces clés.
 
