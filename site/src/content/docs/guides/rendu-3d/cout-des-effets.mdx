@@ -114,7 +114,14 @@ Le moteur plafonne ces effets. Le nombre d'exemplaires est en gras, son coût su
 | Lumières de surface avec ombre | **1** : 2,14 → 1,43 ; **2** : 2,76 → 1,57 ; **4** : 4,27 → 2,62 ; **8** : 6,95 → 3,60 |
 | Ombres dédiées | **1** : 1,60 → 1,37 ; **4** : 1,75 → 1,38 ; **8** : 1,88 → 1,52 ; **12** : 2,02 → 1,63 |
 | Sondes de réflexion | **1** : 2,38 → 1,71 ; **2** : 2,43 → 1,76 ; **4** : 2,70 → 1,93 ; **8** : 3,13 → 2,23 |
-| Plans à relief (height plane) | **1** : 0,26 → 0,23 ; **4** : 0,74 → 0,60 ; **16** : 2,22 → 1,14 ; **64** : 8,42 → 3,08 |
+
+### Plans à relief
+
+Le moteur ne les limite pas, mais le banc s'arrête à 64 :
+
+| Effet | Temps ajouté, ms, selon le nombre |
+| --- | ---: |
+| Plans à relief (*height plane*) | **1** : 0,26 → 0,23 ; **4** : 0,74 → 0,60 ; **16** : 2,22 → 1,14 ; **64** : 8,42 → 3,08 |
 
 ## Effets combinés
 
@@ -124,7 +131,7 @@ s'entraident ; au-dessus, ils se gênent.
 | Ensemble | Temps ajouté, ms | Somme de chaque effet seul, aujourd'hui |
 | --- | ---: | ---: |
 | 10 objets lumineux, éclairage global | 9,46 → 2,18 | 2,68 |
-| 10 lampes de surface, ombres du soleil | 4,29 → 2,00 | 2,64 |
+| 10 lampes de surface, 10 cubes et leur ombre du soleil | 4,29 → 2,00 | 2,64 |
 | 100 lampes de surface, 100 miroirs | 39,46 → 6,91 | 6,03 |
 | 100 lampes de surface, 100 objets lumineux | 35,96 → 6,60 | 6,09 |
 | 100 verres, 100 lumières ponctuelles | 32,21 → 4,31 | 2,01 |
@@ -170,8 +177,8 @@ vous-même ([lumières](/guides/rendu-3d/lumieres/), [ombres](/guides/rendu-3d/o
 | 100 objets lumineux | 1,66 | 2,09 |
 | 100 lumières ponctuelles, éclairage global, ombres | 3,39 | 12,30 |
 
-Pour une seule ombre ou quelques lumières, elle ne rapporte presque rien ici, ou coûte un peu. Le moteur ne s'en sert d'ailleurs pour les lumières que
-lorsqu'elles sont assez nombreuses. L'écart se creuse quand les effets s'ajoutent, comme le montre la dernière ligne.
+Pour une seule ombre ou une dizaine de lampes, elle ne rapporte presque rien ici, ou coûte un peu. Le gain est net à partir de cent lumières, et quand les
+effets s'ajoutent. La dernière ligne cumule les trois réglages, dont deux sont à allumer vous-même.
 
 ## Choisir pour votre jeu
 
@@ -189,4 +196,4 @@ lorsqu'elles sont assez nombreuses. L'écart se creuse quand les effets s'ajoute
 - Un témoin (une passe du bloom, toujours la même) dit si la carte graphique tournait au ralenti. Dans ce cas, la mesure est refaite.
 - D'un lancement à l'autre, sur une carte au repos, l'écart reste sous 0,05 ms pour une scène légère. Il atteint 10 % pour les plus lourdes.
 - Avec mille objets, l'ancienne version faisait attendre la carte, qui baissait alors sa fréquence. Une partie du gain vient de là.
-- « Avant » : la version du 22 décembre 2026. « Après » : celle du 23 décembre 2026.
+- « Avant » : la version du 22 décembre 2026, qui avait déjà la demi-résolution des ombres et de l'éclairage global. « Après » : celle du 23 décembre 2026.
