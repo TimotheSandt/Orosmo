@@ -490,6 +490,26 @@ e2e-init:
 	      && test -s "$(abspath $(E2E_RUN))/capture-frommine/scene.png"; \
 	  fi
 	cd $(E2E_RUN) && $(E2E_SH) orosmo template remove mine
+	@# MOD-03 (M11 L3) : deux addons (tools/e2e/addon : sources C++ et C, shaders, ressources ; archive précompilée) installés puis
+	@# compilés et liés sans toucher au Makefile du projet ; appelés par le programme et par la bibliothèque de jeu rechargeable. Un
+	@# addon retiré ne laisse rien dans la version finale.
+	cp -r tools/e2e/addon $(E2E_RUN)/addon && mkdir -p $(E2E_RUN)/addon/closed/lib
+	cd $(E2E_RUN)/addon/closed && $(CXX) -std=c++23 -O1 -fPIC -Iinclude -c closed.cpp -o closed.o && $(AR) rcs lib/libclosed.a closed.o \
+	    && sed -e "s/@ENGINE@/$$(cat "$(E2E_ENGINE)/VERSION")/" -e "s/@PLATFORM@/$(E2E_PLATFORM)/" module.json.in > module.json
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init addongame --template simple && $(E2E_SH) orosmo addon add -C addongame addon/closed addon/tint
+	cp $(E2E_RUN)/addon/game/main.cpp $(E2E_RUN)/addongame/src/ && cp $(E2E_RUN)/addon/game/scenes/level.hpp $(E2E_RUN)/addongame/src/scenes/
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) debug && ./bin/debug/main$(E2E_EXE) | grep -q "program: tint 42" \
+	    && test -s bin/debug/res/addons/tint/shader/tint.frag && test -s bin/debug/res/addons/tint/res/tint.txt
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/addongame && ./bin/debug/main$(E2E_EXE) --api opengl --headless --capture "$(abspath $(E2E_RUN))/capture-addon" \
+	        --capture-frames 2 > ../addon-run.txt 2>&1 && grep -q "game: tint 7, closed 5" ../addon-run.txt; \
+	  fi
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && ./bin/release/addongame$(E2E_EXE) | grep -q "program: tint 42" \
+	    && test -d bin/release/res/addons/tint
+	cd $(E2E_RUN)/addongame && { ! $(E2E_SH) orosmo addon remove tint 2>/dev/null; } && $(E2E_SH) orosmo addon remove closed && $(E2E_SH) orosmo addon remove tint \
+	    && test ! -e addons && test ! -e orosmo.lock
+	cp $(E2E_RUN)/simplegame/src/main.cpp $(E2E_RUN)/addongame/src/ && cp $(E2E_RUN)/simplegame/src/scenes/level.hpp $(E2E_RUN)/addongame/src/scenes/
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && test ! -e bin/release/res/addons
 	@# M10 L7b : `orosmo bake` sur un projet --simple à trois scènes (tools/e2e/bake/src) : deux fichiers d'éclairage cuits, mêmes
 	@# octets au second bake, scène inconnue et scène sans fichier refusées (tools/e2e_bake.py ; aussi `make e2e-bake`).
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \

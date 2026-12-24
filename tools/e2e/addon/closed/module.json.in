@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "name": "closed",
+  "version": "1.0.0",
+  "engine": "=@ENGINE@",
+  "description": "Fixture of make e2e-init: prebuilt archive.",
+  "license": "Apache-2.0",
+  "include": ["include"],
+  "libs": [
+    { "platform": "@PLATFORM@", "build": "debug", "files": ["lib/libclosed.a"] },
+    { "platform": "@PLATFORM@", "build": "release", "files": ["lib/libclosed.a"] }
+  ],
+  "dependencies": { "tint": "^1.0" }
+}

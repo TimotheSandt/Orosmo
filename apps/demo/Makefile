@@ -161,6 +161,8 @@ _ADD_DEP_VCPKG_LIBDIR = $(_VCPKG_ROOT)/$(ENGINE_VCPKG_TRIPLET)/lib
 
 GAME_CXXFLAGS = $(EXTRA_CXXFLAGS) \
     $(if $(wildcard $(_GAME_VCPKG_DIR)/include),-isystem $(_GAME_VCPKG_DIR)/include)
+# Addons of the project (addons/, `orosmo addon`): compiled by engine.mk, with the packages of the game at hand.
+ENGINE_ADDON_CXXFLAGS = $(EXTRA_CXXFLAGS) $(if $(wildcard $(_GAME_VCPKG_DIR)/include),-isystem $(_GAME_VCPKG_DIR)/include)
 GAME_LDFLAGS  = \
     $(if $(wildcard $(_GAME_VCPKG_DIR)/lib),-L$(_GAME_VCPKG_DIR)/lib) \
     $(EXTRA_LDLIBS)
@@ -224,7 +226,7 @@ OBJS_C   := $(SRCS_C:$(SRC_DIR)/%.c=$(OBJ_DIR)/src/%.o)
 GEN_OBJS := $(GEN_CPP_SOURCES:$(ENGINE_GEN_DIR)/%.gen.cpp=$(OBJ_DIR)/gen/%.o)
 # Vues dans la bibliothèque de jeu : les mêmes objets sont aussi liés dans l'exécutable (un src/main.cpp qui appelle
 # cui::build<Vue> directement marche encore, sans rechargement ; la structure de la vue est cachée, chaque binaire garde la sienne).
-ALL_OBJS := $(OBJS_CPP) $(OBJS_C) $(if $(GAME_VIEW_OBJS),$(GAME_VIEW_OBJS),$(GEN_OBJS))
+ALL_OBJS := $(OBJS_CPP) $(OBJS_C) $(if $(GAME_VIEW_OBJS),$(GAME_VIEW_OBJS),$(GEN_OBJS)) $(ENGINE_ADDON_OBJS)
 TEST_GAME_OBJS := $(filter-out $(OBJ_DIR)/src/main.o $(GAME_MODULE_SRCS:$(SRC_DIR)/%.cpp=$(OBJ_DIR)/src/%.o),$(OBJS_CPP) $(OBJS_C))
 
 # CUI_IN_GAME change les options (-DOROSMO_CUI_RELOADABLE) et les objets liés : une estampille par valeur, recréée quand la valeur
@@ -254,7 +256,7 @@ TEST_SRCS   := $(shell find $(TEST_DIR) -type f -name "*.cpp" -not -path "*/test
 TEST_CUI_SRCS := $(shell find $(TEST_DIR) -type f -name "*.cui" -not -path "*/cui_errors/*" -not -path "*/view_module/*" 2>/dev/null)
 TEST_GEN_CPP  := $(patsubst $(TEST_DIR)/%.cui,$(ENGINE_GEN_DIR)/tests/%.gen.cpp,$(TEST_CUI_SRCS))
 TEST_GEN_OBJS := $(TEST_GEN_CPP:$(ENGINE_GEN_DIR)/%.gen.cpp=$(OBJ_DIR)/gen/%.o)
-TEST_OBJS   := $(TEST_SRCS:$(TEST_DIR)/%.cpp=$(OBJ_DIR)/tests/%.o) $(TEST_GAME_OBJS) $(GEN_OBJS) $(TEST_GEN_OBJS)
+TEST_OBJS   := $(TEST_SRCS:$(TEST_DIR)/%.cpp=$(OBJ_DIR)/tests/%.o) $(TEST_GAME_OBJS) $(GEN_OBJS) $(TEST_GEN_OBJS) $(ENGINE_ADDON_OBJS)
 TEST_TARGET := bin/tests/tests$(ENGINE_EXE_EXT)
 # A79 L1 : bibliothèque de test chargée par tests/platform/dynamic_library_tests.cpp ; elle n'est liée à aucune archive du
 # moteur et utilise celui de l'exécutable des tests (engine_host_ldflags / engine_module_ldflags, tools/engine-sdk/engine.mk).
@@ -420,7 +422,7 @@ run:
 $(TARGET): $(ALL_OBJS) $(ENGINE_LIBS) | $(BIN_DIR) copy_res $(COPY_EXTRA)
 	$(call ors_link,LD)
 	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(ALL_OBJS) \
-	    $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(GAME_LDFLAGS) $(if $(GAME_MODULE),$(call engine_host_ldflags,$@)) -o $@
+	    $(ENGINE_ADDON_LIBS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(GAME_LDFLAGS) $(if $(GAME_MODULE),$(call engine_host_ldflags,$@)) -o $@
 	$(ors_end)
 	@echo "Compiled: $@"
 
@@ -505,7 +507,7 @@ test: $(TEST_TARGET) $(TEST_MODULE) $(TEST_GAMES) $(TEST_SCENES) $(TEST_VIEW_LIB
 # symboles exportés affiché : un exécutable PE (Windows) en exporte au plus 65 535.
 $(TEST_TARGET): $(TEST_OBJS) $(ENGINE_LIBS) | bin/tests
 	$(call ors_link,LD)
-	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(TEST_OBJS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(call engine_host_ldflags,$@) -o $@
+	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(TEST_OBJS) $(ENGINE_ADDON_LIBS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(call engine_host_ldflags,$@) -o $@
 	$(ors_end)
 	$(if $(engine_count_exports),@echo "  exported symbols in $@: $$($(call engine_count_exports,$@)) (PE limit 65535)")
 
@@ -649,6 +651,7 @@ else
 	@if [ -d "$(RES_DIR)" ]; then mkdir -p "$(BIN_DIR)/res" && cp -r "$(RES_DIR)/." "$(BIN_DIR)/res/" && chmod -R u+w "$(BIN_DIR)/res"; fi
 	@if [ -n "$(SHADER_DIR)" ] && [ -d "$(SHADER_DIR)" ]; then mkdir -p "$(BIN_DIR)/res/shader" && cp -r "$(SHADER_DIR)/." "$(BIN_DIR)/res/shader/" && chmod -R u+w "$(BIN_DIR)/res/shader"; fi
 endif
+	@$(call engine_copy_addons,$(BIN_DIR)/res)
 
 copy_libs: | $(BIN_DIR)
 	@$(if $(ENGINE_DEPS_DIR),set -- "$(ENGINE_DEPS_DIR)/bin"/*.dll; \

@@ -185,6 +185,21 @@ def generate_repo_entries(
     return entries
 
 
+def read_addons(root: Path) -> tuple[list[Path], list[Path]]:
+    """Source and include folders of the addons of a project (addons/addons.mk, written by `orosmo addon`)."""
+    try:
+        text = (root / "addons" / "addons.mk").read_text(encoding="utf-8")
+    except OSError:
+        return [], []
+    values: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        name, sep, value = line.partition(":=")
+        if sep and not line.startswith("#"):
+            values[name.strip()] = value.split()
+    folders = lambda name: [root / "addons" / d for d in values.get(name, [])]
+    return folders("ADDON_SOURCE_DIRS"), folders("ADDON_INCLUDE_DIRS")
+
+
 def generate_project_entries(
     root: Path,
     engine_dir: Path,
@@ -216,8 +231,16 @@ def generate_project_entries(
         f"-I{gen_dir.resolve()}",
         f"-I{src_dir.resolve()}",
     ]
+    addon_sources, addon_includes = read_addons(root)
+    includes += [f"-I{d.resolve()}" for d in addon_includes]
 
     entries: list[dict[str, object]] = []
+    for folder in addon_sources:
+        for src in iter_sources(folder, (".cpp", ".c")):
+            is_cpp = src.suffix == ".cpp"
+            flags = [f for f in build_flags(build_type, arch_flags, platform_defs, is_cpp) if f != "-Werror"]
+            out_obj = str((root / "obj" / build_type / src.relative_to(root)).resolve()) + ".o"
+            entries.append(make_entry(root, src, cxx if is_cpp else cc, flags, includes, out_obj))
     for src in iter_sources(src_dir, (".cpp", ".c")):
         is_cpp = src.suffix == ".cpp"
         rel = src.relative_to(src_dir)
