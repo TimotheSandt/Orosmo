@@ -1,4 +1,5 @@
 mod addon;
+mod addon_set;
 mod bake;
 mod doctor;
 mod home;
@@ -177,7 +178,7 @@ fn run() -> Result<i32, String> {
         "build-assets"  => cmd_build_assets(rest),
         "run"           => cmd_run(rest),
         "bake"          => bake::cmd_bake(rest, &|dir| program_path(dir, false)),
-        "addon"         => addon::cmd_addon(rest, ENGINE_VERSION),
+        "addon"         => addon::cmd_addon(rest, ENGINE_VERSION, platform()),
         "clean"         => cmd_clean(rest),
         "self-update"   => ok(cmd_self_update(rest)),
         "doctor"        => ok(doctor::cmd_doctor(rest, ENGINE_VERSION, platform())),
@@ -1559,6 +1560,10 @@ fn print_usage() {
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
     eprintln!("Addons:");
+    eprintln!("  orosmo addon add <folder|zip>... [-C dir] [--force]   install modules into addons/ of the project (all or none)");
+    eprintln!("  orosmo addon list [-C dir] [--json]                  addons of the project: version, state, engine");
+    eprintln!("  orosmo addon remove <name> [-C dir] [--force]");
+    eprintln!("  orosmo addon sync [-C dir]        match orosmo.lock with addons/ after a change by hand");
     eprintln!("  orosmo addon check [dir] [--json] check the module.json of a module and its files (docs/MODULES_AND_ADDONS.md)");
     eprintln!();
     eprintln!("Tool:");

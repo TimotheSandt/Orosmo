@@ -81,21 +81,40 @@ fn refuse_symlinks(dest_root: &Path, rel: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Extrait l'archive dans `dest_root` (créé au besoin). Chaque entrée doit rester dans `dest_root` (paquet non fiable), sans
-/// passer par un lien symbolique déjà présent dans `dest_root` (dossier existant non fiable).
+/// Extrait un module dans `dest_root` : `marker` (son manifeste) est à la racine de l'archive, ou dans son seul dossier de tête.
+pub fn extract_module_zip(bytes: &[u8], dest_root: &Path, marker: &str) -> Result<usize, String> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("not a zip archive: {e}"))?;
+    let names: Vec<String> = (0..archive.len()).filter_map(|i| archive.by_index_raw(i).ok().map(|e| e.name().to_string())).collect();
+    if names.iter().any(|n| n == marker) {
+        return extract_entries(bytes, dest_root, |n| n);
+    }
+    let heads: std::collections::BTreeSet<&str> = names.iter().map(|n| n.split('/').next().unwrap_or(n)).collect();
+    if heads.len() == 1 && names.iter().any(|n| strip_top_dir(n) == marker) {
+        return extract_entries(bytes, dest_root, strip_top_dir);
+    }
+    Err(format!("no {marker} at the root of the archive, nor in its single top folder"))
+}
+
+/// Extrait le paquet du moteur, sans son dossier de tête.
 pub fn extract_zip_into(bytes: &[u8], dest_root: &Path) -> Result<usize, String> {
+    extract_entries(bytes, dest_root, strip_top_dir)
+}
+
+/// Extrait l'archive dans `dest_root` (créé au besoin) ; `rel_of` donne le chemin de chaque entrée. Chacune doit rester dans
+/// `dest_root` (paquet non fiable), sans passer par un lien symbolique déjà présent dans `dest_root` (dossier existant non fiable).
+fn extract_entries(bytes: &[u8], dest_root: &Path, rel_of: fn(&str) -> &str) -> Result<usize, String> {
     refuse_symlinks(dest_root, Path::new(""))?;
     fs::create_dir_all(dest_root).map_err(|e| format!("failed to create {}: {e}", dest_root.display()))?;
-    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("failed to open engine package zip: {e}"))?;
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| format!("failed to open the zip archive: {e}"))?;
     let mut count = 0;
     for i in 0..archive.len() {
         let mut entry = archive.by_index(i).map_err(|e| format!("failed to read zip entry {i}: {e}"))?;
         let raw = entry.name().to_string();
-        let rel = strip_top_dir(&raw);
+        let rel = rel_of(&raw);
         if rel.is_empty() {
             continue;
         }
-        let safe = safe_relative(rel).ok_or_else(|| format!("unsafe path in the engine package: {raw}"))?;
+        let safe = safe_relative(rel).ok_or_else(|| format!("unsafe path in the archive: {raw}"))?;
         refuse_symlinks(dest_root, &safe)?;
         let dest = dest_root.join(safe);
         if entry.is_dir() {
@@ -123,6 +142,24 @@ fn unique_sibling(dest: &Path, tag: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("engine");
     dest.with_file_name(format!(".{tag}-{name}-{}-{stamp}", std::process::id()))
+}
+
+/// Met `new` à la place de `dest`. L'ancien est mis de côté et n'est effacé qu'après : un échec le remet.
+pub fn replace_dir(new: &Path, dest: &Path) -> Result<(), String> {
+    let old = new.with_extension("old");
+    let had_old = dest.exists();
+    if had_old {
+        fs::rename(dest, &old).map_err(|e| format!("failed to replace {}: {e}", dest.display()))?;
+    }
+    if let Err(e) = fs::rename(new, dest) {
+        let kept = if had_old { fs::rename(&old, dest) } else { Ok(()) };
+        let lost = kept.err().map(|e| format!("; the previous one is in {} ({e})", old.display())).unwrap_or_default();
+        return Err(format!("failed to create {}: {e}{lost}", dest.display()));
+    }
+    if had_old {
+        let _ = fs::remove_dir_all(&old);
+    }
+    Ok(())
 }
 
 /// Fichiers sans lesquels un dossier n'est pas un moteur utilisable (le Makefile du gabarit inclut `make/engine.mk`).

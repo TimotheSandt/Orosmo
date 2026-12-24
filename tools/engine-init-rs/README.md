@@ -22,7 +22,8 @@ make e2e-init                                           # de bout en bout depuis
 | `src/makerun.rs` | `make` avec la barre de progression (`@@ors begin` / `end`), sortie humaine ou `--json` |
 | `src/bake.rs` | **M10 L7b** `orosmo bake [scène…] [--quality low\|medium\|high] [--api vulkan\|opengl] [-C dossier]` : construit le jeu (debug), lui demande ses scènes (`--list-scenes`), puis le lance une fois par scène (`--bake-scene <scène> --headless`) ; lit les lignes `@@ors scene`, `@@ors baked <ms> <fichier>`, `@@ors bake-none` (variable `ORS_PROGRESS=1`) ; code 1 si une scène échoue, 0 si rien n'est à cuire |
 | `src/manifest.rs` | **M11 L1** format de `module.json` : lecture, vérification, comparaison avec les fichiers (`docs/MODULES_AND_ADDONS.md`) |
-| `src/addon.rs` | **M11 L1** `orosmo addon check [dossier] [--json]` |
+| `src/addon.rs` | **M11 L1, L2** commandes `orosmo addon check`, `add`, `list`, `remove`, `sync` |
+| `src/addon_set.rs` | **M11 L2** addons d'un projet : copie dans `addons/<nom>/`, `orosmo.lock`, empreintes, dépendances, conflits, ordre |
 | `src/template.rs` | **M11 L9** modèles d'`orosmo init --template` et `orosmo template list`, `add`, `remove`, `set-default` (`$OROSMO_HOME/templates/`) |
 | `src/doctor.rs` | `orosmo doctor` |
 | `build.rs` | gabarits embarqués (`Makefile`, `config.mk`, `src/` des modèles `minimal`, `starter` et `simple`) |
