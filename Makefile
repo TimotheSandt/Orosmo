@@ -511,6 +511,10 @@ e2e-init:
 	    && test ! -e addons && test ! -e orosmo.lock
 	cp $(E2E_RUN)/simplegame/src/main.cpp $(E2E_RUN)/addongame/src/ && cp $(E2E_RUN)/simplegame/src/scenes/level.hpp $(E2E_RUN)/addongame/src/scenes/
 	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && test ! -e bin/release/res/addons
+	@# Un jeu qui a son propre res/addons/ le garde dans la version finale (revue de #220).
+	cp -r "$(E2E_ENGINE)/res" $(E2E_RUN)/addongame/res && chmod -R u+w $(E2E_RUN)/addongame/res && mkdir -p $(E2E_RUN)/addongame/res/addons \
+	    && echo mine > $(E2E_RUN)/addongame/res/addons/mine.txt
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && test -s bin/release/res/addons/mine.txt
 	@# M10 L7b : `orosmo bake` sur un projet --simple à trois scènes (tools/e2e/bake/src) : deux fichiers d'éclairage cuits, mêmes
 	@# octets au second bake, scène inconnue et scène sans fichier refusées (tools/e2e_bake.py ; aussi `make e2e-bake`).
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \

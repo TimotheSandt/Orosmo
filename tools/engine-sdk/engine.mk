@@ -29,7 +29,8 @@
 #                          with the program like its own objects. Empty without addons.
 #   ENGINE_ADDON_LIBS    — link flags of their prebuilt archives, for this platform and BUILD_TYPE
 #   engine_copy_addons   — $(call engine_copy_addons,<res dir>): commands that copy their shaders and resources to
-#                          <res dir>/addons/<name>/shader and <res dir>/addons/<name>/res
+#                          <res dir>/addons/<name>/shader and <res dir>/addons/<name>/res ; $(call engine_clean_addons,<res dir>)
+#                          first, before the resources of the game are copied
 #   ENGINE_MODULE_EXT, ENGINE_MODULE_CXXFLAGS, engine_host_ldflags, engine_module_ldflags, engine_count_exports
 #                        — a library loaded at run time that uses the host's engine (see "Library loaded at run time" below)
 #
@@ -286,10 +287,12 @@ $(ENGINE_ADDON_OBJ_DIR)/%.c.o: $(ENGINE_ADDONS_DIR)/%.c
 
 -include $(wildcard $(ENGINE_ADDON_OBJS:.o=.d))
 
-# ADDON_COPIES: words <addon>:<shader|res>:<folder under addons/>. In release the copies are emptied first: nothing of a removed
-# addon ships with the game. Not in debug: a running game watches its shaders.
+# ADDON_COPIES: words <addon>:<shader|res>:<folder under addons/>. engine_clean_addons goes BEFORE the copy of the resources of the
+# game: in release, nothing of a removed addon ships with the game, and a game that has its own res/addons/ gets it back whole. Nothing
+# is emptied in debug: a running game watches its shaders.
+engine_clean_addons = $(if $(filter release,$(BUILD_TYPE)),rm -rf "$(1)/addons",:)
 _eng_copy_word = mkdir -p "$(1)/addons/$(word 1,$(2))/$(word 2,$(2))" && cp -r "$(ENGINE_ADDONS_DIR)/$(word 3,$(2))/." "$(1)/addons/$(word 1,$(2))/$(word 2,$(2))/" &&
-engine_copy_addons = $(if $(filter release,$(BUILD_TYPE)),rm -rf "$(1)/addons" && )$(foreach c,$(ADDON_COPIES),$(call _eng_copy_word,$(1),$(subst :, ,$(c)))) :
+engine_copy_addons = $(foreach c,$(ADDON_COPIES),$(call _eng_copy_word,$(1),$(subst :, ,$(c)))) :
 
 comma := ,
 # Assets (M6 lot G) : KTX2 (libktx, qui dépend d'astcenc et de zstd) et meshoptimizer ; xatlas (UV2 des lightmaps, M10 L7c-1 :

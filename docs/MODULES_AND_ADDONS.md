@@ -145,7 +145,7 @@ Rien à faire : `orosmo build` ou `make` compilent les addons installés avec le
 - **Avertissements** : affichés, jamais bloquants (pas de `-Werror`) : ils ne doivent pas arrêter un jeu qui ne fait qu'utiliser l'addon.
 - **Archives** (`libs`) : liées en entier, pour qu'une fonction appelée seulement par la partie rechargeable du jeu soit bien là.
 - **Shaders et ressources** : copiés dans `bin/<type>/res/addons/<nom>/shader/` et `res/addons/<nom>/res/`. Deux addons ne peuvent donc pas
-  s'écraser un fichier. En release, ce dossier est vidé avant chaque copie : un addon retiré ne part pas avec le jeu.
+  s'écraser un fichier. En release, ce dossier est vidé avant la copie des ressources du jeu : un addon retiré ne part pas avec lui, et un `res/addons/` du jeu y reste.
 - **Moteur** : un addon n'en modifie aucun fichier.
 
 `addons/addons.mk` fait le lien : `orosmo addon` l'écrit d'après les `module.json`, car GNU make ne lit pas le JSON. Il se garde dans le dépôt
