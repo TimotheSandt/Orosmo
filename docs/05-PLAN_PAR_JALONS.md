@@ -291,8 +291,8 @@ Un lot par PR vers `milestone/M11`. Version prévue : `v0.11.0`. « Attend » : 
 
 | Lot | ID | Contenu | Dépend de | Attend |
 | --- | --- | --- | --- | --- |
-| L1 | MOD-01 | Format de `module.json`, lecture et vérification, `orosmo addon check [dossier]`, `docs/MODULES_AND_ADDONS.md` | | |
-| L2 | MOD-03 | `orosmo addon add` (dossier, archive), `list`, `remove` ; `orosmo.lock` avec empreintes SHA-256 ; dépendances entre addons déjà fournis | L1 | points 1, 2 |
+| L1 | MOD-01 | Format de `module.json`, lecture et vérification, `orosmo addon check [dossier]`, `docs/MODULES_AND_ADDONS.md` | | (écrit avec les recommandations des points 2, 3 et 4 ; adapté si l'auteur choisit autre chose) |
+| L2 | MOD-03 | `orosmo addon add` (dossier, archive), `list`, `remove` ; `orosmo.lock` avec empreintes SHA-256 ; dépendances entre addons déjà fournis ; version du moteur vérifiée | L1 | points 1, 2, 4 |
 | L3 | MOD-03 | Build : `engine.mk` et le Makefile des projets compilent et lient les addons, copient shaders et ressources, sans rien éditer | L2 | points 1, 2 |
 | L4 | MOD-01 | Points d'accroche : fonction d'entrée de l'addon appelée au démarrage (plugins du renderer, composants, systèmes), API simple comprise | L3 | point 3 |
 | L5 | MOD-02 | `orosmo addon pack` ; modules livrés avec le moteur (`bundled`), activés par le projet | L3 | |
