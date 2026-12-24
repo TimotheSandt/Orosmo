@@ -2,7 +2,7 @@
   "schema": 1,
   "name": "block-field",
   "version": "1.0.0",
-  "engine": ">=0.10.0, <0.12.0",
+  "engine": "^0.11",
   "title": "Block field",
   "description": "Example of a rendering addon: a landscape of columns made, culled and drawn by the GPU.",
   "authors": ["Orosmo"],

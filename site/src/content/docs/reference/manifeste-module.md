@@ -10,8 +10,8 @@ Un **module** ajoute une fonction optionnelle à un jeu, par exemple un effet de
 module distribué à part. Tous deux se décrivent dans un fichier `module.json`, à la racine de leur dossier.
 
 :::caution[En construction]
-Le jalon M11 est en cours. Un module s'[installe](/reference/commande-orosmo/#addon) dans un projet, se compile avec lui et se branche au
-démarrage. Un registre pour les trouver viendra avec le jalon M12.
+Le format peut encore changer entre deux versions du moteur. Un module s'[installe](/reference/commande-orosmo/#addon) dans un projet, se
+compile avec lui et se branche au démarrage. Un registre pour les trouver viendra avec le jalon M12.
 :::
 
 ## Un manifeste complet
