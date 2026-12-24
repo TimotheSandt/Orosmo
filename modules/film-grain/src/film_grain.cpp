@@ -44,6 +44,8 @@ class FilmGrainFeature final : public rd::PostEffect
 
     std::string name() const override { return "film-grain"; }
     bool needsHdr() const noexcept override { return false; }
+    // Le grain est celui de l'image affichée : après le bloom et le tonemapping, même créés plus tard.
+    bool staysAfterOthers() const noexcept override { return true; }
 
     void set(const film_grain::FilmGrain &settings) noexcept
     {
@@ -126,7 +128,6 @@ core::Result<> registerModule(app::ModuleContext &module)
     if (!made)
         return std::unexpected(made.error());
     (*made)->set({});
-    // Après le tonemapping : le grain est celui de l'image affichée.
     auto added = application.scene().addFeature(std::move(*made));
     if (!added)
         return std::unexpected(added.error());

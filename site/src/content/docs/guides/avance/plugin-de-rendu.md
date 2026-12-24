@@ -76,6 +76,7 @@ l'utiliser ensuite.
 | `samplesSceneDepth()` | `false` | Vrai : le plugin lit la profondeur de la scène dans un shader ; elle devient échantillonnable, comme avec `setDepthAsTextureEnabled(true)`. |
 | `wantsJitter()` | `false` | Vrai : caméra décalée d'un sous-pixel à chaque image (TAA). |
 | `postProcessesScene()` | `false` | Vrai : le plugin modifie ou échantillonne la couleur de scène après la passe de scène. |
+| `staysAfterOthers()` | `false` | Vrai : le plugin travaille sur l'image affichée ; il reste après tous les autres, même enregistrés plus tard. |
 | `passSignature()` | aucune | Résumé de ce que `declarePasses` déclarerait à cette image (voir ci-dessous). Sans signature, le graphe est reconstruit à chaque image. |
 | `refreshPasses(graph)` | rien | Appelée à la place de `declarePasses` quand le graphe est gardé : y remettre ses textures importées qui changent d'une image à l'autre (`graph.setImportedTexture`). |
 | `frameEnded()` | rien | Fin de chaque `endFrame`, réussi ou non : oublier ce qui ne valait que pour l'image. |
@@ -129,7 +130,7 @@ règles de dépendance complètes sont dans [Renderer et graphe de passes](/inte
 
 ## Ordre d'enregistrement
 
-L'ordre des passes est l'ordre des appels d'`addFeature`, il n'est pas déclaré. Ordre recommandé : plugins de la scène (ombres,
+L'ordre des passes est l'ordre des appels d'`addFeature` ; seul `staysAfterOthers()` place un plugin après tous les autres. Ordre recommandé : plugins de la scène (ombres,
 transparents, 2D du monde), puis post-traitements, puis superpositions, puis interface et présentation. Réenregistrez les plugins
 d'interface après les autres (`removeFeature`, puis `addFeature`), comme le fait la démo.
 
