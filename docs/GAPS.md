@@ -2029,6 +2029,12 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | G1424 | Choisir le forward+ tout seul au-delà d'un nombre de lumières | **Proposé, non appliqué** (il change le comportement par défaut : pré-passe, passe de calcul, un seul `LightManager` par image). Le forward+ gagne dès quatre lumières de 6 m de portée quand la pré-passe tourne déjà : −0,15 ms à 8, −0,30 à 16, −0,65 à 32, −1,4 à 100. Sans pré-passe, elle coûte 0,12 ms : seuil proposé à 16 lumières ponctuelles ou projecteurs, avec la même marge que G1422. **Décision de l'auteur (2026-12-23, A165)** : laissé de côté ; depuis G1470, forward et forward+ se valent jusqu'à 100 lumières. | plus tard |
 | G1425 | Première lumière de surface en cours de partie | Conséquence de G1420 : les programmes de maillage sont recompilés à l'image où elle apparaît, une fois par lancement. Mesuré (Intel, Vulkan, une pièce) : une image de 190 à 320 ms la toute première fois sur une machine, 1,2 ms ensuite (caches de shaders du moteur et du pilote sur le disque). Un jeu dont le premier objet lumineux naît en pleine action appelle `SceneRenderer::keepAreaLights()` avant la première image ; l'API simple ne l'expose pas encore. | plus tard |
 
+## M11 lot L1 : format de `module.json` (`feat/M11-L1-manifeste`) (G1500)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1500 | `module.json` : clé écrite deux fois | La seconde valeur gagne sans avertissement : `serde_json` ne signale pas les doublons d'un objet. Un doublon dans une liste est refusé. | plus tard |
+
 ## Fin de M10 bis : vérification depuis un clone propre (`docs/M10bis-release`) (G1497)
 
 | ID | Sujet | Détail | Quand |

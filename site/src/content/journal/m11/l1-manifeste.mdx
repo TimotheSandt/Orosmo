@@ -1,0 +1,44 @@
+---
+title: "M11 · L1 : le format d'un module"
+description: "Lot L1 du jalon M11 : le fichier module.json qui décrit un module ou un addon, et la commande orosmo addon check qui le vérifie avec ses fichiers."
+jalon: M11
+lot: L1
+libelle: "L1 · Format d'un module"
+ordre: 1
+etat: en relecture
+maj: 2026-12-24
+---
+
+Premier lot du jalon (`feat/M11-L1-manifeste`). Il ne touche pas au moteur : aucune image ne change.
+
+## Ce qui change
+
+- **Un manifeste**, `module.json`, dit ce qu'est un module : son nom, sa version, les versions du moteur qu'il accepte, ses dossiers de
+  sources, de shaders et de ressources, ses dépendances. Format complet : [module.json](/reference/manifeste-module/).
+- **Une commande**, `orosmo addon check`, le lit et le compare aux fichiers du dossier.
+
+## Ce que la vérification attrape
+
+Une erreur dans un manifeste se paie d'habitude bien plus tard, au milieu d'une compilation. La commande cherche donc tout de suite :
+
+- **les fautes de frappe** : une clé inconnue est refusée, et la bonne est proposée ;
+- **ce qui ne marche que sur la machine de l'auteur** : `Fog.hpp` à côté de `fog.hpp` (Windows n'en garde qu'un), un nom avec une espace
+  (`make` le coupe en deux), un lien symbolique vers un autre dossier ;
+- **ce qui sort du module** : un chemin absolu ou avec `..` ;
+- **les archives sans version exacte du moteur** : une archive C++ ne marche qu'avec le moteur qui a servi à la construire.
+
+Toutes les erreurs sont données d'un coup :
+
+```text
+error: licence: unknown key: did you mean "license"?
+error: sources[0]: "../src": expected a path inside the module, like "src" or "res/noise.png"
+./module.json: 2 errors, 1 warning
+```
+
+## Vérifié
+
+59 tests de l'outil, dont 14 pour ce lot. Les exemples de la documentation sont eux-mêmes lus par un test, pour rester valides.
+
+## Limite
+
+Une clé écrite deux fois n'est pas signalée : la seconde valeur gagne (G1500).

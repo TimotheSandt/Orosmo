@@ -1,8 +1,10 @@
+mod addon;
 mod bake;
 mod doctor;
 mod home;
 mod install;
 mod makerun;
+mod manifest;
 mod project;
 
 use std::fs;
@@ -171,6 +173,7 @@ fn run() -> Result<i32, String> {
         "build-assets"  => cmd_build_assets(rest),
         "run"           => cmd_run(rest),
         "bake"          => bake::cmd_bake(rest, &|dir| program_path(dir, false)),
+        "addon"         => addon::cmd_addon(rest, ENGINE_VERSION),
         "clean"         => cmd_clean(rest),
         "self-update"   => ok(cmd_self_update(rest)),
         "doctor"        => ok(doctor::cmd_doctor(rest, ENGINE_VERSION, platform())),
@@ -1508,6 +1511,9 @@ fn print_usage() {
     eprintln!("                                    (Scene::bakedLighting), one run of the game each; exit code 1 if one fails;");
     eprintln!("                                    --lightmapper: lightmaps on the CPU (default) or the GPU (falls back to the CPU)");
     eprintln!("  orosmo clean [-C dir]             make clean");
+    eprintln!();
+    eprintln!("Addons:");
+    eprintln!("  orosmo addon check [dir] [--json] check the module.json of a module and its files (docs/MODULES_AND_ADDONS.md)");
     eprintln!();
     eprintln!("Tool:");
     eprintln!("  orosmo self-update [--force]      replace this tool with the one of the latest release");

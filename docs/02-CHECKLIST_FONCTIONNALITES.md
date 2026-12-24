@@ -237,7 +237,7 @@ C'est la liste de référence. L'IA ne la modifie pas sans accord, sauf pour rem
 
 | ID | Fonctionnalité | Prio | Critère d'acceptation | État |
 | --- | --- | --- | --- | --- |
-| MOD-01 | Contrat et manifeste de module | P1 | Format déclaratif (`module.json`) : nom, compatibilité ABI moteur, en-têtes, archives `.a`, shaders, ressources, dépendances modules/vcpkg, points d'accroche. | Absent |
+| MOD-01 | Contrat et manifeste de module | P1 | Format déclaratif (`module.json`) : nom, compatibilité ABI moteur, en-têtes, archives `.a`, shaders, ressources, dépendances modules/vcpkg, points d'accroche. | Partiel (M11 L1) — fait : format et vérification (`tools/engine-init-rs/src/manifest.rs` `parse`, `check_files`), `orosmo addon check [dossier] [--json]` (`addon.rs`), `docs/MODULES_AND_ADDONS.md` ; `cargo test -p orosmo` (suites `manifest`, `addon`). **Manque** : les points d'accroche, déclarés (`entry`, `provides`) mais pas encore branchés (L4). |
 | MOD-02 | Distribution intégrée ou en addon | P1 | Un module peut être inclus directement dans une release (`bundled`) ou empaqueté séparément (`orosmo-addon-<nom>-<plateforme>.zip`) contre une release cœur. | Absent |
 | MOD-03 | Intégration CLI et build (`orosmo` + `engine.mk`) | P1 | Commandes `orosmo addon list/add/remove/update` ; découverte et liaison automatiques par `engine.mk` (includes, archives, shaders, ressources, vcpkg). | Absent |
 | MOD-04 | Module pilote vérifié de bout en bout | P1 | CI de bout en bout : projet `orosmo init` 100 % générique par défaut, puis ajout d'un module pilote via `orosmo addon add` et compilation sans toucher au cœur. | Absent |
