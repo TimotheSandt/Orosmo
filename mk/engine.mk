@@ -403,6 +403,7 @@ $(OBJ_DIR_TYPE)/Libraries/%.o: $(LIBRARIES_SRC_DIR)/%.c
 $(CUI_EXE): $(TOOLS_WORKSPACE) $(TOOLS_MANIFESTS) $(TOOLS_RS_SRCS)
 	CARGO_TARGET_DIR="$(abspath $(CARGO_TARGET_DIR))" \
 	    $(CARGO) build --release --manifest-path $(TOOLS_WORKSPACE) --bin cui
+	@touch "$@"
 
 $(_CUI_INSTALLED): $(CUI_EXE)
 ifeq ($(DETECTED_OS),Windows)
