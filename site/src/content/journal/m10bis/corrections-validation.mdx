@@ -24,7 +24,8 @@ checklist, `docs/STATUS.md`, le brouillon de la version `v0.10.0` et ce journal.
 
 Rien ne change l'image d'un programme qui n'active pas les nouveautés, sauf la correction des réflexions écran
 (*screen-space reflections*, SSR), qui change le reflet quand les réflexions sont allumées, et quatre réglages choisis par l'auteur après les
-mesures : lumières sans ombre à demi-résolution, TAA et SMAA.
+mesures : lumières sans ombre à demi-résolution, TAA qui lit la profondeur de la scène, écrêtage plus stable du TAA et du TAAU (`stableClip`), SMAA qui
+corrige l'image finale sur place.
 
 Le coût de chaque effet est dans la documentation, avant et après les optimisations. Le point de départ (`e3faee37`, après la PR #192) a déjà la
 demi-résolution des ombres et de l'éclairage global : [Coût des effets](/guides/rendu-3d/cout-des-effets/).
