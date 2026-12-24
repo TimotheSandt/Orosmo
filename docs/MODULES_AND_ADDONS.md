@@ -245,5 +245,22 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 `addons.mk`. Deux modules ne peuvent pas nommer la même fonction. Aucune bibliothèque dynamique, aucune recherche par nom à l'exécution : le
 coût d'un addon est celui de ces appels, une fois ou une fois par image.
 
+## Vitesse
+
+Un addon en sources est compilé avec les options du moteur et lié dans le programme (MOD-10). `make addon-cost` le vérifie : l'outil recopie
+le bloom du moteur dans un addon, puis compare les deux dans le même programme.
+
+| 1920×1080, Intel Arc (MTL), Mesa 26.1.6 | API | Dans le moteur | En addon | Écart (intervalle à 95 %) |
+| --- | --- | ---: | ---: | ---: |
+| 10 passes de l'effet, carte graphique (ms) | Vulkan | 0,670 | 0,680 | −0,005 ± 0,037 |
+| | OpenGL | 0,674 | 0,671 | −0,012 ± 0,057 |
+| 10 passes de l'effet, processeur (ms) | Vulkan | 0,035 | 0,035 | −0,0005 ± 0,0012 |
+| | OpenGL | 0,029 | 0,029 | −0,0001 ± 0,0007 |
+| travail du processeur, image entière (ms) | Vulkan | 0,221 | 0,220 | +0,001 ± 0,016 |
+| | OpenGL | 0,274 | 0,271 | −0,008 ± 0,035 |
+
+Médianes de 6 lancements de 600 images ; l'écart est la moyenne des 6 différences, pas celle des deux médianes. L'image est la même octet pour octet, et les
+15 fonctions de l'effet ont les mêmes instructions. Une archive `.a` garde les options de son auteur : cette mesure ne dit rien d'elle.
+
 Code : `tools/engine-init-rs/src/manifest.rs` (format), `addon_set.rs` (addons d'un projet) et `addon.rs` (commandes). Tests : `cargo test --manifest-path tools/Cargo.toml
 -p orosmo`.

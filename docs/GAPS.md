@@ -2035,6 +2035,12 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | --- | --- | --- | --- |
 | G1505 | Modèle de l'utilisateur : fichiers écartés par une liste fixe | `orosmo template add` ne lit pas le `.gitignore` du projet : seules les sorties connues du gabarit sont écartées (`NOT_COPIED`, `tools/engine-init-rs/src/template.rs`). Un gros dossier que le projet ignore lui-même (données, captures) entre dans le modèle ; le nombre de fichiers affiché le montre. | plus tard |
 
+## M11 lot L8 : vitesse d'un addon (`feat/M11-L8-vitesse`) (G1510)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1510 | Vitesse d'un addon : mesurée sur une machine | `make addon-cost` demande un vrai GPU : il n'est pas lancé en CI, qui ne vérifie que la copie de l'effet et le nombre d'appels. Mesuré sous Linux (g++ 13.3, Intel Arc) ; sous Windows et macOS, seule la règle est la même (mêmes options, liaison statique). Sans `objdump` ou `ar`, les instructions ne sont pas comparées. | plus tard |
+
 ## M11 lot L6 : adresses et mises à jour (`feat/M11-L6-internet`) (G1508, G1509)
 
 | ID | Sujet | Détail | Quand |

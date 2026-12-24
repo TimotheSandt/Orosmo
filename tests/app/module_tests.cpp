@@ -11,7 +11,10 @@
 
 #include <orosmo/app/application.hpp>
 #include <orosmo/app/module.hpp>
+#include <orosmo/app/render_components.hpp>
+#include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_context.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -86,14 +89,23 @@ app::ApplicationSettings headless(rhi::Backend backend)
 class Fill final : public rd::RenderFeature
 {
   public:
-    explicit Fill(float value, std::string name = "test.fill", bool last = false) : value_(value), name_(std::move(name)), last_(last) {}
+    explicit Fill(float value, std::string name = "test.fill", bool last = false, int *runs = nullptr)
+        : value_(value), name_(std::move(name)), last_(last), runs_(runs)
+    {
+    }
     std::string name() const override { return name_; }
     bool staysAfterOthers() const noexcept override { return last_; }
     bool postProcessesScene() const noexcept override { return true; }
     core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
     {
         builder.graph()
-            .addPass(name_, rd::PassType::kRaster, [](rd::RenderPassContext &) { return core::Result<>(); })
+            .addPass(name_, rd::PassType::kRaster,
+                     [this](rd::RenderPassContext &)
+                     {
+                         if (runs_ != nullptr)
+                             ++*runs_;
+                         return core::Result<>();
+                     })
             .writeColor(builder.resources().sceneColor, rhi::LoadOp::kClear, {value_, value_, value_, 1.0f});
         return {};
     }
@@ -102,6 +114,7 @@ class Fill final : public rd::RenderFeature
     float value_;
     std::string name_;
     bool last_;
+    int *runs_;
 };
 
 } // namespace
@@ -253,6 +266,51 @@ TEST_SUITE("app/application-gpu")
             CHECK(names.front() == "test.fill");
             CHECK(names.back() == "test.displayed");
             CHECK(std::abs(static_cast<int>(tests::valueOf(made->readOutput()).rgba[0]) - 51) <= 1); // 0,2 affiché tel quel
+        }
+    }
+
+    TEST_CASE("M11 the callbacks and the passes of a module run once per frame, whatever the number of objects")
+    {
+        // MOD-10 : le seul coût propre à un addon est l'appel de ses points d'accroche.
+        struct Calls
+        {
+            int updates = 0, renders = 0, passes = 0;
+            bool operator==(const Calls &) const = default;
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            REQUIRE_GPU_ALLOWED();
+            const auto callsWith = [&](int objects)
+            {
+                const Modules modules;
+                Calls calls;
+                gNoise = [&calls](app::ModuleContext &module) -> core::Result<>
+                {
+                    module.onUpdate([&calls](app::Application &, const app::FrameTime &) { ++calls.updates; });
+                    module.onRender(
+                        [&calls](app::Application &, app::RenderFrame &)
+                        {
+                            ++calls.renders;
+                            return core::Result<>();
+                        });
+                    auto added = module.app().addSceneFeature(std::make_unique<Fill>(0.2f, "test.counted", false, &calls.passes));
+                    return added ? core::Result<>() : std::unexpected(added.error());
+                };
+                app::ApplicationSettings settings = headless(backend);
+                settings.frames = 4;
+                const auto made = tests::valueOf(app::Application::create(settings));
+                const auto box = tests::valueOf(
+                    made->addMesh(rd::MeshBuilder(rd::MeshLayout::kColored).addBox({0.5f, 0.5f, 0.5f}, {1.0f, 1.0f, 1.0f, 1.0f})));
+                for (int i = 0; i < objects; ++i)
+                    REQUIRE_FALSE(made->spawn(app::MeshRenderer{.mesh = box}, {.position = {0.1 * i - 5.0, 0.0, -10.0}}).isNull());
+                CHECK(made->run());
+                const app::SceneRenderStats &drawn = made->sceneSystem().stats();
+                CHECK(static_cast<int>(drawn.meshDraws + drawn.instances) == objects);
+                return calls;
+            };
+            CHECK((callsWith(1) == Calls{4, 4, 4}));
+            CHECK((callsWith(100) == Calls{4, 4, 4}));
         }
     }
 
