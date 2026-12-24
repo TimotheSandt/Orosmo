@@ -2029,6 +2029,12 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | G1424 | Choisir le forward+ tout seul au-delà d'un nombre de lumières | **Proposé, non appliqué** (il change le comportement par défaut : pré-passe, passe de calcul, un seul `LightManager` par image). Le forward+ gagne dès quatre lumières de 6 m de portée quand la pré-passe tourne déjà : −0,15 ms à 8, −0,30 à 16, −0,65 à 32, −1,4 à 100. Sans pré-passe, elle coûte 0,12 ms : seuil proposé à 16 lumières ponctuelles ou projecteurs, avec la même marge que G1422. **Décision de l'auteur (2026-12-23, A165)** : laissé de côté ; depuis G1470, forward et forward+ se valent jusqu'à 100 lumières. | plus tard |
 | G1425 | Première lumière de surface en cours de partie | Conséquence de G1420 : les programmes de maillage sont recompilés à l'image où elle apparaît, une fois par lancement. Mesuré (Intel, Vulkan, une pièce) : une image de 190 à 320 ms la toute première fois sur une machine, 1,2 ms ensuite (caches de shaders du moteur et du pilote sur le disque). Un jeu dont le premier objet lumineux naît en pleine action appelle `SceneRenderer::keepAreaLights()` avant la première image ; l'API simple ne l'expose pas encore. | plus tard |
 
+## Fin de M10 bis : vérification depuis un clone propre (`docs/M10bis-release`) (G1497)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1497 | Projet `--simple` : rechargement à chaud au-dessus de 5 s | `make e2e-init` (`tools/e2e_simple_reload.py`, limite `E2E_RELOAD_MAX`, 5 s) : 6,55 s et 6,47 s, dont 5,1 s de compilation, sur la machine de l'auteur le 2026-12-24 (charge moyenne 3). Compiler `<orosmo/orosmo.hpp>` seul : 3,9 s contre 3,4 à 3,5 s avec les en-têtes de `v0.9.0` ; dix en-têtes du renderer de plus y entrent (`camera_effects.hpp`, `post_effects.hpp`, `tonemap.hpp`, `transmission.hpp`, `half_lighting.hpp`, `bind_group_cache.hpp`…). Piste : les sortir des en-têtes publics par des déclarations anticipées. La logique de jeu légère (`orosmo/game.hpp`, GAME-06) reste à 1,92 s. La CI ne vérifie qu'une limite de 60 s. | à décider |
+
 ## Performances : beaucoup d'objets avec les ombres et l'éclairage global (`fix/M10bis-perf4-geometrie`) (G1480 à G1489)
 
 | ID | Sujet | Détail | Jalon |

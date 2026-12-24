@@ -172,8 +172,9 @@ Résultats lot par lot : `docs/STATUS.md`, sections « M10 bis … ».
   Intel Arc), chaque couche recalcule chaque lampe (G1472) ; la foule de 1000 de la démo coûte 0,1 ms de plus qu'avant le travail de
   performance ; la première lampe de surface ajoutée en cours de partie coûte une image de 190 à 320 ms, une fois par machine
   (`SceneRenderer::keepAreaLights()` l'évite).
+- **Rechargement à chaud d'un projet `--simple`** : 6,5 s, au-dessus de la limite de 5 s ; l'en-tête de l'API simple a grossi (G1497).
 - Liste complète : `docs/GAPS.md`, sections « Ajouts de M10 bis lot … » (G1015 à G1244), sections des corrections (G1250 à G1304) et
-  des performances (G1306 à G1496).
+  des performances (G1306 à G1497).
 
 ## Questions à l'auteur
 

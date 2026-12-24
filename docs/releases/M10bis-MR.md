@@ -57,7 +57,20 @@ Linux x64, Pop!_OS 24.04 (base Ubuntu 24.04), g++ 13.3, Intel Arc intégré (Mes
 `docs/M10bis-release` (`e763fc71` : `dev` à `cdccd2b1` plus la version 0.10.0 ; les commits suivants ne touchent que la documentation et le
 site), vcpkg épinglé :
 
-@@TABLEAU@@
+| Contrôle | Résultat |
+| --- | --- |
+| `make all-debug`, `make all-release` | OK, **0 avertissement** (`-Wpedantic -Werror`) |
+| Suites sans GPU (`make demo-test-unit`) | **843 / 843 cas**, 808 377 assertions |
+| Suites graphiques (`make demo-test-gpu`) | **942 / 942 cas**, 2 163 233 assertions ; les 23 cas « GPU lightmapper » et « GPU cost » laissés à la CI |
+| `make demo-vulkan-check` | OK : Vulkan égal à OpenGL dans la tolérance, validation Vulkan à 0 message |
+| `make check` | OK (couches, isolation des API, 194 en-têtes autonomes, calcul déterministe, jeu statique) |
+| `make cui-test` | OK (18 cas d'erreur, 0 échec) |
+| `python3 -m unittest discover -s tests/tools` | 68 tests OK |
+| `make e2e-init E2E_RELOAD_MAX=60` | OK (paquet, `orosmo init`, build, cuisson, CMake) ; logique de jeu rechargée en 1,92 s |
+| `make e2e-init` (limite 5 s) | **échoue** : projet `--simple` rechargé en 6,55 s, puis 6,47 s (G1497) |
+
+Le rechargement d'un projet `--simple` dépassait déjà 5 s à la version 0.9.0 sur cette machine. Compiler `<orosmo/orosmo.hpp>` seul prend
+3,9 s contre 3,4 à 3,5 s avec les en-têtes de `v0.9.0`, mesurés à la suite : une partie vient du jalon, le reste de la machine (G1497).
 
 CI du même code moteur (PR #211, `c8c1fa4a`, run `51463254296`) : verte. Suite complète, ASan + UBSan et TSan sous Linux x64 ; build et tests
 sous Linux arm64, Windows (MinGW) et macOS arm64 ; formatage. Clang 19 ne tourne que sur les pushes vers `dev`.
@@ -69,6 +82,7 @@ jamais lancée (G1236) ; pas d'archive macOS (G1235) ; TAAU jugé sur des images
 
 ## À décider
 
+- **G1497** : alléger l'en-tête de l'API simple pour revenir sous 5 s, ou relever la limite.
 - **REN-16** : essai de l'éclairage précalculé par l'auteur (deux commandes dans `docs/QUESTIONS.md`, A166).
 - Ajouter ou non le job « Format » aux contrôles requis du ruleset.
 
