@@ -301,7 +301,7 @@ Un lot par PR vers `milestone/M11`. Version prévue : `v0.11.0`. Les questions d
 | L8 | MOD-10 | Mesure : le même effet écrit dans le moteur et en addon, écart dans le bruit (`make addon-cost`) | L7 | |
 | L9 | MOD-09 | `orosmo init --template minimal\|starter\|demo\|<nom>`, modèle par défaut de l'utilisateur | | |
 | L10 | MOD-11 | Guide d'écriture d'un addon de rendu, avec les voxels comme fil conducteur ; exemple `render-addon` | L4 | |
-| L11 | | Passe de confirmation, notes de version, clone propre | tous | |
+| L11 | | Passe de confirmation, version 0.11.0, notes de version (`docs/releases/M11.md`), clone propre | tous | |
 
 **Démo** : `orosmo init mygame` produit un projet générique ; `orosmo addon add ./mon-addon.zip` installe le module, `make debug` lie automatiquement ses archives, shaders et ressources sans édition manuelle du `Makefile`.
 **Terminé** : manifeste spécifié et validé par tests, les deux modes (`bundled` et `addon`) vérifiés en CI de bout en bout, guide `docs/MODULES_AND_ADDONS.md` écrit, zéro régression sur la release cœur générique.

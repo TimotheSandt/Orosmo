@@ -173,7 +173,8 @@ composant déjà apporté par un autre, ou s'il remplacerait un addon que vous a
 n'est installé. `--force` passe outre, sauf si le module lui-même est fautif.
 
 L'addon est compilé avec le jeu à la prochaine construction ; il suffit d'inclure son en-tête. Un projet créé avant la 0.11 a d'abord besoin
-d'`orosmo update`.
+d'`orosmo self-update`, puis d'`orosmo update`. Celui-ci demande avant de remplacer le `Makefile` et le garde par défaut : répondez `y`. Tout le fichier
+est remplacé : si vous l'avez modifié, gardez-en une copie et remettez vos changements ensuite.
 
 Un addon s'installe aussi depuis une adresse `https://`, écrite dans `orosmo.lock`. `--sha256` vérifie l'archive avec l'empreinte donnée par son
 auteur. `orosmo addon update` reprend chaque addon à sa provenance.

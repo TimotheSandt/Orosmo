@@ -5,8 +5,8 @@ sidebar:
   order: 3
 ---
 
-Cette page résume l'état du moteur à la version 0.10.0 (jalon M10 bis, finition du rendu). La passe de confirmation du
-lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune ligne « Fait » sans preuve. Les réponses de l'auteur
+Cette page résume l'état du moteur à la version 0.11.0 (jalon M11, modules et addons). La passe de confirmation de M10 bis
+(lot L19, 2026-12-13) a relu chaque ligne contre le code, et celle de M11 les lignes des modules : aucune ligne « Fait » sans preuve. Les réponses de l'auteur
 (A162 à A164) sont appliquées ; les réflexions et l'éclairage global (REN-15), l'éclairage précalculé (REN-16) et les objets
 lumineux (REN-43) attendent encore son essai. La référence est le dépôt :
 
@@ -65,6 +65,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | API simple | jeux écrits en scènes avec `oro::Game` et `oro::Scene` : formes, lumières et lueur, ombres, actions, son, objets et groupes en fichiers, préparation et chargement en arrière-plan, scènes modifiées en direct, animations, calcul sur le GPU (lots API-01 à API-42) | `v0.8.0` |
 | M10 | éclairage avancé : ombres des lumières ponctuelles et des projecteurs larges, pénombre variable, ombres dédiées sous toutes les lumières et ombres des foules, lumières de surface, objets lumineux qui éclairent, réflexions écran, éclairage global par sondes et sondes de reflet, éclairage précalculé (sondes cuites, lightmaps, `orosmo bake`), démo `--scene lighting` et coût GPU par passe | `v0.9.0` |
 | M10 bis | finition du rendu : ray tracing matériel accessible depuis le RHI, verre, vernis, tissu et relief, profondeur de champ, flou de mouvement, résolution dynamique, FSR1, TAAU, SMAA complet, transparence indépendante de l'ordre, plusieurs grilles de sondes, lightmaps sur le GPU, LOD animé, démo à télécharger ; [coût de chaque effet](/guides/rendu-3d/cout-des-effets/) mesuré et réduit | `v0.10.0` |
+| M11 | modules et addons : `module.json`, `orosmo addon add`, `update`, `remove`, `pack`, compilation et branchement automatiques, module `film-grain`, modèles de départ `minimal`, `starter`, `demo` et les vôtres, [guide d'un addon de rendu](/guides/avance/addon-de-rendu/) | `v0.11.0` |
 
 Notes détaillées de chaque jalon : `docs/releases/`. Le jalon M7 a été supprimé (le moteur reste générique) et son numéro
 n'est pas réattribué.
