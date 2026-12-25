@@ -201,7 +201,8 @@ Rien à faire : `orosmo build` ou `make` compilent les addons installés avec le
 du jeu, qui se compile ainsi sans l'outil. `orosmo build` et `orosmo run` le remettent à jour si un `module.json` a changé ; avec `make` seul,
 un avertissement demande `orosmo addon sync` quand un addon manque ou est en trop.
 
-Un projet créé avant la 0.11 a un `Makefile` qui ne connaît pas les addons : `orosmo update` le met à jour, et `orosmo addon add` prévient.
+Un projet créé avant la 0.11 a un `Makefile` qui ne connaît pas les addons : `orosmo addon add` prévient. `orosmo update`
+demande avant de le remplacer et le garde par défaut : répondre `y`. Pour garder un `Makefile` modifié, reprendre à la main du nouveau modèle (`apps/demo/Makefile` du dépôt) `ENGINE_ADDON_OBJS`, `ENGINE_ADDON_LIBS`, `engine_clean_addons` et `engine_copy_addons`.
 
 Un Makefile écrit à la main utilise les variables d'`engine.mk` : `ENGINE_ADDON_OBJS` (objets à lier), `ENGINE_ADDON_LIBS` et
 `$(call engine_copy_addons,<dossier res>)`. Limites : CMake (G1503), vues `.cui` d'un addon (G1504).
