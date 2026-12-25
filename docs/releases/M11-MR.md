@@ -22,7 +22,7 @@ change. Notes complètes : `docs/releases/M11.md`.
 
 ## Changements à connaître
 
-- **Projet créé avant la 0.11** : son `Makefile` ne connaît pas les addons. Lancer `orosmo update` et répondre `y` pour le remplacer (il est gardé par
+- **Projet créé avant la 0.11** : son `Makefile` ne connaît pas les addons. Lancer `orosmo self-update`, puis `orosmo update`, et répondre `y` pour le remplacer (il est gardé par
   défaut) ; s'il a été modifié, voir `docs/releases/M11.md`.
 - **`make release`** vide `res/addons/` de la sortie avant d'y copier les addons présents.
 - **`make add-dep`** ajoute les fonctions vcpkg qui manquent à un paquet déjà listé.
