@@ -55,17 +55,18 @@ std::string normalizeShortcut(std::string_view text)
             else
             {
                 static const std::pair<const char *, const char *> kNames[] = {
-                    {"del", "Delete"},         {"delete", "Delete"},     {"suppr", "Delete"},  {"enter", "Enter"},      {"return", "Enter"},
-                    {"esc", "Escape"},         {"escape", "Escape"},     {"tab", "Tab"},       {"space", "Space"},      {"backspace", "Backspace"},
-                    {"left", "Left"},          {"right", "Right"},       {"up", "Up"},         {"down", "Down"},        {"home", "Home"},
-                    {"end", "End"},            {"pageup", "PageUp"},     {"pgup", "PageUp"},   {"pagedown", "PageDown"}, {"pgdn", "PageDown"},
-                    {"insert", "Insert"},      {"ins", "Insert"},        {"plus", "+"},        {"minus", "-"},
+                    {"del", "Delete"},    {"delete", "Delete"}, {"suppr", "Delete"}, {"enter", "Enter"},       {"return", "Enter"},
+                    {"esc", "Escape"},    {"escape", "Escape"}, {"tab", "Tab"},      {"space", "Space"},       {"backspace", "Backspace"},
+                    {"left", "Left"},     {"right", "Right"},   {"up", "Up"},        {"down", "Down"},         {"home", "Home"},
+                    {"end", "End"},       {"pageup", "PageUp"}, {"pgup", "PageUp"},  {"pagedown", "PageDown"}, {"pgdn", "PageDown"},
+                    {"insert", "Insert"}, {"ins", "Insert"},    {"plus", "+"},       {"minus", "-"},
                 };
                 key.clear();
                 for (const auto &[from, to] : kNames)
                     if (l == from)
                         key = to;
-                if (key.empty() && (l[0] == 'f') && l.size() <= 3 && std::all_of(l.begin() + 1, l.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }))
+                if (key.empty() && (l[0] == 'f') && l.size() <= 3 &&
+                    std::all_of(l.begin() + 1, l.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); }))
                     key = "F" + l.substr(1);
                 if (key.empty())
                     return {};
@@ -342,6 +343,23 @@ void Ui::focus(Widget *widget)
     }
 }
 
+void Ui::scrollIntoView(Widget &widget)
+{
+    Rect target = widget.rect();
+    Widget *topmost = nullptr;
+    for (Widget *a = widget.parent(); a != nullptr; a = a->parent())
+    {
+        if (a->scrollChildIntoView(target))
+        {
+            topmost = a;
+        }
+    }
+    if (topmost != nullptr)
+    {
+        topmost->layout(*this, topmost->rect());
+    }
+}
+
 void Ui::collectFocusable(Widget &w, std::vector<Widget *> &out) const
 {
     if (!w.visible())
@@ -380,7 +398,8 @@ void Ui::focusNext(bool backwards)
     std::stable_sort(order.begin(), order.end(),
                      [](const Widget *a, const Widget *b)
                      {
-                         const auto rank = [](const Widget *w) { return w->tabIndex() > 0 ? w->tabIndex() : std::numeric_limits<int>::max(); };
+                         const auto rank = [](const Widget *w)
+                         { return w->tabIndex() > 0 ? w->tabIndex() : std::numeric_limits<int>::max(); };
                          return rank(a) < rank(b);
                      });
     if (order.empty())
@@ -399,7 +418,12 @@ void Ui::focusNext(bool backwards)
         const auto current = static_cast<std::size_t>(it - order.begin());
         index = backwards ? (current + order.size() - 1) % order.size() : (current + 1) % order.size();
     }
+    Widget *before = focused();
     focus(order[index]);
+    if (focused() != before && focused() != nullptr)
+    {
+        scrollIntoView(*focused());
+    }
 }
 
 bool Ui::moveFocus(int key)
@@ -410,11 +434,20 @@ bool Ui::moveFocus(int key)
     glm::vec2 dir{0.0f};
     switch (key)
     {
-    case kKeyLeft: dir = {-1.0f, 0.0f}; break;
-    case kKeyRight: dir = {1.0f, 0.0f}; break;
-    case kKeyUp: dir = {0.0f, -1.0f}; break;
-    case kKeyDown: dir = {0.0f, 1.0f}; break;
-    default: return false;
+        case kKeyLeft:
+            dir = {-1.0f, 0.0f};
+            break;
+        case kKeyRight:
+            dir = {1.0f, 0.0f};
+            break;
+        case kKeyUp:
+            dir = {0.0f, -1.0f};
+            break;
+        case kKeyDown:
+            dir = {0.0f, 1.0f};
+            break;
+        default:
+            return false;
     }
     const glm::vec2 ortho{dir.y, dir.x}; // axe perpendiculaire (le signe ne compte pas)
     const Rect &a = from->rect();
@@ -437,8 +470,10 @@ bool Ui::moveFocus(int key)
         // Distance sur l'axe de la direction (bord à bord), puis décalage perpendiculaire (nul si les deux se font face), pénalisé :
         // dans une grille, Bas va à la case du dessous plutôt qu'à la case en diagonale plus proche.
         const bool horizontal = dir.x != 0.0f;
-        const float primary = horizontal ? gap(a.position.x, a.end().x, b.position.x, b.end().x) : gap(a.position.y, a.end().y, b.position.y, b.end().y);
-        const float side = horizontal ? gap(a.position.y, a.end().y, b.position.y, b.end().y) : gap(a.position.x, a.end().x, b.position.x, b.end().x);
+        const float primary =
+            horizontal ? gap(a.position.x, a.end().x, b.position.x, b.end().x) : gap(a.position.y, a.end().y, b.position.y, b.end().y);
+        const float side =
+            horizontal ? gap(a.position.y, a.end().y, b.position.y, b.end().y) : gap(a.position.x, a.end().x, b.position.x, b.end().x);
         const float score = primary + 2.0f * side;
         const float distance = std::abs(glm::dot(bCenter - aCenter, ortho)) + along; // départage : centre le plus proche
         if (best == nullptr || score < bestScore || (score == bestScore && distance < bestDistance))
@@ -451,6 +486,8 @@ bool Ui::moveFocus(int key)
     if (best == nullptr)
         return false;
     focus(best);
+    if (focused() != nullptr)
+        scrollIntoView(*focused());
     return true;
 }
 
@@ -733,7 +770,8 @@ void Ui::layout(glm::vec2 viewport)
         const glm::vec2 m = root_->measure(*this, viewport);
         auto axis = [](Align align, const SizeSpec &spec, float avail, float measured) -> std::pair<float, float>
         {
-            const float size = spec.mode == SizeMode::kFill || (align == Align::kStretch && spec.mode == SizeMode::kFit) ? spec.clamp(avail) : measured;
+            const float size =
+                spec.mode == SizeMode::kFill || (align == Align::kStretch && spec.mode == SizeMode::kFit) ? spec.clamp(avail) : measured;
             if (align == Align::kCenter)
                 return {(avail - size) * 0.5f, size};
             if (align == Align::kEnd)
@@ -842,7 +880,9 @@ void Ui::update(const InputFrame &input, glm::vec2 viewport)
             break;
         }
     }
-    hoverTime_ = tipSource != nullptr && !pressed && !input.mouseDown && tipSource->tooltip() == tooltipCandidate_ ? hoverTime_ + input.deltaTime : 0.0f;
+    hoverTime_ = tipSource != nullptr && !pressed && !input.mouseDown && tipSource->tooltip() == tooltipCandidate_
+                     ? hoverTime_ + input.deltaTime
+                     : 0.0f;
     tooltipCandidate_ = tipSource != nullptr ? tipSource->tooltip() : std::string();
     if (tipSource == nullptr || hoverTime_ < tooltipDelay_)
     {
@@ -940,7 +980,10 @@ void Ui::update(const InputFrame &input, glm::vec2 viewport)
         collectFocusable(*popups_.back().view, items);
         if (items.empty())
             return false;
+        Widget *before = focused();
         focus(first ? items.front() : items.back());
+        if (focused() != before && focused() != nullptr)
+            scrollIntoView(*focused());
         return true;
     };
     auto dispatchKey = [&](int key, bool shift)
@@ -952,7 +995,8 @@ void Ui::update(const InputFrame &input, glm::vec2 viewport)
             focusNext(shift);
             focusVisible_ = true;
         }
-        else if ((key == kKeyDown || key == kKeyUp) && !popups_.empty() && !(focused_ != nullptr && inAnyPopup(focused_)) && enterPopup(key == kKeyDown))
+        else if ((key == kKeyDown || key == kKeyUp) && !popups_.empty() && !(focused_ != nullptr && inAnyPopup(focused_)) &&
+                 enterPopup(key == kKeyDown))
         {
             // Menu ouvert à la souris : les flèches entrent dans la fenêtre du dessus (premier ou dernier élément).
         }
@@ -971,6 +1015,8 @@ void Ui::update(const InputFrame &input, glm::vec2 viewport)
             // Échap : un champ de saisie le prend (perte du focus) ; sinon il remonte à la fenêtre modale ouverte.
             Widget *before = focused_;
             focused_->onKey(*this, key);
+            if (focused() != before && focused() != nullptr)
+                scrollIntoView(*focused());
             if (key == kKeyEscape && focused_ == before && !popups_.empty() && inAnyPopup(focused_))
                 closePopupsFrom(popups_.size() - 1); // secours : un curseur ou un bouton de la fenêtre n'a pas pris Échap
             else if (key == kKeyEscape && focused_ == before && !modals_.empty())
@@ -1035,9 +1081,10 @@ void Ui::update(const InputFrame &input, glm::vec2 viewport)
         if (focused_ != nullptr && focused_->handlesEditCommands())
         {
             static const std::pair<const char *, int> kEdit[] = {
-                {"Ctrl+A", kKeySelectAll}, {"Ctrl+C", kKeyCopy}, {"Ctrl+X", kKeyCut},        {"Ctrl+V", kKeyPaste},      {"Ctrl+Z", kKeyUndo},
-                {"Ctrl+Y", kKeyRedo},      {"Ctrl+Shift+Z", kKeyRedo}, {"Super+A", kKeySelectAll}, {"Super+C", kKeyCopy}, {"Super+X", kKeyCut},
-                {"Super+V", kKeyPaste},    {"Super+Z", kKeyUndo},  {"Super+Shift+Z", kKeyRedo},
+                {"Ctrl+A", kKeySelectAll},   {"Ctrl+C", kKeyCopy}, {"Ctrl+X", kKeyCut},        {"Ctrl+V", kKeyPaste},
+                {"Ctrl+Z", kKeyUndo},        {"Ctrl+Y", kKeyRedo}, {"Ctrl+Shift+Z", kKeyRedo}, {"Super+A", kKeySelectAll},
+                {"Super+C", kKeyCopy},       {"Super+X", kKeyCut}, {"Super+V", kKeyPaste},     {"Super+Z", kKeyUndo},
+                {"Super+Shift+Z", kKeyRedo},
             };
             const auto edit = std::find_if(std::begin(kEdit), std::end(kEdit), [&](const auto &e) { return s == e.first; });
             if (edit != std::end(kEdit))
@@ -1108,7 +1155,8 @@ void Ui::draw(renderer::DrawList &list) const
         const Style &s = theme().style("tooltip", WidgetState::kNormal);
         const glm::vec2 text = font().measure(tooltipText_, s.fontSize, s.font.get());
         const glm::vec2 size = text + glm::vec2(2.0f * s.padding);
-        glm::vec2 at = tooltipAt_ + glm::vec2(12.0f, 18.0f); // sous le pointeur, décalé de sa taille habituelle
+        const glm::vec2 offset{theme().numberToken("tooltip.offsetX", 12.0f), theme().numberToken("tooltip.offsetY", 18.0f)};
+        glm::vec2 at = tooltipAt_ + offset; // sous le pointeur, décalé selon le thème (12, 18 par défaut)
         at = glm::clamp(at, glm::vec2(0.0f), glm::max(viewport_ - size, glm::vec2(0.0f)));
         Widget::drawBox(list, {at, size}, s);
         font().draw(list, tooltipText_, at + glm::vec2(s.padding), s.fontSize, s.foreground, s.font.get());
@@ -1122,7 +1170,8 @@ void Ui::drawFocusRing(renderer::DrawList &list) const
         return;
     for (const Widget *w = f; w != nullptr; w = w->parent())
         if (!w->visible())
-            return; // masqué depuis la dernière mise à jour (action différée) : le focus reste, l'anneau n'est pas dessiné // un thème sans anneau n'en dessine pas (aucune valeur par défaut en dur)
+            return; // masqué depuis la dernière mise à jour (action différée) : le focus reste, l'anneau n'est pas dessiné // un thème sans
+                    // anneau n'en dessine pas (aucune valeur par défaut en dur)
     const Style &s = theme().style("focusRing", WidgetState::kNormal);
     if (s.borderWidth <= 0.0f || s.border.a <= 0.0f)
         return;
@@ -1137,7 +1186,11 @@ void Ui::drawFocusRing(renderer::DrawList &list) const
     const bool clipped = clip.position.x > -1e29f || clip.position.y > -1e29f || clip.end().x < 1e29f || clip.end().y < 1e29f;
     if (clipped)
         list.pushClip(lo, hi - lo);
-    list.rect(renderer::DrawRect{.position = r.position, .size = r.size, .color = glm::vec4(0.0f), .radius = s.radius, .borderWidth = s.borderWidth,
+    list.rect(renderer::DrawRect{.position = r.position,
+                                 .size = r.size,
+                                 .color = glm::vec4(0.0f),
+                                 .radius = s.radius,
+                                 .borderWidth = s.borderWidth,
                                  .borderColor = s.border});
     if (clipped)
         list.popClip();

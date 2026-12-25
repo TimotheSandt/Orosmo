@@ -54,8 +54,8 @@ Mise en place, dans cet ordre :
 Chaque image :
 
 1. `machine.update(dt)` : avance le temps et calcule la pose.
-2. `skinned.setPose(machine.pose())` : envoie les palettes d'os.
-3. `skinned.dispatch(*encoder)` : enregistre le compute, **avant** `renderer.beginFrame`, sur le même encodeur.
+2. `skinned.setPose(machine.pose())` : calcule les palettes d'os.
+3. `skinned.dispatch(*encoder)` : les envoie et enregistre le compute, **avant** `renderer.beginFrame`, sur le même encodeur.
 4. `renderer.beginFrame`, `renderer.setCamera`, `render.draw(renderer, camera)`, `renderer.endFrame`.
 
 ```cpp
@@ -144,7 +144,7 @@ void frame(Hero &h, rd::SceneRenderer &renderer, rd::Camera &camera, orosmo::rhi
 
 Il faut un fichier glTF avec une peau et au moins une animation. La démo n'en fournit pas : elle génère son personnage par code (`makeAnimatedFigure`) puis l'écrit avec `saveGltf`. Pour votre jeu, exportez un personnage depuis Blender en `.glb` ; les noms des animations sont dans `model.animations[i].name`. Les noms d'état ci-dessus sont ceux des clips ; adaptez les transitions aux vôtres. L'échelle et la position se règlent avec `render->setRootTransform(...)` (un glTF est en mètres, Y en haut).
 
-Source : `apps/demo/src/Scene/anim_scene.cpp` (`AnimScene::init`, `buildModels`, `update`, `dispatch`, `render`), adapté. L'ordre des appels d'une image (deux `beginFrame`, encodeur, `endFrame`) est expliqué dans [Lire la boucle d'une application](/demarrer/premiere-application/). La démo : `apps/demo/bin/debug/main --scene anim` après `make all-debug`.
+Source : `apps/demo/src/scene/anim_scene.cpp` (`AnimScene::init`, `buildModels`, `update`, `dispatch`, `render`), adapté. L'ordre des appels d'une image (deux `beginFrame`, encodeur, `endFrame`) est expliqué dans [Lire la boucle d'une application](/demarrer/premiere-application/). La démo : `apps/demo/bin/debug/main --scene anim` après `make all-debug`.
 
 Pièges :
 
@@ -153,6 +153,21 @@ Pièges :
 - `dispatch` enregistre du compute hors passe de rendu : il se place avant `renderer.beginFrame`, sur l'encodeur de l'image, et il est soumis avant les dessins du modèle.
 - Sans compute et sans tampons de stockage (`supportedBy` faux), `SkinnedModel::create` refuse (`kUnsupported`) et le modèle reste en pose de repos. Il n'y a pas de repli en vertex shader. `anim::skinVertices` fait le même calcul sur le CPU mais ne remplace pas le compute dans le dessin.
 - Le skinning agit sur les nœuds qui portent une peau : la transformation du nœud du maillage est ignorée (règle glTF). La position dans le monde se donne par `render->setRootTransform(...)`.
+
+## Plusieurs copies du même personnage
+
+Chargez-les avec le même `assets::ModelLoader` : les copies partagent alors les données du fichier, les sommets, les textures et
+les matériaux. Chacune garde sa pose, sa place et ses réglages, et reçoit son propre matériau dès qu'elle le change.
+`AnimatedModel::dispatchAll(encoder, modeles)` déforme toutes les copies en un seul calcul, et le renderer les dessine ensemble.
+
+```cpp
+auto loader = as::ModelLoader::create(*context);
+for (int i = 0; i < 200; ++i)
+    heroes.push_back(std::move(*an::AnimatedModel::create(*context, *loader, "hero.gltf")));
+```
+
+L'API simple le fait seule : `model("hero.gltf")` appelé deux cents fois ne lit et n'envoie le fichier qu'une fois. Au-delà de
+quelques centaines de personnages qui jouent tous un clip du fichier, une [foule](/guides/animation/foules/) coûte encore moins.
 
 ## Poses et clips
 
@@ -240,7 +255,7 @@ Une transition commencée va à son terme : pendant un fondu, aucune autre trans
 Un modèle skinné peut recevoir des ombres, et d'après le code il peut aussi en projeter, mais ce second cas n'est couvert ni par un test ni par la démo (`--scene anim` n'active pas les ombres).
 
 - Recevoir : créer la `ShadowFeature` avant le modèle, puis `options.shadows = shadowFeature` dans `RenderModelOptions` (le matériau PBR prend alors sa variante réceptrice ; aucune définition de shader supplémentaire n'est obligatoire, `extraDefines` ne sert qu'au forward+ ou à l'IBL). Après un `ShadowFeature::setSettings`, appeler `render->rebuildMaterials(shadowFeature, pbr)` entre deux images.
-- Projeter : déclarer chaque maillage GPU du modèle comme caster. Le caster dessine le tampon de sommets du maillage, que le compute de skinning réécrit, avec la matrice que `RenderModel::draw` pose chaque image. Une boîte vide (`Aabb::empty()`) désactive le culling de ce caster, ce qui convient à un maillage qui se déforme.
+- Projeter : déclarer chaque maillage GPU du modèle comme caster. Le caster dessine le tampon de sommets du maillage, que le compute de skinning réécrit, avec la matrice que `RenderModel::draw` pose chaque image. Avec une boîte vide (`Aabb::empty()`), le moteur prend celle de la pose actuelle : le personnage n'est dessiné que dans les vues d'ombre qu'il touche.
 
 ```cpp
 for (std::size_t i = 0; i < h.render->meshCount(); ++i) {
@@ -250,6 +265,27 @@ for (std::size_t i = 0; i < h.render->meshCount(); ++i) {
 ```
 
 `shadowFeature` est le `ShadowFeature *` obtenu à la création du plugin. Les casters ne sont pas possédés : retirez-les (`removeCaster`) avant de détruire le modèle. Un maillage GPU dessiné par plusieurs nœuds n'a qu'une matrice : l'ombre suit le dernier nœud dessiné. Le guide [Ajouter des ombres](/guides/rendu-3d/ombres/#un-modèle-animé-skinning) décrit la lumière ombrée et les réglages, et le [tutoriel du jeu 3D](/demarrer/tutoriel-jeu-3d/) assemble le tout.
+
+## Niveaux de détail
+
+Un modèle plus léger peut remplacer le personnage au loin (ANIM-07). `useClipsOf` en fait un niveau du modèle : il pourra jouer
+chaque clip du modèle, par son nom, à la même durée. Soit il a ses propres clips aux mêmes noms (étirés à la durée de ceux du
+modèle), soit il reprend ceux du modèle sur son squelette, os par os, par leurs noms (mêmes parents ; moins d'os permis). Sinon
+l'appel rend une erreur `kInvalidArgument` qui nomme les clips et les os en cause, et rien ne change.
+
+```cpp
+namespace an = orosmo::anim;
+auto loin = an::AnimatedModel::create(*context, loader, "heros_loin.glb");
+if (!loin) { /* fichier illisible */ }
+if (auto pret = (*loin)->useClipsOf(**heros); !pret) {
+    LOG_WARNING(pret.error().message);          // « ... the clips 'court' ... bones missing from the model: 'main_g' »
+}
+// au changement de niveau, l'état entier passe d'un lecteur à l'autre :
+(*loin)->setPlayback((*heros)->playback());     // clip, temps, vitesse, boucle, fondu, pause, couches
+```
+
+`LevelClips` dit ce qui a été fait : `own` (ses clips gardés), `stretched` (parmi eux, ceux étirés), `shared` (clips du modèle
+repris). L'[API simple](/guides/application/api-simple/#détail-selon-la-distance) fait tout cela dans `setLod`.
 
 ## Limites
 

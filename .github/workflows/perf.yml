@@ -1,0 +1,124 @@
+name: Performance reports
+
+# M10 bis L21 (A157 point 9, decision of the author of 2026-12-12): `--perf-report` reports of the demo scenes under Mesa
+# (llvmpipe for OpenGL, lavapipe for Vulkan, like the GPU jobs of ci.yml), without a window, uploaded as an artifact and
+# summarised in the job summary. No threshold: the job fails only when the demo fails (exit code, missing report), never on a
+# time. Pushes to dev and main and manual runs only, never pull requests. A workflow of its own rather than a job of ci.yml:
+# ci.yml does not run on main (build-engine.yml does), and adding main to its trigger would start every other job there (A160).
+# Where to find the reports and how to read them: docs/PERF_BUDGETS.md, section « Rapports de la CI ».
+on:
+  push:
+    branches: [dev, main]
+    # Same idea as the docs-only detection of ci.yml: a push that only changes the site or Markdown files measures nothing new.
+    paths-ignore:
+      - "site/**"
+      - "docs/**/*.md"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One measurement at a time per branch; a running one is never cancelled (each report belongs to its commit), a newer push
+# waits for it (GitHub keeps only the newest waiting run).
+concurrency:
+  group: perf-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Same values as ci.yml (.github/actions/linux-deps, ccache).
+  VCPKG_ROOT: /tmp/vcpkg
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-archives
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 400M
+  CCACHE_COMPRESS: "true"
+
+jobs:
+  perf-reports:
+    name: Performance reports (Linux x64, Mesa llvmpipe and lavapipe)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry (.github/actions/ccache-save)
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
+        with:
+          toolchain: stable
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/cargo-tools
+          key: cargo-linux-${{ hashFiles('tools/Cargo.lock') }}
+          restore-keys: cargo-linux-
+
+      - uses: ./.github/actions/linux-deps
+
+      # Own entry per branch. The first run of a branch starts from the entry of ci.yml's test build (same release flags for
+      # the engine), when the branch has one (dev does; main only has its own entries).
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-x64-perf
+          restore-keys: ccache-linux-x64-tests
+
+      - name: Enable ccache
+        run: |
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
+          ccache --zero-stats
+
+      - name: Build (release, -Werror)
+        id: build
+        run: make -j"$(nproc)" all-release
+
+      # Release binary of the demo: apps/demo/bin/release/{{PROJECT_NAME}} in a clean clone (G1213, A158 point 3); the script
+      # takes apps/demo/bin/release/Orosmo instead once the name is fixed.
+      - name: Reports (every scene, OpenGL and Vulkan, 1280x720, no window)
+        id: reports
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          PERF_RUNNER: xvfb-run -a -s "-screen 0 1280x720x24"
+        run: sh tools/ci-perf-reports.sh perf-reports
+
+      - name: Job summary
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        env:
+          REF: ${{ github.ref_name }}
+          OUTCOME: ${{ steps.reports.outcome }}
+        run: |
+          {
+            echo "## Performance reports ($REF, \`${GITHUB_SHA::8}\`)"
+            echo
+            echo "Mesa on a GitHub runner (software rendering): compare these numbers between runs of this job, not with"
+            echo "the budgets of docs/PERF_BUDGETS.md (other GPU). No threshold. Reports: artifact \`perf-reports-linux-x64-mesa\`."
+            echo
+            if [ "$OUTCOME" != success ]; then echo "**The demo failed for at least one scene: see the log of the step Reports.**"; echo; fi
+            cat perf-reports/summary.md 2>/dev/null || echo "No summary written."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the reports
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-reports-linux-x64-mesa
+          path: perf-reports/
+          retention-days: 90
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          key: ccache-linux-x64-perf

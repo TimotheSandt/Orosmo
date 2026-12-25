@@ -80,7 +80,8 @@ const IncludeCase kIncludeCases[] = {
 std::string computeWith(const char *file, const char *body)
 {
     return std::string("#version 450\n#include \"") + file +
-           "\"\nlayout(local_size_x = 1) in;\nlayout(set = 0, binding = 1, std430) buffer Out { float out_[]; };\nvoid main() { " + body + " }\n";
+           "\"\nlayout(local_size_x = 1) in;\nlayout(set = 0, binding = 1, std430) buffer Out { float out_[]; };\nvoid main() { " + body +
+           " }\n";
 }
 
 } // namespace
@@ -113,7 +114,8 @@ TEST_SUITE("renderer/shader-toolbox")
             for (const IncludeCase &c : kIncludeCases)
             {
                 const std::string fs = std::string("#version 450\n#include \"") + c.file +
-                                       "\"\nlayout(location = 0) out vec4 color;\nvoid main() { float out_[1]; " + c.body + " color = vec4(out_[0]); }\n";
+                                       "\"\nlayout(location = 0) out vec4 color;\nvoid main() { float out_[1]; " + c.body +
+                                       " color = vec4(out_[0]); }\n";
                 INFO(c.file);
                 auto shader = createShaderFromGlsl(*gpu.device, ShaderStage::kFragment, fs, toolboxOptions(c.file));
                 INFO((shader ? std::string() : shader.error().message));
@@ -133,7 +135,8 @@ void main() { color = vec4(shadowPcf(shadowMap, vec3(0.5), vec2(0.01), 1) * shad
 
     TEST_CASE("an include that does not exist is a compile error, not a silent skip")
     {
-        auto r = compileGlsl(ShaderStage::kFragment, "#version 450\n#include \"orosmo/absent.glsl\"\nvoid main() {}\n", toolboxOptions("absent"));
+        auto r = compileGlsl(ShaderStage::kFragment, "#version 450\n#include \"orosmo/absent.glsl\"\nvoid main() {}\n",
+                             toolboxOptions("absent"));
         CHECK_FALSE(r.has_value());
     }
 
@@ -165,7 +168,8 @@ void main() { color = vec4(shadowPcf(shadowMap, vec3(0.5), vec2(0.01), 1) * shad
             glm::vec4 uvdFinite;
             glm::vec4 uvdInfinite;
             glm::vec4 nearFar;
-        } in{glm::inverse(finite), glm::inverse(infinite), glm::vec4(uvdFinite, 0), glm::vec4(uvdInfinite, 0), glm::vec4(nearP, farP, 0, 0)};
+        } in{glm::inverse(finite), glm::inverse(infinite), glm::vec4(uvdFinite, 0), glm::vec4(uvdInfinite, 0),
+             glm::vec4(nearP, farP, 0, 0)};
 
         const char *cs = R"(#version 450
 #include "orosmo/noise.glsl"
@@ -225,9 +229,11 @@ void main()
 )";
         // orthonormalBasisDot est définie ici pour exercer orthonormalBasis : t, b et n doivent être orthonormaux.
         std::string source = cs;
-        source.replace(source.find("layout(local_size_x"), 0,
-                       "float orthonormalBasisDot(int i)\n{\n    vec3 n = normalize(vec3(float(i) - 3.5, 1.0 + float(i), 2.0 - float(i)));\n"
-                       "    vec3 t, b; orthonormalBasis(n, t, b);\n    return abs(dot(t, n)) + abs(dot(b, n)) + abs(dot(t, b)) + abs(length(t) - 1.0) + abs(length(b) - 1.0);\n}\n");
+        source.replace(
+            source.find("layout(local_size_x"), 0,
+            "float orthonormalBasisDot(int i)\n{\n    vec3 n = normalize(vec3(float(i) - 3.5, 1.0 + float(i), 2.0 - float(i)));\n"
+            "    vec3 t, b; orthonormalBasis(n, t, b);\n    return abs(dot(t, n)) + abs(dot(b, n)) + abs(dot(t, b)) + abs(length(t) - 1.0) "
+            "+ abs(length(b) - 1.0);\n}\n");
 
         FOR_EACH_BACKEND(backend)
         {
@@ -241,7 +247,8 @@ void main()
             const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 64 * 4);
             const BufferHandle inBuf = gpu.buffer(BufferUsage::kStorage, bytesOf(in));
             BindGroupDesc g;
-            g.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out}, {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = inBuf}};
+            g.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out},
+                         {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = inBuf}};
             auto group = gpu->createBindGroup(g);
             REQUIRE(group.has_value());
             gpu.run(
@@ -307,11 +314,11 @@ void main()
             // n = v = l, albedo 1, rugosité 0.5 (alpha 0.25), diélectrique : (1 - F) / pi + F D V, nDotL = 1.
             {
                 const double pi = 3.14159265358979323846, a2 = 0.0625, F = 0.04;
-                const double D = a2 / (pi * (a2) * (a2)); // nDotH = 1 : d = a2, D = a2 / (pi a2^2) = 1 / (pi a2)
+                const double D = a2 / (pi * (a2) * (a2));                    // nDotH = 1 : d = a2, D = a2 / (pi a2^2) = 1 / (pi a2)
                 const double expected = (1.0 - F) / pi + F * D * 0.25 * 1.0; // V(1, 1, a) = 0.25 quel que soit a
                 near3(38, glm::vec3(static_cast<float>(expected)), 1e-4f);
             }
-            near3(41, glm::vec3(0.0f)); // lumière derrière la surface
+            near3(41, glm::vec3(0.0f));    // lumière derrière la surface
             CHECK(v[44] == approx(v[45])); // réciprocité d'Helmholtz : f(v, l) = f(l, v)
             CHECK(v[44] > 0.0f);
             CHECK(v[46] < 1e-3f); // base orthonormée

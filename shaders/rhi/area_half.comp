@@ -1,0 +1,47 @@
+#version 450
+// G1380 : lumières locales à demi-résolution (HalfLighting, passe « area.half ») : somme, au pixel (2x, 2y), de l'apport de celles qui
+// n'ont pas d'ombre (half_lights.glsl), et 1, ou 0 là où elle change trop vite pour être agrandie. Lecture : area_upsample.glsl.
+// Groupe 0 : image (caméra 0, lumières 1, FrameData 2). Groupe 1 : half_common.glsl (0 à 2).
+#define OROSMO_LOCAL_LIGHT_SHARPNESS
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/coords.glsl"
+#include "half_lights.glsl"
+#include "half_common.glsl"
+#include "half_match.glsl"
+
+// Écart (à peu près l'angle, en radians) entre la normale du texel et la plus différente de celles des deux suivants, à droite et en dessous.
+float halfTurn(vec3 normal)
+{
+    const ivec2 last = textureSize(halfNormals, 0) - 1;
+    const ivec2 pixel = 2 * ivec2(gl_GlobalInvocationID.xy);
+    const vec2 right = texelFetch(halfNormals, min(pixel + ivec2(2, 0), last), 0).rg;
+    const vec2 below = texelFetch(halfNormals, min(pixel + ivec2(0, 2), last), 0).rg;
+    const vec3 x = right.x < 0.0 ? vec3(0.0) : octDecode(right) - normal; // rien à côté : un bord, déjà calculé en entier
+    const vec3 y = below.x < 0.0 ? vec3(0.0) : octDecode(below) - normal;
+    return sqrt(max(dot(x, x), dot(y, y)));
+}
+
+void main()
+{
+    bool inTile;
+    vec3 position;
+    vec3 normal;
+    const bool surface = halfSurface(inTile, position, normal);
+    if (!inTile)
+    {
+        return;
+    }
+    vec4 light = vec4(0.0, 0.0, 0.0, 1.0);
+    if (surface)
+    {
+        light.rgb = unshadowedLightsAt(position, normal);
+        if (localSharpness.x > 0.0) // des ponctuelles ou projecteurs ; les lumières de surface, plus douces : l'écart entre voisins suffit
+        {
+            bool grazing; // l'estimation se contente de la borne
+            const float around = halfFootprint(position, normal, camera.position, grazing);
+            const float turn = halfTurn(normal);
+            light.a = halfTooSharp(light.rgb, dot(localSharpness, vec2(around * around, turn * turn))) ? 0.0 : 1.0;
+        }
+    }
+    halfStore(light);
+}

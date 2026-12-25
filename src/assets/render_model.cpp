@@ -17,9 +17,12 @@ renderer::BlendMode blendModeForAlpha(AlphaMode mode) noexcept
 {
     switch (mode)
     {
-        case AlphaMode::kMask: return renderer::BlendMode::kMask;
-        case AlphaMode::kBlend: return renderer::BlendMode::kBlend;
-        default: return renderer::BlendMode::kOpaque;
+        case AlphaMode::kMask:
+            return renderer::BlendMode::kMask;
+        case AlphaMode::kBlend:
+            return renderer::BlendMode::kBlend;
+        default:
+            return renderer::BlendMode::kOpaque;
     }
 }
 
@@ -30,9 +33,12 @@ rhi::AddressMode addressOf(WrapMode mode) noexcept
 {
     switch (mode)
     {
-        case WrapMode::kClampToEdge: return rhi::AddressMode::kClampToEdge;
-        case WrapMode::kMirroredRepeat: return rhi::AddressMode::kMirroredRepeat;
-        default: return rhi::AddressMode::kRepeat;
+        case WrapMode::kClampToEdge:
+            return rhi::AddressMode::kClampToEdge;
+        case WrapMode::kMirroredRepeat:
+            return rhi::AddressMode::kMirroredRepeat;
+        default:
+            return rhi::AddressMode::kRepeat;
     }
 }
 
@@ -60,8 +66,8 @@ std::string embeddedImageKey(const std::string &sourceKey, int image, std::span<
     return sourceKey + "#image" + std::to_string(image) + "#" + std::to_string(bytes.size()) + "-" + digest;
 }
 
-core::Result<std::shared_ptr<const renderer::Texture>> textureFor(const Model &model, const TextureRef &ref, TextureRole role, TextureCache &cache,
-                                                                  const std::string &sourceKey)
+core::Result<std::shared_ptr<const renderer::Texture>> textureFor(const Model &model, const TextureRef &ref, TextureRole role,
+                                                                  TextureCache &cache, const std::string &sourceKey)
 {
     if (!ref.valid())
     {
@@ -111,7 +117,7 @@ core::Result<std::shared_ptr<const renderer::Texture>> textureFor(const Model &m
 } // namespace
 
 core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, const MaterialData &material, TextureCache &textures,
-                                                       const std::string &sourceKey)
+                                                        const std::string &sourceKey)
 {
     renderer::PbrMaterialDesc desc;
     desc.name = material.name.empty() ? sourceKey + ".material" : material.name;
@@ -125,11 +131,12 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
     desc.blend = blendModeForAlpha(material.alphaMode);
     desc.doubleSided = material.doubleSided;
     desc.unlit = material.unlit;
-    const std::pair<const TextureRef *, TextureRole> maps[renderer::kPbrMapCount] = {
-        {&material.baseColor, TextureRole::kColor}, {&material.metallicRoughness, TextureRole::kData}, {&material.normal, TextureRole::kNormal},
-        {&material.occlusion, TextureRole::kData},  {&material.emissive, TextureRole::kColor},
+    const std::pair<const TextureRef *, TextureRole> maps[renderer::kPbrCoreMapCount] = {
+        {&material.baseColor, TextureRole::kColor}, {&material.metallicRoughness, TextureRole::kData},
+        {&material.normal, TextureRole::kNormal},   {&material.occlusion, TextureRole::kData},
+        {&material.emissive, TextureRole::kColor},
     };
-    for (std::size_t i = 0; i < renderer::kPbrMapCount; ++i)
+    for (std::size_t i = 0; i < renderer::kPbrCoreMapCount; ++i)
     {
         auto texture = textureFor(model, *maps[i].first, maps[i].second, textures, sourceKey);
         if (!texture)
@@ -137,6 +144,85 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
             return std::unexpected(texture.error());
         }
         desc.maps[i] = std::move(*texture);
+    }
+    // M10 bis L8 (REN-12b) : vernis, tissu et parallaxe (G1020 résolu pour eux ; transmission et volume : L9).
+    const auto map = [&](renderer::PbrMap slot, const TextureRef &ref, TextureRole role) -> core::Result<>
+    {
+        auto texture = textureFor(model, ref, role, textures, sourceKey);
+        if (!texture)
+        {
+            return std::unexpected(texture.error());
+        }
+        desc.maps[static_cast<std::size_t>(slot)] = std::move(*texture);
+        return {};
+    };
+    // Même texture glTF pour deux réglages (canaux partagés : facteur R et rugosité G du vernis, couleur RGB et rugosité A du
+    // tissu) : la même texture du moteur, donc une seule liaison.
+    const auto sameTexture = [](const TextureRef &a, const TextureRef &b)
+    { return a.valid() && a.texture == b.texture && a.texCoord == b.texCoord; };
+    if (material.clearcoat && !material.unlit)
+    {
+        const ClearcoatData &c = *material.clearcoat;
+        desc.clearcoat = true;
+        desc.params.clearcoat = c.factor;
+        desc.params.clearcoatRoughness = c.roughnessFactor;
+        desc.params.clearcoatNormalScale = c.normalTexture.scale;
+        if (auto r = map(renderer::PbrMap::kClearcoat, c.texture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+        if (auto r = map(renderer::PbrMap::kClearcoatRoughness, c.roughnessTexture, TextureRole::kData);
+            !r) // même rôle : même entrée du cache
+            return std::unexpected(r.error());
+        if (auto r = map(renderer::PbrMap::kClearcoatNormal, c.normalTexture, TextureRole::kNormal); !r)
+            return std::unexpected(r.error());
+    }
+    if (material.sheen && !material.unlit)
+    {
+        const SheenData &sh = *material.sheen;
+        desc.sheen = true;
+        desc.params.sheenColor = sh.colorFactor;
+        desc.params.sheenRoughness = sh.roughnessFactor;
+        if (auto r = map(renderer::PbrMap::kSheenColor, sh.colorTexture, TextureRole::kColor); !r)
+            return std::unexpected(r.error());
+        if (sameTexture(sh.roughnessTexture, sh.colorTexture))
+        {
+            // L'alpha d'une texture sRGB est linéaire : la rugosité se lit dans la texture de couleur.
+            desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenRoughness)] =
+                desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenColor)];
+        }
+        else if (auto r = map(renderer::PbrMap::kSheenRoughness, sh.roughnessTexture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+    }
+    if (material.parallax && material.parallax->heightMap.valid())
+    {
+        const ParallaxData &px = *material.parallax;
+        desc.params.heightScale = px.heightScale;
+        const int minSteps = std::clamp(px.minSteps, 1, 256);
+        desc.params.parallaxMinSteps = static_cast<std::uint32_t>(minSteps);
+        desc.params.parallaxMaxSteps = static_cast<std::uint32_t>(std::clamp(px.maxSteps, minSteps, 256));
+        if (auto r = map(renderer::PbrMap::kHeight, px.heightMap, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+    }
+    // M10 bis L9 (REN-12c) : transmission, volume et ior (G1020 résolu). Facteur 0 : pas de transmission, le matériau garde sa
+    // variante et sa passe d'avant (même image). Transmission (R) et épaisseur (G) : la même texture glTF donne la même texture du
+    // moteur (même rôle, même entrée du cache), donc une seule liaison.
+    if (material.transmission && material.transmission->factor > 0.0f && !material.unlit)
+    {
+        const TransmissionData &t = *material.transmission;
+        desc.transmission = true;
+        desc.params.transmission = std::clamp(t.factor, 0.0f, 1.0f);
+        desc.params.ior = std::isfinite(material.ior) ? std::max(material.ior, 1.0f) : kDefaultIor;
+        if (auto r = map(renderer::PbrMap::kTransmission, t.texture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+        if (material.volume)
+        {
+            const VolumeData &v = *material.volume;
+            desc.params.thickness = std::isfinite(v.thicknessFactor) ? std::max(v.thicknessFactor, 0.0f) : 0.0f;
+            desc.params.attenuationDistance =
+                std::isfinite(v.attenuationDistance) ? std::max(v.attenuationDistance, 0.0f) : 0.0f; // +inf ou 0 : infinie
+            desc.params.attenuationColor = glm::clamp(glm::vec3(v.attenuationColor), glm::vec3(0.0f), glm::vec3(1.0f));
+            if (auto r = map(renderer::PbrMap::kThickness, v.thicknessTexture, TextureRole::kData); !r)
+                return std::unexpected(r.error());
+        }
     }
     return desc;
 }
@@ -271,8 +357,9 @@ std::vector<float> pbrVertices(const MeshPrimitive &p)
     return out;
 }
 
-core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &model, TextureCache &textures, renderer::PbrShaderCache &shaders,
-                                              std::shared_ptr<const renderer::PbrDefaults> defaults, const RenderModelOptions &options)
+core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &model, TextureCache &textures,
+                                              renderer::PbrShaderCache &shaders, std::shared_ptr<const renderer::PbrDefaults> defaults,
+                                              const RenderModelOptions &options)
 {
     if (auto valid = model.validate(); !valid)
     {
@@ -280,6 +367,8 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
     }
     RenderModel out;
     out.extraDefines_ = options.extraDefines;
+    GeometryCache own; // sans cache donné : partage entre les nœuds de ce modèle seulement
+    GeometryCache &geometry = options.geometry != nullptr ? *options.geometry : own;
     // Matériaux : un par matériau du fichier, plus le matériau par défaut de glTF (blanc, métal 1, rugosité 1) en dernier.
     for (const MaterialData &material : model.materials)
     {
@@ -288,7 +377,7 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
         {
             return std::unexpected(desc.error());
         }
-        auto created = renderer::PbrMaterial::create(device, std::move(*desc), defaults, options.shadows);
+        auto created = geometry.materials().create(device, std::move(*desc), defaults, options.shadows);
         if (!created)
         {
             return std::unexpected(created.error());
@@ -297,40 +386,45 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
     }
     renderer::PbrMaterialDesc fallback;
     fallback.name = options.sourceKey + ".default";
-    auto defaultMaterial = renderer::PbrMaterial::create(device, fallback, defaults, options.shadows);
+    auto defaultMaterial = geometry.materials().create(device, fallback, defaults, options.shadows);
     if (!defaultMaterial)
     {
         return std::unexpected(defaultMaterial.error());
     }
     out.materials_.push_back(std::move(*defaultMaterial));
 
-    // Un maillage GPU par primitive ; `suffix` distingue la copie d'un nœud skinné (sa propre sortie de skinning).
-    auto buildMesh = [&](std::size_t m, std::size_t p, const std::string &suffix) -> core::Result<std::size_t>
+    // Un maillage GPU par primitive ; `suffix` distingue la copie d'un nœud skinné (sa propre sortie de skinning). `skin` : la peau
+    // qui le déforme (-1 : au repos).
+    auto buildMesh = [&](std::size_t m, std::size_t p, const std::string &suffix, int skin) -> core::Result<std::size_t>
     {
-        const std::optional<MeshPrimitive> flat = flatShaded(model.meshes[m].primitives[p]);
-        const MeshPrimitive &prim = flat ? *flat : model.meshes[m].primitives[p];
-        renderer::MeshData data;
-        data.vertices = pbrVertices(prim);
-        data.indices = prim.indices;
-        data.attributeSizes.assign(renderer::kPbrVertexAttributeSizes.begin(), renderer::kPbrVertexAttributeSizes.end());
-        // M10 L7c-1 : TEXCOORD_1 (UV2 des lightmaps) jusqu'au GPU, dans le second flux de sommets ; les 16 flottants ne changent pas.
-        if (prim.uv1.size() == prim.positions.size())
+        const MeshPrimitive &prim = model.meshes[m].primitives[p];
+        const std::string name = options.sourceKey + "." + model.meshes[m].name + "." + std::to_string(p) + suffix;
+        auto shared = options.shareVertices ? geometry.primitive(device, prim, options.skinnable, name)
+                                            : GeometryCache{}.primitive(device, prim, options.skinnable, name);
+        if (!shared)
         {
-            data.lightmapUvs.reserve(prim.uv1.size() * 2);
-            for (const core::Vec2 &uv : prim.uv1)
+            return std::unexpected(shared.error());
+        }
+        std::shared_ptr<renderer::SkinnedGeometry::Output> output; // avant le maillage : elle lit ses sommets au repos
+        if (skin >= 0)
+        {
+            const std::size_t joints = model.skins[static_cast<std::size_t>(skin)].joints.size();
+            auto place = (*shared)->acquireSkin(device, static_cast<std::uint32_t>(joints), name);
+            if (!place)
             {
-                data.lightmapUvs.insert(data.lightmapUvs.end(), {uv.x, uv.y});
+                return std::unexpected(place.error());
             }
+            output = std::move(*place);
         }
-        data.name = options.sourceKey + "." + model.meshes[m].name + "." + std::to_string(p) + suffix;
-        if (options.skinnable && !prim.joints.empty())
-        {
-            data.extraVertexUsage = rhi::BufferUsage::kStorage; // écrit par le skinning GPU (ANIM-01)
-        }
-        auto mesh = renderer::Mesh::create(device, data);
+        core::Result<renderer::Mesh> mesh = options.shareVertices ? (*shared)->mesh.share(name) : std::move((*shared)->mesh);
         if (!mesh)
         {
             return std::unexpected(mesh.error());
+        }
+        if (output != nullptr)
+        {
+            mesh->setVertexSource(output->vertices(), output->firstVertex(), output);
+            mesh->setDeformedBounds(output->bounds()); // au repos
         }
         const auto &material = prim.material >= 0 ? out.materials_[static_cast<std::size_t>(prim.material)] : out.materials_.back();
         auto program = shaders.program(material->features(), options.extraDefines);
@@ -339,7 +433,17 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
             return std::unexpected(program.error());
         }
         mesh->setProgram(*program);
+        // M10 bis L9 (G1101) : un matériau mélangé est posé sur le maillage (le renderer en tire la variante OIT ; le programme imposé
+        // reste). Pas les autres : leur groupe reste celui de setMaterialGroup, qu'une instance (`PbrMaterial::instantiate`) peut
+        // remplacer.
+        if (material->blend() == renderer::BlendMode::kBlend || material->blend() == renderer::BlendMode::kPremultiplied)
+        {
+            mesh->setMaterial(material);
+        }
         mesh->setMaterialGroup(material->group());
+        out.materialGroups_.push_back(material->group());
+        out.skinOutputs_.push_back(std::move(output));
+        out.geometries_.push_back(options.shareVertices ? std::move(*shared) : nullptr);
         mesh->setAovMaterial({material->blend(), {}});
         mesh->setCullMode(material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack);
         out.meshMaterials_.push_back(prim.material >= 0 ? static_cast<std::size_t>(prim.material) : out.materials_.size() - 1);
@@ -354,25 +458,6 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
         bool skinned = false; // tampon écrit par le skinning GPU
         bool claimed = false; // déjà la sortie de skinning d'un nœud
     };
-    std::vector<std::vector<GpuPrimitive>> meshPrimitives(model.meshes.size());
-    for (std::size_t m = 0; m < model.meshes.size(); ++m)
-    {
-        for (std::size_t p = 0; p < model.meshes[m].primitives.size(); ++p)
-        {
-            const MeshPrimitive &source = model.meshes[m].primitives[p];
-            if (source.indices.empty())
-            {
-                continue;
-            }
-            auto gpu = buildMesh(m, p, "");
-            if (!gpu)
-            {
-                return std::unexpected(gpu.error());
-            }
-            meshPrimitives[m].push_back({p, *gpu, options.skinnable && !source.joints.empty(), false});
-        }
-    }
-
     // Nœuds dessinés : ceux de la scène choisie (parcours en profondeur), ou tous si le fichier n'a pas de scène.
     const int sceneIndex = options.scene >= 0 ? options.scene : model.defaultScene;
     if (sceneIndex >= static_cast<int>(model.scenes.size()))
@@ -402,12 +487,36 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
     }
     // Maillages glTF dessinés aussi par un nœud statique : leur jeu de tampons de base reste au repos (le skinning n'y écrit pas).
     std::vector<char> staticUse(model.meshes.size(), 0);
+    std::vector<int> firstSkin(model.meshes.size(), -1); // peau du premier nœud skinné qui dessine le maillage
     for (int n : nodes)
     {
         const NodeData &node = model.nodes[static_cast<std::size_t>(n)];
         if (node.mesh >= 0 && node.skin < 0)
         {
             staticUse[static_cast<std::size_t>(node.mesh)] = 1;
+        }
+        else if (node.mesh >= 0 && firstSkin[static_cast<std::size_t>(node.mesh)] < 0)
+        {
+            firstSkin[static_cast<std::size_t>(node.mesh)] = node.skin;
+        }
+    }
+    std::vector<std::vector<GpuPrimitive>> meshPrimitives(model.meshes.size());
+    for (std::size_t m = 0; m < model.meshes.size(); ++m)
+    {
+        for (std::size_t p = 0; p < model.meshes[m].primitives.size(); ++p)
+        {
+            const MeshPrimitive &source = model.meshes[m].primitives[p];
+            if (source.indices.empty())
+            {
+                continue;
+            }
+            const bool skinned = options.skinnable && !source.joints.empty();
+            auto gpu = buildMesh(m, p, "", skinned && staticUse[m] == 0 ? firstSkin[m] : -1);
+            if (!gpu)
+            {
+                return std::unexpected(gpu.error());
+            }
+            meshPrimitives[m].push_back({p, *gpu, skinned, false});
         }
     }
     for (int n : nodes)
@@ -428,7 +537,8 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
             {
                 if (gpu.claimed || staticUse[static_cast<std::size_t>(mesh)] != 0)
                 {
-                    auto copy = buildMesh(static_cast<std::size_t>(mesh), gpu.primitive, ".node" + std::to_string(n));
+                    auto copy = buildMesh(static_cast<std::size_t>(mesh), gpu.primitive, ".node" + std::to_string(n),
+                                          model.nodes[static_cast<std::size_t>(n)].skin);
                     if (!copy)
                     {
                         return std::unexpected(copy.error());
@@ -452,13 +562,16 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
     return out;
 }
 
-core::Result<> RenderModel::setNodeMatrices(std::vector<glm::mat4> world)
+core::Result<> RenderModel::setNodeMatrices(std::vector<glm::mat4> world) { return exchangeNodeMatrices(world); }
+
+core::Result<> RenderModel::exchangeNodeMatrices(std::vector<glm::mat4> &world)
 {
     if (world.size() != world_.size())
     {
-        return makeError(ErrorCode::kInvalidArgument, "RenderModel::setNodeMatrices: expected " + std::to_string(world_.size()) + " matrices");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "RenderModel::setNodeMatrices: expected " + std::to_string(world_.size()) + " matrices");
     }
-    world_ = std::move(world);
+    world_.swap(world);
     return {};
 }
 
@@ -484,11 +597,82 @@ core::Result<> RenderModel::rebuildMaterials(const renderer::ShadowFeature *shad
             {
                 meshes_[m]->setProgram(*program);
                 meshes_[m]->setMaterialGroup(material.group()); // l'ancien handle est détruit par rebuild
+                materialGroups_[m] = material.group();
             }
         }
     }
     // M10 L7c-8 : les variantes avec lightmap suivent celles des matériaux (réception d'ombres ajoutée ou retirée).
     return lightmapDefines_.empty() ? core::Result<>{} : setLightmapDefines(shaders, lightmapDefines_);
+}
+
+core::Result<> RenderModel::setMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                        renderer::PbrShaderCache &shaders)
+{
+    auto change = prepareMaterial(index, std::move(material), shaders);
+    if (!change)
+    {
+        return std::unexpected(change.error());
+    }
+    applyMaterial(std::move(*change));
+    return {};
+}
+
+core::Result<RenderModel::MaterialChange> RenderModel::prepareMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                                                       renderer::PbrShaderCache &shaders) const
+{
+    if (index >= materials_.size() || material == nullptr)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "RenderModel::setMaterial: no material " + std::to_string(index) + " (or a null one)");
+    }
+    // Variantes d'abord : si l'une ne se compile pas, rien ne change.
+    auto program = shaders.program(material->features(), extraDefines_);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    MaterialChange change{.index = index, .material = std::move(material), .program = *program, .lightmapProgram = nullptr};
+    if (!lightmapDefines_.empty())
+    {
+        std::vector<renderer::Define> all = extraDefines_;
+        all.insert(all.end(), lightmapDefines_.begin(), lightmapDefines_.end());
+        auto withLightmap = shaders.program(change.material->features(), all);
+        if (!withLightmap)
+        {
+            return std::unexpected(withLightmap.error());
+        }
+        change.lightmapProgram = *withLightmap;
+    }
+    return change;
+}
+
+void RenderModel::applyMaterial(MaterialChange change)
+{
+    if (change.index >= materials_.size() || change.material == nullptr || change.program == nullptr)
+    {
+        return; // pas préparé par `prepareMaterial`
+    }
+    const renderer::BlendMode blend = change.material->blend();
+    const bool blended = blend == renderer::BlendMode::kBlend || blend == renderer::BlendMode::kPremultiplied;
+    for (std::size_t m = 0; m < meshes_.size(); ++m)
+    {
+        if (meshMaterials_[m] != change.index)
+        {
+            continue;
+        }
+        renderer::Mesh &mesh = *meshes_[m];
+        mesh.setProgram(change.program);
+        mesh.setMaterial(blended ? change.material : nullptr); // comme `create` : posé pour un mélangé seulement (G1101, G1165)
+        mesh.setMaterialGroup(change.material->group());
+        materialGroups_[m] = change.material->group();
+        mesh.setAovMaterial({blend, mesh.aovMaterial().request});
+        mesh.setCullMode(change.material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack);
+        if (change.lightmapProgram != nullptr && mesh.hasLightmapUvs())
+        {
+            mesh.setLightmapProgram(change.lightmapProgram);
+        }
+    }
+    materials_[change.index] = std::move(change.material);
 }
 
 core::Result<> RenderModel::setLightmapDefines(renderer::PbrShaderCache &shaders, std::vector<renderer::Define> defines)
@@ -513,10 +697,26 @@ core::Result<> RenderModel::setLightmapDefines(renderer::PbrShaderCache &shaders
     return {};
 }
 
+void RenderModel::followMaterial(std::size_t mesh)
+{
+    if (const rhi::BindGroupHandle group = materials_[meshMaterials_[mesh]]->group(); group != materialGroups_[mesh])
+    {
+        renderer::Mesh &target = *meshes_[mesh];
+        // Un groupe posé à la main sur le maillage reste ; reposer celui du matériau (`setMaterialGroup(material->group())`) reprend le
+        // suivi.
+        if (target.material() != nullptr || target.textureGroup() == materialGroups_[mesh])
+        {
+            target.setMaterialGroup(group);
+        }
+        materialGroups_[mesh] = group;
+    }
+}
+
 void RenderModel::placeMeshes() noexcept
 {
     for (const Item &item : items_)
     {
+        followMaterial(item.mesh);
         meshes_[item.mesh]->setModelMatrix(root_ * world_[static_cast<std::size_t>(item.node)]);
     }
 }
@@ -527,6 +727,7 @@ core::Result<> RenderModel::draw(renderer::SceneRenderer &scene, const renderer:
     {
         const Item &item = items_[i];
         renderer::Mesh &mesh = *meshes_[item.mesh];
+        followMaterial(item.mesh);
         mesh.setModelMatrix(root_ * world_[static_cast<std::size_t>(item.node)]);
         mesh.setHistorySlot(historySlots_[i]);
         if (!itemLightmaps_.empty()) // M10 L7c-8 : par dessin (le maillage peut servir à plusieurs nœuds et à plusieurs entités)

@@ -9,14 +9,14 @@ ne **décide** rien. La logique est en C++ (les événements nomment des fonctio
 surcharges locales nomment des jetons du thème). Un fichier `.cui` est compilé en C++ par `cui`, puis par le compilateur C++ avec le
 reste du programme : aucun interprète à l'exécution.
 
-Exemples : `apps/demo/src/UI/Views/DemoView.cui` (vue de la démo, `make run`) et `tests/ui/cui/test_widgets.cui` (composants et modificateurs). La galerie `apps/ui_gallery` a été retirée du dépôt (A37).
+Exemples : `apps/demo/src/ui/views/demo_view.cui` (vue de la démo, `make run`) et `tests/ui/cui/test_widgets.cui` (composants et modificateurs). La galerie `apps/ui_gallery` a été retirée du dépôt (A37).
 
 ## 1. Cible
 
 Un seul produit : `struct Vue` + `cui::buildVue(ui, …)` pour le module `orosmo::ui` (`include/orosmo/ui/`). Chaque fichier
 commence par `import "orosmo/ui"` ; un fichier sans cet import est refusé (`missing `import "orosmo/ui"`…`). L'ancienne cible
 `UI::View` (interface héritée `include/UI/`, registre des composants lu dans les en-têtes, options `--headers` et `--registry`)
-a été supprimée le 2026-11-20 avec l'interface héritée ; le panneau de la démo (`apps/demo/src/UI/Views/PerformanceView.cui`)
+a été supprimée le 2026-11-20 avec l'interface héritée ; le panneau de la démo (`apps/demo/src/ui/views/performance_view.cui`)
 utilise cette cible.
 
 ## 2. Grammaire
@@ -208,6 +208,13 @@ par **état**. Un thème peut en étendre un autre ; les variantes claire et som
   navigation au clavier ou à la manette (pas après un clic) : `border` (couleur), `borderWidth`, `radius`, `padding` (écart
   entre le widget et l'anneau ; négatif : à l'intérieur). Un thème sans `focusRing`, ou avec `borderWidth` à 0, n'en dessine pas.
   `base.json` le relie aux jetons `color.focus`, `border.focus`, `radius.medium` et `focus.ringGap`.
+- **Jetons de comportement et de taille des widgets** (`base.json`, lus par `Theme::numberToken`) : `textField.minChars`
+  (largeur minimale d'un `TextField` en caractères `'0'`, défaut `10`), `plot.width` et `plot.height` (taille par défaut d'un
+  `Plot` en pixels, optionnels : absents de `base.json`, le défaut est `style.width × 6` et `style.width × 3`, soit 108 × 54 avec
+  `control.size` = 18, et suit donc `control.size` ou `widgets.plot.width`), `scroll.stepLines`
+  (pas de la molette de `ScrollView` et `TextArea` en lignes de texte, défaut `3`), `tooltip.offsetX` et `tooltip.offsetY`
+  (décalage de l'infobulle sous le pointeur en pixels, défaut `12` et `18`). Un thème qui omet un jeton garde sa valeur par
+  défaut.
 - **Rechargement à chaud** : `ThemeHost::watch(fileWatcher)` ; un fichier invalide laisse le thème précédent en place, avec l'erreur
   `fichier: widgets.button.radius: expects a number` dans le journal.
 

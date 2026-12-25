@@ -6,7 +6,9 @@
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
+#include <orosmo/renderer/mesh_pool.hpp>
 #include <orosmo/core/log.hpp>
+#include <orosmo/core/parse.hpp>
 #include <orosmo/core/paths.hpp>
 #include <orosmo/core/profiler.hpp>
 #include <orosmo/core/system.hpp>
@@ -14,14 +16,17 @@
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
+#include <orosmo/renderer/fsr1.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
+#include <orosmo/renderer/perf_report.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
 #include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/renderer/ssr.hpp>
+#include <orosmo/renderer/taau.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/ui/gamepad_navigation.hpp>
 #include <orosmo/ui/debug_tools.hpp>
@@ -58,12 +63,12 @@ const char *backendName(rhi::Backend backend) noexcept
 {
     switch (backend)
     {
-    case rhi::Backend::kVulkan:
-        return "Vulkan";
-    case rhi::Backend::kOpenGL:
-        return "OpenGL";
-    case rhi::Backend::kMetal:
-        return "Metal";
+        case rhi::Backend::kVulkan:
+            return "Vulkan";
+        case rhi::Backend::kOpenGL:
+            return "OpenGL";
+        case rhi::Backend::kMetal:
+            return "Metal";
     }
     return "unknown";
 }
@@ -96,7 +101,75 @@ fs::path shaderCacheDirectory(const ApplicationSettings &settings)
     return base.empty() ? base : base / "Orosmo" / "shader_cache";
 }
 
+// REN-20 : nombres séparés par des virgules (--dof 8,2.8,50), lus sans la locale ; vide si l'un d'eux ne se lit pas.
+std::vector<float> parseFloatList(std::string_view text)
+{
+    std::vector<float> values;
+    while (true)
+    {
+        const std::size_t comma = text.find(',');
+        const auto value = core::parseFloat(text.substr(0, comma));
+        if (!value)
+            return {};
+        values.push_back(*value);
+        if (comma == std::string_view::npos)
+            return values;
+        text.remove_prefix(comma + 1);
+    }
+}
+
 } // namespace
+
+// ── Effets de caméra et mise à l'échelle (REN-20) ───────────────────────────────
+
+core::Result<renderer::DepthOfFieldSettings> depthOfFieldSettings(float focusDistance, float aperture, float focalLength)
+{
+    if (!std::isfinite(focusDistance) || focusDistance <= 0.0f)
+        return makeError(ErrorCode::kInvalidArgument,
+                         "depth of field: the focus distance is more than 0 metres, not " + std::to_string(focusDistance));
+    if (!std::isfinite(aperture) || aperture < kMinAperture || aperture > kMaxAperture)
+        return makeError(ErrorCode::kInvalidArgument,
+                         "depth of field: the aperture (f-stop) is from 0.7 to 32, not " + std::to_string(aperture));
+    if (!std::isfinite(focalLength) || (focalLength != 0.0f && (focalLength < 1.0f || focalLength > kMaxFocalLength)))
+        return makeError(ErrorCode::kInvalidArgument,
+                         "depth of field: the focal length is 0 (from the field of view) or from 1 to 1000 mm, not " +
+                             std::to_string(focalLength));
+    renderer::DepthOfFieldSettings settings;
+    settings.focusDistance = focusDistance;
+    settings.aperture = aperture;
+    settings.focalLength = focalLength;
+    return settings;
+}
+
+core::Result<renderer::MotionBlurSettings> motionBlurSettings(float intensity)
+{
+    if (!std::isfinite(intensity) || intensity < 0.0f || intensity > 1.0f)
+        return makeError(ErrorCode::kInvalidArgument, "motion blur: the intensity is from 0 to 1, not " + std::to_string(intensity));
+    renderer::MotionBlurSettings settings;
+    settings.shutter = intensity;
+    return settings;
+}
+
+core::Result<renderer::DynamicResolutionSettings> dynamicResolutionSettings(float targetFrameTimeMs, float minScale)
+{
+    if (!std::isfinite(targetFrameTimeMs) || targetFrameTimeMs <= 0.0f || targetFrameTimeMs > kMaxFrameBudgetMs)
+        return makeError(ErrorCode::kInvalidArgument, "dynamic resolution: the frame budget is more than 0 and at most 1000 ms, not " +
+                                                          std::to_string(targetFrameTimeMs));
+    if (!std::isfinite(minScale) || minScale < kMinRenderScale || minScale > 1.0f)
+        return makeError(ErrorCode::kInvalidArgument,
+                         "dynamic resolution: the smallest scale is from 0.25 to 1, not " + std::to_string(minScale));
+    renderer::DynamicResolutionSettings settings;
+    settings.targetFrameTimeMs = targetFrameTimeMs;
+    settings.minScale = minScale;
+    return settings;
+}
+
+core::Result<> checkRenderScale(float renderScale)
+{
+    if (!std::isfinite(renderScale) || renderScale < kMinRenderScale || renderScale > 1.0f)
+        return makeError(ErrorCode::kInvalidArgument, "render scale: from 0.25 to 1, not " + std::to_string(renderScale));
+    return {};
+}
 
 // ── Ligne de commande ───────────────────────────────────────────────────────────
 
@@ -118,7 +191,8 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
                 return std::unexpected(text.error());
             const auto parsed = parseUint(*text);
             if (!parsed || *parsed == 0)
-                return makeError(ErrorCode::kInvalidArgument, "invalid value for " + std::string(arg) + " (expected a positive integer): " + std::string(*text));
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for " + std::string(arg) + " (expected a positive integer): " + std::string(*text));
             return *parsed;
         };
         if (arg == "--help" || arg == "-h")
@@ -186,6 +260,81 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
                 return makeError(ErrorCode::kInvalidArgument,
                                  "invalid value for --bake-quality (low, medium or high): " + std::string(*text));
         }
+        else if (arg == "--lightmapper") // M10 bis L14
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (*text == "cpu")
+                settings.lightmapper = renderer::Lightmapper::kCpu;
+            else if (*text == "gpu")
+                settings.lightmapper = renderer::Lightmapper::kGpu;
+            else if (*text == "auto")
+                settings.lightmapper = renderer::Lightmapper::kAuto;
+            else
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --lightmapper (cpu, gpu or auto): " + std::string(*text));
+        }
+        else if (arg == "--perf-report") // M10 bis L15
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (text->empty())
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --perf-report: empty file name");
+            std::error_code ec;
+            const fs::path absolute = fs::absolute(fs::path(*text), ec);
+            settings.perfReport = ec ? fs::path(*text) : absolute;
+        }
+        else if (arg == "--dof") // REN-20 : D,N[,F]
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            const std::vector<float> numbers = parseFloatList(*text);
+            if (numbers.size() < 2 || numbers.size() > 3)
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for --dof (expected distance,aperture[,focal length], e.g. 8,2.8 or 8,2.8,50): " +
+                                     std::string(*text));
+            auto dof = depthOfFieldSettings(numbers[0], numbers[1], numbers.size() == 3 ? numbers[2] : 0.0f);
+            if (!dof)
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --dof: " + dof.error().message);
+            settings.depthOfField = *dof;
+        }
+        else if (arg == "--motion-blur" || arg == "--dynamic-resolution" || arg == "--render-scale") // REN-20
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            const auto number = core::parseFloat(*text);
+            core::Result<> checked = number ? core::Result<>() : makeError(ErrorCode::kInvalidArgument, "not a number");
+            if (checked && arg == "--motion-blur")
+                checked = motionBlurSettings(*number).transform([](const renderer::MotionBlurSettings &) {});
+            else if (checked && arg == "--dynamic-resolution")
+                checked = dynamicResolutionSettings(*number).transform([](const renderer::DynamicResolutionSettings &) {});
+            else if (checked)
+                checked = checkRenderScale(*number);
+            if (!checked)
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for " + std::string(arg) + " (" + checked.error().message + "): " + std::string(*text));
+            (arg == "--motion-blur"          ? settings.motionBlur
+             : arg == "--dynamic-resolution" ? settings.dynamicResolution
+                                             : settings.renderScale) = *number;
+        }
+        else if (arg == "--upscale") // REN-20
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (*text == "bilinear")
+                settings.upscaler = Upscaler::kBilinear;
+            else if (*text == "fsr1")
+                settings.upscaler = Upscaler::kFsr1;
+            else if (*text == "taau")
+                settings.upscaler = Upscaler::kTaau;
+            else
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for --upscale (bilinear, fsr1 or taau): " + std::string(*text));
+        }
         else if (arg == "--capture")
         {
             auto text = value();
@@ -206,7 +355,8 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--bake-lighting] [--bake-quality low|medium|high] [--help]\n"
+           " [--bake-lighting] [--bake-quality low|medium|high] [--lightmapper cpu|gpu|auto] [--perf-report FILE]\n"
+           "       [--dof D,N[,F]] [--motion-blur S] [--dynamic-resolution MS] [--upscale bilinear|fsr1|taau] [--render-scale S] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
@@ -214,7 +364,20 @@ std::string usage(std::string_view program)
            "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n"
            "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n"
            "  --bake-quality Q  bounces and capture size of the bake: low (2, 16), medium (4, 32, default), high (8, 64);\n"
-           "                    lightmaps: low = Preview, medium = Medium, high = High\n";
+           "                    lightmaps: low = Preview, medium = Medium, high = High\n"
+           "  --lightmapper L   lightmap baker: cpu (default: same bytes on every platform), gpu (compute shader, close to\n"
+           "                    the CPU result but not the same bytes; falls back to the CPU), auto (the GPU if it can)\n"
+           "  --perf-report F   when the loop stops, write a JSON performance report to F (CPU and GPU time of each pass,\n"
+           "                    frame time, draw calls, memory by category); the first 60 frames are not measured; GPU timers on\n"
+           "  --dof D,N[,F]     depth of field: focus distance D (metres), aperture N (f-stop, 0.7 to 32), focal length F (mm,\n"
+           "                    1 to 1000; absent: from the field of view of the camera); wins over the program's setting\n"
+           "  --motion-blur S   motion blur of the moving objects, intensity S from 0 to 1 (fraction of the frame the shutter is\n"
+           "                    open: 0.5 = 180 degrees); wins over the program's setting\n"
+           "  --dynamic-resolution MS  the render scale follows the GPU time of a frame to stay within MS milliseconds\n"
+           "                    (scale 0.5 to 1); wins over the program's setting\n"
+           "  --upscale U       how the scene rendered below the output size is brought back: bilinear (default), fsr1 (AMD\n"
+           "                    FSR1) or taau (temporal upsampling, also anti-aliases at scale 1)\n"
+           "  --render-scale S  render the scene at S times the output size (0.25 to 1)\n";
     return out.str();
 }
 
@@ -309,8 +472,33 @@ struct Application::Impl
     bool bloomOn = false;
     renderer::SsrFeature *ssr = nullptr; // M10 L3 : réflexions écran (`enableReflections`)
     renderer::GiFeature *gi = nullptr;   // M10 L6 : éclairage global par sondes (`enableGlobalIllumination`)
+    // REN-20 (A162 point 10) : effets de caméra (après les réflexions, avant le bloom et le tonemapping), mise à l'échelle choisie
+    // (`setUpscaler`) et résolution dynamique (minuteries GPU, ou temps CPU de l'image sans horodatages).
+    renderer::DepthOfFieldFeature *dof = nullptr;
+    renderer::MotionBlurFeature *motionBlur = nullptr;
+    Upscaler upscaler = Upscaler::kBilinear;
+    float renderScale = 1.0f;
+    bool fsr1Made = false;
+    bool taauMade = false;
+    std::optional<renderer::DynamicResolution> dynamic;
+    bool restoreScale = false; // résolution dynamique éteinte : l'échelle de `setUpscaler` revient à la prochaine image
     std::unique_ptr<assets::ModelLoader> loader;
+    renderer::MeshPool meshPool; // G1464 : sommets et index communs des formes de même topologie (`addMesh`)
     SceneResources resources;
+    // G1295 : maillages dont les programmes imposés suivent les définitions de la scène (`followSceneDefines`), et la révision de
+    // ces définitions (`SceneRenderer::revision`) pour laquelle ils sont à jour (0 : jamais vue). Chacun garde les programmes que
+    // l'application lui a posés (ou trouvés à l'inscription, ou la variante avec lightmap posée par `applySceneLightmaps`) : seul
+    // celui qui est encore en place, le même objet, est remplacé ; un programme posé depuis par quelqu'un d'autre (matériau, verre,
+    // `Mesh::setProgram`) est laissé tel quel, même s'il est la variante des définitions courantes (revue de la PR #170).
+    struct Follower
+    {
+        core::Handle<renderer::Mesh> mesh;
+        std::weak_ptr<renderer::ShaderProgram> program;
+        std::weak_ptr<renderer::ShaderProgram> instanced;
+        std::weak_ptr<renderer::ShaderProgram> lightmap;
+    };
+    std::vector<Follower> followers;
+    std::uint64_t followedRevision = 0;
     std::unique_ptr<sim::Simulation> simulation;
     std::unique_ptr<SceneRenderSystem> system;
     // M10 L7 : cuisson en cours (`bakeLighting`) ; après `system` (ses lumières) et `scene` (l'éclairage global) : détruite avant.
@@ -343,6 +531,9 @@ struct Application::Impl
     bool giDynamic = true; // l'éclairage global a été demandé avec des captures (sinon : données cuites seulement)
     // M10 L9 : minuteries GPU des passes (`settings.gpuTimings`), installées dans le Profiler ; nulles sans horodatages.
     std::unique_ptr<renderer::ProfilerGpuTimerFactory> gpuTimers;
+    // M10 bis L15 : relevé de --perf-report (nul sans rapport demandé) ; écrit à l'arrêt s'il a changé depuis la dernière écriture.
+    std::unique_ptr<renderer::PerfRecorder> perf;
+    bool perfPending = true; // mesures pas encore écrites (vrai au départ : un arrêt avant la première image écrit un rapport vide)
 
     std::unique_ptr<ui::TextRenderer> text;
     std::unique_ptr<ui::TextRendererFont> font;
@@ -354,11 +545,12 @@ struct Application::Impl
         std::unique_ptr<ui::Ui> ui;
         std::unique_ptr<ViewHost> host; // détruit avant son `ui`
     };
-    std::vector<std::unique_ptr<Overlay>> overlays; // par pointeur : un retrait ne réaffecte aucune couche
-    bool walkingOverlays = false;                   // parcours en cours : ni ajout ni retrait
+    std::vector<std::unique_ptr<Overlay>> overlays;    // par pointeur : un retrait ne réaffecte aucune couche
+    bool walkingOverlays = false;                      // parcours en cours : ni ajout ni retrait
     std::unique_ptr<ui::debug::DebugTools> debugTools; // API-25 : outils de debug (F12), avant l'interface et le monde
 
     renderer::RenderTarget composed;
+    bool outputInWindow = false;    // G1346 : dernière image dessinée droit dans la fenêtre, `composed` pas écrite
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
     renderer::Camera camera;
     core::SteadyClock steadyClock;
@@ -408,7 +600,7 @@ struct Application::Impl
                 core::Profiler::SetGpuTimerFactory(nullptr);
             gpuTimers.reset();
         }
-        bake.reset();   // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
+        bake.reset(); // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
         bakePath.reset();
         system.reset(); // retire ses casters du plugin d'ombres
         resources.animatedModels.clear();
@@ -421,8 +613,11 @@ struct Application::Impl
         bloomTonemap = hdrTonemap = nullptr;
         ssr = nullptr;
         gi = nullptr;
-        scene.reset(); // ses effets tiennent `post` aussi
-        post.reset();  // API-40 : avant le contexte et le périphérique
+        dof = nullptr;
+        motionBlur = nullptr;
+        dynamic.reset(); // ses minuteries sont au périphérique
+        scene.reset();   // ses effets tiennent `post` aussi
+        post.reset();    // API-40 : avant le contexte et le périphérique
         simulation.reset();
         context.reset();
         device.reset();
@@ -434,6 +629,9 @@ struct Application::Impl
         rhi::DeviceDesc desc;
         desc.backend = wanted;
         desc.validation = settings.validation;
+        desc.syncValidation = settings.syncValidation;
+        desc.threadValidation =
+            settings.headless; // en fenêtre, trop chère pour jouer (G1374) ; les contrôles et captures sont sans fenêtre
         desc.vsync = settings.vsync;
         desc.appName = settings.title;
         if (settings.headless)
@@ -482,8 +680,9 @@ struct Application::Impl
 
         renderer::ShaderLibraryConfig shaderConfig;
         shaderConfig.cacheDirectory = shaderCacheDirectory(settings);
-        context = renderer::RenderContext::create(*device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory,
-                                                  std::move(shaderConfig));
+        context = renderer::RenderContext::create(
+            *device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory,
+            std::move(shaderConfig));
         auto createdScene = renderer::SceneRenderer::create(*context);
         if (!createdScene)
             return makeError(createdScene.error().code, "scene renderer: " + createdScene.error().message);
@@ -587,46 +786,264 @@ struct Application::Impl
         if (!added)
             return makeError(added.error().code, "reflections: " + added.error().message);
         ssr = static_cast<renderer::SsrFeature *>(*added);
-        std::optional<std::pair<renderer::BloomSettings, bool>> keptBloom;
-        std::optional<std::pair<renderer::TonemapSettings, bool>> keptTonemap;
+        if (auto moved = reappendCameraEffects(); !moved) // REN-20 : les effets de caméra lisent la scène réfléchie
+            return std::unexpected(moved.error());
+        if (auto moved = reappendBloomAndTonemap(); !moved)
+            return std::unexpected(moved.error());
+        return ssr;
+    }
+
+    // Le bloom et le tonemapping (un seul des deux tonemappings existe) sont retirés et refaits à la fin, mêmes réglages, même état :
+    // après un effet de la scène HDR qui vient d'être ajouté (réflexions, effets de caméra). G1304 : les deux nouveaux effets sont
+    // créés AVANT de retirer les anciens ; si une création échoue, rien n'a changé (anciens en place, réglages et état gardés).
+    core::Result<> reappendBloomAndTonemap()
+    {
+        renderer::TonemapFeature *const oldTonemap = bloomTonemap != nullptr ? bloomTonemap : hdrTonemap;
         const bool tonemapOfBloom = bloomTonemap != nullptr;
+        std::unique_ptr<renderer::BloomFeature> newBloom;
+        std::unique_ptr<renderer::TonemapFeature> newTonemap;
         if (bloom != nullptr)
-        {
-            keptBloom.emplace(bloom->settings(), bloom->enabled());
-            scene->removeFeature(renderer::BloomFeature::kName); // hors d'une image : retiré tout de suite
-            bloom = nullptr;
-        }
-        if (renderer::TonemapFeature *tonemap = bloomTonemap != nullptr ? bloomTonemap : hdrTonemap)
-        {
-            keptTonemap.emplace(tonemap->settings(), tonemap->enabled());
-            scene->removeFeature(renderer::TonemapFeature::kName);
-            bloomTonemap = hdrTonemap = nullptr;
-        }
-        if (keptBloom)
         {
             auto again = renderer::BloomFeature::create(post);
             if (!again)
                 return makeError(again.error().code, "bloom: " + again.error().message);
-            (*again)->settings() = keptBloom->first;
-            (*again)->setEnabled(keptBloom->second);
-            auto back = scene->addFeature(std::move(*again));
-            if (!back)
-                return makeError(back.error().code, "bloom: " + back.error().message);
-            bloom = static_cast<renderer::BloomFeature *>(*back);
+            newBloom = std::move(*again);
+            newBloom->settings() = bloom->settings();
+            newBloom->setEnabled(bloom->enabled());
         }
-        if (keptTonemap)
+        if (oldTonemap != nullptr)
         {
             auto again = renderer::TonemapFeature::create(post);
-            if (!again)
+            if (!again) // le nouveau bloom (pas encore ajouté) est libéré ici : l'ancien reste
                 return makeError(again.error().code, "tonemapping: " + again.error().message);
-            (*again)->settings() = keptTonemap->first;
-            (*again)->setEnabled(keptTonemap->second);
+            newTonemap = std::move(*again);
+            newTonemap->settings() = oldTonemap->settings();
+            newTonemap->setEnabled(oldTonemap->enabled());
+        }
+        // Hors d'une image (l'appelant vient d'ajouter un plugin, refusé pendant une image) : retraits immédiats, et les noms sont
+        // libres pour les ajouts qui suivent.
+        if (newBloom)
+        {
+            scene->removeFeature(renderer::BloomFeature::kName);
+            bloom = nullptr;
+        }
+        if (newTonemap)
+        {
+            scene->removeFeature(renderer::TonemapFeature::kName);
+            bloomTonemap = hdrTonemap = nullptr;
+        }
+        // Chaque ajout est tenté même si le précédent échoue : un bloom refusé ne fait pas perdre le tonemapping (première erreur
+        // rendue).
+        core::Result<> result;
+        if (newBloom)
+        {
+            if (auto back = scene->addFeature(std::move(newBloom)); back)
+                bloom = static_cast<renderer::BloomFeature *>(*back);
+            else
+                result = makeError(back.error().code, "bloom: " + back.error().message);
+        }
+        if (newTonemap)
+        {
+            if (auto back = scene->addFeature(std::move(newTonemap)); back)
+                (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
+            else if (result)
+                result = makeError(back.error().code, "tonemapping: " + back.error().message);
+        }
+        return result;
+    }
+
+    // REN-20 : la profondeur de champ puis le flou de mouvement, s'ils existent, retirés et refaits à la fin (mêmes réglages, même
+    // état), après des réflexions qui viennent d'être ajoutées ; `blurOnly` : le flou seul, après la profondeur de champ.
+    core::Result<> reappendCameraEffects(bool blurOnly = false)
+    {
+        if (dof != nullptr && !blurOnly)
+        {
+            // Créée d'abord : si la création échoue, l'ancienne reste en place avec ses réglages.
+            auto again = renderer::DepthOfFieldFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "depth of field: " + again.error().message);
+            (*again)->settings() = dof->settings();
+            (*again)->setEnabled(dof->enabled());
+            scene->removeFeature(renderer::DepthOfFieldFeature::kName); // hors d'une image : retirée tout de suite
+            dof = nullptr;
             auto back = scene->addFeature(std::move(*again));
             if (!back)
-                return makeError(back.error().code, "tonemapping: " + back.error().message);
-            (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
+                return makeError(back.error().code, "depth of field: " + back.error().message);
+            dof = static_cast<renderer::DepthOfFieldFeature *>(*back);
         }
-        return ssr;
+        if (motionBlur != nullptr)
+        {
+            auto again = renderer::MotionBlurFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "motion blur: " + again.error().message);
+            (*again)->settings() = motionBlur->settings();
+            (*again)->setEnabled(motionBlur->enabled());
+            scene->removeFeature(renderer::MotionBlurFeature::kName);
+            motionBlur = nullptr;
+            auto back = scene->addFeature(std::move(*again));
+            if (!back)
+                return makeError(back.error().code, "motion blur: " + back.error().message);
+            motionBlur = static_cast<renderer::MotionBlurFeature *>(*back);
+        }
+        return {};
+    }
+
+    core::Result<> ensurePost(std::string_view what)
+    {
+        if (post)
+            return {};
+        auto made = renderer::PostContext::create(*context);
+        if (!made)
+            return makeError(made.error().code, std::string(what) + ": " + made.error().message);
+        post = std::move(*made);
+        return {};
+    }
+
+    // REN-20 : profondeur de champ (éteinte), enregistrée après les réflexions, avant le flou, le bloom et le tonemapping.
+    core::Result<renderer::DepthOfFieldFeature *> addDepthOfField()
+    {
+        if (dof != nullptr)
+            return dof;
+        if (!renderer::DepthOfFieldFeature::supportedBy(device->capabilities()))
+            return makeError(ErrorCode::kUnsupported, "depth of field: the device has fewer than two color attachments");
+        if (auto made = ensurePost("depth of field"); !made)
+            return std::unexpected(made.error());
+        auto made = renderer::DepthOfFieldFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "depth of field: " + made.error().message);
+        (*made)->setEnabled(false);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "depth of field: " + added.error().message);
+        dof = static_cast<renderer::DepthOfFieldFeature *>(*added);
+        scene->setDepthAsTextureEnabled(true); // la profondeur de la scène est lue
+        if (auto moved = reappendCameraEffects(true); !moved)
+            return std::unexpected(moved.error());
+        if (auto moved = reappendBloomAndTonemap(); !moved)
+            return std::unexpected(moved.error());
+        return dof;
+    }
+
+    // REN-20 : flou de mouvement (éteint), enregistré après la profondeur de champ, avant le bloom et le tonemapping.
+    core::Result<renderer::MotionBlurFeature *> addMotionBlur()
+    {
+        if (motionBlur != nullptr)
+            return motionBlur;
+        if (auto made = ensurePost("motion blur"); !made)
+            return std::unexpected(made.error());
+        auto made = renderer::MotionBlurFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "motion blur: " + made.error().message);
+        (*made)->setEnabled(false);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "motion blur: " + added.error().message);
+        motionBlur = static_cast<renderer::MotionBlurFeature *>(*added);
+        scene->setDepthAsTextureEnabled(true);
+        if (auto moved = reappendBloomAndTonemap(); !moved)
+            return std::unexpected(moved.error());
+        return motionBlur;
+    }
+
+    // REN-20 : mode de mise à l'échelle (créé la première fois) puis échelle de rendu.
+    core::Result<> applyUpscaler(Upscaler wanted, float scale)
+    {
+        if (wanted == Upscaler::kFsr1 && !fsr1Made)
+        {
+            if (auto made = renderer::enableFsr1(*scene, *context); !made)
+                return makeError(made.error().code, "FSR1 upscaling: " + made.error().message);
+            fsr1Made = true;
+        }
+        else if (wanted == Upscaler::kTaau && !taauMade)
+        {
+            if (auto made = renderer::enableTaau(*scene, *context); !made)
+                return makeError(made.error().code, "TAAU upscaling: " + made.error().message);
+            taauMade = true;
+        }
+        const char *name = wanted == Upscaler::kFsr1   ? renderer::Fsr1UpscaleMode::kName
+                           : wanted == Upscaler::kTaau ? renderer::TaauUpscaleMode::kName
+                                                       : "bilinear-blit";
+        if (!scene->setActiveUpscaleMode(name))
+            return makeError(ErrorCode::kUnsupported, std::string("upscaling: the renderer refused the mode ") + name);
+        upscaler = wanted;
+        renderScale = scale;
+        if (!dynamic || !dynamic->enabled())
+            scene->setRenderScale(scale); // < 1 : mise à l'échelle active ; 1 : copie 1:1 (le TAAU tourne quand même)
+        return {};
+    }
+
+    // REN-20 : options --dof, --motion-blur, --dynamic-resolution, --upscale et --render-scale, à la création. Un refus (mode non
+    // pris en charge) est un avertissement : l'application tourne sans.
+    void applyCommandLineEffects()
+    {
+        const ApplicationSettings &cfg = settings;
+        if (cfg.depthOfField)
+        {
+            if (auto added = addDepthOfField(); added)
+            {
+                (*added)->settings() = *cfg.depthOfField;
+                (*added)->setEnabled(true);
+            }
+            else
+                LOG_WARNING("--dof: ", added.error().message, " (no depth of field)");
+        }
+        if (cfg.motionBlur)
+        {
+            if (auto added = addMotionBlur(); added)
+            {
+                (*added)->settings().shutter = *cfg.motionBlur;
+                (*added)->setEnabled(true);
+            }
+            else
+                LOG_WARNING("--motion-blur: ", added.error().message, " (no motion blur)");
+        }
+        if (cfg.upscaler || cfg.renderScale)
+        {
+            if (auto applied = applyUpscaler(cfg.upscaler.value_or(Upscaler::kBilinear), cfg.renderScale.value_or(1.0f)); !applied)
+                LOG_WARNING("--upscale: ", applied.error().message);
+        }
+        if (cfg.dynamicResolution)
+        {
+            renderer::DynamicResolutionSettings tuned;
+            tuned.targetFrameTimeMs = *cfg.dynamicResolution;
+            if (auto applied = applyDynamicResolution(tuned); !applied)
+                LOG_WARNING("--dynamic-resolution: ", applied.error().message);
+        }
+    }
+
+    // REN-20 : résolution dynamique allumée (créée la première fois, avec ses minuteries GPU si le périphérique en a) ou éteinte.
+    core::Result<> applyDynamicResolution(const std::optional<renderer::DynamicResolutionSettings> &wanted)
+    {
+        if (!wanted)
+        {
+            if (dynamic && dynamic->enabled())
+            {
+                dynamic->setEnabled(false);
+                restoreScale = true;
+            }
+            return {};
+        }
+        if (!dynamic)
+        {
+            auto made = renderer::DynamicResolution::create(*wanted);
+            if (!made)
+                return makeError(made.error().code, "dynamic resolution: " + made.error().message);
+            dynamic.emplace(std::move(*made));
+            if (auto timer = dynamic->attachGpuTimer(*device); !timer)
+            {
+                if (timer.error().code != ErrorCode::kUnsupported)
+                {
+                    dynamic.reset();
+                    return makeError(timer.error().code, "dynamic resolution: " + timer.error().message);
+                }
+                LOG_WARNING("dynamic resolution: the device has no timestamp queries; the frame time is measured on the CPU");
+            }
+        }
+        else if (auto set = dynamic->setSettings(*wanted); !set)
+            return makeError(set.error().code, "dynamic resolution: " + set.error().message);
+        dynamic->setEnabled(true);
+        restoreScale = false;
+        return {};
     }
 
     // M10 L7 : fin de la cuisson : lecture du GPU, fichier écrit (dossiers créés).
@@ -660,20 +1077,23 @@ struct Application::Impl
             lightmaps = static_cast<renderer::LightmapFeature *>(*added);
             system->setLightmaps(lightmaps);
         }
-        auto applied = detail::applySceneLightmaps(*lightmaps, &system->lights(), data, *system, resources, lightmapGeometries, *scene, shadows);
+        const std::vector<bool> bare = followersWithoutLightmap();
+        auto applied =
+            detail::applySceneLightmaps(*lightmaps, &system->lights(), data, *system, resources, lightmapGeometries, *scene, shadows);
         if (!applied)
             return std::unexpected(applied.error());
+        adoptLightmapPrograms(bare);
         if (*applied)
             LOG_INFO("Lightmaps loaded: ", data.objects.size(), " object(s), ", data.pageCount, " page(s) of ", data.pageSize, " texels");
         return {};
     }
 
-    // M10 L7c-7 : lightmaps préparées par `bakeLighting` (s'il y en a), cuites sur le CPU et ajoutées à `data`.
+    // M10 L7c-7 : lightmaps préparées par `bakeLighting` (s'il y en a), cuites (CPU, ou GPU : M10 bis L14) et ajoutées à `data`.
     core::Result<> bakeLightmapsInto(renderer::BakedLighting &data)
     {
         if (!lightmapJob)
             return {};
-        auto baked = detail::runLightmapBake(*lightmapJob);
+        auto baked = detail::runLightmapBake(*lightmapJob, context.get());
         lightmapJob.reset();
         if (!baked)
             return makeError(baked.error().code, "bakeLighting: " + baked.error().message);
@@ -724,7 +1144,8 @@ struct Application::Impl
         }
         auto started = renderer::GiBake::begin(*gi, system->lights(), bakePathSettings);
         if (!started)
-            return makeError(started.error().code, "bakeLighting: keyframe " + std::to_string(bakeKeyframe) + ": " + started.error().message);
+            return makeError(started.error().code,
+                             "bakeLighting: keyframe " + std::to_string(bakeKeyframe) + ": " + started.error().message);
         bake.emplace(std::move(*started));
         bakeStarted = std::chrono::steady_clock::now();
         bakeFrames = 0;
@@ -781,6 +1202,88 @@ struct Application::Impl
             (*again)->setEnabled(enabled);
         }
         return gi;
+    }
+
+    // G1295 : avant `beginFrame`, les programmes imposés des maillages suivis sont ceux des définitions courantes de la scène
+    // (variantes réceptrices gardées par le plugin des ombres : seule une combinaison nouvelle compile). Rien tant que la révision
+    // des définitions ne change pas.
+    core::Result<> syncFollowers()
+    {
+        if (shadows == nullptr || followers.empty())
+            return {};
+        // Maillages retirés des ressources : oubliés à chaque appel, même sans nouvelle révision (revue de la PR #170 : sinon leurs
+        // entrées s'accumulaient entre deux changements de définitions, et chaque inscription les parcourait).
+        std::erase_if(followers, [this](const Follower &f) { return resources.meshes.get(f.mesh) == nullptr; });
+        const std::uint64_t revision = scene->revision();
+        if (followers.empty() || revision == followedRevision)
+            return {};
+        // Une variante qui ne compile pas est signalée une fois (l'image échoue) puis n'est plus retentée tant que la révision ne
+        // change pas : sans cela chaque image recompilerait et échouerait de nouveau (revue de la PR #170). Les maillages gardent
+        // alors leurs programmes, et un dessin qui ne trouve pas ses liaisons est refusé par le RHI (G1296), sans plantage.
+        followedRevision = revision;
+        auto plain = shadows->receiverProgramWith(scene->shaderDefines());
+        auto instanced = plain ? shadows->receiverProgramWith(scene->shaderDefines(), true) : plain;
+        if (!plain || !instanced)
+            return makeError((!plain ? plain : instanced).error().code,
+                             "scene defines changed: shadow receiver variant: " + (!plain ? plain : instanced).error().message);
+        std::shared_ptr<renderer::ShaderProgram> lit;
+        if (const std::vector<renderer::Define> lightmapDefines = scene->lightmapShaderDefines(); !lightmapDefines.empty())
+        {
+            auto made = shadows->receiverProgramWith(lightmapDefines);
+            if (!made)
+                return makeError(made.error().code, "scene defines changed: shadow receiver lightmap variant: " + made.error().message);
+            lit = *made;
+        }
+        // Un programme est à nous seulement s'il est celui que l'application a posé ou adopté (même objet) ; sinon, quelqu'un d'autre
+        // l'a choisi, même s'il est la variante des définitions courantes (le cache du plugin des ombres rend le même objet pour les
+        // mêmes définitions : un programme posé à la main ne doit pas être adopté pour autant, revue de la PR #170).
+        const auto follow = [](const std::shared_ptr<renderer::ShaderProgram> &current, std::weak_ptr<renderer::ShaderProgram> &mine,
+                               const std::shared_ptr<renderer::ShaderProgram> &wanted, auto &&set)
+        {
+            if (current == nullptr || current != mine.lock())
+                return;
+            set(wanted);
+            mine = wanted;
+        };
+        for (Follower &f : followers)
+        {
+            renderer::Mesh &mesh = *resources.meshes.get(f.mesh);
+            follow(mesh.program(), f.program, *plain, [&mesh](const auto &p) { mesh.setProgram(p); });
+            follow(mesh.instancedProgram(), f.instanced, *instanced, [&mesh](const auto &p) { mesh.setInstancedProgram(p); });
+            // Sans définitions de lightmap (lightmaps éteintes, ou plugin sans données) : la variante suivie est gardée telle quelle,
+            // elle n'est pas lue tant qu'aucun dessin n'est « avec lightmap » ; rallumées, elle passe aux nouvelles définitions
+            // (revue de la PR #170 : l'effacer ici perdait le suivi, et le maillage restait sans sa lightmap après `setEnabled(true)`).
+            if (lit != nullptr)
+                follow(mesh.lightmapProgram(), f.lightmap, lit, [&mesh](const auto &p) { mesh.setLightmapProgram(p); });
+        }
+        return {};
+    }
+
+    // G1295 : maillages suivis sans variante avec lightmap, relevés juste avant `applySceneLightmaps` (qui n'en pose qu'à ceux-là).
+    std::vector<bool> followersWithoutLightmap() const
+    {
+        std::vector<bool> bare(followers.size(), false);
+        for (std::size_t i = 0; i < followers.size(); ++i)
+            if (const renderer::Mesh *mesh = resources.meshes.get(followers[i].mesh); mesh != nullptr)
+                bare[i] = mesh->lightmapProgram() == nullptr;
+        return bare;
+    }
+
+    // G1295 : les variantes avec lightmap qu'`applySceneLightmaps` vient de poser sur des maillages suivis (`bare` : ceux qui n'en
+    // avaient pas juste avant) leur appartiennent désormais (elles suivront les définitions de la scène comme les autres). Seul ce
+    // chemin adopte un programme : une variante posée à la main avant n'est pas prise (revue de la PR #170).
+    void adoptLightmapPrograms(const std::vector<bool> &bare)
+    {
+        const std::vector<renderer::Define> lightmapDefines = scene->lightmapShaderDefines();
+        if (shadows == nullptr || followers.empty() || lightmapDefines.empty())
+            return;
+        auto lit = shadows->receiverProgramWith(lightmapDefines); // celle qu'`applySceneLightmaps` vient de poser (gardée par le plugin)
+        if (!lit)
+            return;
+        for (std::size_t i = 0; i < followers.size() && i < bare.size(); ++i)
+            if (const renderer::Mesh *mesh = resources.meshes.get(followers[i].mesh);
+                bare[i] && mesh != nullptr && mesh->lightmapProgram() == *lit)
+                followers[i].lightmap = *lit;
     }
 
     // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
@@ -865,7 +1368,8 @@ struct Application::Impl
         std::error_code ec;
         fs::create_directories(settings.captureDirectory, ec);
         if (ec || !fs::is_directory(settings.captureDirectory))
-            return makeError(ErrorCode::kIo, "capture: cannot create " + settings.captureDirectory.string() + (ec ? ": " + ec.message() : std::string()));
+            return makeError(ErrorCode::kIo,
+                             "capture: cannot create " + settings.captureDirectory.string() + (ec ? ": " + ec.message() : std::string()));
         const fs::path scenePath = settings.captureDirectory / "scene.png";
         const fs::path uiPath = settings.captureDirectory / "ui.png";
         if (auto saved = scene->saveColorPng(scenePath); !saved)
@@ -895,7 +1399,7 @@ struct Application::Impl
 
     void publishComposed(const renderer::RenderTarget *target)
     {
-        if (target != &resized)
+        if (target != &resized) // nul compris
             return;
         composed = std::move(resized);
         resized.reset();
@@ -915,8 +1419,20 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     impl->gamepadNavigation = s.gamepadNavigation;
     impl->resourceDirectory = s.resourceDirectory.empty() ? defaultResourceDirectory() : s.resourceDirectory;
 
+    // M10 bis L15 : chemin du rapport vérifié avant toute image ; le rapport veut les temps GPU des passes, sauf refus explicite
+    // (`perfGpuTimings` faux : temps CPU seuls, comme `--gpu-timings off` de la démo ; revue de la PR #153).
+    if (!s.perfReport.empty())
+    {
+        if (auto checked = renderer::checkPerfReportPath(s.perfReport); !checked)
+            return std::unexpected(checked.error());
+        if (s.perfGpuTimings)
+            s.gpuTimings = true;
+    }
+
     if (auto graphics = impl->createGraphics(); !graphics)
         return std::unexpected(graphics.error());
+    if (!s.perfReport.empty()) // après le périphérique : ses compteurs de commandes partent d'ici
+        impl->perf = std::make_unique<renderer::PerfRecorder>(s.perfWarmupFrames, impl->device.get());
 
     // M10 L9 : temps GPU de chaque passe du graphe (`RenderGraph/<passe>` du Profiler).
     if (s.gpuTimings)
@@ -943,6 +1459,7 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     impl->scene->setLights(&impl->system->lights());
     if (impl->shadows != nullptr)
         impl->shadows->setLights(&impl->system->lights());
+    impl->system->lights().setRealtimeShadows(impl->scene->drawsRealtimeShadows()); // G1400 : puis relu à chaque image
 
     impl->camera.setPosition({0.0f, 2.0f, 5.0f});
     impl->camera.lookAt({0.0f, 0.0f, 0.0f});
@@ -962,6 +1479,7 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
         impl->views = std::make_unique<ViewHost>(*impl->ui, std::move(views));
     }
 
+    impl->applyCommandLineEffects(); // REN-20 : avant le jeu et ses premiers maillages (le flou et le TAAU écrivent le mouvement)
     impl->timer.emplace(s.clock != nullptr ? *s.clock : impl->steadyClock, s.maxFrameDelta);
     return std::unique_ptr<Application>(new Application(std::move(impl)));
 }
@@ -1027,6 +1545,22 @@ bool Application::run()
     }
     if (const auto callback = impl_->onExit)
         (*callback)(*this);
+    // M10 bis L15 : boucle arrêtée sans passer par la limite d'images (fenêtre fermée) : rapport des images mesurées. Arrêtée
+    // sur une erreur : mesure interrompue, pas de rapport (comme la démo ; revue de la PR #153).
+    if (impl_->perf && impl_->perfPending && !ok)
+    {
+        LOG_WARNING("Performance report not written: the loop stopped on an error after ", impl_->perf->frames(), " frames");
+        impl_->perfPending = false;
+    }
+    if (impl_->perf && impl_->perfPending)
+    {
+        if (auto written = writePerfReport(); !written)
+        {
+            LOG_ERROR(1, written.error().message);
+            std::cerr << written.error().message << '\n';
+            ok = false;
+        }
+    }
     impl_->device->waitIdle();
     // Boucle arrêtée (fenêtre fermée) avant l'image de la capture demandée : échec, comme une limite d'images trop basse.
     if (ok && impl_->captureOk && !impl_->settings.captureDirectory.empty() && !impl_->captureAttempted)
@@ -1060,8 +1594,20 @@ core::Result<bool> Application::frame()
     if (s.window)
     {
         if (s.window->shouldClose() || !s.window->newFrame())
-            return false; // fermée, ou inutilisable (A75.16)
+        {
+            // Fermée, ou inutilisable (A75.16). M10 bis L15 : une boucle du programme (sans `run`) s'arrête ici : rapport écrit
+            // (revue de la PR #153).
+            if (s.perf && s.perfPending)
+            {
+                if (auto written = writePerfReport(); !written)
+                    return std::unexpected(written.error());
+            }
+            return false;
+        }
     }
+    // M10 bis L15 : durée de l'image et part bloquée (début d'image du périphérique, présentation), seulement pour --perf-report.
+    const auto perfStart = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration perfWait{0};
 
     if (s.window)
         s.gamepads.poll();
@@ -1160,8 +1706,11 @@ core::Result<bool> Application::frame()
         (*std::shared_ptr(s.onUi))(*this, time);
 
     // 5. Rendu.
-    s.applyBlend(); // M10 L7d : keyframes de l'éclairage cuit, si t a changé
+    s.applyBlend();                                                         // M10 L7d : keyframes de l'éclairage cuit, si t a changé
+    s.system->lights().setRealtimeShadows(s.scene->drawsRealtimeShadows()); // G1400 : un plugin d'ombres a pu être ajouté ou retiré
+    const auto beginStart = std::chrono::steady_clock::now();
     auto backbuffer = s.device->beginFrame();
+    perfWait += std::chrono::steady_clock::now() - beginStart;
     if (!backbuffer)
     {
         if (backbuffer.error().code == ErrorCode::kBusy)
@@ -1175,24 +1724,49 @@ core::Result<bool> Application::frame()
         return true;
     }
     const rhi::Extent2D size{static_cast<std::uint32_t>(pixelW), static_cast<std::uint32_t>(pixelH)};
-    auto target = s.ensureComposed(size);
-    if (!target)
-        return makeError(target.error().code, "output target: " + target.error().message);
-    renderer::RenderTarget &composed = **target;
+    // G1346 : droit dans l'image de la fenêtre, si personne ne relira l'image composée. Sous OpenGL, le framebuffer de la fenêtre ne
+    // prend pas la profondeur de la scène (setRenderIntoOutput).
+    bool toWindow = false;
+    if (s.window && !cfg.readableOutput && !capturing && s.backend == rhi::Backend::kVulkan)
+    {
+        const auto desc = s.device->textureDesc(*backbuffer);
+        toWindow = desc && desc->format == rhi::Format::kRGBA8Unorm && desc->size.width == size.width && desc->size.height == size.height;
+    }
+    renderer::RenderTarget *target = nullptr;
+    if (!toWindow)
+    {
+        auto composed = s.ensureComposed(size);
+        if (!composed)
+            return makeError(composed.error().code, "output target: " + composed.error().message);
+        target = *composed;
+    }
+    const rhi::TextureHandle image = toWindow ? *backbuffer : target->color(0);
 
     s.camera.setAspect(size.width, size.height);
     s.scene->setOutputResolution(pixelW, pixelH);
     s.scene->setDeltaTime(dt);
     if (auto updated = s.system->update(s.animationsPaused ? 0.0f : dt); !updated)
         return std::unexpected(updated.error());
-    (void)s.system->applyCamera(s.camera); // sans caméra dans la scène : celle de l'application
+    (void)s.system->applyCamera(s.camera);      // sans caméra dans la scène : celle de l'application
     if (auto bloomed = s.syncBloom(); !bloomed) // API-40 : avant `beginFrame` (format de la scène)
         return std::unexpected(bloomed.error());
+    if (auto followed = s.syncFollowers(); !followed) // G1295 : après tout ce qui peut changer les définitions de la scène
+        return std::unexpected(followed.error());
 
     auto encoder = s.device->createCommandEncoder();
     if (s.gpuTimers)
-        s.gpuTimers->setEncoder(encoder.get()); // M10 L9 : les passes de cette image sont mesurées dans son encodeur
+        s.gpuTimers->setEncoder(encoder.get());       // M10 L9 : les passes de cette image sont mesurées dans son encodeur
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
+    bool dynamicBegun = false;                        // endFrame seulement après un beginFrame (dispatch refusé : aucune mesure ouverte)
+    if (ok && s.dynamic) // REN-20 : échelle de rendu de cette image ; mesure GPU de l'image (ou temps CPU sans horodatages)
+    {
+        if (s.dynamic->enabled() && !s.dynamic->hasGpuTimer())
+            (void)s.dynamic->update(time.dt * 1000.0);
+        s.dynamic->beginFrame(*s.scene, *encoder);
+        dynamicBegun = true;
+        if (std::exchange(s.restoreScale, false))
+            s.scene->setRenderScale(s.renderScale);
+    }
     if (ok)
         ok = s.scene->beginFrame(*encoder, {.clearColor = cfg.clearColor});
     if (ok)
@@ -1207,11 +1781,16 @@ core::Result<bool> Application::frame()
         RenderFrame render{*s.scene, s.camera, *encoder, size};
         ok = s.onRender(*this, render);
     }
-    const renderer::UpscaleTarget output{composed.color(0), rhi::Format::kRGBA8Unorm, size};
+    const renderer::UpscaleTarget output{image, rhi::Format::kRGBA8Unorm, size};
+    // G1344 : pas de copie « upscale » entre la scène (ou son dernier effet) et `composed`, sauf pour l'image de la capture :
+    // scene.png lit la cible de scène.
+    s.scene->setRenderIntoOutput(!capturing || s.frame + 1 < cfg.captureFrames);
     if (ok)
         ok = s.scene->endFrame(output);
     else
         s.scene->abortFrame(); // une étape a échoué après beginFrame : l'image est fermée, le prochain frame() peut l'ouvrir
+    if (s.dynamic && dynamicBegun)
+        s.dynamic->endFrame(*encoder); // fin de la mesure commencée par beginFrame (rien sans mesure)
     if (ok && s.ui)
     {
         renderer::DrawList list;
@@ -1220,11 +1799,10 @@ core::Result<bool> Application::frame()
             overlay->ui->draw(list);
         if (s.debugTools && s.debugTools->isOpen())
             s.debugTools->draw(list); // au-dessus de tout ; fermés : rien
-        ok = s.canvas->render(*encoder, list, {composed.color(0), rhi::Format::kRGBA8Unorm, size}, true);
+        ok = s.canvas->render(*encoder, list, {image, rhi::Format::kRGBA8Unorm, size}, true);
     }
-    if (ok)
-        ok = s.scene->blit().copy(*encoder, composed.color(0), s.scene->blit().linearSampler(), *backbuffer, rhi::Format::kRGBA8Unorm,
-                                  "app.present");
+    if (ok && !toWindow)
+        ok = s.scene->blit().copy(*encoder, image, s.scene->blit().linearSampler(), *backbuffer, rhi::Format::kRGBA8Unorm, "app.present");
     if (s.gpuTimers)
         s.gpuTimers->setEncoder(nullptr);
     auto submitted = s.device->submit(std::move(encoder));
@@ -1236,7 +1814,8 @@ core::Result<bool> Application::frame()
             LOG_WARNING("present after a failed frame: ", presented.error().message);
         return std::unexpected(!ok ? ok.error() : submitted.error());
     }
-    s.publishComposed(&composed);
+    s.publishComposed(target);
+    s.outputInWindow = toWindow;
     s.outputSize = size;
     ++s.frame;
 
@@ -1305,8 +1884,8 @@ core::Result<bool> Application::frame()
     {
         if (capturing && s.frame < cfg.captureFrames)
         {
-            const std::string message = "capture not written: stopped after " + std::to_string(s.frame) + " frames, before captureFrames (" +
-                                        std::to_string(cfg.captureFrames) + ")";
+            const std::string message = "capture not written: stopped after " + std::to_string(s.frame) +
+                                        " frames, before captureFrames (" + std::to_string(cfg.captureFrames) + ")";
             LOG_ERROR(1, message);
             std::cerr << message << '\n';
             s.captureOk = false;
@@ -1314,9 +1893,57 @@ core::Result<bool> Application::frame()
         s.quit = true;
     }
 
+    const auto presentStart = std::chrono::steady_clock::now();
     if (auto presented = s.device->present(); !presented && presented.error().code != ErrorCode::kBusy)
         return std::unexpected(presented.error());
+    if (s.perf)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        perfWait += now - presentStart;
+        renderer::PerfFrame measured;
+        measured.frameMs = std::chrono::duration<double, std::milli>(now - perfStart).count();
+        measured.waitMs = std::chrono::duration<double, std::milli>(perfWait).count();
+        measured.gpuTimers = gpuTimingsActive();
+        s.perf->recordFrame(measured, &s.scene->renderGraph(), *s.device);
+        s.perfPending = true; // une mesure de plus : un rapport écrit avant (writePerfReport) est à refaire
+        if (s.quit)
+        {
+            if (auto written = writePerfReport(); !written)
+                return std::unexpected(written.error());
+        }
+    }
     return !s.quit;
+}
+
+core::Result<> Application::writePerfReport()
+{
+    Impl &s = *impl_;
+    if (!s.perf)
+        return makeError(ErrorCode::kUnsupported, "writePerfReport: no --perf-report file (ApplicationSettings::perfReport)");
+    // Mesures GPU des dernières images : le GPU fini, publiées par le Profiler avant d'être lues par `report` (revue de la PR #153).
+    s.device->waitIdle();
+    if (s.gpuTimers)
+        core::Profiler::Process();
+    const rhi::Capabilities &caps = s.device->capabilities();
+    renderer::PerfReportInfo info;
+    info.program = "application";
+    info.scene = s.settings.perfScene.empty() ? s.settings.title : s.settings.perfScene;
+    info.backend = caps.backend;
+    info.device = caps.deviceName;
+    info.driver = caps.driverVersion;
+    // Taille de la dernière image réussie (toutes sont relevées) ; sans image, la taille demandée.
+    info.width = s.outputSize.width > 0 ? s.outputSize.width : static_cast<std::uint32_t>(std::max(s.settings.width, 0));
+    info.height = s.outputSize.height > 0 ? s.outputSize.height : static_cast<std::uint32_t>(std::max(s.settings.height, 0));
+    info.headless = s.settings.headless;
+    info.vsync = s.settings.vsync && !s.settings.headless;
+    info.options = s.settings.perfOptions;
+    // Tentative faite : pas de seconde écriture automatique des mêmes mesures (une erreur d'écriture est rendue une fois, à
+    // l'appelant) ; une nouvelle image relevée la redemande.
+    s.perfPending = false;
+    if (auto written = renderer::writePerfReport(s.settings.perfReport, s.perf->report(std::move(info), *s.device)); !written)
+        return written;
+    LOG_INFO("Performance report written to ", s.settings.perfReport.string(), " (", s.perf->measuredFrames(), " measured frames)");
+    return {};
 }
 
 core::Result<ViewHost *> Application::addOverlay()
@@ -1397,10 +2024,7 @@ void Application::onUpdate(UpdateCallback callback)
 {
     impl_->onUpdate = callback ? std::make_shared<UpdateCallback>(std::move(callback)) : nullptr;
 }
-void Application::onUi(UiCallback callback)
-{
-    impl_->onUi = callback ? std::make_shared<UiCallback>(std::move(callback)) : nullptr;
-}
+void Application::onUi(UiCallback callback) { impl_->onUi = callback ? std::make_shared<UiCallback>(std::move(callback)) : nullptr; }
 void Application::onRender(RenderCallback callback) { impl_->onRender = std::move(callback); }
 void Application::onFrameStart(UpdateCallback callback)
 {
@@ -1432,6 +2056,98 @@ void Application::removeReflections()
     impl_->ssr = nullptr;
 }
 renderer::SsrFeature *Application::reflections() noexcept { return impl_->ssr; }
+
+core::Result<> Application::setDepthOfField(std::optional<renderer::DepthOfFieldSettings> settings)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setDepthOfField: the application is not running");
+    if (s.settings.depthOfField) // --dof l'emporte
+        settings = s.settings.depthOfField;
+    if (settings)
+    {
+        if (auto checked = depthOfFieldSettings(settings->focusDistance, settings->aperture, settings->focalLength); !checked)
+            return std::unexpected(checked.error());
+    }
+    if (!settings)
+    {
+        if (s.dof != nullptr)
+            s.dof->setEnabled(false);
+        return {};
+    }
+    auto added = s.addDepthOfField();
+    if (!added)
+        return std::unexpected(added.error());
+    (*added)->settings() = *settings;
+    (*added)->setEnabled(true);
+    return {};
+}
+renderer::DepthOfFieldFeature *Application::depthOfField() noexcept { return impl_->dof; }
+
+core::Result<> Application::setMotionBlur(std::optional<renderer::MotionBlurSettings> settings)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setMotionBlur: the application is not running");
+    if (s.settings.motionBlur) // --motion-blur l'emporte (son intensité ; le reste, du programme)
+    {
+        if (!settings)
+            settings = renderer::MotionBlurSettings{};
+        settings->shutter = *s.settings.motionBlur;
+    }
+    if (settings)
+    {
+        if (auto checked = motionBlurSettings(settings->shutter); !checked)
+            return std::unexpected(checked.error());
+    }
+    if (!settings)
+    {
+        if (s.motionBlur != nullptr)
+            s.motionBlur->setEnabled(false);
+        return {};
+    }
+    auto added = s.addMotionBlur();
+    if (!added)
+        return std::unexpected(added.error());
+    (*added)->settings() = *settings;
+    (*added)->setEnabled(true);
+    return {};
+}
+renderer::MotionBlurFeature *Application::motionBlur() noexcept { return impl_->motionBlur; }
+
+core::Result<> Application::setUpscaler(Upscaler upscaler, float renderScale)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setUpscaler: the application is not running");
+    upscaler = s.settings.upscaler.value_or(upscaler); // --upscale et --render-scale l'emportent
+    renderScale = s.settings.renderScale.value_or(renderScale);
+    if (auto checked = checkRenderScale(renderScale); !checked)
+        return checked;
+    return s.applyUpscaler(upscaler, renderScale);
+}
+Upscaler Application::upscaler() const noexcept { return impl_->upscaler; }
+float Application::renderScale() const noexcept { return impl_->renderScale; }
+
+core::Result<> Application::setDynamicResolution(std::optional<renderer::DynamicResolutionSettings> settings)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setDynamicResolution: the application is not running");
+    if (s.settings.dynamicResolution) // --dynamic-resolution l'emporte (son budget ; le reste, du programme)
+    {
+        if (!settings)
+            settings = renderer::DynamicResolutionSettings{};
+        settings->targetFrameTimeMs = *s.settings.dynamicResolution;
+    }
+    if (settings)
+    {
+        if (auto checked = renderer::DynamicResolution::validate(*settings); !checked)
+            return makeError(checked.error().code, "dynamic resolution: " + checked.error().message);
+    }
+    return s.applyDynamicResolution(settings);
+}
+const renderer::DynamicResolution *Application::dynamicResolution() const noexcept { return impl_->dynamic ? &*impl_->dynamic : nullptr; }
 core::Result<renderer::GiFeature *> Application::enableGlobalIllumination() { return enableGlobalIllumination(renderer::GiSettings{}); }
 core::Result<renderer::GiFeature *> Application::enableGlobalIllumination(const renderer::GiSettings &settings)
 {
@@ -1609,7 +2325,8 @@ core::Result<> Application::bakeLighting(const std::filesystem::path &file, cons
             LOG_INFO("bakeLighting: lightmaps only (", began.error().message, ")");
     }
     if (realtime > 0)
-        LOG_WARNING("bakeLighting: ", realtime, " real-time (Dynamic) light(s) are not baked: make them Mixed or Baked to bake their light");
+        LOG_WARNING("bakeLighting: ", realtime,
+                    " real-time (Dynamic) light(s) are not baked: make them Mixed or Baked to bake their light");
     s.bakeFile = file;
     s.bakeStarted = std::chrono::steady_clock::now();
     s.bakeFrames = 0;
@@ -1686,11 +2403,19 @@ renderer::LightmapSettings Application::lightmapSettings() const
     if (!impl_->lightmapSettings || cfg.bakeQualityGiven)
     {
         renderer::LightmapSettings preset = renderer::LightmapSettings::fromQuality(lightmapQuality(cfg.bakeQuality));
-        if (impl_->lightmapSettings) // --bake-quality : le préréglage de l'option, la densité du programme
+        if (impl_->lightmapSettings) // --bake-quality : le préréglage de l'option, la densité et le traceur du programme
+        {
             preset.texelsPerUnit = impl_->lightmapSettings->texelsPerUnit;
+            preset.lightmapper = impl_->lightmapSettings->lightmapper;
+        }
+        if (cfg.lightmapper) // M10 bis L14 : --lightmapper
+            preset.lightmapper = *cfg.lightmapper;
         return preset;
     }
-    return *impl_->lightmapSettings;
+    renderer::LightmapSettings settings = *impl_->lightmapSettings;
+    if (cfg.lightmapper)
+        settings.lightmapper = *cfg.lightmapper;
+    return settings;
 }
 
 renderer::LightmapFeature *Application::lightmaps() noexcept { return impl_->lightmaps; }
@@ -1743,7 +2468,7 @@ core::Handle<renderer::Mesh> Application::addMesh(renderer::Mesh mesh)
 
 core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshData &data)
 {
-    auto mesh = renderer::Mesh::create(*impl_->device, data);
+    auto mesh = impl_->meshPool.create(*impl_->device, data);
     if (!mesh)
         return std::unexpected(mesh.error());
     return addMesh(std::move(*mesh));
@@ -1751,7 +2476,10 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
 
 core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshBuilder &builder)
 {
-    auto mesh = builder.create(*impl_->device);
+    auto data = builder.build();
+    if (!data)
+        return std::unexpected(data.error());
+    auto mesh = impl_->meshPool.create(*impl_->device, *data); // G1464 : les formes de même topologie se dessinent ensemble
     if (!mesh)
         return std::unexpected(mesh.error());
     const core::Handle<renderer::Mesh> handle = addMesh(std::move(*mesh));
@@ -1767,14 +2495,22 @@ core::Result<std::shared_ptr<renderer::PbrMaterial>> Application::createMaterial
     return renderer::PbrMaterial::create(*impl_->device, desc, (*loader)->defaults(), impl_->shadows);
 }
 
-core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshBuilder &builder, const renderer::PbrMaterialDesc &material)
+core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::MeshBuilder &builder,
+                                                                const renderer::PbrMaterialDesc &material)
 {
     if (builder.layout() != renderer::MeshLayout::kPbr)
         return makeError(ErrorCode::kInvalidArgument, "Application::addMesh: a material needs the PBR layout (MeshLayout::kPbr)");
-    auto created = createMaterial(material);
+    auto loader = modelLoader();
+    if (!loader)
+        return std::unexpected(loader.error());
+    // G1461 : le groupe d'un matériau identique est partagé tant qu'aucun ne change (le maillage suit son matériau).
+    auto created = (*loader)->geometry().materials().create(*impl_->device, material, (*loader)->defaults(), impl_->shadows);
     if (!created)
         return std::unexpected(created.error());
-    auto mesh = builder.create(*impl_->device);
+    auto data = builder.build();
+    if (!data)
+        return std::unexpected(data.error());
+    auto mesh = impl_->meshPool.create(*impl_->device, *data); // G1464 : les formes de même topologie se dessinent ensemble
     if (!mesh)
         return std::unexpected(mesh.error());
     mesh->setMaterial(std::move(*created));
@@ -1784,6 +2520,30 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
 }
 
 renderer::Mesh *Application::mesh(core::Handle<renderer::Mesh> handle) noexcept { return impl_->resources.meshes.get(handle); }
+
+core::Result<> Application::followSceneDefines(core::Handle<renderer::Mesh> handle)
+{
+    Impl &s = *impl_;
+    if (s.shadows == nullptr)
+        return {};
+    if (s.resources.meshes.get(handle) == nullptr)
+        return makeError(ErrorCode::kNotFound, "followSceneDefines: unknown mesh");
+    // Les maillages déjà suivis passent d'abord aux définitions courantes : le nouveau, compilé avec elles, est alors à jour comme eux.
+    // Un échec ici vient des maillages déjà suivis, pas de celui-ci : il est journalisé et l'inscription continue (sinon l'appelant
+    // retirerait une forme neuve pour une panne qui ne la concerne pas, revue de la PR #170).
+    if (auto synced = s.syncFollowers(); !synced)
+        LOG_WARNING("followSceneDefines: followed meshes not updated: ", synced.error().message);
+    if (s.followers.empty())
+        s.followedRevision = s.scene->revision();
+    // Programmes trouvés à l'inscription (compilés par l'appelant avec les définitions courantes) : ceux que l'application suit.
+    const renderer::Mesh &mesh = *s.resources.meshes.get(handle);
+    Impl::Follower follower{handle, mesh.program(), mesh.instancedProgram(), mesh.lightmapProgram()};
+    if (auto known = std::ranges::find(s.followers, handle, &Impl::Follower::mesh); known != s.followers.end())
+        *known = std::move(follower);
+    else
+        s.followers.push_back(std::move(follower));
+    return {};
+}
 
 core::Result<assets::ModelLoader *> Application::modelLoader()
 {
@@ -1802,7 +2562,8 @@ core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(c
     return loadAnimatedModel(path, anim::AnimatedModelOptions{});
 }
 
-core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(const fs::path &path, const anim::AnimatedModelOptions &options)
+core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(const fs::path &path,
+                                                                               const anim::AnimatedModelOptions &options)
 {
     auto loader = modelLoader();
     if (!loader)
@@ -1817,6 +2578,11 @@ core::Result<core::Handle<anim::AnimatedModel>> Application::loadAnimatedModel(c
 }
 
 core::Result<core::Handle<anim::AnimatedModel>> Application::addAnimatedModel(assets::Model model)
+{
+    return addAnimatedModel(std::make_shared<const assets::Model>(std::move(model)));
+}
+
+core::Result<core::Handle<anim::AnimatedModel>> Application::addAnimatedModel(std::shared_ptr<const assets::Model> model)
 {
     auto loader = modelLoader();
     if (!loader)
@@ -1870,6 +2636,10 @@ std::uint64_t Application::frameIndex() const noexcept { return impl_->frame; }
 
 core::Result<renderer::Image> Application::readOutput()
 {
+    if (impl_->outputInWindow)
+        return makeError(
+            ErrorCode::kUnsupported,
+            "Application::readOutput: the last frame was drawn straight into the window (ApplicationSettings::readableOutput)");
     if (!impl_->composed.valid() || impl_->frame == 0)
         return makeError(ErrorCode::kNotFound, "Application::readOutput: no frame rendered yet");
     return renderer::readImage(*impl_->device, impl_->composed.color(0));

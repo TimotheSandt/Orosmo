@@ -8,9 +8,11 @@ API publique : `include/orosmo/rhi/` (aucun type d'API graphique). Backends priv
 | --- | --- |
 | `include/orosmo/rhi/handle.hpp` | `Handle<Tag>` (indice + génération) et `HandlePool<Tag, T>` : un handle périmé est refusé, jamais déréférencé |
 | `include/orosmo/rhi/types.hpp` | formats, usages, descriptions (buffer, texture, échantillonneur, shader, pipeline, groupe de liaison, passe) |
-| `include/orosmo/rhi/capabilities.hpp` | `Capabilities` : limites, fonctions, capacités optionnelles réservées (toutes `false`, RHI-18) |
-| `include/orosmo/rhi/device.hpp` | `Device`, `CommandEncoder` (`id()` : identifiant unique dans le processus, jamais réutilisé, pour reconnaître un nouvel encodeur), `DeviceStats`, `createDevice` |
-| `src/rhi/format.cpp`, `src/rhi/device.cpp` | `formatInfo`, choix du backend |
+| `include/orosmo/rhi/capabilities.hpp` | `Capabilities` : limites, fonctions, capacités optionnelles (`rayQuery` et `accelerationStructure` réelles sur Vulkan depuis M10 bis L1 ; `independentBlend`, mélange par cible de couleur, depuis M10 bis L5 : vrai sur OpenGL, lu dans `VkPhysicalDeviceFeatures` sur Vulkan ; `maxSampledTexturesPerStage`, textures échantillonnées par étage, depuis M10 bis L8 : `GL_MAX_TEXTURE_IMAGE_UNITS` sur OpenGL, plus petit de `maxPerStageDescriptorSampledImages` et `maxPerStageDescriptorSamplers` sur Vulkan, 0 si inconnue ; `memoryBudget`, budgets de mémoire lus du pilote, depuis M10 bis L15 : vrai sur Vulkan quand `VK_EXT_memory_budget` est présent, faux sur OpenGL ; les autres réservées, `false`, RHI-18) |
+| `include/orosmo/rhi/device.hpp` | `Device`, `CommandEncoder` (`id()` : identifiant unique dans le processus, jamais réutilisé, pour reconnaître un nouvel encodeur ; `counters()` : draw calls et dispatches enregistrés), `DeviceStats` (dont `drawCalls`, `dispatches`), `MemoryStats` et `Device::memoryStats()` (M10 bis L15), `createDevice` |
+| `src/rhi/memory_ledger.hpp` | interne : `detail::MemoryLedger`, compteurs atomiques par catégorie de mémoire tenus par les backends (M10 bis L15) |
+| `src/rhi/format.cpp`, `src/rhi/device.cpp` | `formatInfo`, `textureBytes` (octets d'une texture, toute sa chaîne de mips), choix du backend |
+| `src/rhi/acceleration_structure.cpp` | EXT-03 : `validateAccelerationStructureDesc`, `validateAccelerationStructureInstance`, refus par défaut (`kUnsupported`) des backends sans ray tracing |
 | `include/orosmo/rhi/shader_compiler.hpp`, `src/rhi/shader_compiler.cpp` | pipeline de shaders (RHI-12) : `compileGlsl`, `translateToGlsl430`, `ShaderCache`, `createShaderFromGlsl`, `ShaderHotReloader` |
 | `src/rhi/opengl/` | backend OpenGL 4.3 (`gl_device.cpp` ressources, `gl_encoder.cpp` commandes, `gl_translate.hpp` tables) |
 
@@ -81,6 +83,18 @@ emplacement plat atteint `GL_MAX_IMAGE_UNITS`. Ce minimum vaut 8 sur certains pi
 OpenGL 4.3 n'en garantit que 8 emplacements, la limite réelle est `Capabilities::maxStorageBufferBindings` (le périphérique se
 crée même si elle est inférieure à 24).
 
+**Liaisons fournies (G1296).** Un dessin ou un calcul dont le programme lit une liaison qu'aucun groupe lié ne fournit est refusé
+par l'encodeur, sur les deux backends, avec les mêmes messages (`bind group: the pipeline needs a binding the group does not provide
+(bind group <nom du groupe>, binding <n>)`, ou `the pipeline uses group <g> but no bind group is set there`) :
+Vulkan le voit en écrivant l'ensemble de descripteurs (réflexion SPIR-V) ; OpenGL relève à l'édition de liens les emplacements
+plats que le programme lit (`PipelineRes::reads` : blocs uniformes et de stockage, textures et images ACTIFS, push constants
+exclus), note à chaque `setBindGroup` ceux que le groupe lié à cette place fournit, et vérifie avant `draw*` et `dispatch*`. Sans
+cela, OpenGL lisait sans erreur la liaison qu'un groupe précédent avait laissée à cet emplacement (G1295 : programme compilé pour
+l'éclairage global, encore utilisé après son arrêt). L'unité d'une texture ou d'une image vient du `layout(binding = N)` que
+`translateToGlsl430` écrit pour chaque ressource ; pour un tableau (`sampler2D t[2]`), l'unité de chaque élément est lue à son
+propre emplacement, demandé par son nom (`t[1]`) : OpenGL ne garantit pas des emplacements consécutifs. Additionner les emplacements fournis par les trois places est juste :
+`flatBinding` est injective, un emplacement plat ne vient que d'un seul couple (groupe, liaison), liaisons basses et hautes.
+
 ## Pipeline de shaders (RHI-12)
 
 Source unique en **GLSL 450** « style Vulkan » : `layout(set = N, binding = M)`, `layout(push_constant)`, `gl_VertexIndex`,
@@ -130,6 +144,104 @@ corrompu ou rejeté par la réflexion : recompilé). Cache de **pipelines** nati
   - `beginFrame` relit la taille du framebuffer (HiDPI compris) ; une fenêtre réduite renvoie `kBusy` (sauter l'image). `resize`
     relit aussi cette taille. `present` = `glfwSwapBuffers` ; `setVSync` = `glfwSwapInterval`.
 
+## Structures d'accélération et ray queries (EXT-03, M10 bis L1)
+
+Ray queries matérielles seulement (GLSL `GL_EXT_ray_query`, en compute et en fragment) : ni pipeline de ray tracing, ni shader
+binding table. Noms de Vulkan, DX12 et Unity.
+
+```cpp
+DeviceDesc desc{.backend = Backend::kVulkan, .enableRayQuery = true};  // à demander à la création (voir plus bas)
+auto device = createDevice(desc);
+if (!(*device)->capabilities().rayQuery) { /* repli : tracé logiciel (L7), effet retiré ou code du jeu */ }
+BufferHandle vb = device->createBuffer({.size = ..., .usage = BufferUsage::kAccelerationStructureInput}, positions);
+auto blas = device->createAccelerationStructure({.type = AccelerationStructureType::kBottomLevel,
+    .geometries = {{.vertexBuffer = vb, .vertexCount = n, .indexBuffer = ib, .indexType = IndexType::kUint16, .indexCount = m}}});
+auto tlas = device->createAccelerationStructure({.type = AccelerationStructureType::kTopLevel,
+    .flags = AccelerationStructureFlags::kPreferFastTrace | AccelerationStructureFlags::kAllowUpdate, .maxInstances = 64});
+device->setTopLevelInstances(*tlas, instances);      // transform 3 × 4 (lignes), instanceId 24 bits, mask 8 bits, BLAS
+encoder->buildAccelerationStructure(*blas);           // hors passe ; le RHI pose les barrières
+encoder->buildAccelerationStructure(*tlas);           // puis kUpdate après un déplacement (kAllowUpdate)
+// liaison : {.binding = 0, .type = BindingType::kAccelerationStructure, .accelerationStructure = *tlas}
+// GLSL   : layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;  rayQueryInitializeEXT(...)
+```
+
+- **Capacités** : `rayQuery` et `accelerationStructure` ne sont vraies que sur Vulkan, quand `DeviceDesc::enableRayQuery` est demandé
+  ET que `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`, `VK_KHR_deferred_host_operations` et `bufferDeviceAddress` sont tous
+  présents. Limites : `maxAccelerationStructureInstances`, `maxAccelerationStructurePrimitives`, `maxAccelerationStructureGeometries`.
+  `bufferDeviceAddress` reste faux : activé en interne, pas exposé.
+- **Pourquoi une demande à la création** : Vulkan active extensions et fonctions à `vkCreateDevice`, pas après. Sans la demande
+  (défaut), le périphérique est identique à avant le lot (mêmes extensions, même allocateur VMA, mêmes images) : rien ne change pour
+  qui ne s'en sert pas.
+- **Refus propres** (`std::expected`) : OpenGL et Metal (`kUnsupported` par défaut dans `Device`, rien à écrire pour un backend sans
+  ray tracing), Vulkan sans la capacité ; un tampon `kAccelerationStructureInput`, un shader à ray queries
+  (`ShaderReflection::rayQuery`) et une liaison `kAccelerationStructure` sont refusés de même.
+- **Construction** : une BLAS lit ses tampons à chaque construction (pas à la création) ; une TLAS lit les instances posées par
+  `setTopLevelInstances` (appliqué comme `updateBuffer`, avant la prochaine soumission). Chaque BLAS d'une TLAS doit être construite
+  dans un encodeur enregistré avant. `kUpdate` exige `kAllowUpdate`, une construction précédente et, pour une TLAS, le même nombre
+  d'instances. Barrières : build -> lecture par un shader et BLAS -> TLAS, posées par le RHI (règle 1 de docs/03 §3).
+- **Liaison** : une TLAS seulement (une BLAS est refusée) ; la TLAS doit être construite et ses BLAS vivantes au `setBindGroup`
+  (sinon erreur d'usage, rendue par `submit`). Détruire une BLAS rend la TLAS inutilisable jusqu'à sa prochaine construction.
+- **Shaders** : un shader dont le source active `GL_EXT_ray_query` (`#version 460`) est compilé en SPIR-V 1.4 (Vulkan 1.2) ; tous
+  les autres gardent SPIR-V 1.3 et la même traduction GLSL 430.
+- Tests : `tests/rhi/acceleration_structure_tests.cpp` (sans GPU), `tests/rhi/raytracing_gpu_tests.cpp` (Vulkan : compute et
+  fragment contre une référence CPU, kUpdate, refus ; OpenGL : refus). Sans le support (CI au Mesa trop ancien) les cas Vulkan sont
+  sautés avec « Skipped (no hardware ray query …) », d'après `Capabilities`. Manques : `docs/GAPS.md`, G1015 à G1019.
+
+## Mémoire et compteurs de commandes (M10 bis L15)
+
+`Device::memoryStats()` rend la mémoire tenue par le périphérique, par catégorie (`MemoryCategory`, noms de `toString`) :
+`buffer` (tampons du moteur), `texture` (textures échantillonnées ou de stockage), `renderTarget` (textures `kRenderTarget` ou
+`kDepthStencil`, backbuffer hors écran compris), `staging` (tampons de transfert internes du backend : anneau de 4 Mio de Vulkan,
+copies d'envoi), `accelerationStructure` (BLAS, TLAS, leurs scratch et tampons d'instances ; Vulkan seulement). Pour chacune :
+`bytes`, `allocations` et `peakBytes` (le plus haut atteint depuis la création), plus `totalBytes()` et `totalAllocations()`.
+**M10 bis L20** : `peakTotalBytes`, le pic du total (*peak total*) : le plus haut `totalBytes()` atteint depuis la création,
+suivi par `detail::MemoryLedger` à chaque création (Vulkan, OpenGL ; un nouveau backend passe par le même compte). Ce n'est pas
+la somme des `peakBytes` (les pics des catégories ne tombent pas au même moment) : `somme des peakBytes >= peakTotalBytes >=
+totalBytes()`. Le rapport `--perf-report` l'écrit (`memory.peakTotalBytes`).
+
+```cpp
+const rhi::MemoryStats mem = device.memoryStats();
+LOG_INFO("textures : ", mem[rhi::MemoryCategory::kTexture].bytes, " octets en ", mem[rhi::MemoryCategory::kTexture].allocations, " allocations");
+for (const rhi::MemoryHeapBudget &heap : mem.heaps)   // vide sans Capabilities::memoryBudget
+    LOG_INFO("tas ", heap.deviceLocal ? "GPU" : "CPU", " : ", heap.usage, " / ", heap.budget, " octets");
+```
+
+- **Ce qui est compté** : Vulkan compte la taille réservée par VMA (`VmaAllocationInfo::size` : alignement et remplissage
+  compris) ; OpenGL compte la taille demandée (`BufferDesc::size`, `textureBytes(desc)` : le pilote ne dit pas ce qu'il réserve).
+  Un même objet peut donc peser un peu plus sous Vulkan. Le compte suit la libération réelle, pas `destroy` : une ressource
+  détruite reste comptée jusqu'à sa libération différée (`DeviceStats::pendingDestruction`). Une fois tout détruit et libéré,
+  chaque catégorie revient à 0, hors backbuffer hors écran et staging interne du backend (tests « M10bis-L15 memory accounting… »).
+- **Budgets du pilote** (règle 11) : `Capabilities::memoryBudget` vrai sur Vulkan quand `VK_EXT_memory_budget` est présent (activé
+  alors à la création ; VMA le lit, `vmaGetHeapBudgets`) ; `MemoryStats::heaps` donne pour chaque tas sa taille, le budget du
+  système et l'usage de tout le processus. Faux sur OpenGL (`GL_NVX_gpu_memory_info` et `GL_ATI_meminfo` non lus, G1203) :
+  `heaps` est vide.
+- **Coût** : un ajout atomique (ordre relâché) par création et par libération ; rien par image. Mesuré sans différence au-delà du
+  bruit (`docs/PERF_BUDGETS.md`, « Coût des compteurs »).
+- **Compteurs de commandes** : chaque encodeur compte ses `draw`, `drawIndexed` et dessins indirects (un indirect compte ses
+  `drawCount` commandes, même celles que le culling GPU a vidées, `instanceCount` à 0 : G1202) et ses `dispatch` / `dispatchIndirect`
+  (`CommandEncoder::counters()`). `Device::submit` les ajoute à `DeviceStats::drawCalls` et `dispatches` : sous OpenGL même
+  quand `submit` renvoie une erreur (les commandes valides ont déjà agi), sous Vulkan seulement après un envoi réussi.
+
+## Copie de texture à texture (RHI-05)
+
+`CommandEncoder::copyTexture(src, dst, TextureToTextureCopy)` copie une région d'une texture dans une autre, hors passe, sans
+dessin ni conversion : OpenGL `glCopyImageSubData` (cœur 4.3), Vulkan `vkCmdCopyImage` (Metal par MoltenVK passe par Vulkan).
+La région a un niveau, une première couche et une origine de chaque côté (`srcMipLevel`, `srcLayer`, `srcOffset`, `dstMipLevel`,
+`dstLayer`, `dstOffset`) et une taille commune (`size`, `{0,0,0}` : tout le niveau source depuis `srcOffset`). `size.depth` compte
+des tranches (3D, origine `offset.z`) ou des couches (tableau, faces de cube) : une face de cube va dans une texture 2D, une
+couche de tableau dans une tranche 3D.
+
+- **Formats** : `textureCopyCompatible(src, dst)` — même taille de texel, octets copiés tels quels (RGBA8Unorm <-> RGBA8Srgb,
+  R32Float <-> R32Uint...). Profondeur, pochoir et BGRA8 ne se copient que vers le même format (BGRA8 est rangé en RGBA par
+  OpenGL, en BGRA par Vulkan) ; sinon `kInvalidArgument`. Une copie D24S8 copie la profondeur et le pochoir.
+- **Refus** (commande ignorée et journalisée, erreur rendue par `submit`) : usages `kCopySrc` / `kCopyDst` absents ou région vide
+  (`kInvalidArgument`), région hors d'un des deux niveaux, niveau ou couche absents (`kOutOfRange`), décalage z d'une texture non
+  3D (`kInvalidArgument`), formats compressés, même niveau et couches communes d'une même texture, backbuffer d'une fenêtre OpenGL
+  (le framebuffer 0 n'est pas une texture) (`kUnsupported`, G1293). Pas de MSAA à refuser : les textures du RHI ont un échantillon.
+- **Barrières** : OpenGL `glMemoryBarrier(GL_ALL_BARRIER_BITS)` avant la copie ; Vulkan `memoryBarrierAll` avant et après, la source
+  en `TRANSFER_SRC_OPTIMAL`, la destination en `TRANSFER_DST_OPTIMAL`, puis retour à leur disposition de repos (comme
+  `copyTextureToBuffer`).
+
 ## Limites connues (lot A et B2)
 
 - Le contexte hors écran est une fenêtre GLFW invisible 1×1 ; GLFW n'est jamais initialisé ni terminé par une fenêtre adoptée
@@ -146,4 +258,5 @@ corrompu ou rejeté par la réflexion : recompilé). Cache de **pipelines** nati
 ## Tests
 
 `tests/rhi/handle_tests.cpp` (CPU), `tests/rhi/opengl_device_tests.cpp` (GPU, contexte hors écran ; sans pilote OpenGL 4.3 chaque
-test s'arrête avec un avertissement). Sous Linux sans affichage : `xvfb-run -a make demo-test` (Mesa llvmpipe fournit GL 4.5).
+test s'arrête avec un avertissement), `tests/rhi/memory_stats_tests.cpp` (M10 bis L15 : `textureBytes`, catégories sans GPU ;
+mémoire, budgets et compteurs de commandes sur chaque backend). Sous Linux sans affichage : `xvfb-run -a make demo-test` (Mesa llvmpipe fournit GL 4.5).

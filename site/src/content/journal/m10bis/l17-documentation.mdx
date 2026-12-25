@@ -1,0 +1,69 @@
+---
+title: "M10 bis · L17 : documentation et schémas"
+description: "Lot L17 du jalon M10 bis : la documentation relue contre le code, quatre schémas dessinés à la main, une page de démarrage rapide vérifiée commande par commande, et six limites justifiées ou critères amendés."
+jalon: M10 bis
+lot: L17
+libelle: "L17 · Documentation et schémas"
+ordre: 17
+etat: fusionné
+maj: 2026-12-12
+---
+
+import Mesures from '../../../components/journal/Mesures.astro';
+import Schema from '../../../components/doc/Schema.astro';
+
+Lot de documentation (`docs/M10bis-L17-documentation`), fusionné dans `milestone/M10bis` (PR #154). Il ne change ni le code, ni l'API, ni l'image : il
+relit ce qui est écrit, le compare au code, et ajoute ce qui manquait pour comprendre le moteur d'un coup d'œil.
+
+## Ce qui change
+
+- **Des schémas** (*diagrams*). Quatre dessins SVG faits à la main, aux couleurs de la charte, en clair et en sombre : les
+  couches du moteur, le chemin d'une image, la cuisson de l'éclairage et le RHI avec ses backends. Ils sont placés dans
+  les pages « Fonctionnement interne » et dans le guide de l'éclairage précalculé.
+- **Un démarrage rapide** (*quick start*). Une seule page va du dépôt à une première scène : dépendances, compilation,
+  démo, outil `orosmo`, projet `orosmo init --simple`, puis un cube qui tourne sur un sol. Chaque commande a été lancée
+  telle quelle dans un dossier vide, et le résultat est noté sur la page.
+- **Des limites justifiées** (*justified limits*). Certaines lignes de la checklist restaient « Partiel » pour une
+  fonction que l'auteur a choisi de ne pas faire. Elles deviennent « Fait, limite justifiée », avec la raison et un renvoi
+  à la liste des manques : pas de MSAA (le TAA et le SMAA couvrent l'anticrénelage), pas d'ombres d'horizon, pas
+  d'imposteurs, pas d'écritures non latines. Deux critères sont amendés (les définitions de préprocesseur valent des
+  constantes de spécialisation ; l'atmosphère sort des includes de shaders demandés).
+- **Des pages corrigées**. Une fonction citée qui n'existe plus, deux « Manque » de la checklist déjà faits, un LOD animé
+  promis pour un jalon livré, le nom du binaire release de la démo dans un clone neuf, et l'hébergement du site.
+
+## Le chemin d'une image
+
+Le schéma le plus utile pour lire les rapports de performance : chaque boîte porte le nom de passe que donne
+`--perf-report`.
+
+<Schema nom="image">Le chemin d'une image, avec les noms de passes du graphe. Une passe n'existe que si son effet est
+activé ; les effets d'écran s'exécutent dans l'ordre où ils ont été ajoutés.</Schema>
+
+## La cuisson de l'éclairage
+
+<Schema nom="cuisson">Sondes et lightmaps : ce que la cuisson calcule (sur le processeur ou le GPU), ce qu'elle écrit dans
+le fichier `.oglight`, et ce que le jeu relit au chargement.</Schema>
+
+## Mesures
+
+<Mesures gpu="Intel Arc (Mesa 26.1.6), Linux x64, g++ 13.3" resolution="sans objet (documentation)" methode="décompte de docs/02 (npm run etat), contrôles du site, démarrage rapide lancé dans un dossier vide" source="docs/STATUS.md, « M10 bis lot L17 »">
+
+| Mesure | Avant | Après |
+| --- | --- | --- |
+| Lignes Fait / Partiel / Absent de la checklist | 76 / 47 / 28 (151 lignes) | 83 / 40 / 33 (156 lignes : REN-37 passe à Fait et cinq lignes P3 « plus tard » sont ajoutées, A158) |
+| Schémas dans la documentation | 0 | 4 |
+| Démarrage rapide : `make -j14 all-debug`, puis `make -j14 engine-tool` | — | 267 s, puis 182 s |
+| Démarrage rapide : `orosmo build` du projet, puis de la scène ajoutée | — | 8,2 s, puis 7,0 s |
+| Messages de validation Vulkan (démo et scène du guide) | — | 0 |
+| Liens internes du site vérifiés, cassés | — | 16 809, 0 |
+
+</Mesures>
+
+## Limites
+
+- Les schémas sont dessinés à la main : rien ne vérifie qu'ils suivent le code. Un jalon qui change une couche, une passe
+  ou la cuisson doit les reprendre (G1210).
+- Le démarrage rapide n'est vérifié que sous Linux, sans fenêtre (G1211).
+- Une limite justifiée compte comme « Fait » dans le décompte ; un état séparé est proposé à l'auteur (A158).
+- Le binaire release de la démo s'appelle `{{PROJECT_NAME}}` dans un clone neuf, et les documents de déploiement du site ne
+  disent pas tous la même chose : corrections proposées, pas appliquées (A158, G1213, G1214).

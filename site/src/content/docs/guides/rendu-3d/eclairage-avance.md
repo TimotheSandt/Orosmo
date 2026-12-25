@@ -16,17 +16,23 @@ effet est dans sa page ([Lumières](/guides/rendu-3d/lumieres/), [Ombres](/guide
 
 La démo a une scène faite pour ça : une boîte ouverte (murs rouge et vert, sol brillant), un néon et un disque lumineux, une
 lampe ponctuelle ombrée, un soleil large, un cube qui luit, un tabouret, un poteau et une sphère. Tous les effets y sont allumés ;
-chacun s'éteint seul, à même caméra :
+chacun s'éteint seul ; sans fenêtre (les captures ci-dessous), la caméra reste à la vue de départ et les images se comparent.
 
 ```bash
-apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, Échap pour quitter
+apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, 8 pour éteindre la résolution dynamique (allumée au départ : image un peu plus douce, 60 images par seconde visées), ZQSD et clic droit pour bouger la caméra, R pour la vue de départ, Ctrl+F pour le panneau de performances, Échap pour quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans --capture-frames 120 --ssr off
 ```
 
+En fenêtre, le panneau de performances (en haut à gauche, `Ctrl+F` pour changer de niveau) montre ce que coûte chaque effet
+quand on l'éteint : FPS, temps GPU de chaque passe (les plus chères d'abord), ce qui borne l'image (GPU, vsync ou CPU) et l'état
+de l'éclairage global. Pour des FPS représentatifs, prendre le binaire release et `--vsync off` : le build debug demande les
+couches de validation Vulkan (sans elles installées, le backend continue sans validation), qui coûtent alors beaucoup de temps
+CPU ([options de la démo](/reference/options-demo/)).
+
 Options : `--point-shadows`, `--area-lights`, `--ssr`, `--soft-shadows`, `--emissive-lighting`, `--gi`, `--dedicated-shadows`
 (`on` ou `off`), `--bake-lighting` puis `--baked-lighting on` ([options de la démo](/reference/options-demo/)). Le code de la
-scène, écrit avec l'API simple, est dans `apps/demo/src/Scene/lighting_scene.cpp`.
+scène, écrit avec l'API simple, est dans `apps/demo/src/scene/lighting_scene.cpp`.
 
 ## Lequel choisir
 
@@ -48,6 +54,27 @@ Règles simples :
 - **Peu de lampes ombrées** : chaque ponctuelle ombrée dessine la scène six fois quand elle change ; quatre au plus le sont.
 - **Les réflexions écran** ne voient que ce qui est à l'image : ajoutez une sonde de reflet (`reflectionProbe`) pour le reste.
 - **Pénombre variable** et **ombres dédiées** sont des réglages de qualité : à proposer dans les options du jeu.
+
+## Ce que les réflexions écran reflètent
+
+Les réflexions écran (SSR, *screen-space reflections*) suivent chaque rayon réfléchi **dans l'image déjà dessinée** : elles ne
+connaissent que ce que la caméra voit, une seule couche de profondeur par pixel.
+
+- **Reflété** : ce qui est à l'image, devant le rayon. Un sol brillant montre les murs, les objets posés, la face visible d'une
+  boule. La surface reflétée est lue en douceur (bilinéaire) ; plus le sol est rugueux et plus l'objet reflété est loin, plus le
+  reflet est flou (cône de lectures, jusqu'à 8 pixels).
+- **Pas reflété** : ce qui est hors du cadre, derrière la caméra, caché derrière un autre objet, ou tourné vers l'arrière. Le
+  dessous d'une boule posée sur le sol n'est pas vu par la caméra : son reflet ne peut pas le montrer. Là, le reflet passe en
+  douceur à la **sonde de reflet** (`reflectionProbe`, qui voit la pièce depuis son centre) ou au ciel (IBL), sans couleur fausse.
+- **L'épaisseur d'un objet est inconnue** : un rayon qui passe juste derrière un bord prend la couleur de ce bord, de moins en
+  moins à mesure qu'il passe loin derrière ; au-delà de `thickness` (0,5 m), il continue et peut toucher ce qui est derrière.
+  C'est juste pour un poteau fin, approché pour un objet plein.
+- **Rayons vers la caméra** : un miroir vu de face renverrait vers la caméra des faces arrière ; ces rayons s'effacent.
+- Les reflets sont les mêmes d'une image à l'autre (ni bruit ni accumulation) : rien ne scintille à l'arrêt.
+
+Correction de M10 bis (remarque de l'auteur sur la scène `lighting`) : avant, les rayons qui passaient derrière la boule bleue
+avançaient pixel par pixel et s'arrêtaient en route (colonnes sans reflet, traînées verticales, bord du reflet en escalier), et la
+couleur reflétée était celle du pixel le plus proche (aspect pixelisé). Limites restantes : `docs/GAPS.md` G1298 à G1300.
 
 ## Exemple : tout allumer
 
@@ -115,11 +142,14 @@ Ce qu'il faut en retenir :
 
 - **Les lumières coûtent dans la passe de scène**, chaque pixel les évalue : le cube lumineux (six lumières de surface, une par
   face) coûte 7 ms à lui seul, le néon et le disque 4 à 6 ms. Un objet lumineux qui éclaire est un réglage à réserver aux
-  objets qui comptent.
-- **Les réflexions écran** ont un coût fixe pour une taille d'image : 1,2 à 1,4 ms.
+  objets qui comptent. Ces chiffres datent de M10. Depuis, le cube est une seule lumière pour le GPU, et les lampes lointaines ont un
+  calcul plus court : le néon, le disque et le cube coûtent ensemble 1,4 ms au lieu de 4,1 (Vulkan, 1430 × 1683, 2026-12-22). Celles qui
+  n'ont pas d'ombre sont calculées à demi-résolution (`game.setAreaLightHalfResolution(false)` l'éteint), dès qu'il y en a assez pour que cela rapporte ; les ponctuelles et projecteurs sans ombre aussi.
+- **Les réflexions écran** ont un coût fixe pour une taille d'image : 1,2 à 1,4 ms (0,15 à 0,3 ms de plus depuis la correction
+  de qualité de M10 bis : seconde pyramide de profondeur, plus d'itérations le long des silhouettes).
 - **L'éclairage global en temps réel** coûte 2,3 ms de passes sous Vulkan, mais 28 ms sous OpenGL, où ses captures sont lentes
-  (G962), **tant que les sondes convergent** : ici environ 3 900 images après le démarrage (ou après un changement de
-  lumière). Ensuite les sondes dorment et ces passes disparaissent. Pour un décor fixe, l'éclairage précalculé les supprime dès
+  (G962), **tant que les sondes convergent** : ici 432 images après le démarrage, 756 après un changement de
+  lumière (3 900 avant décembre 2026). Ensuite les sondes dorment et ces passes disparaissent. Pour un décor fixe, l'éclairage précalculé les supprime dès
   le départ.
 - **Les ombres** se paient surtout à la lecture (2 à 3 ms pour une lampe ombrée ou des ombres dédiées) ; l'atlas, mis en cache,
   ne coûte que 0,35 à 0,8 ms pour toute la scène tant que rien ne bouge.
@@ -132,8 +162,7 @@ Détail par passe et données brutes : `docs/STATUS.md` (« M10 lot L9 ») et `d
   médiane et 10e centile (sur un GPU partagé, le 10e centile approche le coût au repos).
   `python3 tools/lighting_costs.py --runs 3` (après `make all-release`) lance la scène avec tous les effets puis sans chacun,
   sous Vulkan et OpenGL, et écrit les tableaux ci-dessus (`--baked` ajoute l'éclairage précalculé, cuit d'abord). Il prend le
-  binaire release de la démo, `apps/demo/bin/release/<PROJECT_NAME>` (nom lu dans `apps/demo/config.local.mk`, sinon
-  `apps/demo/config.mk`), ou celui de `--bin`. Sans minuteries GPU (pas d'horodatages), la démo mesure ses passes sur le CPU
+  binaire release de la démo, `apps/demo/bin/release/Orosmo` (nom donné par le `Makefile` racine), ou celui de `--bin`. Sans minuteries GPU (pas d'horodatages), la démo mesure ses passes sur le CPU
   et l'écrit (`Perf: pass timers source=cpu`) : le script refuse ces mesures.
 - Dans un programme : `ApplicationSettings::gpuTimings = true` installe les minuteries GPU du profileur ; chaque passe est
   mesurée sous `RenderGraph/<passe>` (`core::Profiler::GetLastTime`, `GetAverageTimeMs`), la liste des passes est

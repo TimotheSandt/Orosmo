@@ -54,27 +54,48 @@ const char *resultName(VkResult result) noexcept
 {
     switch (result)
     {
-        case VK_SUCCESS: return "VK_SUCCESS";
-        case VK_NOT_READY: return "VK_NOT_READY";
-        case VK_TIMEOUT: return "VK_TIMEOUT";
-        case VK_ERROR_OUT_OF_HOST_MEMORY: return "VK_ERROR_OUT_OF_HOST_MEMORY";
-        case VK_ERROR_OUT_OF_DEVICE_MEMORY: return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
-        case VK_ERROR_INITIALIZATION_FAILED: return "VK_ERROR_INITIALIZATION_FAILED";
-        case VK_ERROR_DEVICE_LOST: return "VK_ERROR_DEVICE_LOST";
-        case VK_ERROR_MEMORY_MAP_FAILED: return "VK_ERROR_MEMORY_MAP_FAILED";
-        case VK_ERROR_LAYER_NOT_PRESENT: return "VK_ERROR_LAYER_NOT_PRESENT";
-        case VK_ERROR_EXTENSION_NOT_PRESENT: return "VK_ERROR_EXTENSION_NOT_PRESENT";
-        case VK_ERROR_FEATURE_NOT_PRESENT: return "VK_ERROR_FEATURE_NOT_PRESENT";
-        case VK_ERROR_INCOMPATIBLE_DRIVER: return "VK_ERROR_INCOMPATIBLE_DRIVER";
-        case VK_ERROR_TOO_MANY_OBJECTS: return "VK_ERROR_TOO_MANY_OBJECTS";
-        case VK_ERROR_FORMAT_NOT_SUPPORTED: return "VK_ERROR_FORMAT_NOT_SUPPORTED";
-        case VK_ERROR_FRAGMENTED_POOL: return "VK_ERROR_FRAGMENTED_POOL";
-        case VK_ERROR_OUT_OF_POOL_MEMORY: return "VK_ERROR_OUT_OF_POOL_MEMORY";
-        case VK_ERROR_SURFACE_LOST_KHR: return "VK_ERROR_SURFACE_LOST_KHR";
-        case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR: return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
-        case VK_SUBOPTIMAL_KHR: return "VK_SUBOPTIMAL_KHR";
-        case VK_ERROR_OUT_OF_DATE_KHR: return "VK_ERROR_OUT_OF_DATE_KHR";
-        default: return "VkResult (other)";
+        case VK_SUCCESS:
+            return "VK_SUCCESS";
+        case VK_NOT_READY:
+            return "VK_NOT_READY";
+        case VK_TIMEOUT:
+            return "VK_TIMEOUT";
+        case VK_ERROR_OUT_OF_HOST_MEMORY:
+            return "VK_ERROR_OUT_OF_HOST_MEMORY";
+        case VK_ERROR_OUT_OF_DEVICE_MEMORY:
+            return "VK_ERROR_OUT_OF_DEVICE_MEMORY";
+        case VK_ERROR_INITIALIZATION_FAILED:
+            return "VK_ERROR_INITIALIZATION_FAILED";
+        case VK_ERROR_DEVICE_LOST:
+            return "VK_ERROR_DEVICE_LOST";
+        case VK_ERROR_MEMORY_MAP_FAILED:
+            return "VK_ERROR_MEMORY_MAP_FAILED";
+        case VK_ERROR_LAYER_NOT_PRESENT:
+            return "VK_ERROR_LAYER_NOT_PRESENT";
+        case VK_ERROR_EXTENSION_NOT_PRESENT:
+            return "VK_ERROR_EXTENSION_NOT_PRESENT";
+        case VK_ERROR_FEATURE_NOT_PRESENT:
+            return "VK_ERROR_FEATURE_NOT_PRESENT";
+        case VK_ERROR_INCOMPATIBLE_DRIVER:
+            return "VK_ERROR_INCOMPATIBLE_DRIVER";
+        case VK_ERROR_TOO_MANY_OBJECTS:
+            return "VK_ERROR_TOO_MANY_OBJECTS";
+        case VK_ERROR_FORMAT_NOT_SUPPORTED:
+            return "VK_ERROR_FORMAT_NOT_SUPPORTED";
+        case VK_ERROR_FRAGMENTED_POOL:
+            return "VK_ERROR_FRAGMENTED_POOL";
+        case VK_ERROR_OUT_OF_POOL_MEMORY:
+            return "VK_ERROR_OUT_OF_POOL_MEMORY";
+        case VK_ERROR_SURFACE_LOST_KHR:
+            return "VK_ERROR_SURFACE_LOST_KHR";
+        case VK_ERROR_NATIVE_WINDOW_IN_USE_KHR:
+            return "VK_ERROR_NATIVE_WINDOW_IN_USE_KHR";
+        case VK_SUBOPTIMAL_KHR:
+            return "VK_SUBOPTIMAL_KHR";
+        case VK_ERROR_OUT_OF_DATE_KHR:
+            return "VK_ERROR_OUT_OF_DATE_KHR";
+        default:
+            return "VkResult (other)";
     }
 }
 
@@ -119,8 +140,6 @@ VkBool32 VKAPI_PTR debugMessengerCallback(VkDebugUtilsMessageSeverityFlagBitsEXT
     return VK_FALSE; // ne pas interrompre l'appel qui a provoqué le message
 }
 
-bool loaderAvailable() noexcept { return volkReady(); }
-
 // ── Création ──────────────────────────────────────────────────────────────
 
 Result<std::unique_ptr<Device>> createVulkanDevice(const DeviceDesc &desc)
@@ -150,20 +169,25 @@ Result<> VulkanDevice::fromVk(VkResult result, const char *what) const
         case VK_ERROR_OUT_OF_DEVICE_MEMORY:
         case VK_ERROR_OUT_OF_POOL_MEMORY:
         case VK_ERROR_FRAGMENTED_POOL:
-        case VK_ERROR_TOO_MANY_OBJECTS: return makeError(ErrorCode::kOutOfRange, std::move(message));
+        case VK_ERROR_TOO_MANY_OBJECTS:
+            return makeError(ErrorCode::kOutOfRange, std::move(message));
         case VK_ERROR_DEVICE_LOST:
-        case VK_ERROR_SURFACE_LOST_KHR: return makeError(ErrorCode::kDeviceLost, std::move(message));
+        case VK_ERROR_SURFACE_LOST_KHR:
+            return makeError(ErrorCode::kDeviceLost, std::move(message));
         case VK_ERROR_FORMAT_NOT_SUPPORTED:
         case VK_ERROR_FEATURE_NOT_PRESENT:
         case VK_ERROR_EXTENSION_NOT_PRESENT:
-        case VK_ERROR_INCOMPATIBLE_DRIVER: return makeError(ErrorCode::kUnsupported, std::move(message));
-        default: return makeError(ErrorCode::kUnknown, std::move(message));
+        case VK_ERROR_INCOMPATIBLE_DRIVER:
+            return makeError(ErrorCode::kUnsupported, std::move(message));
+        default:
+            return makeError(ErrorCode::kUnknown, std::move(message));
     }
 }
 
 Result<> VulkanDevice::init(const DeviceDesc &desc)
 {
     windowed_ = desc.surface.nativeWindow != nullptr;
+    rayQueryRequested_ = desc.enableRayQuery;
     vsync_ = desc.vsync;
     framesInFlight_ = std::clamp(desc.framesInFlight, 1u, kMaxFramesInFlight); // createDevice a refusé les autres valeurs
     backbufferSize_ = {std::max(1u, desc.surface.size.width), std::max(1u, desc.surface.size.height)};
@@ -174,7 +198,8 @@ Result<> VulkanDevice::init(const DeviceDesc &desc)
     {
         const std::uint32_t v = volkGetInstanceVersion();
         return makeError(ErrorCode::kUnsupported, "Vulkan: the loader implements version " + std::to_string(VK_VERSION_MAJOR(v)) + "." +
-                                                      std::to_string(VK_VERSION_MINOR(v)) + ", the RHI needs 1.3 (dynamic rendering, synchronization2)");
+                                                      std::to_string(VK_VERSION_MINOR(v)) +
+                                                      ", the RHI needs 1.3 (dynamic rendering, synchronization2)");
     }
 
     if (auto r = createInstance(desc); !r)
@@ -220,6 +245,8 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
 
     validationEnabled_ = false;
     bool validationFeatures = false;
+    const bool syncValidation = envFlag("ENGINE_VULKAN_SYNC_VALIDATION", desc.syncValidation);
+    const bool threadValidation = envFlag("ENGINE_VULKAN_THREAD_VALIDATION", desc.threadValidation); // G1374
     if (desc.validation)
     {
         if (hasInstanceLayer(kValidationLayer) && hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
@@ -228,13 +255,15 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             validationEnabled_ = true;
             debugUtils_ = true;
-            validationFeatures = envFlag("ENGINE_VULKAN_SYNC_VALIDATION", true) && hasExtension(instanceExtensions(kValidationLayer), VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
+            validationFeatures = (syncValidation || !threadValidation) &&
+                                 hasExtension(instanceExtensions(kValidationLayer), VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
             if (validationFeatures)
                 extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
         }
         else
         {
-            LOG_WARNING("Vulkan: validation requested but ", kValidationLayer, " is not installed (vulkan-validationlayers): no validation");
+            LOG_WARNING("Vulkan: validation requested but ", kValidationLayer,
+                        " is not installed (vulkan-validationlayers): no validation");
             if (hasExtension(available, VK_EXT_DEBUG_UTILS_EXTENSION_NAME))
             {
                 extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
@@ -263,7 +292,8 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
         {
             if (!hasExtension(available, name))
                 return makeError(ErrorCode::kUnsupported, std::string("Vulkan: the instance lacks the window system extension ") + name);
-            if (std::find_if(extensions.begin(), extensions.end(), [&](const char *e) { return std::string_view(e) == name; }) == extensions.end())
+            if (std::find_if(extensions.begin(), extensions.end(), [&](const char *e) { return std::string_view(e) == name; }) ==
+                extensions.end())
                 extensions.push_back(name);
         }
     }
@@ -277,8 +307,11 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
 
     const VkValidationFeatureEnableEXT enables[] = {VK_VALIDATION_FEATURE_ENABLE_SYNCHRONIZATION_VALIDATION_EXT};
     auto features = makeStruct<VkValidationFeaturesEXT>(VK_STRUCTURE_TYPE_VALIDATION_FEATURES_EXT);
-    features.enabledValidationFeatureCount = 1;
+    features.enabledValidationFeatureCount = syncValidation ? 1 : 0;
     features.pEnabledValidationFeatures = enables;
+    const VkValidationFeatureDisableEXT disables[] = {VK_VALIDATION_FEATURE_DISABLE_THREAD_SAFETY_EXT};
+    features.disabledValidationFeatureCount = threadValidation ? 0 : 1;
+    features.pDisabledValidationFeatures = disables;
 
     auto info = makeStruct<VkInstanceCreateInfo>(VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO);
     info.flags = flags;
@@ -320,7 +353,8 @@ Result<> VulkanDevice::pickPhysicalDevice(const DeviceDesc &)
     if (count == 0)
         return makeError(ErrorCode::kUnsupported, "Vulkan: no physical device (no GPU driver with an ICD)");
     std::vector<VkPhysicalDevice> devices(count);
-    if (const VkResult listed = vkEnumeratePhysicalDevices(instance_, &count, devices.data()); listed != VK_SUCCESS && listed != VK_INCOMPLETE)
+    if (const VkResult listed = vkEnumeratePhysicalDevices(instance_, &count, devices.data());
+        listed != VK_SUCCESS && listed != VK_INCOMPLETE)
         return fromVk(listed, "vkEnumeratePhysicalDevices");
     devices.resize(count); // le nombre peut avoir baissé entre les deux appels
 
@@ -338,7 +372,8 @@ Result<> VulkanDevice::pickPhysicalDevice(const DeviceDesc &)
 
         if (props.apiVersion < VK_API_VERSION_1_3)
         {
-            reject("Vulkan " + std::to_string(VK_VERSION_MAJOR(props.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(props.apiVersion)) + " (1.3 needed)");
+            reject("Vulkan " + std::to_string(VK_VERSION_MAJOR(props.apiVersion)) + "." +
+                   std::to_string(VK_VERSION_MINOR(props.apiVersion)) + " (1.3 needed)");
             continue;
         }
         auto f13 = makeStruct<VkPhysicalDeviceVulkan13Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES);
@@ -385,10 +420,18 @@ Result<> VulkanDevice::pickPhysicalDevice(const DeviceDesc &)
         int score = 0;
         switch (props.deviceType)
         {
-            case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU: score = 1000; break;
-            case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU: score = 500; break;
-            case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU: score = 100; break;
-            default: score = 10; break; // CPU (lavapipe) : seulement faute de mieux
+            case VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU:
+                score = 1000;
+                break;
+            case VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU:
+                score = 500;
+                break;
+            case VK_PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU:
+                score = 100;
+                break;
+            default:
+                score = 10;
+                break; // CPU (lavapipe) : seulement faute de mieux
         }
         if (wanted != nullptr && *wanted != '\0')
         {
@@ -474,6 +517,64 @@ Result<> VulkanDevice::createLogicalDevice()
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     if (hasExtension(exts, "VK_KHR_portability_subset"))
         extensions.push_back("VK_KHR_portability_subset"); // exigé par MoltenVK quand il est présent
+    // M10 bis L15 : budgets des tas de mémoire (Device::memoryStats), activés dès que le pilote les propose : l'extension ne fait que
+    // lire des compteurs, elle ne change ni le rendu ni les allocations (A157).
+    memoryBudgetEnabled_ = hasExtension(exts, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memoryBudgetEnabled_)
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+
+    // EXT-03 : structures d'accélération et ray queries, SEULEMENT si DeviceDesc::enableRayQuery les demande : sans demande, mêmes
+    // extensions, mêmes fonctions et même allocateur qu'avant. Les trois extensions et les trois fonctions doivent être là ;
+    // sinon rien n'est activé et les capacités restent fausses (pas d'erreur : le moteur lit Capabilities).
+    auto asFeatures =
+        makeStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
+    auto rqFeatures = makeStruct<VkPhysicalDeviceRayQueryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR);
+    rayQueryEnabled_ = false;
+    if (rayQueryRequested_)
+    {
+        const char *needed[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        std::string missing;
+        for (const char *name : needed)
+        {
+            if (!hasExtension(exts, name))
+                missing += std::string(missing.empty() ? "" : ", ") + name;
+        }
+        if (missing.empty())
+        {
+            auto q12 = makeStruct<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+            auto qRq = makeStruct<VkPhysicalDeviceRayQueryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR);
+            qRq.pNext = &q12;
+            auto qAs = makeStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(
+                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
+            qAs.pNext = &qRq;
+            auto q2 = makeStruct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+            q2.pNext = &qAs;
+            vkGetPhysicalDeviceFeatures2(physicalDevice_, &q2);
+            if (qAs.accelerationStructure == VK_FALSE)
+                missing = "accelerationStructure";
+            else if (qRq.rayQuery == VK_FALSE)
+                missing = "rayQuery";
+            else if (q12.bufferDeviceAddress == VK_FALSE)
+                missing = "bufferDeviceAddress";
+        }
+        if (missing.empty())
+        {
+            for (const char *name : needed)
+                extensions.push_back(name);
+            asFeatures.accelerationStructure = VK_TRUE;
+            rqFeatures.rayQuery = VK_TRUE;
+            rqFeatures.pNext = &asFeatures;
+            f13.pNext = &rqFeatures;
+            f12.bufferDeviceAddress = VK_TRUE;
+            rayQueryEnabled_ = true;
+        }
+        else
+        {
+            LOG_INFO("Vulkan: ray queries requested but unavailable on ", properties_.deviceName, " (missing ", missing,
+                     "): Capabilities::rayQuery stays false");
+        }
+    }
 
     const float priority = 1.0f;
     auto queueInfo = makeStruct<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
@@ -508,6 +609,12 @@ Result<> VulkanDevice::createAllocator()
     info.instance = instance_;
     info.vulkanApiVersion = VK_API_VERSION_1_3;
     info.pVulkanFunctions = &functions;
+    // EXT-03 : adresses de tampons (entrées et mémoire des structures d'accélération), seulement quand les ray queries sont actives.
+    if (rayQueryEnabled_)
+        info.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    // M10 bis L15 : budgets lus par VMA auprès du pilote (vmaGetHeapBudgets) au lieu de son estimation.
+    if (memoryBudgetEnabled_)
+        info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     return fromVk(vmaCreateAllocator(&info, &allocator_), "vmaCreateAllocator");
 }
 
@@ -518,8 +625,9 @@ void VulkanDevice::fillCapabilities()
     caps_.backend = Backend::kVulkan;
     caps_.deviceName = properties_.deviceName;
     const std::uint32_t v = properties_.driverVersion;
-    caps_.driverVersion = "Vulkan " + std::to_string(VK_VERSION_MAJOR(properties_.apiVersion)) + "." + std::to_string(VK_VERSION_MINOR(properties_.apiVersion)) +
-                          "." + std::to_string(VK_VERSION_PATCH(properties_.apiVersion)) + " (driver " + std::to_string(v) + ")";
+    caps_.driverVersion = "Vulkan " + std::to_string(VK_VERSION_MAJOR(properties_.apiVersion)) + "." +
+                          std::to_string(VK_VERSION_MINOR(properties_.apiVersion)) + "." +
+                          std::to_string(VK_VERSION_PATCH(properties_.apiVersion)) + " (driver " + std::to_string(v) + ")";
     caps_.maxTextureSize = l.maxImageDimension2D;
     caps_.max3DTextureSize = l.maxImageDimension3D;
     caps_.maxColorAttachments = std::min<std::uint32_t>(l.maxColorAttachments, kMaxColorTargets);
@@ -531,6 +639,7 @@ void VulkanDevice::fillCapabilities()
     caps_.maxUniformBufferSize = l.maxUniformBufferRange;
     caps_.maxPushConstantSize = l.maxPushConstantsSize;
     caps_.maxStorageBufferBindings = l.maxPerStageDescriptorStorageBuffers;
+    caps_.maxSampledTexturesPerStage = std::min(l.maxPerStageDescriptorSampledImages, l.maxPerStageDescriptorSamplers); // M10 bis L8
     caps_.compute = true;
     caps_.indirectDraw = true;
     caps_.multiDrawIndirect = features_.multiDrawIndirect != VK_FALSE;
@@ -543,18 +652,38 @@ void VulkanDevice::fillCapabilities()
     const bool familyWritesTimestamps = queueFamily_ < familyCount && families[queueFamily_].timestampValidBits > 0;
     caps_.timestampQueries = familyWritesTimestamps && l.timestampPeriod > 0.0f;
     caps_.anisotropy = features_.samplerAnisotropy != VK_FALSE;
-    caps_.bc7Textures = features_.textureCompressionBC != VK_FALSE && formatSupports(Format::kBC7Unorm, TextureUsage::kSampled | TextureUsage::kCopyDst);
-    caps_.astcTextures = features_.textureCompressionASTC_LDR != VK_FALSE && formatSupports(Format::kASTC4x4Unorm, TextureUsage::kSampled | TextureUsage::kCopyDst);
+    caps_.bc7Textures =
+        features_.textureCompressionBC != VK_FALSE && formatSupports(Format::kBC7Unorm, TextureUsage::kSampled | TextureUsage::kCopyDst);
+    caps_.astcTextures = features_.textureCompressionASTC_LDR != VK_FALSE &&
+                         formatSupports(Format::kASTC4x4Unorm, TextureUsage::kSampled | TextureUsage::kCopyDst);
     caps_.wireframe = features_.fillModeNonSolid != VK_FALSE;
     caps_.spirvShaders = true;
     caps_.shaderFloat64 = features_.shaderFloat64 != VK_FALSE;
+    caps_.independentBlend = features_.independentBlend != VK_FALSE; // REN-40 : vérifié par createGraphicsPipeline
+    caps_.memoryBudget = memoryBudgetEnabled_;                       // M10 bis L15 : VK_EXT_memory_budget activée
+    // EXT-03 : structures d'accélération et ray queries (activées à la création si demandées et présentes).
+    if (rayQueryEnabled_)
+    {
+        auto asProps = makeStruct<VkPhysicalDeviceAccelerationStructurePropertiesKHR>(
+            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR);
+        auto props2 = makeStruct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+        props2.pNext = &asProps;
+        vkGetPhysicalDeviceProperties2(physicalDevice_, &props2);
+        caps_.rayQuery = true;
+        caps_.accelerationStructure = true;
+        caps_.maxAccelerationStructureInstances =
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(asProps.maxInstanceCount, 0xFFFFFFFFu));
+        caps_.maxAccelerationStructurePrimitives = asProps.maxPrimitiveCount;
+        caps_.maxAccelerationStructureGeometries = asProps.maxGeometryCount;
+        asScratchAlignment_ = std::max(1u, asProps.minAccelerationStructureScratchOffsetAlignment);
+    }
     // Capacités réservées (RHI-18) : faux tant que non implémentées.
 
     // D24S8 n'existe pas partout (AMD) : D32S8 le remplace.
     VkFormatProperties props{};
     vkGetPhysicalDeviceFormatProperties(physicalDevice_, VK_FORMAT_D24_UNORM_S8_UINT, &props);
     d24s8Replacement_ = (props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) != 0 ? VK_FORMAT_D24_UNORM_S8_UINT
-                                                                                                             : VK_FORMAT_D32_SFLOAT_S8_UINT;
+                                                                                                            : VK_FORMAT_D32_SFLOAT_S8_UINT;
 }
 
 VkFormat VulkanDevice::vkFormat(Format format) const noexcept { return toVk(format, d24s8Replacement_); }
@@ -573,7 +702,8 @@ bool VulkanDevice::formatSupports(Format format, TextureUsage usage) const noexc
         return false;
     if (hasFlag(usage, TextureUsage::kRenderTarget))
     {
-        const VkFormatFeatureFlags need = formatInfo(format).isDepth() ? VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
+        const VkFormatFeatureFlags need =
+            formatInfo(format).isDepth() ? VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT;
         if ((f & need) == 0)
             return false;
     }
@@ -602,12 +732,13 @@ Serial VulkanDevice::completedSerial() const
     std::uint64_t value = 0;
     if (timeline_ != VK_NULL_HANDLE)
         vkGetSemaphoreCounterValue(device_, timeline_, &value);
+    completedSeen_ = std::max(completedSeen_, value);
     return value;
 }
 
 Result<> VulkanDevice::waitSerial(Serial serial)
 {
-    if (serial == 0 || completedSerial() >= serial)
+    if (serialDone(serial))
         return {};
     auto info = makeStruct<VkSemaphoreWaitInfo>(VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO);
     info.semaphoreCount = 1;
@@ -622,6 +753,20 @@ void VulkanDevice::queueRelease(std::function<void()> release, bool waitFrames)
     // série, pas celle de la dernière soumission (sinon elle serait libérée avant la fin de la copie).
     const Serial serial = batch_ != VK_NULL_HANDLE ? lastSubmitted_ + 1 : lastSubmitted_;
     pending_.push_back({serial, frame_, waitFrames, std::move(release)});
+}
+
+void VulkanDevice::finishFrame(Serial serial)
+{
+    frameSerials_[frame_ % framesInFlight_] = serial;
+    // Une ressource détruite pendant l'enregistrement de l'image porte la série de la soumission d'avant : son encodeur n'était pas
+    // encore soumis. Elle attend désormais la dernière soumission de l'image (G1390) ; sinon une création de ressource entre deux
+    // images, avant l'attente de `beginFrame`, la libérait pendant que le GPU la lisait.
+    for (Pending &p : pending_)
+    {
+        if (p.waitFrames && p.frame == frame_)
+            p.serial = std::max(p.serial, serial);
+    }
+    ++frame_;
 }
 
 void VulkanDevice::collectReleases(bool ignoreFrames)
@@ -978,7 +1123,13 @@ void VulkanDevice::batchSubmitted(ClosedBatch &closed)
 {
     batchInitialized_.clear();
     if (!closed.staging.empty())
-        queueRelease([this, staging = std::move(closed.staging)]() { for (const Staging &s : staging) destroyStaging(s); }, false);
+        queueRelease(
+            [this, staging = std::move(closed.staging)]()
+            {
+                for (const Staging &s : staging)
+                    destroyStaging(s);
+            },
+            false);
 }
 
 // Le lot n'est pas parti : son tampon retourne à sa réserve, ses tampons dédiés sont libérés, ses textures neuves redeviennent
@@ -1021,20 +1172,27 @@ Result<VulkanDevice::Staging> VulkanDevice::makeStaging(std::uint64_t size, bool
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo alloc{};
     alloc.usage = readback ? VMA_MEMORY_USAGE_AUTO_PREFER_HOST : VMA_MEMORY_USAGE_AUTO;
-    alloc.flags = (readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT) | VMA_ALLOCATION_CREATE_MAPPED_BIT;
+    alloc.flags = (readback ? VMA_ALLOCATION_CREATE_HOST_ACCESS_RANDOM_BIT : VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT) |
+                  VMA_ALLOCATION_CREATE_MAPPED_BIT;
     Staging staging;
     staging.size = size;
     VmaAllocationInfo allocInfo{};
-    if (auto r = fromVk(vmaCreateBuffer(allocator_, &info, &alloc, &staging.buffer, &staging.allocation, &allocInfo), "vmaCreateBuffer (staging)"); !r)
+    if (auto r = fromVk(vmaCreateBuffer(allocator_, &info, &alloc, &staging.buffer, &staging.allocation, &allocInfo),
+                        "vmaCreateBuffer (staging)");
+        !r)
         return std::unexpected(r.error());
     staging.mapped = allocInfo.pMappedData;
+    trackAllocation(MemoryCategory::kStaging, staging.allocation);
     return staging;
 }
 
 void VulkanDevice::destroyStaging(const Staging &staging) noexcept
 {
     if (staging.buffer != VK_NULL_HANDLE)
+    {
+        untrackAllocation(MemoryCategory::kStaging, staging.allocation);
         vmaDestroyBuffer(allocator_, staging.buffer, staging.allocation);
+    }
 }
 
 Result<VulkanDevice::UploadSpace> VulkanDevice::ringAllocate(std::uint64_t size, std::uint64_t requested)
@@ -1144,7 +1302,13 @@ void VulkanDevice::destroy(BufferHandle handle)
     auto buffer = buffers_.remove(handle);
     if (!buffer)
         return;
-    queueRelease([this, b = *buffer]() { vmaDestroyBuffer(allocator_, b.buffer, b.allocation); });
+    ++resourceEpoch_;
+    queueRelease(
+        [this, b = *buffer]()
+        {
+            untrackAllocation(MemoryCategory::kBuffer, b.allocation);
+            vmaDestroyBuffer(allocator_, b.buffer, b.allocation);
+        });
 }
 
 void VulkanDevice::destroyTextureNow(TextureRes &texture) noexcept
@@ -1153,7 +1317,10 @@ void VulkanDevice::destroyTextureNow(TextureRes &texture) noexcept
         vkDestroyImageView(device_, view, nullptr);
     texture.views.clear();
     if (texture.allocation != nullptr)
+    {
+        untrackAllocation(detail::textureCategory(texture.desc.usage), texture.allocation);
         vmaDestroyImage(allocator_, texture.image, texture.allocation);
+    }
 }
 
 void VulkanDevice::destroy(TextureHandle handle)
@@ -1163,6 +1330,7 @@ void VulkanDevice::destroy(TextureHandle handle)
     auto texture = textures_.remove(handle);
     if (!texture)
         return;
+    ++resourceEpoch_;
     queueRelease([this, t = std::move(*texture)]() mutable { destroyTextureNow(t); });
 }
 
@@ -1171,6 +1339,7 @@ void VulkanDevice::destroy(SamplerHandle handle)
     auto sampler = samplers_.remove(handle);
     if (!sampler)
         return;
+    ++resourceEpoch_;
     queueRelease([this, s = *sampler]() { vkDestroySampler(device_, s.sampler, nullptr); });
 }
 
@@ -1195,6 +1364,7 @@ void VulkanDevice::destroy(BindGroupHandle handle)
     auto group = bindGroups_.remove(handle);
     if (!group)
         return;
+    ++resourceEpoch_;
     queueRelease(
         [this, g = std::move(*group)]()
         {
@@ -1230,9 +1400,61 @@ DeviceStats VulkanDevice::stats() const noexcept
     s.pipelines = static_cast<std::uint32_t>(pipelines_.size());
     s.bindGroups = static_cast<std::uint32_t>(bindGroups_.size());
     s.queryPools = static_cast<std::uint32_t>(queryPools_.size());
+    s.accelerationStructures = static_cast<std::uint32_t>(accelerationStructures_.size());
     // Ressources de l'utilisateur seulement (pas les tampons de transfert internes).
-    s.pendingDestruction = static_cast<std::uint32_t>(std::count_if(pending_.begin(), pending_.end(), [](const Pending &p) { return p.waitFrames; }));
+    s.pendingDestruction =
+        static_cast<std::uint32_t>(std::count_if(pending_.begin(), pending_.end(), [](const Pending &p) { return p.waitFrames; }));
+    s.drawCalls = drawCalls_;
+    s.dispatches = dispatches_;
     return s;
+}
+
+std::uint64_t VulkanDevice::allocationBytes(VmaAllocation allocation) const noexcept
+{
+    if (allocation == nullptr || allocator_ == nullptr)
+        return 0;
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(allocator_, allocation, &info);
+    return info.size;
+}
+
+void VulkanDevice::trackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept
+{
+    if (allocation != nullptr)
+        memory_.add(category, allocationBytes(allocation));
+}
+
+void VulkanDevice::untrackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept
+{
+    if (allocation != nullptr)
+        memory_.remove(category, allocationBytes(allocation));
+}
+
+MemoryStats VulkanDevice::memoryStats() const
+{
+    MemoryStats stats;
+    memory_.fill(stats);
+    if (memoryBudgetEnabled_ && allocator_ != nullptr)
+    {
+        // Règle 11 : seulement avec l'extension (sans elle, VMA estimerait le budget à 80 % du tas : jamais présenté comme mesuré).
+        const VkPhysicalDeviceMemoryProperties *properties = nullptr;
+        vmaGetMemoryProperties(allocator_, &properties);
+        std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+        // Revue de la PR #153 : VMA ne relit le budget du pilote qu'au changement d'image ou après 30 allocations ; annoncé ici, et non à
+        // chaque image, pour n'interroger le pilote que quand un relevé est demandé.
+        vmaSetCurrentFrameIndex(allocator_, static_cast<std::uint32_t>(frame_));
+        vmaGetHeapBudgets(allocator_, budgets.data());
+        for (std::uint32_t heap = 0; heap < properties->memoryHeapCount; ++heap)
+        {
+            MemoryHeapBudget out;
+            out.size = properties->memoryHeaps[heap].size;
+            out.budget = budgets[heap].budget;
+            out.usage = budgets[heap].usage;
+            out.deviceLocal = (properties->memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+            stats.heaps.push_back(out);
+        }
+    }
+    return stats;
 }
 
 Result<> VulkanDevice::waitIdleChecked()
@@ -1277,7 +1499,8 @@ void VulkanDevice::shutdown() noexcept
         else
         {
             // Inactivité jamais confirmée : on ne détruit pas ce que le GPU peut lire (fuite assumée, journalisée).
-            LOG_ERROR(1, "Vulkan shutdown: vkDeviceWaitIdle failed (", static_cast<int>(idle), "), ", pending_.size(), " deferred release(s) leaked");
+            LOG_ERROR(1, "Vulkan shutdown: vkDeviceWaitIdle failed (", static_cast<int>(idle), "), ", pending_.size(),
+                      " deferred release(s) leaked");
         }
         pending_.clear();
         // Lot de transferts jamais soumis (mise à jour suivie d'aucune soumission) : ses tampons de transfert partent ici, son
@@ -1297,6 +1520,8 @@ void VulkanDevice::shutdown() noexcept
         shaders_.forEach([this](ShaderHandle, ShaderRes &s) { vkDestroyShaderModule(device_, s.module, nullptr); });
         pipelines_.forEach([this](PipelineHandle, PipelineRes &p) { vkDestroyPipeline(device_, p.pipeline, nullptr); });
         queryPools_.forEach([this](QueryPoolHandle, QueryPoolRes &q) { vkDestroyQueryPool(device_, q.pool, nullptr); });
+        accelerationStructures_.forEach([this](AccelerationStructureHandle, AccelerationStructureRes &a)
+                                        { destroyAccelerationStructureNow(a); });
         // Les groupes de liaison disparaissent avec leurs réserves de descripteurs.
         shutdownPipelines(); // dispositions, cache de pipelines (enregistré sur disque)
         for (VkDescriptorPool pool : descriptorPools_)

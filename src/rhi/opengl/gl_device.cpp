@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -82,8 +83,8 @@ GLint getIndexedInt(GLenum pname, GLuint index)
 void APIENTRY debugCallback(GLenum, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar *message, const void *user)
 {
     auto *device = static_cast<GlDevice *>(const_cast<void *>(user));
-    const bool isError = type == GL_DEBUG_TYPE_ERROR || type == GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR ||
-                         type == GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR;
+    const bool isError =
+        type == GL_DEBUG_TYPE_ERROR || type == GL_DEBUG_TYPE_UNDEFINED_BEHAVIOR || type == GL_DEBUG_TYPE_DEPRECATED_BEHAVIOR;
     if (isError)
     {
         LOG_ERROR(1, "OpenGL validation: ", std::string(message, static_cast<std::size_t>(length)));
@@ -91,8 +92,7 @@ void APIENTRY debugCallback(GLenum, GLenum type, GLuint id, GLenum severity, GLs
     }
     else if (severity != GL_DEBUG_SEVERITY_NOTIFICATION && device->firstInformationalMessage(id))
     {
-        LOG_DEBUG("OpenGL: ", std::string(message, static_cast<std::size_t>(length)), " (message ", id,
-                  " : journalisé une seule fois)");
+        LOG_DEBUG("OpenGL: ", std::string(message, static_cast<std::size_t>(length)), " (message ", id, " : journalisé une seule fois)");
     }
 }
 
@@ -207,8 +207,9 @@ Result<> GlDevice::init(const DeviceDesc &desc)
     }
     if (glad_glClipControl == nullptr)
     {
-        return makeError(ErrorCode::kUnsupported, "OpenGL RHI: glClipControl is required (OpenGL 4.5 or GL_ARB_clip_control): the RHI uses an "
-                                                  "upper-left origin and a [0, 1] depth range");
+        return makeError(ErrorCode::kUnsupported,
+                         "OpenGL RHI: glClipControl is required (OpenGL 4.5 or GL_ARB_clip_control): the RHI uses an "
+                         "upper-left origin and a [0, 1] depth range");
     }
     glClipControl(GL_UPPER_LEFT, GL_ZERO_TO_ONE);
     // Tampons kUpload mappés en permanence (cœur 4.4, ou GL_ARB_buffer_storage sur un pilote 4.3) : `updateBuffer` y devient une
@@ -264,9 +265,11 @@ Result<> GlDevice::init(const DeviceDesc &desc)
     caps_.bc7Textures = true; // BPTC : cœur d'OpenGL 4.2
     caps_.astcTextures = hasExtension("GL_KHR_texture_compression_astc_ldr");
     caps_.wireframe = true;
-    caps_.spirvShaders = false; // GL_ARB_gl_spirv : non utilisé avant le lot B
-    caps_.shaderFloat64 = true;  // cœur de GL 4.0 (GL_ARB_gpu_shader_fp64)
+    caps_.spirvShaders = false;    // GL_ARB_gl_spirv : non utilisé avant le lot B
+    caps_.shaderFloat64 = true;    // cœur de GL 4.0 (GL_ARB_gpu_shader_fp64)
+    caps_.independentBlend = true; // REN-40 : glBlendFuncSeparatei, glBlendEquationSeparatei, glColorMaski (cœur de GL 4.0)
     maxImageUnits_ = getInt(GL_MAX_IMAGE_UNITS);
+    caps_.maxSampledTexturesPerStage = static_cast<std::uint32_t>(getInt(GL_MAX_TEXTURE_IMAGE_UNITS)); // M10 bis L8 : étage fragment
 
     // Tampons de stockage : OpenGL 4.3 n'en garantit que 8 ; la limite est exposée et vérifiée à la liaison (setBindGroup), un
     // périphérique qui n'en offre que 8 reste utilisable pour tout ce qui n'en lie pas au-delà.
@@ -401,7 +404,16 @@ DeviceStats GlDevice::stats() const noexcept
     s.bindGroups = static_cast<std::uint32_t>(bindGroups_.size());
     s.queryPools = static_cast<std::uint32_t>(queryPools_.size());
     s.pendingDestruction = static_cast<std::uint32_t>(pending_.size());
+    s.drawCalls = drawCalls_;
+    s.dispatches = dispatches_;
     return s;
+}
+
+MemoryStats GlDevice::memoryStats() const
+{
+    MemoryStats stats;
+    memory_.fill(stats); // pas de budget : Capabilities::memoryBudget reste faux sur OpenGL (G1203)
+    return stats;
 }
 
 // ── Destruction différée ───────────────────────────────────────────────────────────────────────────────────────────
@@ -557,6 +569,12 @@ Result<BufferHandle> GlDevice::createBuffer(const BufferDesc &desc, std::span<co
     {
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: initial data larger than the buffer (" + desc.debugName + ")");
     }
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput))
+    {
+        // EXT-03 : OpenGL n'a pas de structures d'accélération (Capabilities::accelerationStructure toujours faux).
+        return makeError(ErrorCode::kUnsupported,
+                         "createBuffer: kAccelerationStructureInput needs Capabilities::accelerationStructure (" + desc.debugName + ")");
+    }
     // Toute erreur de génération, de liaison ou de stockage est un échec : sinon glBufferData agirait sur un AUTRE tampon lié.
     GLuint id = 0;
     clearGlErrors();
@@ -566,9 +584,9 @@ Result<BufferHandle> GlDevice::createBuffer(const BufferDesc &desc, std::span<co
     // par image, sommets du batch 2D) : GL_DYNAMIC_DRAW. GL_STATIC_DRAW faisait émettre par le pilote un avertissement de
     // performance à chaque glBufferSubData.
     const bool rewritable = hasFlag(desc.usage, BufferUsage::kCopyDst);
-    const GLenum hint = desc.memory == MemoryKind::kReadback ? GL_STREAM_READ
+    const GLenum hint = desc.memory == MemoryKind::kReadback                 ? GL_STREAM_READ
                         : (desc.memory == MemoryKind::kUpload || rewritable) ? GL_DYNAMIC_DRAW
-                                                                              : GL_STATIC_DRAW;
+                                                                             : GL_STATIC_DRAW;
     // kUpload : stockage immuable mappé une fois pour toutes (persistant, cohérent : pas de vidage explicite) ; GL_DYNAMIC_STORAGE_BIT
     // garde glBufferSubData pour une écriture pendant que le GPU lit encore le tampon (voir updateBuffer).
     const bool persistent = bufferStorage_ && desc.memory == MemoryKind::kUpload;
@@ -593,8 +611,8 @@ Result<BufferHandle> GlDevice::createBuffer(const BufferDesc &desc, std::span<co
     {
         glBindBuffer(GL_COPY_WRITE_BUFFER, 0);
         glDeleteBuffers(1, &id);
-        return makeError(ErrorCode::kOutOfRange, "createBuffer: the driver could not create or allocate " + std::to_string(desc.size) + " bytes (" +
-                                                     desc.debugName + ")");
+        return makeError(ErrorCode::kOutOfRange, "createBuffer: the driver could not create or allocate " + std::to_string(desc.size) +
+                                                     " bytes (" + desc.debugName + ")");
     }
     if (!initial.empty())
     {
@@ -608,6 +626,7 @@ Result<BufferHandle> GlDevice::createBuffer(const BufferDesc &desc, std::span<co
         }
     }
     label(GL_BUFFER, id, desc.debugName);
+    memory_.add(MemoryCategory::kBuffer, desc.size); // M10 bis L15
     BufferRes res{id, desc};
     res.mapped = static_cast<std::byte *>(mapped);
     return buffers_.add(std::move(res));
@@ -724,13 +743,15 @@ Result<TextureHandle> GlDevice::createTextureImpl(const TextureDesc &requested)
     }
     if (hasFlag(desc.usage, TextureUsage::kStorage) && !gf.imageCompatible)
     {
-        return makeError(ErrorCode::kUnsupported,
-                         std::string("createTexture: format ") + toString(desc.format) + " cannot be a storage image (" + desc.debugName + ")");
+        return makeError(ErrorCode::kUnsupported, std::string("createTexture: format ") + toString(desc.format) +
+                                                      " cannot be a storage image (" + desc.debugName + ")");
     }
     std::uint32_t layers = 1;
     switch (desc.dimension)
     {
-        case TextureDimension::k2D: desc.size.depth = 1; break;
+        case TextureDimension::k2D:
+            desc.size.depth = 1;
+            break;
         case TextureDimension::k2DArray:
             layers = std::max(desc.layers, 1u);
             desc.size.depth = 1;
@@ -743,7 +764,8 @@ Result<TextureHandle> GlDevice::createTextureImpl(const TextureDesc &requested)
                 return makeError(ErrorCode::kInvalidArgument, "createTexture: cube faces must be square (" + desc.debugName + ")");
             }
             break;
-        case TextureDimension::k3D: break;
+        case TextureDimension::k3D:
+            break;
     }
     desc.layers = layers;
     const std::uint32_t maxDim = desc.dimension == TextureDimension::k3D ? caps_.max3DTextureSize : caps_.maxTextureSize;
@@ -769,7 +791,8 @@ Result<TextureHandle> GlDevice::createTextureImpl(const TextureDesc &requested)
             return makeError(ErrorCode::kOutOfRange, "createTexture: cube face exceeds the device limit (" + desc.debugName + ")");
         }
     }
-    const std::uint32_t full = fullMipCount(desc.size.width, desc.size.height, desc.dimension == TextureDimension::k3D ? desc.size.depth : 1);
+    const std::uint32_t full =
+        fullMipCount(desc.size.width, desc.size.height, desc.dimension == TextureDimension::k3D ? desc.size.depth : 1);
     const std::uint32_t levels = desc.mipLevels == 0 ? full : desc.mipLevels;
     if (levels > full)
     {
@@ -793,7 +816,9 @@ Result<TextureHandle> GlDevice::createTextureImpl(const TextureDesc &requested)
         switch (desc.dimension)
         {
             case TextureDimension::k2D:
-            case TextureDimension::kCube: glTexStorage2D(res.target, static_cast<GLsizei>(levels), gf.internal, w, h); break;
+            case TextureDimension::kCube:
+                glTexStorage2D(res.target, static_cast<GLsizei>(levels), gf.internal, w, h);
+                break;
             case TextureDimension::k2DArray:
                 glTexStorage3D(res.target, static_cast<GLsizei>(levels), gf.internal, w, h, static_cast<GLsizei>(layers));
                 break;
@@ -806,14 +831,20 @@ Result<TextureHandle> GlDevice::createTextureImpl(const TextureDesc &requested)
     {
         bindScratchTexture(res.target, 0);
         glDeleteTextures(1, &res.id);
-        return makeError(ErrorCode::kOutOfRange, "createTexture: the driver could not create or allocate the texture (" + desc.debugName + ")");
+        return makeError(ErrorCode::kOutOfRange,
+                         "createTexture: the driver could not create or allocate the texture (" + desc.debugName + ")");
     }
     label(GL_TEXTURE, res.id, desc.debugName);
+    memory_.add(detail::textureCategory(desc.usage), textureBytes(desc)); // M10 bis L15
     return textures_.add(std::move(res));
 }
 
 void GlDevice::releaseTexture(const TextureRes &texture)
 {
+    if (!texture.defaultFramebuffer)
+    {
+        memory_.remove(detail::textureCategory(texture.desc.usage), textureBytes(texture.desc)); // M10 bis L15
+    }
     eraseFramebuffersUsing(texture.id);
     GLuint id = texture.id;
     glDeleteTextures(1, &id);
@@ -851,7 +882,8 @@ Result<SliceRegion> resolveRegion(const TextureRes &texture, const TextureCopy &
     {
         return makeError(ErrorCode::kInvalidArgument, "texture region: empty or negative region (" + texture.desc.debugName + ")");
     }
-    const bool fits = static_cast<std::uint64_t>(copy.offset.x) + size.width <= lw && static_cast<std::uint64_t>(copy.offset.y) + size.height <= lh &&
+    const bool fits = static_cast<std::uint64_t>(copy.offset.x) + size.width <= lw &&
+                      static_cast<std::uint64_t>(copy.offset.y) + size.height <= lh &&
                       (is3D ? static_cast<std::uint64_t>(copy.offset.z) + size.depth <= ld
                             : (layered ? static_cast<std::uint64_t>(copy.layer) + size.depth <= texture.layers : size.depth == 1));
     if (!fits)
@@ -891,14 +923,15 @@ Result<> GlDevice::updateTexture(TextureHandle handle, const TextureCopy &copy, 
         if (!blockAligned(format, region->offset.x, region->offset.y, region->size.width, region->size.height,
                           mipDim(texture->desc.size.width, region->mip), mipDim(texture->desc.size.height, region->mip)))
         {
-            return makeError(ErrorCode::kInvalidArgument, "updateTexture: region is not aligned on 4x4 blocks (" + texture->desc.debugName + ")");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "updateTexture: region is not aligned on 4x4 blocks (" + texture->desc.debugName + ")");
         }
         // Une couche par appel (uploadCompressedRegion) : sa taille doit tenir dans un GLsizei, sinon OpenGL refuserait l'envoi
         // en silence (un tableau BC7 8192 × 8192 × 32 fait 2 Gio, une couche 64 Mio).
         if (imageBytes(format, region->size.width, region->size.height) > static_cast<std::uint64_t>(std::numeric_limits<GLsizei>::max()))
         {
-            return makeError(ErrorCode::kOutOfRange, "updateTexture: one layer of the region exceeds the GL transfer size limit (" +
-                                                         texture->desc.debugName + ")");
+            return makeError(ErrorCode::kOutOfRange,
+                             "updateTexture: one layer of the region exceeds the GL transfer size limit (" + texture->desc.debugName + ")");
         }
         uploadCompressedRegion(*texture, *region, data.first(required));
         return {};
@@ -921,15 +954,17 @@ void GlDevice::uploadRegion(const TextureRes &texture, const SliceRegion &region
     const auto at = [&](std::uint64_t bytes) { return reinterpret_cast<const void *>(source + bytes); };
     switch (texture.desc.dimension)
     {
-        case TextureDimension::k2D: glTexSubImage2D(GL_TEXTURE_2D, mip, x, y, w, h, gf.format, gf.type, at(0)); break;
+        case TextureDimension::k2D:
+            glTexSubImage2D(GL_TEXTURE_2D, mip, x, y, w, h, gf.format, gf.type, at(0));
+            break;
         case TextureDimension::k2DArray:
             glTexSubImage3D(GL_TEXTURE_2D_ARRAY, mip, x, y, static_cast<GLint>(region.layer), w, h, d, gf.format, gf.type, at(0));
             break;
         case TextureDimension::kCube:
             for (GLsizei face = 0; face < d; ++face)
             {
-                glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + region.layer + static_cast<GLuint>(face), mip, x, y, w, h, gf.format, gf.type,
-                                at(rowTexels * region.size.height * bpt * static_cast<std::uint64_t>(face)));
+                glTexSubImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + region.layer + static_cast<GLuint>(face), mip, x, y, w, h, gf.format,
+                                gf.type, at(rowTexels * region.size.height * bpt * static_cast<std::uint64_t>(face)));
             }
             break;
         case TextureDimension::k3D:
@@ -966,7 +1001,8 @@ void GlDevice::uploadCompressedRegion(const TextureRes &texture, const SliceRegi
                                           static_cast<GLsizei>(slice), data.data() + slice * face);
             }
             break;
-        case TextureDimension::k3D: break; // refusé à la création
+        case TextureDimension::k3D:
+            break; // refusé à la création
     }
 }
 
@@ -1029,8 +1065,8 @@ Result<> GlDevice::readRegion(const TextureRes &texture, const SliceRegion &regi
                                                             " cannot be read (" + texture.desc.debugName + ")");
             break;
         }
-        glReadPixels(region.offset.x, region.offset.y, static_cast<GLsizei>(region.size.width), static_cast<GLsizei>(region.size.height), gf.format,
-                     gf.type, reinterpret_cast<void *>(destination + sliceBytes * slice));
+        glReadPixels(region.offset.x, region.offset.y, static_cast<GLsizei>(region.size.width), static_cast<GLsizei>(region.size.height),
+                     gf.format, gf.type, reinterpret_cast<void *>(destination + sliceBytes * slice));
     }
     glPixelStorei(GL_PACK_ROW_LENGTH, 0);
     glFramebufferTexture2D(GL_FRAMEBUFFER, attachment, GL_TEXTURE_2D, 0, 0);
@@ -1055,7 +1091,8 @@ Result<std::vector<std::byte>> GlDevice::readTexture(TextureHandle handle, const
         return std::unexpected(region.error());
     }
     const FormatInfo info = formatInfo(texture->desc.format);
-    std::vector<std::byte> out(static_cast<std::size_t>(region->size.width) * region->size.height * region->size.depth * info.bytesPerTexel);
+    std::vector<std::byte> out(static_cast<std::size_t>(region->size.width) * region->size.height * region->size.depth *
+                               info.bytesPerTexel);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     if (auto r = readRegion(*texture, *region, 0, reinterpret_cast<std::uintptr_t>(out.data())); !r)
     {
@@ -1100,7 +1137,8 @@ Result<ShaderHandle> GlDevice::createShader(const ShaderDesc &desc)
 {
     if (desc.language == ShaderLanguage::kSpirv)
     {
-        return makeError(ErrorCode::kUnsupported, "createShader: SPIR-V is not accepted by the OpenGL backend (Capabilities::spirvShaders is false)");
+        return makeError(ErrorCode::kUnsupported,
+                         "createShader: SPIR-V is not accepted by the OpenGL backend (Capabilities::spirvShaders is false)");
     }
     if (desc.code.empty())
     {
@@ -1120,7 +1158,136 @@ Result<ShaderHandle> GlDevice::createShader(const ShaderDesc &desc)
         return makeError(ErrorCode::kParse, "createShader (" + desc.debugName + "): " + log);
     }
     label(GL_SHADER, id, desc.debugName);
-    return shaders_.add({id, desc.stage});
+    const std::string_view text(reinterpret_cast<const char *>(desc.code.data()), desc.code.size());
+    return shaders_.add({id, desc.stage, glslMayWriteStorage(text)});
+}
+
+namespace
+{
+bool identifierChar(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+
+// Source sans suites de ligne : GLSL retire chaque `\` suivi d'un saut de ligne (LF ou CRLF) avant les commentaires et le
+// préprocesseur ; un mot coupé ainsi (`buf\` puis `fer`) redevient un seul mot (revue de la PR #153).
+std::string withoutContinuations(std::string_view source)
+{
+    std::string out;
+    out.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i)
+    {
+        if (source[i] == '\\' && i + 1 < source.size() && source[i + 1] == '\n')
+            ++i;
+        else if (source[i] == '\\' && i + 2 < source.size() && source[i + 1] == '\r' && source[i + 2] == '\n')
+            i += 2;
+        else
+            out += source[i];
+    }
+    return out;
+}
+
+// Source sans commentaires (remplacés par une espace).
+std::string withoutComments(std::string_view source)
+{
+    std::string out;
+    out.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i)
+    {
+        if (source[i] == '/' && i + 1 < source.size() && source[i + 1] == '/')
+        {
+            while (i < source.size() && source[i] != '\n')
+                ++i;
+            out += '\n';
+        }
+        else if (source[i] == '/' && i + 1 < source.size() && source[i + 1] == '*')
+        {
+            i += 2;
+            while (i + 1 < source.size() && !(source[i] == '*' && source[i + 1] == '/'))
+                ++i;
+            ++i;
+            out += ' ';
+        }
+        else
+        {
+            out += source[i];
+        }
+    }
+    return out;
+}
+
+// Le mot `word` apparaît-il dans `text` (limites d'identifiant) ?
+bool hasWord(std::string_view text, std::string_view word)
+{
+    for (std::size_t at = text.find(word); at != std::string_view::npos; at = text.find(word, at + 1))
+    {
+        const bool startOk = at == 0 || !identifierChar(text[at - 1]);
+        const bool endOk = at + word.size() >= text.size() || !identifierChar(text[at + word.size()]);
+        if (startOk && endOk)
+            return true;
+    }
+    return false;
+}
+
+// Mots qui, apportés par une macro, peuvent changer le sens d'une déclaration de stockage.
+constexpr std::array<std::string_view, 10> kStorageWords{"buffer",   "atomic_uint", "uniform",  "readonly", "writeonly",
+                                                         "coherent", "volatile",    "restrict", "layout",   "shared"};
+
+// imageND, imageCube, imageBuffer… et leurs formes entières (iimage…, uimage…).
+bool imageType(std::string_view word)
+{
+    if (word.starts_with("iimage") || word.starts_with("uimage"))
+        word.remove_prefix(1);
+    if (!word.starts_with("image") || word.size() == 5)
+        return false;
+    const std::string_view rest = word.substr(5);
+    return (rest[0] >= '1' && rest[0] <= '3') || rest.starts_with("Cube") || rest == "Buffer";
+}
+} // namespace
+
+bool glslMayWriteStorage(std::string_view source)
+{
+    const std::string text = withoutComments(withoutContinuations(source));
+    std::size_t declarationStart = 0; // début de la déclaration en cours (après le dernier ';', '{' ou '}')
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const char c = text[i];
+        if (c == ';' || c == '{' || c == '}' || c == '#')
+        {
+            if (c == '#') // directive : jusqu'à la fin de la ligne (suites déjà jointes), hors déclaration
+            {
+                const std::size_t lineStart = i;
+                while (i < text.size() && text[i] != '\n')
+                    ++i;
+                const std::string_view line(text.data() + lineStart, i - lineStart);
+                // Une macro peut apporter un mot de stockage que la déclaration ne montre pas (`#define U uniform`, `a ## b`) et un
+                // `#include` laissé au pilote, un texte qu'on ne lit pas : dans le doute, écriture. Les sources du moteur passent
+                // par SPIRV-Cross (macros déjà développées) : seules les constantes de spécialisation y restent en `#define`.
+                if (hasWord(line, "include"))
+                    return true;
+                if (hasWord(line, "define") && (line.find("##") != std::string_view::npos || line.find("image") != std::string_view::npos ||
+                                                std::ranges::any_of(kStorageWords, [&](std::string_view w) { return hasWord(line, w); })))
+                    return true;
+            }
+            declarationStart = ++i;
+            continue;
+        }
+        if (!identifierChar(c) || (i > 0 && identifierChar(text[i - 1])))
+        {
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while (end < text.size() && identifierChar(text[end]))
+            ++end;
+        const std::string_view word(text.data() + i, end - i);
+        const std::string_view qualifiers(text.data() + declarationStart, i - declarationStart);
+        if (word == "atomic_uint")
+            return true;
+        if (word == "buffer" && !hasWord(qualifiers, "readonly"))
+            return true; // bloc de stockage écrivable
+        if (imageType(word) && hasWord(qualifiers, "uniform") && !hasWord(qualifiers, "readonly"))
+            return true; // image écrivable
+        i = end;
+    }
+    return false;
 }
 
 namespace
@@ -1162,6 +1329,14 @@ bool programUsesStorage(GLuint program)
     {
         return true;
     }
+    // Compteurs atomiques (`atomic_uint`) : écrits par le shader comme un SSBO (revue de la PR #153 : `glslMayWriteStorage` les
+    // compte comme écriture, la barrière doit donc pouvoir les voir).
+    GLint counters = 0;
+    glGetProgramInterfaceiv(program, GL_ATOMIC_COUNTER_BUFFER, GL_ACTIVE_RESOURCES, &counters);
+    if (counters > 0)
+    {
+        return true;
+    }
     GLint uniforms = 0;
     glGetProgramInterfaceiv(program, GL_UNIFORM, GL_ACTIVE_RESOURCES, &uniforms);
     for (GLint i = 0; i < uniforms; ++i)
@@ -1178,13 +1353,131 @@ bool programUsesStorage(GLuint program)
 }
 } // namespace
 
+namespace
+{
+bool isSamplerType(GLint type)
+{
+    switch (type)
+    {
+        case GL_SAMPLER_1D:
+        case GL_SAMPLER_2D:
+        case GL_SAMPLER_3D:
+        case GL_SAMPLER_CUBE:
+        case GL_SAMPLER_1D_SHADOW:
+        case GL_SAMPLER_2D_SHADOW:
+        case GL_SAMPLER_1D_ARRAY:
+        case GL_SAMPLER_2D_ARRAY:
+        case GL_SAMPLER_1D_ARRAY_SHADOW:
+        case GL_SAMPLER_2D_ARRAY_SHADOW:
+        case GL_SAMPLER_2D_MULTISAMPLE:
+        case GL_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_SAMPLER_CUBE_SHADOW:
+        case GL_SAMPLER_BUFFER:
+        case GL_SAMPLER_2D_RECT:
+        case GL_SAMPLER_2D_RECT_SHADOW:
+        case GL_SAMPLER_CUBE_MAP_ARRAY:
+        case GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW:
+        case GL_INT_SAMPLER_1D:
+        case GL_INT_SAMPLER_2D:
+        case GL_INT_SAMPLER_3D:
+        case GL_INT_SAMPLER_CUBE:
+        case GL_INT_SAMPLER_1D_ARRAY:
+        case GL_INT_SAMPLER_2D_ARRAY:
+        case GL_INT_SAMPLER_2D_MULTISAMPLE:
+        case GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_INT_SAMPLER_BUFFER:
+        case GL_INT_SAMPLER_2D_RECT:
+        case GL_INT_SAMPLER_CUBE_MAP_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_1D:
+        case GL_UNSIGNED_INT_SAMPLER_2D:
+        case GL_UNSIGNED_INT_SAMPLER_3D:
+        case GL_UNSIGNED_INT_SAMPLER_CUBE:
+        case GL_UNSIGNED_INT_SAMPLER_1D_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_2D_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE:
+        case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_BUFFER:
+        case GL_UNSIGNED_INT_SAMPLER_2D_RECT:
+        case GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// G1296 : emplacements plats que le programme lié lit (ressources ACTIVES : celles que l'éditeur de liens a gardées), par espace.
+std::array<std::bitset<kFlatBindingCount>, 4> programReads(GLuint program)
+{
+    std::array<std::bitset<kFlatBindingCount>, 4> reads{};
+    const auto mark = [&reads](BindingSpace space, GLint unit)
+    {
+        if (unit >= 0 && static_cast<std::uint32_t>(unit) < kFlatBindingCount && static_cast<std::uint32_t>(unit) != kPushConstantBinding)
+        {
+            reads[static_cast<std::size_t>(space)].set(static_cast<std::size_t>(unit));
+        }
+    };
+    for (const auto &[interface, space] :
+         {std::pair{GL_UNIFORM_BLOCK, BindingSpace::kUniformBlock}, std::pair{GL_SHADER_STORAGE_BLOCK, BindingSpace::kStorageBlock}})
+    {
+        GLint blocks = 0;
+        glGetProgramInterfaceiv(program, static_cast<GLenum>(interface), GL_ACTIVE_RESOURCES, &blocks);
+        for (GLint i = 0; i < blocks; ++i)
+        {
+            const GLenum property = GL_BUFFER_BINDING;
+            GLint binding = -1;
+            glGetProgramResourceiv(program, static_cast<GLenum>(interface), static_cast<GLuint>(i), 1, &property, 1, nullptr, &binding);
+            mark(space, binding);
+        }
+    }
+    GLint uniforms = 0;
+    glGetProgramInterfaceiv(program, GL_UNIFORM, GL_ACTIVE_RESOURCES, &uniforms);
+    for (GLint i = 0; i < uniforms; ++i)
+    {
+        const GLenum properties[] = {GL_TYPE, GL_ARRAY_SIZE, GL_LOCATION, GL_BLOCK_INDEX, GL_NAME_LENGTH};
+        GLint values[5] = {0, 0, -1, -1, 0};
+        glGetProgramResourceiv(program, GL_UNIFORM, static_cast<GLuint>(i), 5, properties, 5, nullptr, values);
+        const GLint type = values[0];
+        const bool image = type >= GL_IMAGE_1D && type <= GL_UNSIGNED_INT_IMAGE_2D_MULTISAMPLE_ARRAY;
+        if (values[3] != -1 || values[2] < 0 || (!image && !isSamplerType(type)))
+        {
+            continue; // membre d'un bloc, ou pas un type opaque lié par emplacement
+        }
+        // Tableau : OpenGL ne garantit pas des emplacements consécutifs pour ses éléments (revue de la PR #170) ; celui de chaque
+        // élément après le premier est demandé par son nom (« t[1] »...), à partir du nom de la ressource (« t[0] »).
+        std::string base;
+        if (values[1] > 1 && values[4] > 1)
+        {
+            std::string name(static_cast<std::size_t>(values[4]), '\0');
+            GLsizei written = 0;
+            glGetProgramResourceName(program, GL_UNIFORM, static_cast<GLuint>(i), values[4], &written, name.data());
+            name.resize(static_cast<std::size_t>(std::max<GLsizei>(written, 0)));
+            base = name.ends_with("[0]") ? name.substr(0, name.size() - 3) : name;
+        }
+        for (GLint element = 0; element < std::max(values[1], 1); ++element)
+        {
+            const GLint location =
+                element == 0 ? values[2] : glGetUniformLocation(program, (base + "[" + std::to_string(element) + "]").c_str());
+            if (location < 0)
+            {
+                continue; // élément retiré par l'éditeur de liens (inactif)
+            }
+            GLint unit = -1;
+            glGetUniformiv(program, location, &unit);
+            mark(image ? BindingSpace::kImage : BindingSpace::kTexture, unit);
+        }
+    }
+    return reads;
+}
+} // namespace
+
 Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc)
 {
     const ShaderRes *vs = shaders_.get(desc.vertex);
     const ShaderRes *fs = shaders_.get(desc.fragment);
     if (vs == nullptr || vs->stage != ShaderStage::kVertex || fs == nullptr || fs->stage != ShaderStage::kFragment)
     {
-        return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: needs a live vertex and a live fragment shader (" + desc.debugName + ")");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "createGraphicsPipeline: needs a live vertex and a live fragment shader (" + desc.debugName + ")");
     }
     if (desc.colorTargets.size() > caps_.maxColorAttachments)
     {
@@ -1215,7 +1508,8 @@ Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDe
     {
         if (a.binding >= res.bindingUsed.size() || !res.bindingUsed[a.binding])
         {
-            return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: attribute uses an undeclared vertex buffer binding (" + desc.debugName + ")");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "createGraphicsPipeline: attribute uses an undeclared vertex buffer binding (" + desc.debugName + ")");
         }
     }
 
@@ -1227,6 +1521,8 @@ Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDe
     }
     res.program = *program;
     res.usesStorage = programUsesStorage(res.program);
+    res.writesStorage = vs->mayWriteStorage || fs->mayWriteStorage; // M10 bis L15
+    res.reads = programReads(res.program);                          // G1296
     glGenVertexArrays(1, &res.vao);
     glBindVertexArray(res.vao);
     for (const VertexAttribute &a : desc.vertexAttributes)
@@ -1275,6 +1571,7 @@ Result<PipelineHandle> GlDevice::createComputePipeline(const ComputePipelineDesc
     PipelineRes res;
     res.compute = true;
     res.program = *program;
+    res.reads = programReads(res.program); // G1296
     return pipelines_.add(std::move(res));
 }
 
@@ -1343,9 +1640,12 @@ Result<BindGroupHandle> GlDevice::createBindGroup(const BindGroupDesc &desc)
                 }
                 break;
             }
+            case BindingType::kAccelerationStructure:
+                return makeError(ErrorCode::kUnsupported,
+                                 "createBindGroup: acceleration structures need Capabilities::rayQuery (not on OpenGL)" + where);
         }
     }
-    return bindGroups_.add({desc.entries});
+    return bindGroups_.add({desc.entries, desc.debugName});
 }
 
 Result<QueryPoolHandle> GlDevice::createQueryPool(std::uint32_t count, const char *debugName)
@@ -1421,7 +1721,12 @@ void GlDevice::destroy(BufferHandle handle)
 {
     if (auto res = buffers_.remove(handle))
     {
-        queueRelease([id = res->id]() mutable { glDeleteBuffers(1, &id); });
+        queueRelease(
+            [this, id = res->id, size = res->desc.size]() mutable
+            {
+                glDeleteBuffers(1, &id);
+                memory_.remove(MemoryCategory::kBuffer, size); // M10 bis L15
+            });
     }
 }
 
@@ -1578,8 +1883,9 @@ Result<> GlDevice::resize(Extent2D size)
         return makeError(ErrorCode::kOutOfRange, "resize: the driver could not allocate the new backbuffer"); // l'ancien reste intact
     }
     label(GL_TEXTURE, fresh.id, fresh.desc.debugName);
-    queueRelease([this, old]() { releaseTexture(old); }); // seulement après le succès
-    *bb = fresh; // le handle reste valide
+    memory_.add(detail::textureCategory(fresh.desc.usage), textureBytes(fresh.desc)); // M10 bis L15 ; l'ancien part avec releaseTexture
+    queueRelease([this, old]() { releaseTexture(old); });                             // seulement après le succès
+    *bb = fresh;                                                                      // le handle reste valide
     backbufferSize_ = size;
     return {};
 }
@@ -1603,7 +1909,9 @@ GLuint GlDevice::framebufferFor(const FboKey &key, std::uint32_t colorCount,
     {
         switch (t.desc.dimension)
         {
-            case TextureDimension::k2D: glFramebufferTexture2D(GL_FRAMEBUFFER, point, GL_TEXTURE_2D, t.id, static_cast<GLint>(mip)); break;
+            case TextureDimension::k2D:
+                glFramebufferTexture2D(GL_FRAMEBUFFER, point, GL_TEXTURE_2D, t.id, static_cast<GLint>(mip));
+                break;
             case TextureDimension::kCube:
                 glFramebufferTexture2D(GL_FRAMEBUFFER, point, GL_TEXTURE_CUBE_MAP_POSITIVE_X + layer, t.id, static_cast<GLint>(mip));
                 break;

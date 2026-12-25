@@ -66,8 +66,8 @@ struct LayerClip
     std::string clip;
     float time = 0.0f;
     LayerOptions options{};
-    bool leaving = false;      // arrêté ou remplacé : sa part descend vers 0, puis il disparaît
-    float fadeStart = 1.0f;    // sa part au début de son fondu, dans [0, 1]
+    bool leaving = false;   // arrêté ou remplacé : sa part descend vers 0, puis il disparaît
+    float fadeStart = 1.0f; // sa part au début de son fondu, dans [0, 1]
     float fadeElapsed = 0.0f;
     float fadeDuration = 0.0f; // 0 : pas de fondu (part 1)
     // Sa part maintenant : de `fadeStart` vers 1 (ou 0 s'il s'en va) en `fadeDuration` secondes.

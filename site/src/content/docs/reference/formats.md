@@ -15,6 +15,7 @@ Lecture : `assets::loadGltf` (`.gltf` avec tampons et images externes ou en data
 |---|---|
 | Géométrie | Primitives triangles (bandes et éventails convertis en listes), indexées ou non. Attributs `POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0`, `TEXCOORD_1`, `COLOR_0`, `JOINTS_0`, `WEIGHTS_0`. Accesseurs normalisés et quantifiés (`KHR_mesh_quantization`). |
 | Matériaux | Métal/rugosité : facteurs et cartes (couleur de base, métal/rugosité, normale, occlusion, émission). Modes alpha `OPAQUE`, `MASK`, `BLEND`. Double face. `KHR_materials_unlit`, `KHR_materials_emissive_strength`. |
+| Extensions de matériau (données, M10 bis) | `KHR_materials_clearcoat`, `KHR_materials_sheen`, `KHR_materials_transmission`, `KHR_materials_volume`, `KHR_materials_ior` : facteurs et cartes lus et écrits champ par champ (`MaterialData::clearcoat`, `sheen`, `transmission`, `volume`, `ior`), avec les valeurs par défaut de Khronos ; acceptées aussi quand le fichier les exige. Vernis et tissu **dessinés** depuis M10 bis L8 ; transmission, volume et ior depuis M10 bis L9 (verre : réfraction de la scène opaque). |
 | Textures | Images PNG ou JPG incluses ; images externes (chemin rendu absolu, lues par le `TextureCache`) ; une image KTX2 référencée par `KHR_texture_basisu` si l'extension n'est pas « requise ». Échantillonneurs : adressage et filtre plus proche voisin. |
 | Scène | Nœuds TRS (les matrices sont décomposées), hiérarchie, scènes et scène par défaut. Caméras perspective et orthographique. `KHR_lights_punctual` (directionnelle, ponctuelle, spot). |
 | Animation | Peaux (articulations, matrices de liaison inverses). Translation, rotation, échelle ; interpolations `STEP`, `LINEAR` (slerp) et `CUBICSPLINE`. |
@@ -23,7 +24,7 @@ Lecture : `assets::loadGltf` (`.gltf` avec tampons et images externes ou en data
 |---|---|
 | Extension inconnue listée dans `extensionsRequired` (dont Draco, `EXT_meshopt_compression`, `KHR_texture_basisu` requis) | Refus : `kUnsupported`. |
 | Cibles de forme (morph targets), pistes `weights` | Ignorées (pas encore prévues). Supprimées à l'export. |
-| `KHR_texture_transform`, autres extensions de matériau (clearcoat, transmission, volume, sheen...) | Ignorées. |
+| `KHR_texture_transform`, autres extensions de matériau (`specular`, `iridescence`, `anisotropy`, `dispersion`, `diffuse_transmission`, `variants`...) | Ignorées ; refusées (`kUnsupported`) si le fichier les exige. |
 | Plus de 4 influences par sommet (`JOINTS_1`, `WEIGHTS_1`) | Ignorées, avec un avertissement. |
 | Primitives de points et de lignes | Ignorées, avec un avertissement. |
 | Rendu : `TEXCOORD_1` pour une carte | Lue avec `TEXCOORD_0`, avec un avertissement (un seul jeu d'UV). |
@@ -81,11 +82,11 @@ La version 2 est un conteneur à sections, avec un CRC-32 par section :
 
 | Section | Contenu |
 |---|---|
-| `OGIV` | la grille de sondes (0 ou 1) |
+| `OGIV` | une grille de sondes par section (0 à 8, dans l'ordre d'ajout ; un moteur d'avant M10 bis L12 refuse un fichier qui en a plusieurs) |
 | `OGIR` | une sonde de reflet par section |
 | `LMPG` | une page de lightmap par section : côté, format (1 = RGBA16F), texels en demi-flottants |
 | `LMOB` | par objet cuit : sa page et son `scaleOffset` (UV de la page = UV2 × xy + zw) |
-| `SCNH` | empreinte de la scène : par objet, hachage de la géométrie, transformation, échelle et résolution |
+| `SCNH` | empreinte de la scène : par objet, hachage de la géométrie (pour un modèle d'un fichier d'objet : celui de ses sources, gardé dans le `.asset`), transformation, échelle et résolution |
 
 `LMPG`, `LMOB` et `SCNH` vont ensemble. Un fichier abîmé (CRC), tronqué ou incohérent est refusé (`kParse`), une version plus
 récente aussi (`kVersionMismatch`). Deux écritures des mêmes données donnent les mêmes octets. Un fichier dont l'empreinte ne

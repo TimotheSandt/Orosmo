@@ -16,7 +16,7 @@ devez ensuite transformer vous-même en maillages.
 ## Exemple minimal
 
 Un objet reçoit la liste de ses maillages (le 0 est le plus détaillé) et un identifiant de réglages de LOD. Code adapté de
-[`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp) :
+[`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp) :
 
 ```cpp
 namespace rd = orosmo::renderer;
@@ -76,16 +76,41 @@ dessiné par le GPU.
 
 ## Modèles animés
 
-Pas de LOD pour les modèles animés. `CrowdRenderer` et `SkinnedModel` dessinent toujours le maillage complet avec son squelette
-complet, sans choix de niveau ni culling par agent. À gérer côté application : par exemple, changer soi-même la pose passée à
-`setAgents`, ou ne pas animer les agents lointains. Un LOD animé choisi par le développeur (maillage et squelette réduits par
-niveau) est prévu avec la future scène à entités (le jalon M8 : scène et composants) ; voir [État du moteur](/projet/etat/).
+Depuis ANIM-07, un modèle animé a ses niveaux de détail, avec la même écriture que pour un modèle fixe. Un niveau joue le même
+clip que le modèle, au même temps : le changement de niveau garde le clip, le temps, la vitesse, la boucle, le fondu en cours, la
+pause et les couches, sans saut. Deux façons de faire un niveau :
+
+- **(a) Même animation** : le niveau n'a pas de clip ; il reprend ceux du modèle, os par os, par leurs noms. Son squelette doit
+  être compatible : chaque os du niveau existe dans le modèle sous le même nom et pend au même parent. Il peut avoir moins d'os
+  (les doigts retirés, par exemple) : les pistes des os absents sont ignorées.
+- **(b) Ses propres animations** : le niveau a son propre squelette et ses clips, avec les **mêmes noms** que ceux du modèle.
+  Un clip d'une autre durée est étiré à celle du clip du modèle : le niveau montre la même phase (même temps normalisé), et un
+  clip joué une fois finit au même moment, quelle que soit la distance.
+
+Un niveau qui ne peut faire ni l'un ni l'autre est refusé à l'appel : le message nomme les clips qui manquent et les os en
+cause. API simple (exemple : `heros.glb` a les clips `marche` et `court`) :
+
+```cpp
+heros.setLod({{mesh("heros_moyen.glb"), 20.0f},   // (a) mêmes os, sans clip : joue ceux du héros
+              {mesh("heros_loin.glb"), 60.0f}});  // (b) son squelette réduit, ses « marche » et « court »
+play(heros, "marche").loop();                     // le niveau montré joue « marche », au même temps
+```
+
+Une foule (`DrawMode::kCrowd`) a aussi ses niveaux, par le système de rendu de la scène :
+`app.sceneSystem().setCrowdLod(modele, {{modeleLoin, 30.0f}})` (voir [Foules](/guides/animation/foules/#niveaux-de-détail)).
+Sous l'API simple, le moteur passe par `anim::AnimatedModel::useClipsOf` (voir
+[Animer un personnage](/guides/animation/squelettes/#niveaux-de-détail)).
+
+Le changement de niveau d'un modèle animé est une bascule nette, sans fondu tramé ; pour ne pas osciller à la limite, l'objet
+revient au niveau plus détaillé 5 % en deçà de la distance.
 
 ## Limites
 
-- LOD par distance et fondu tramé : faits. Imposteurs automatiques (végétation lointaine) : absents.
+- Le moteur ne génère pas d'imposteurs (*impostors*) : ils servent la végétation lointaine, que le moteur ne place pas.
+  C'est une limite justifiée (G167) ; un quad fait à la main peut servir de dernier niveau.
 - Un fondu croisé qui chevauche la bande de `cullDistance` n'est pas combiné : seul le dernier niveau s'efface.
-- Pas de LOD pour les modèles animés (voir ci-dessus).
+- Modèles animés : bascule nette, sans fondu tramé ; un niveau (a) dont un os pend à un autre parent que dans le modèle (os
+  intermédiaire retiré) est refusé (G1265, G1266).
 
 ## Voir aussi
 

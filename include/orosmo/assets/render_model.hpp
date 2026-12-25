@@ -11,6 +11,7 @@
 // (`Mesh::setProgram`), leur variante avec lightmap l'est aussi (`setLightmapDefines`, `Mesh::setLightmapProgram`).
 #pragma once
 
+#include "orosmo/assets/geometry_cache.hpp"
 #include "orosmo/assets/model.hpp"
 #include "orosmo/assets/texture_cache.hpp"
 #include "orosmo/core/error.hpp"
@@ -32,9 +33,10 @@ namespace orosmo::assets
 // Mode alpha de glTF → mode de fusion du renderer (REN-37) : OPAQUE → kOpaque, MASK → kMask, BLEND → kBlend.
 renderer::BlendMode blendModeForAlpha(AlphaMode mode) noexcept;
 
-// Matériau glTF → description PBR ; les textures viennent de `textures` (clé des images incluses : `sourceKey#imageN#<taille>-<empreinte des octets>`, propre au contenu).
+// Matériau glTF → description PBR ; les textures viennent de `textures` (clé des images incluses : `sourceKey#imageN#<taille>-<empreinte
+// des octets>`, propre au contenu).
 core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, const MaterialData &material, TextureCache &textures,
-                                                       const std::string &sourceKey);
+                                                        const std::string &sourceKey);
 
 // Sommets entrelacés de `renderer::kPbrVertexAttributeSizes` (16 flottants). Normales absentes : calculées par face et lissées
 // par sommet ; tangentes absentes : calculées depuis les UV (repli (1, 0, 0, 1) sans UV) ; couleur absente : blanc.
@@ -50,24 +52,32 @@ std::optional<MeshPrimitive> flatShaded(const MeshPrimitive &primitive);
 struct RenderModelOptions
 {
     const renderer::ShadowFeature *shadows = nullptr; // récepteur d'ombres si non nul
-    std::vector<renderer::Define> extraDefines;        // ex. aovShaderDefines, forwardPlusDefines
-    std::string sourceKey = "model";                   // nom du modèle dans le cache de textures et les noms de debug
-    int scene = -1;                                    // -1 : scène par défaut (toutes les racines si le fichier n'en a pas)
+    std::vector<renderer::Define> extraDefines;       // ex. aovShaderDefines, forwardPlusDefines
+    std::string sourceKey = "model";                  // nom du modèle dans le cache de textures et les noms de debug
+    int scene = -1;                                   // -1 : scène par défaut (toutes les racines si le fichier n'en a pas)
     // ANIM-01 : les primitives qui ont des articulations reçoivent un tampon de sommets inscriptible par un compute (skinning GPU,
     // `anim::SkinnedModel`). Sans effet sur les autres primitives.
     bool skinnable = false;
+    // G1461 : ce que les copies du même modèle partagent (géométrie, groupes des matériaux) ; celui du chargeur par défaut
+    // (`ModelLoader::createRenderModel`). Nul : rien n'est partagé avec un autre modèle.
+    GeometryCache *geometry = nullptr;
+    // Faux : chaque maillage a ses propres sommets (réécrits à chaque pose par le skinning sur le processeur).
+    bool shareVertices = true;
 };
 
 class RenderModel
 {
   public:
-    static core::Result<RenderModel> create(rhi::Device &device, const Model &model, TextureCache &textures, renderer::PbrShaderCache &shaders,
-                                            std::shared_ptr<const renderer::PbrDefaults> defaults, const RenderModelOptions &options = {});
+    static core::Result<RenderModel> create(rhi::Device &device, const Model &model, TextureCache &textures,
+                                            renderer::PbrShaderCache &shaders, std::shared_ptr<const renderer::PbrDefaults> defaults,
+                                            const RenderModelOptions &options = {});
 
     // Matrice qui place tout le modèle dans le monde.
     void setRootTransform(const glm::mat4 &root) noexcept { root_ = root; }
     // Matrices monde des nœuds à utiliser (pose animée, `Model::worldMatrices` d'un modèle modifié) ; taille = nombre de nœuds.
     core::Result<> setNodeMatrices(std::vector<glm::mat4> world);
+    // Même chose en échangeant les tableaux : `world` reçoit les matrices d'avant (sa mémoire sert à la pose suivante).
+    core::Result<> exchangeNodeMatrices(std::vector<glm::mat4> &world);
     // Place les maillages (racine × nœud) sans rien dessiner : pour un modèle qui ne fait que projeter une ombre.
     void placeMeshes() noexcept;
     // Place d'un dessin dans le monde (racine × nœud) : le même maillage peut en avoir plusieurs.
@@ -81,6 +91,26 @@ class RenderModel
     // matériaux suivants ne sont pas traités). Limite : un groupe posé à la main (`mesh(i).setMaterialGroup(instance->group())`)
     // est remplacé par celui du matériau du fichier, et les lots de `anim::CrowdRenderer` gardent l'ancien handle (à recréer).
     core::Result<> rebuildMaterials(const renderer::ShadowFeature *shadows, renderer::PbrShaderCache &shaders);
+    // M10 bis L20 : remplace le matériau `index` (`materials()`) par `material` sur chaque maillage qui l'utilise, comme `create` le
+    // pose : variante (`shaders`, avec les `extraDefines` des options ; celle avec lightmap aussi), groupe 1, mode de fusion vu des
+    // AOV et du renderer (kTransmission : passe « transmission »), faces, et le matériau lui-même pour un mélangé (OIT, G1101). Les
+    // maillages, leurs tampons et leurs places ne changent pas (casters d'ombre, lightmaps et historique gardés). À appeler entre
+    // deux images. Erreurs : indice hors bornes, matériau nul, variante non compilée (rien n'a changé).
+    core::Result<> setMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material, renderer::PbrShaderCache &shaders);
+    // `setMaterial` en deux temps, pour changer plusieurs matériaux (ou plusieurs modèles) ensemble ou pas du tout :
+    // `prepareMaterial` vérifie et compile les variantes sans rien changer (mêmes erreurs), `applyMaterial` pose ce qui est
+    // préparé et ne peut pas échouer. Un `MaterialChange` sert une fois, sur le modèle qui l'a préparé, avant un autre
+    // `create`, `rebuildMaterials` ou `setLightmapDefines` de ce modèle.
+    struct MaterialChange
+    {
+        std::size_t index = 0;
+        std::shared_ptr<renderer::PbrMaterial> material;
+        std::shared_ptr<renderer::ShaderProgram> program;
+        std::shared_ptr<renderer::ShaderProgram> lightmapProgram; // nul : pas de lightmap sur ce modèle
+    };
+    core::Result<MaterialChange> prepareMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                                 renderer::PbrShaderCache &shaders) const;
+    void applyMaterial(MaterialChange change);
 
     // M10 L7c-8 : place d'un dessin dans les lightmaps (`renderer::LightmapObject`) ; `lit` faux : ce dessin n'en a pas.
     struct ItemLightmap
@@ -123,16 +153,23 @@ class RenderModel
     const MeshSource &meshSource(std::size_t i) const noexcept { return sources_[i]; }
     // M10 L5 : matériau du maillage GPU `i` (son groupe lui est donné par `setMaterialGroup`, pas par `Mesh::setMaterial`).
     const std::shared_ptr<renderer::PbrMaterial> &meshMaterial(std::size_t i) const noexcept { return materials_[meshMaterials_[i]]; }
+    // ANIM-01 : place du maillage GPU `i` dans la sortie de skinning commune à ses copies ; nul s'il n'est pas déformé.
+    const std::shared_ptr<renderer::SkinnedGeometry::Output> &skinOutput(std::size_t i) const noexcept { return skinOutputs_[i]; }
     const std::vector<glm::mat4> &nodeMatrices() const noexcept { return world_; }
 
   private:
-    std::vector<std::unique_ptr<renderer::Mesh>> meshes_; // une par primitive (unique_ptr : un Mesh déplacé garde ses tampons)
+    void followMaterial(std::size_t mesh); // le groupe d'un matériau changé en place (`PbrMaterial::setParams`) atteint son maillage
+
+    std::vector<std::unique_ptr<renderer::Mesh>> meshes_;      // une par primitive (unique_ptr : un Mesh déplacé garde ses tampons)
+    std::vector<std::shared_ptr<SharedPrimitive>> geometries_; // un par maillage GPU : gardée pour les prochaines copies
+    std::vector<std::shared_ptr<renderer::SkinnedGeometry::Output>> skinOutputs_; // un par maillage GPU (nul : pas déformé)
+    std::vector<rhi::BindGroupHandle> materialGroups_; // un par maillage GPU : groupe de son matériau posé en dernier
     std::vector<std::shared_ptr<renderer::PbrMaterial>> materials_;
     std::vector<Item> items_;
     std::vector<std::uint32_t> historySlots_; // par dessin : emplacement d'historique de mouvement de son maillage (Mesh::setHistorySlot)
-    std::vector<MeshSource> sources_; // un par maillage GPU
-    std::vector<std::size_t> meshMaterials_; // un par maillage GPU : indice dans materials_
-    std::vector<renderer::Define> extraDefines_; // RenderModelOptions::extraDefines (variantes recréées par rebuildMaterials)
+    std::vector<MeshSource> sources_;         // un par maillage GPU
+    std::vector<std::size_t> meshMaterials_;  // un par maillage GPU : indice dans materials_
+    std::vector<renderer::Define> extraDefines_;    // RenderModelOptions::extraDefines (variantes recréées par rebuildMaterials)
     std::vector<ItemLightmap> itemLightmaps_;       // M10 L7c-8 : un par dessin, ou vide
     std::vector<renderer::Define> lightmapDefines_; // M10 L7c-8 : vide : pas de variante avec lightmap
     std::vector<glm::mat4> world_;

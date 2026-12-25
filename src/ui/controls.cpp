@@ -20,7 +20,11 @@ std::string formatValue(double v, double step, double origin = 0.0)
     char buffer[64];
     if (step > 0.0)
     {
-        auto exact = [](double x, int d) { const double s = x * std::pow(10.0, d); return std::abs(s - std::round(s)) < 1e-6 * std::max(1.0, std::abs(s)); };
+        auto exact = [](double x, int d)
+        {
+            const double s = x * std::pow(10.0, d);
+            return std::abs(s - std::round(s)) < 1e-6 * std::max(1.0, std::abs(s));
+        };
         int decimals = 0;
         while (decimals < 6 && !(exact(step, decimals) && exact(origin, decimals)))
             ++decimals;
@@ -162,12 +166,15 @@ void RadioButton::drawContent(const Ui &ui, renderer::DrawList &list, const Styl
     if (checked())
     {
         const float m = std::round(d * 0.28f);
-        list.rect(renderer::DrawRect{.position = circle.position + glm::vec2(m), .size = circle.size - glm::vec2(2.0f * m), .color = style.accent,
+        list.rect(renderer::DrawRect{.position = circle.position + glm::vec2(m),
+                                     .size = circle.size - glm::vec2(2.0f * m),
+                                     .color = style.accent,
                                      .radius = (d - 2.0f * m) * 0.5f});
     }
     if (!text_.empty())
     {
-        drawText(ui, list, text_, {{circle.end().x + style.spacing, content.position.y}, {content.end().x - circle.end().x - style.spacing, content.size.y}},
+        drawText(ui, list, text_,
+                 {{circle.end().x + style.spacing, content.position.y}, {content.end().x - circle.end().x - style.spacing, content.size.y}},
                  style, Align::kStart);
     }
 }
@@ -175,7 +182,8 @@ void RadioButton::drawContent(const Ui &ui, renderer::DrawList &list, const Styl
 // ── RangeSlider ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 RangeSlider::RangeSlider(Binding<double> low, Binding<double> high, double min, double max, double step)
-    : Widget("slider"), low_(std::move(low)), high_(std::move(high)), min_(std::min(min, max)), max_(std::max(min, max)), step_(std::max(step, 0.0))
+    : Widget("slider"), low_(std::move(low)), high_(std::move(high)), min_(std::min(min, max)), max_(std::max(min, max)),
+      step_(std::max(step, 0.0))
 {
     defaultLow_ = low_.get ? quantize(low_.value()) : min_;
     defaultHigh_ = high_.get ? quantize(high_.value()) : max_;
@@ -219,14 +227,16 @@ void RangeSlider::write(Ui &ui, int handle, double v)
     pending_[static_cast<std::size_t>(handle)] = v;
     hasPending_[static_cast<std::size_t>(handle)] = true;
     // Jeton de vie vérifié avant et après le setter (un gestionnaire ou le setter lui-même peut détruire le curseur).
-    ui.defer([this, alive = lifetimeToken(), handle, v] {
-        if (alive.expired())
-            return;
-        const auto set = (handle == 0 ? low_ : high_).set; // copie : le setter peut détruire le curseur
-        set(v);
-        if (!alive.expired())
-            hasPending_[static_cast<std::size_t>(handle)] = false;
-    });
+    ui.defer(
+        [this, alive = lifetimeToken(), handle, v]
+        {
+            if (alive.expired())
+                return;
+            const auto set = (handle == 0 ? low_ : high_).set; // copie : le setter peut détruire le curseur
+            set(v);
+            if (!alive.expired())
+                hasPending_[static_cast<std::size_t>(handle)] = false;
+        });
     emit(ui, EventKind::kChange);
 }
 
@@ -299,7 +309,8 @@ void RangeSlider::onKey(Ui &ui, int key)
 
 glm::vec2 RangeSlider::measureContent(Ui &ui, glm::vec2, const Style &style)
 {
-    const float w = ui.font().measure(formatValue(max_, step_, min_) + " - " + formatValue(max_, step_, min_), style.fontSize, style.font.get()).x;
+    const float w =
+        ui.font().measure(formatValue(max_, step_, min_) + " - " + formatValue(max_, step_, min_), style.fontSize, style.font.get()).x;
     return {w + 2.0f * style.width, std::max(style.width, lineHeight(ui, style))};
 }
 
@@ -307,14 +318,16 @@ void RangeSlider::drawContent(const Ui &ui, renderer::DrawList &list, const Styl
 {
     const float a = xOf(ui, low());
     const float b = xOf(ui, high());
-    list.rect(renderer::DrawRect{.position = {a, rect_.position.y}, .size = {std::max(b - a, 0.0f), rect_.size.y}, .color = style.accent,
-                                 .radius = style.radius});
+    list.rect(renderer::DrawRect{
+        .position = {a, rect_.position.y}, .size = {std::max(b - a, 0.0f), rect_.size.y}, .color = style.accent, .radius = style.radius});
     // Poignées : traits pleins à chaque bout de la plage (la plus récemment prise un peu plus large).
     for (int h = 0; h < 2; ++h)
     {
         const float x = h == 0 ? a : b;
         const float w = std::max(3.0f, style.width * (h == handle_ ? 0.3f : 0.2f));
-        list.rect(renderer::DrawRect{.position = {std::round(x - w * 0.5f), rect_.position.y}, .size = {w, rect_.size.y}, .color = style.foreground,
+        list.rect(renderer::DrawRect{.position = {std::round(x - w * 0.5f), rect_.position.y},
+                                     .size = {w, rect_.size.y},
+                                     .color = style.foreground,
                                      .radius = w * 0.5f});
     }
     drawText(ui, list, formatted(), inset(rect_, style.padding), style, Align::kCenter);
@@ -330,8 +343,18 @@ SpinBox::SpinBox(Binding<double> value, double min, double max, double stepSize,
     field_->onChange([this](const Event &) { fire(EventKind::kChange); });
     minus_ = &emplace<Button>("-");
     plus_ = &emplace<Button>("+");
-    minus_->onClick([this](const Event &) { if (ui_ != nullptr) this->step(*ui_, -1.0); });
-    plus_->onClick([this](const Event &) { if (ui_ != nullptr) this->step(*ui_, 1.0); });
+    minus_->onClick(
+        [this](const Event &)
+        {
+            if (ui_ != nullptr)
+                this->step(*ui_, -1.0);
+        });
+    plus_->onClick(
+        [this](const Event &)
+        {
+            if (ui_ != nullptr)
+                this->step(*ui_, 1.0);
+        });
 }
 
 void SpinBox::step(Ui &ui, double direction)
@@ -441,7 +464,8 @@ std::size_t TextArea::positionAt(const Ui &ui, glm::vec2 mouse) const
     const Rect content = inset(rect_, s.padding);
     const float lh = lineHeight(ui, s);
     const auto ls = lines(ui, s);
-    const auto row = static_cast<std::size_t>(std::clamp((mouse.y - content.position.y + scroll_) / lh, 0.0f, static_cast<float>(ls.size() - 1)));
+    const auto row =
+        static_cast<std::size_t>(std::clamp((mouse.y - content.position.y + scroll_) / lh, 0.0f, static_cast<float>(ls.size() - 1)));
     const Line &l = ls[row];
     const std::string_view text = std::string_view(edit_.text).substr(l.begin, l.end - l.begin);
     return l.begin + ui.font().caretIndex(text, s.fontSize, mouse.x - content.position.x - gutter(ui, s), s.font.get());
@@ -565,96 +589,110 @@ void TextArea::onKey(Ui &ui, int key)
     bool edited = false;
     switch (key)
     {
-    case kKeyLeft:
-        edit_.moveTo(edit_.hasSelection() && !extend ? edit_.selectionStart() : utf8Previous(edit_.text, edit_.caret), extend);
-        desiredX_ = -1.0f;
-        break;
-    case kKeyRight:
-        edit_.moveTo(edit_.hasSelection() && !extend ? edit_.selectionEnd()
-                                                     : (edit_.caret < edit_.text.size() ? edit_.caret + utf8Length(edit_.text, edit_.caret) : edit_.caret),
-                     extend);
-        desiredX_ = -1.0f;
-        break;
-    case kKeyUp:
-        if (row > 0)
-            toRow(row - 1);
-        break;
-    case kKeyDown:
-        if (row + 1 < ls.size())
-            toRow(row + 1);
-        break;
-    case kKeyPageUp: toRow(row > page ? row - page : 0); break;
-    case kKeyPageDown: toRow(std::min(row + page, ls.size() - 1)); break;
-    case kKeyHome:
-        edit_.moveTo(ls[row].begin, extend);
-        desiredX_ = -1.0f;
-        break;
-    case kKeyEnd: // fin de la rangée (avant l'espace de coupure d'un retour automatique)
-        edit_.moveTo(ls[row].last || ls[row].end == ls[row].begin ? ls[row].end : utf8Previous(edit_.text, ls[row].end), extend);
-        desiredX_ = -1.0f;
-        break;
-    case kKeySelectAll: edit_.selectAll(); break;
-    case kKeyCopy:
-        if (edit_.hasSelection())
-            ui.setClipboardText(edit_.selected());
-        break;
-    case kKeyCut:
-        if (edit_.hasSelection() && editable())
-        {
-            ui.setClipboardText(edit_.selected());
-            edit_.beginEdit(TextEditState::EditKind::kOther);
-            edit_.eraseSelection();
-            edited = true;
-        }
-        break;
-    case kKeyPaste:
-        if (editable())
-        {
-            edit_.beginEdit(TextEditState::EditKind::kOther);
-            edit_.insert(ui.clipboardText());
-            edited = true;
-        }
-        break;
-    case kKeyEnter:
-        if (editable())
-        {
-            edit_.beginEdit(TextEditState::EditKind::kTyping, "\n");
-            edit_.insert("\n");
-            edited = true;
-        }
-        break;
-    case kKeyTab:
-        if (editable())
-        {
-            edit_.beginEdit(TextEditState::EditKind::kTyping, "    ");
-            edit_.insert("    ");
-            edited = true;
-        }
-        break;
-    case kKeyUndo: edited = editable() && edit_.undo(); break;
-    case kKeyRedo: edited = editable() && edit_.redo(); break;
-    case kKeyBackspace:
-        if (editable() && (edit_.hasSelection() || edit_.caret > 0))
-        {
-            edit_.beginEdit(TextEditState::EditKind::kDeleting);
-            if (!edit_.hasSelection())
-                edit_.anchor = utf8Previous(edit_.text, edit_.caret);
-            edit_.eraseSelection();
-            edited = true;
-        }
-        break;
-    case kKeyDelete:
-        if (editable() && (edit_.hasSelection() || edit_.caret < edit_.text.size()))
-        {
-            edit_.beginEdit(TextEditState::EditKind::kDeleting);
-            if (!edit_.hasSelection())
-                edit_.anchor = edit_.caret + utf8Length(edit_.text, edit_.caret);
-            edit_.eraseSelection();
-            edited = true;
-        }
-        break;
-    case kKeyEscape: ui.focus(nullptr); return;
-    default: return;
+        case kKeyLeft:
+            edit_.moveTo(edit_.hasSelection() && !extend ? edit_.selectionStart() : utf8Previous(edit_.text, edit_.caret), extend);
+            desiredX_ = -1.0f;
+            break;
+        case kKeyRight:
+            edit_.moveTo(edit_.hasSelection() && !extend
+                             ? edit_.selectionEnd()
+                             : (edit_.caret < edit_.text.size() ? edit_.caret + utf8Length(edit_.text, edit_.caret) : edit_.caret),
+                         extend);
+            desiredX_ = -1.0f;
+            break;
+        case kKeyUp:
+            if (row > 0)
+                toRow(row - 1);
+            break;
+        case kKeyDown:
+            if (row + 1 < ls.size())
+                toRow(row + 1);
+            break;
+        case kKeyPageUp:
+            toRow(row > page ? row - page : 0);
+            break;
+        case kKeyPageDown:
+            toRow(std::min(row + page, ls.size() - 1));
+            break;
+        case kKeyHome:
+            edit_.moveTo(ls[row].begin, extend);
+            desiredX_ = -1.0f;
+            break;
+        case kKeyEnd: // fin de la rangée (avant l'espace de coupure d'un retour automatique)
+            edit_.moveTo(ls[row].last || ls[row].end == ls[row].begin ? ls[row].end : utf8Previous(edit_.text, ls[row].end), extend);
+            desiredX_ = -1.0f;
+            break;
+        case kKeySelectAll:
+            edit_.selectAll();
+            break;
+        case kKeyCopy:
+            if (edit_.hasSelection())
+                ui.setClipboardText(edit_.selected());
+            break;
+        case kKeyCut:
+            if (edit_.hasSelection() && editable())
+            {
+                ui.setClipboardText(edit_.selected());
+                edit_.beginEdit(TextEditState::EditKind::kOther);
+                edit_.eraseSelection();
+                edited = true;
+            }
+            break;
+        case kKeyPaste:
+            if (editable())
+            {
+                edit_.beginEdit(TextEditState::EditKind::kOther);
+                edit_.insert(ui.clipboardText());
+                edited = true;
+            }
+            break;
+        case kKeyEnter:
+            if (editable())
+            {
+                edit_.beginEdit(TextEditState::EditKind::kTyping, "\n");
+                edit_.insert("\n");
+                edited = true;
+            }
+            break;
+        case kKeyTab:
+            if (editable())
+            {
+                edit_.beginEdit(TextEditState::EditKind::kTyping, "    ");
+                edit_.insert("    ");
+                edited = true;
+            }
+            break;
+        case kKeyUndo:
+            edited = editable() && edit_.undo();
+            break;
+        case kKeyRedo:
+            edited = editable() && edit_.redo();
+            break;
+        case kKeyBackspace:
+            if (editable() && (edit_.hasSelection() || edit_.caret > 0))
+            {
+                edit_.beginEdit(TextEditState::EditKind::kDeleting);
+                if (!edit_.hasSelection())
+                    edit_.anchor = utf8Previous(edit_.text, edit_.caret);
+                edit_.eraseSelection();
+                edited = true;
+            }
+            break;
+        case kKeyDelete:
+            if (editable() && (edit_.hasSelection() || edit_.caret < edit_.text.size()))
+            {
+                edit_.beginEdit(TextEditState::EditKind::kDeleting);
+                if (!edit_.hasSelection())
+                    edit_.anchor = edit_.caret + utf8Length(edit_.text, edit_.caret);
+                edit_.eraseSelection();
+                edited = true;
+            }
+            break;
+        case kKeyEscape:
+            ui.focus(nullptr);
+            return;
+        default:
+            return;
     }
     if (edited)
     {
@@ -675,7 +713,8 @@ bool TextArea::onWheel(Ui &ui, glm::vec2 wheel)
     const float maxScroll = std::max(0.0f, content - inset(rect_, s.padding).size.y);
     if (maxScroll <= 0.0f || wheel.y == 0.0f)
         return false;
-    scroll_ = std::clamp(scroll_ - wheel.y * 3.0f * lh, 0.0f, maxScroll);
+    const float stepLines = std::max(0.0f, ui.theme().numberToken("scroll.stepLines", 3.0f));
+    scroll_ = std::clamp(scroll_ - wheel.y * stepLines * lh, 0.0f, maxScroll);
     return true;
 }
 
@@ -717,7 +756,8 @@ void TextArea::drawContent(const Ui &ui, renderer::DrawList &list, const Style &
         const Line &l = ls[i];
         const std::string_view line = std::string_view(edit_.text).substr(l.begin, l.end - l.begin);
         const float x0 = std::round(content.position.x + g);
-        auto xAt = [&](std::size_t pos) { return x0 + ui.font().measure(line.substr(0, pos - l.begin), style.fontSize, style.font.get()).x; };
+        auto xAt = [&](std::size_t pos)
+        { return x0 + ui.font().measure(line.substr(0, pos - l.begin), style.fontSize, style.font.get()).x; };
         if (editing && s1 > s0 && s0 <= l.end && s1 >= l.begin)
         {
             const std::size_t a = std::max(s0, l.begin);
@@ -728,7 +768,8 @@ void TextArea::drawContent(const Ui &ui, renderer::DrawList &list, const Style &
         }
         if (lineNumbers_ && l.first)
         {
-            drawText(ui, list, std::to_string(l.number + 1), {{content.position.x, y}, {g - style.spacing, lh}}, style, Align::kEnd, &style.muted);
+            drawText(ui, list, std::to_string(l.number + 1), {{content.position.x, y}, {g - style.spacing, lh}}, style, Align::kEnd,
+                     &style.muted);
         }
         if (!line.empty())
             ui.font().draw(list, line, {x0, std::round(y)}, style.fontSize, style.foreground, style.font.get());
@@ -736,7 +777,8 @@ void TextArea::drawContent(const Ui &ui, renderer::DrawList &list, const Style &
             list.rect({std::round(xAt(edit_.caret)), y}, {std::max(1.0f, style.borderWidth), lh}, style.foreground);
     }
     if (lineNumbers_) // séparation entre les numéros et le texte
-        list.rect({content.position.x + g - style.spacing * 0.5f, content.position.y}, {std::max(1.0f, style.borderWidth), content.size.y}, style.border);
+        list.rect({content.position.x + g - style.spacing * 0.5f, content.position.y}, {std::max(1.0f, style.borderWidth), content.size.y},
+                  style.border);
     list.popClip();
 }
 

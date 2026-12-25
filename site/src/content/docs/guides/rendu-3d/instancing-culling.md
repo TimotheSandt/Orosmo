@@ -20,7 +20,7 @@ lequel. Le tableau dit combien de draw calls chaque chemin émet et ce qu'il fai
 
 | Chemin | Convient à | Draw calls émis | Culling | LOD |
 |---|---|---|---|---|
-| `Mesh` + `SceneRenderer::drawMesh` | Peu d'objets différents : décor unique, personnage, objets de jeu. | Un par `drawMesh`, donc un par objet (un par nœud pour un `RenderModel`). | Aucun : tout ce qu'on dessine est soumis. | Aucun : l'application choisit le maillage. |
+| `Mesh` + `SceneRenderer::drawMesh` | Peu d'objets différents : décor unique, personnage, objets de jeu. | Un par `drawMesh`, donc un par objet (un par nœud pour un `RenderModel`) ; à partir de 8 copies du même maillage, un appel pour toutes. | Caméra : un objet hors champ n'est pas dessiné (voir plus bas). | Aucun : l'application choisit le maillage. |
 | `Mesh` avec `MeshData::instances` | Un même maillage répété avec ses propres données d'instance, shader écrit par vous. | Un par `drawMesh`, pour toutes les instances du maillage. | Aucun. | Aucun. |
 | `InstanceRenderer` + `ObjectSet` | Des centaines à des dizaines de milliers d'objets, avec peu de maillages et de matériaux différents. | Un par couple (maillage, matériau) présent dans la vue : 4 pour 10 000 objets dans la démo. | CPU : pyramide de vue, BVH, taille à l'écran, distance. | Par distance, avec fondu tramé. |
 | `CrowdRenderer` (module `anim`) | Une foule d'agents animés qui partagent un modèle skinné. | Un par primitive skinnée du modèle, pour tous les agents. | Aucun : tout le lot est dessiné. | Aucun (voir [LOD](/guides/rendu-3d/lod/)). |
@@ -39,6 +39,22 @@ Pour décider :
   100 000 objets. Mesurez avant de le choisir. Voir [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/).
 
 Les lignes « Mesh » du tableau ne passent pas par cette page : voir [Dessiner une scène](/guides/rendu-3d/scene/) pour `drawMesh`, et la section suivante pour `MeshData::instances`. Le nombre de draw calls se lit dans `InstanceDrawStats::drawCalls` (chemin CPU) et `GpuDrawStats::indirectCalls` (chemin GPU).
+
+## Les objets hors champ
+
+`SceneRenderer` ne dessine pas un maillage dont la boîte (*bounding box*) est hors du champ de la caméra. C'est automatique, et l'image est la
+même. La boîte vient de `Mesh::create`, ou de la pose pour un personnage animé.
+
+Un objet hors champ projette toujours son ombre et éclaire toujours les sondes de l'éclairage global. Trois cas ne sont jamais écartés : un
+maillage dont vous réécrivez les sommets (`updateVertices`), un maillage à instances, et un vertex shader à vous, qui peut déplacer les sommets.
+Si vous réécrivez les sommets et connaissez leur boîte, donnez-la :
+
+```cpp
+(void)mesh.updateVertices(vertices);
+mesh.setDeformedBounds({lowest, highest});  // repère du maillage ; oubliée au prochain updateVertices
+renderer.setFrustumCulling(false);          // pour comparer
+LOG_INFO(renderer.culledDrawCount(), " objets hors champ");
+```
 
 ## Un maillage avec ses propres instances
 
@@ -79,7 +95,7 @@ Dans les extraits, `device`, `shaders`, `pipelines`, `renderer` et `shaderDir` s
 
 On enregistre maillages et matériaux dans un `InstanceRenderer`, on ajoute les objets à un `ObjectSet`, puis à chaque image on
 calcule les lots visibles et on les dessine. Code adapté de
-[`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp)
+[`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp)
 (`initInstances`, `renderInstances`).
 
 ```cpp
@@ -202,19 +218,22 @@ les objets se sont beaucoup déplacés. `ObjectSet` fait ce choix seul. La coupu
 - `InstanceRenderer::draw` ne s'appelle qu'une fois par image : le tampon d'instances est réécrit à chaque appel.
 - Les maillages enregistrés ne sont pas possédés : ils vivent jusqu'à `endFrame` et plus longtemps que l'`InstanceRenderer`.
 - Une `localBounds` trop petite fait disparaître des objets encore visibles.
-- Les instances n'écrivent que la couleur : pas d'AOV, donc pas de vecteurs de mouvement. La démo désactive `--aa taa` avec
-  `--instances`.
+- Pour le mouvement des instances, donnez `VisibilityOptions::motionFrame = renderer.motionHistory().frame` à
+  `ObjectSet::prepare` : sans lui, une instance n'a que le mouvement de la caméra. `ObjectDesc::objectId` remplit l'AOV d'identifiant.
 - Le tramage du LOD désactive l'early-Z pour les fragments concernés.
 
 ## Limites
 
-- Les objets instanciés n'écrivent aucun AOV (sorties auxiliaires) ; les vues de debug `albedo`, `overdraw` et `normals` les
-  ignorent.
+- Une instance n'a ni lightmap ni place dans la capture des sondes de GI (G1141) ; un programme imposé
+  (`InstanceMaterial::program`) garde les définitions de sa compilation (G1143).
+- L'historique du mouvement demande un tampon de stockage de plus (OpenGL : plus de 16 liaisons) ; sans lui, seul le mouvement de la
+  caméra est écrit (G1142).
 - `CrowdRenderer` n'a ni culling par agent ni LOD.
 - Le détail de ce qui est fait et de ce qui manque est dans [État du moteur](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Niveaux de détail (LOD)](/guides/rendu-3d/lod/)
 - [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/)
 - [Foules instanciées](/guides/animation/foules/)

@@ -18,6 +18,22 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
 } camera;
 
 // Même bloc que mesh.vert (ModelBlock de mesh.cpp, 224 octets).
+#ifdef OROSMO_DRAW_TABLE
+// G1462 : dessins regroupés (SceneRenderer::mergeDraws) : le même bloc, dans la table de l'image ; chaque dessin ou instance donne sa
+// ligne (256 octets).
+struct ModelData
+{
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uvec4 info;
+    vec4 lightmapScaleOffset;
+    vec4 unused0;
+    vec4 unused1;
+};
+layout(set = 2, binding = 0, std430) readonly buffer ModelTable { ModelData rows[]; } modelTable;
+layout(location = 12) in uint drawRow;
+#else
 layout(set = 2, binding = 0, std140) uniform ModelBlock
 {
     mat4 model;
@@ -26,6 +42,7 @@ layout(set = 2, binding = 0, std140) uniform ModelBlock
     uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (comme mesh.vert)
     vec4 lightmapScaleOffset; // M10 L7c-6 : UV de la page de lightmap = UV2 × xy + zw (Mesh::setLightmap)
 } model;
+#endif
 
 layout(location = 0) out vec3 normal;
 layout(location = 1) out vec3 crntPos;
@@ -54,6 +71,9 @@ layout(location = 11) out vec2 lightmapUv;
 
 void main()
 {
+#ifdef OROSMO_DRAW_TABLE
+    const ModelData model = modelTable.rows[drawRow];
+#endif
     crntPos = vec3(model.model * vec4(aPos, 1.0f));
     normal = mat3(model.normalMatrix) * aNormal;
     uv = aUv;

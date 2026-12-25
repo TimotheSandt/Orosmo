@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
 """Coût GPU par passe des effets de M10 (M10 L9) : la scène `--scene lighting` de la démo, avec chaque effet puis sans lui.
 
-    lighting_costs.py [--bin apps/demo/bin/release/<PROJECT_NAME>] [--api vulkan,opengl] [--runs 3] [--frames 240]
-                      [--size 1280x720] [--baked] [--out FICHIER.json]
+    lighting_costs.py [--bin apps/demo/bin/release/Orosmo] [--api vulkan,opengl] [--runs 3] [--frames 240]
+                      [--size 1280x720] [--baked | --isolated] [--out FICHIER.json]
 
-Binaire par défaut : celui de `make all-release` (ou `make demo-release`), `apps/demo/bin/release/<PROJECT_NAME>`, le nom étant
-lu comme le Makefile de la démo le lit (`apps/demo/config.mk`, puis `apps/demo/config.local.mk`, ignoré par git, qui le
-remplace ; l'environnement l'emporte sur un `?=`). `--bin` choisit un autre binaire.
+Binaire par défaut : celui de `make all-release` (ou `make demo-release`), `apps/demo/bin/release/Orosmo` : le Makefile racine
+donne ce nom à la démo (`DEMO_NAME`, passé en `PROJECT_NAME` ; `apps/demo/config.mk` reste le modèle d'`orosmo init`, A158).
+`--bin` choisit un autre binaire.
 
 Pour chaque backend et chaque configuration (tout allumé, puis un effet éteint à la fois ; avec `--baked`, l'éclairage précalculé
 à la place des sondes, cuit une fois avant par `--bake-lighting`), la démo tourne `runs` fois sans fenêtre, `--gpu-timings on`, et
 écrit le temps GPU de chaque passe du graphe sur la seconde moitié des images, médiane et 10e centile
-(`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/Scene/lighting_scene.cpp). Une exécution dont les passes
+(`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/scene/lighting_scene.cpp). Une exécution dont les passes
 sont mesurées sur le CPU (`Perf: pass timers source=cpu` : périphérique sans horodatages) est refusée : le rapport ne compare
 que des temps GPU. Les exécutions sont entrelacées
 (une de chaque configuration, puis on recommence) ; le script garde la médiane des exécutions et écrit, pour le 10e centile
@@ -19,12 +19,14 @@ puis pour la médiane, deux tableaux Markdown par backend : les passes avec tous
 (total des passes avec lui moins sans lui, et la part de la passe de scène). `--out` garde aussi chaque exécution (`runs`). Sur un GPU partagé, les autres travaux ne font
 qu'allonger des images : le 10e centile approche le coût au repos, la médiane le coût vécu. Valeurs indicatives, répéter
 (`--runs`). Utiliser un binaire RELEASE (validation coupée).
+
+`--isolated` : l'inverse, chaque effet SEUL (tout le reste éteint, boule de verre comprise). Un tableau par backend et par
+statistique : total, ce que l'effet ajoute à la scène sans aucun effet, et les passes où il l'ajoute.
 """
 import argparse
 import json
 import os
 import re
-import shutil
 import statistics
 import subprocess
 import sys
@@ -38,8 +40,9 @@ TOTAL = re.compile(r"Perf: passes total gpuMedianMs=" + NUMBER + r"(?: gpuLowMs=
 STATISTICS = (("low", "10e centile des images"), ("median", "médiane des images"))
 SOURCE = re.compile(r"Perf: pass timers source=(\w+)")
 CPU_PASS = re.compile(r"Perf: pass \S+ cpuMedianMs=")
-PROJECT_NAME = re.compile(r"\s*(?:export\s+)?PROJECT_NAME\s*(\?=|::=|:=|=)\s*(.*?)\s*(?:#.*)?$")
-CONDITIONAL = re.compile(r"\s*(ifeq|ifneq|ifdef|ifndef|else|endif)\b")
+# Nom du binaire release de la démo : `DEMO_NAME` du Makefile racine (tests/tools/test_lighting_costs.py vérifie qu'ils restent
+# les mêmes).
+DEMO_NAME = "Orosmo"
 
 # (nom affiché, options de la démo) ; la première est la référence (tout allumé).
 CONFIGS = [
@@ -52,7 +55,29 @@ CONFIGS = [
     ("gi", ["--gi", "off"]),
     ("dedicated-shadows", ["--dedicated-shadows", "off"]),
 ]
+# `--isolated` : effets allumés un par un (`glass` : la boule de verre, donc la transparence).
+EFFECTS = [name for name, _ in CONFIGS if name != "all"] + ["glass"]
 BAKED = ("baked-lighting", ["--baked-lighting", "on", "--gi", "off"])
+
+
+def isolated_configs():
+    """Aucun effet, puis chaque effet seul, puis tous."""
+    def options(on):
+        return [word for effect in EFFECTS for word in ("--" + effect, "on" if effect in on else "off")]
+    return [("none", options([]))] + [(effect, options([effect])) for effect in EFFECTS] + [("all", options(EFFECTS))]
+
+
+def isolated_markdown(api, results, label):
+    base, base_total = results["none"]
+    out = [f"### {api}, {label}, chaque effet seul", "", "| Effet seul | Total (ms) | Ajouté (ms) | Où |", "|---|---:|---:|---|",
+           f"| aucun | {base_total:.2f} | | `scene` {base.get('scene', 0.0):.2f} |"]
+    for name, (passes, total) in results.items():
+        if name == "none":
+            continue
+        deltas = sorted(((passes[n] - base.get(n, 0.0), n) for n in passes), reverse=True)
+        where = ", ".join(f"`{n}` {d:+.2f}" for d, n in deltas[:4] if d >= 0.05) or "—"
+        out.append(f"| {'tous' if name == 'all' else name} | {total:.2f} | {total - base_total:+.2f} | {where} |")
+    return "\n".join(out) + "\n"
 
 
 def parse_passes(log, statistic="median"):
@@ -68,65 +93,9 @@ def parse_passes(log, statistic="median"):
     return passes, float(value)
 
 
-def make_project_name(root=ROOT, environ=None):
-    """`PROJECT_NAME` tel que make l'évalue dans `apps/demo` (conditions et variables comprises) ; None sans make, sans Makefile
-    ou si make échoue."""
-    environ = os.environ if environ is None else environ
-    demo = Path(root) / "apps" / "demo"
-    if not (demo / "Makefile").is_file() or shutil.which("make") is None:
-        return None
-    try:
-        # BUILD_TYPE=release : le nom que donne `make all-release` (un nom qui en dépend suit la release, pas l'environnement).
-        # Passée en argument, elle l'emporte aussi sur un `BUILD_TYPE :=` de config*.mk, comme le but `release` de
-        # apps/demo/Makefile (`BUILD_TYPE := release` quand le but contient « release »).
-        # `--eval` demande GNU make 3.82 ou plus : un make plus ancien échoue, et la lecture des fichiers prend le relais.
-        proc = subprocess.run(["make", "-s", "--no-print-directory", "-C", str(demo), "BUILD_TYPE=release", "--eval",
-                               "__orosmo_project_name: ; @echo $(PROJECT_NAME)", "__orosmo_project_name"],
-                              capture_output=True, text=True, errors="replace", timeout=60, env=dict(environ))
-    except (OSError, subprocess.SubprocessError):
-        return None
-    lines = proc.stdout.strip().splitlines()
-    return lines[-1].strip() if proc.returncode == 0 and lines and lines[-1].strip() else None
-
-
-def project_name(root=ROOT, environ=None):
-    """Nom de l'exécutable release de la démo. D'abord demandé à make (`make_project_name`) ; sans make, lu comme son Makefile le
-    lit : `config.mk` puis `config.local.mk` (inclus après) ; `:=` et `=` remplacent, `?=` ne pose le nom que s'il ne l'est pas
-    encore (l'environnement compte comme déjà posé) ; `export` accepté, guillemets retirés. Une valeur qui référence une variable
-    de make, ou posée dans une condition (`ifeq`…`endif`), n'est pas évaluée : ignorée avec un avertissement sur stderr."""
-    environ = os.environ if environ is None else environ
-    evaluated = make_project_name(root, environ)
-    if evaluated is not None:
-        return evaluated
-    name = environ.get("PROJECT_NAME") or None
-    for config in ("config.mk", "config.local.mk"):
-        path = Path(root) / "apps" / "demo" / config
-        if not path.is_file():
-            continue
-        depth = 0
-        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-            conditional = CONDITIONAL.match(line)
-            if conditional:
-                word = conditional.group(1)
-                # `else` et `else ifeq …` restent dans la même condition (un seul `endif`) : profondeur inchangée.
-                depth += 1 if word.startswith("if") else -1 if word == "endif" else 0
-                depth = max(depth, 0)
-                continue
-            match = PROJECT_NAME.match(line)
-            if not match or (match.group(1) == "?=" and name is not None):
-                continue
-            if depth > 0 or "$" in match.group(2):
-                why = "posé dans une condition de make" if depth > 0 else f"calculé par make ({match.group(2)})"
-                print(f"lighting_costs : {path} : PROJECT_NAME {why}, non évalué sans make ; "
-                      "binaire par défaut peut-être faux, passer --bin", file=sys.stderr)
-                continue
-            name = match.group(2).strip("\"'")
-    return name or "Orosmo"
-
-
-def default_binary(root=ROOT, environ=None):
-    """Binaire release de la démo produit par `make all-release` : `apps/demo/bin/release/<PROJECT_NAME>[.exe]`."""
-    return Path(root) / "apps" / "demo" / "bin" / "release" / (project_name(root, environ) + (".exe" if os.name == "nt" else ""))
+def default_binary(root=ROOT):
+    """Binaire release de la démo produit par `make all-release` : `apps/demo/bin/release/Orosmo[.exe]`."""
+    return Path(root) / "apps" / "demo" / "bin" / "release" / (DEMO_NAME + (".exe" if os.name == "nt" else ""))
 
 
 def timer_source(log):
@@ -213,15 +182,17 @@ def markdown(api, results, label="médiane des images"):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--bin", default=None,
-                        help="binaire release de la démo (défaut : apps/demo/bin/release/<PROJECT_NAME> de apps/demo/config*.mk)")
+                        help="binaire release de la démo (défaut : apps/demo/bin/release/Orosmo)")
     parser.add_argument("--api", default="vulkan,opengl")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--frames", type=int, default=240)
     parser.add_argument("--size", default="1280x720")
-    parser.add_argument("--baked", action="store_true", help="ajoute l'éclairage précalculé (cuit une fois avant)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--baked", action="store_true", help="ajoute l'éclairage précalculé (cuit une fois avant)")
+    mode.add_argument("--isolated", action="store_true", help="chaque effet seul, au lieu de tout sauf lui")
     parser.add_argument("--out")
     args = parser.parse_args(argv)
-    if args.bin is None:  # make n'est demandé qu'ici : ni pour --help ni quand --bin est donné
+    if args.bin is None:
         args.bin = str(default_binary())
     if not Path(args.bin).is_file():
         parser.error(f"binaire introuvable : {args.bin} (construire d'abord avec `make all-release`, ou donner --bin)")
@@ -233,7 +204,7 @@ def main(argv=None):
 
 
 def measure(args):
-    configs = CONFIGS + ([BAKED] if args.baked else [])
+    configs = isolated_configs() if args.isolated else CONFIGS + ([BAKED] if args.baked else [])
     report = {}
     for api in args.api.split(","):
         if args.baked:
@@ -249,7 +220,7 @@ def measure(args):
         for statistic, label in STATISTICS:
             results = {name: median_runs([r[statistic] for r in runs[name]]) for name, _ in configs}
             report[api][statistic] = results
-            print(markdown(api, results, label))
+            print((isolated_markdown if args.isolated else markdown)(api, results, label))
     if args.out:
         Path(args.out).write_text(json.dumps(
             {a: {st: (r if st == "runs" else {n: {"passes": p, "total": t} for n, (p, t) in r.items()}) for st, r in by.items()}

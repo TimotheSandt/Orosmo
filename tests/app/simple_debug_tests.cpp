@@ -191,7 +191,8 @@ TEST_SUITE("app/simple/gpu")
             d.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(dir.path);
             Entity crate, ball, ground, file, sun, lamp, ambient;
             Group decor, loaded;
-            d.game.data<Steps25>().start = [&](Scene &scene) {
+            d.game.data<Steps25>().start = [&](Scene &scene)
+            {
                 auto &s = static_cast<Probe25 &>(scene);
                 crate = s.cube({.position = {1, 2, 3}}).setName("crate");
                 ball = s.sphere({.position = {0, 1, 0}}).setVisible(false);
@@ -278,7 +279,8 @@ TEST_SUITE("app/simple/gpu")
         {
             CAPTURE(rhi::toString(backend));
             Driven25 d(backend, false);
-            d.game.data<Steps25>().start = [](Scene &scene) {
+            d.game.data<Steps25>().start = [](Scene &scene)
+            {
                 auto &s = static_cast<Probe25 &>(scene);
                 s.cube().setName("first");
                 s.cube();
@@ -305,8 +307,10 @@ TEST_SUITE("app/simple/gpu")
             Driven25 d(backend, true);
             d.game.setDebugTools(true);
             int pressesSeen = 0;
-            d.game.data<Steps25>().start = [](Scene &scene) { static_cast<Probe25 &>(scene).cube({.position = {1, 0, 0}}).setName("crate"); };
-            d.game.data<Steps25>().update = [&pressesSeen](Scene &scene) {
+            d.game.data<Steps25>().start = [](Scene &scene)
+            { static_cast<Probe25 &>(scene).cube({.position = {1, 0, 0}}).setName("crate"); };
+            d.game.data<Steps25>().update = [&pressesSeen](Scene &scene)
+            {
                 if (static_cast<Probe25 &>(scene).keyPressed(Key::F12))
                     ++pressesSeen;
             };
@@ -370,7 +374,8 @@ TEST_SUITE("app/simple/gpu")
                 Driven25 d(backend, true);
                 d.game.setDebugTools(false);
                 int pressesSeen = 0;
-                d.game.data<Steps25>().update = [&pressesSeen](Scene &scene) {
+                d.game.data<Steps25>().update = [&pressesSeen](Scene &scene)
+                {
                     if (static_cast<Probe25 &>(scene).keyPressed(Key::F12))
                         ++pressesSeen;
                 };
@@ -398,7 +403,8 @@ TEST_SUITE("app/simple/gpu")
     TEST_CASE("API-28 debug tools off: their key says once in the log why nothing opens (final build, or turned off)")
     {
         // Times `text` was logged so far : the logger merges a message identical to a recent one (its `repetition` grows).
-        const auto said = [](std::string_view text) {
+        const auto said = [](std::string_view text)
+        {
             std::size_t count = 0;
             for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
                 count += record.message.find(text) != std::string::npos ? record.repetition : 0;

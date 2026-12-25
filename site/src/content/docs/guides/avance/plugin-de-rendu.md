@@ -18,7 +18,7 @@ Dans les extraits, `device`, `shaders`, `pipelines`, `renderer` et `shaderDir` s
 
 Un plugin qui dessine un triangle plein écran par-dessus la sortie, avec un shader qui lit `FrameData`. Adapté de
 `tests/renderer/render_graph_tests.cpp` et de
-[`apps/demo/src/Game/frame_overlay.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/frame_overlay.cpp).
+[`apps/demo/src/demo_game/frame_overlay.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/frame_overlay.cpp).
 
 ```cpp
 #include <orosmo/renderer/render_feature.hpp>
@@ -73,9 +73,11 @@ l'utiliser ensuite.
 | `supports(capabilities)` | `true` | Faux : refus à l'enregistrement (`kUnsupported`). Pour les capacités optionnelles. |
 | `prepare(frame)` | rien | Avant `declarePasses`, avec `FrameData` : caméra, temps, lumière principale. Préparation CPU. |
 | `requiredAovs()` | aucun | AOV que le plugin lit ; ils sont ajoutés à la passe de scène tant qu'il est enregistré. |
+| `samplesSceneDepth()` | `false` | Vrai : le plugin lit la profondeur de la scène dans un shader ; elle devient échantillonnable, comme avec `setDepthAsTextureEnabled(true)`. |
 | `wantsJitter()` | `false` | Vrai : caméra décalée d'un sous-pixel à chaque image (TAA). |
 | `postProcessesScene()` | `false` | Vrai : le plugin modifie ou échantillonne la couleur de scène après la passe de scène. |
 | `passSignature()` | aucune | Résumé de ce que `declarePasses` déclarerait à cette image (voir ci-dessous). Sans signature, le graphe est reconstruit à chaque image. |
+| `refreshPasses(graph)` | rien | Appelée à la place de `declarePasses` quand le graphe est gardé : y remettre ses textures importées qui changent d'une image à l'autre (`graph.setImportedTexture`). |
 | `frameEnded()` | rien | Fin de chaque `endFrame`, réussi ou non : oublier ce qui ne valait que pour l'image. |
 
 ## Garder le graphe d'une image à l'autre

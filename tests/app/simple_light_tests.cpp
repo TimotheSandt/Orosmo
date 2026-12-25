@@ -12,7 +12,14 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
+#include <orosmo/renderer/post_effects.hpp>
+#include <orosmo/renderer/render_graph.hpp>
+#include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/ssr.hpp>
+#include <orosmo/renderer/transparent_feature.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/ui/debug_tools.hpp>
 
@@ -75,7 +82,9 @@ struct Probe40 : Scene
             data<Steps40>().start(*this);
     }
     using Scene::ambientLight;
+    using Scene::areaLight;
     using Scene::cube;
+    using Scene::diskLight;
     using Scene::group;
     using Scene::model;
     using Scene::objects;
@@ -86,8 +95,6 @@ struct Probe40 : Scene
     using Scene::sphere;
     using Scene::spotLight;
     using Scene::sunLight;
-    using Scene::areaLight;
-    using Scene::diskLight;
 };
 
 app::ApplicationSettings settings40(rhi::Backend backend, const orosmo::core::IClock *clock, bool ui = false)
@@ -210,7 +217,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity sun{};
-            d.steps().start = [&sun](Scene &scene) {
+            d.steps().start = [&sun](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 s.cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
@@ -254,7 +262,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             Entity point{}, spot{}, ambient{}, own{};
             Group lamps;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 // A long range : hardly any falloff, each light shows well.
@@ -302,7 +311,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend, true);
             d.game.setDebugTools(true);
-            d.steps().start = [](Scene &scene) {
+            d.steps().start = [](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.sunLight({0.0f, -1.0f, 0.0f}).setName("sun").setActive(false);
                 s.spotLight({0.0f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}).setName("torch");
@@ -313,7 +323,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(tools != nullptr);
             const auto listed = tools->console().execute("objects");
             REQUIRE(listed.has_value());
-            const auto lineOf = [&listed](const std::string &name) {
+            const auto lineOf = [&listed](const std::string &name)
+            {
                 const std::size_t at = listed->find("\"" + name + "\"");
                 return at == std::string::npos ? std::string() : listed->substr(at, listed->find('\n', at) - at);
             };
@@ -337,7 +348,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity spot{}, sun{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 spot = s.spotLight({0.0f, 4.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 20.0f, Color::white, 1.0f, 100.0f).setName("torch");
@@ -393,7 +405,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity lamp{}, spot{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
@@ -409,7 +422,7 @@ TEST_SUITE("app/simple/gpu")
             lamp.setShadow(Shadow::Cast);
             const auto shadowed = d.picture();
             CHECK(d.light(lamp).castShadows);
-            CHECK(d.shadowViews() == 6); // the six faces of a cube
+            CHECK(d.shadowViews() == 6);                     // the six faces of a cube
             CHECK(darkerPixels(shadowed, unshadowed) > 100); // the cube's shadow on the ground, away from the lamp
             dump(shadowed, "point-shadow");
 
@@ -427,7 +440,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("M10-L4 soft shadows : off by default ; setSoftShadows widens the edge ; setSourceAngle 0 is the sharp picture ; refused values")
+    TEST_CASE(
+        "M10-L4 soft shadows : off by default ; setSoftShadows widens the edge ; setSourceAngle 0 is the sharp picture ; refused values")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -436,7 +450,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity sun{}, lamp{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 s.cube({.position = {0.0f, 3.0f, 0.0f}, .color = Color::grey}); // floating : a wide penumbra on the ground
@@ -491,7 +506,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity small{}, large{}, narrow{}, wide{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
@@ -545,7 +561,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
             Entity box{}, ball{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 box = s.cube({.position = {-1.5f, 0.0f, 0.0f}, .color = Color::grey});
                 ball = s.sphere({.position = {1.5f, 0.0f, 0.0f}, .color = Color::grey, .glow = {Color::blue, 2.0f}});
@@ -553,7 +570,8 @@ TEST_SUITE("app/simple/gpu")
                 s.placeCamera({0.0f, 0.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
             };
             d.start();
-            const auto mesh = [&d](Entity e) {
+            const auto mesh = [&d](Entity e)
+            {
                 const app::MeshRenderer *r = std::as_const(d.application->world()).get(e, d.application->components().mesh);
                 REQUIRE(r != nullptr);
                 return *r;
@@ -597,7 +615,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
             Entity lamp{};
-            d.steps().start = [&lamp](Scene &scene) {
+            d.steps().start = [&lamp](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 lamp = s.model(makePanel40({1.0f, 0.5f, 0.0f}));
                 s.ambientLight(0.0f);
@@ -634,7 +653,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             CHECK(d.game.bloom() == Bloom::Auto);
-            d.steps().start = [](Scene &scene) {
+            d.steps().start = [](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::orange});
@@ -669,6 +689,325 @@ TEST_SUITE("app/simple/gpu")
             (void)on;
         }
     }
+    TEST_CASE("G1451 half-resolution shadows : a lit spot narrower than the step between their samples keeps its shadow")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity lamp{};
+            Entity cover{};
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {60.0f, 1.0f, 60.0f}, .color = Color::white});
+                lamp = p.spotLight({0.0f, 2.5f, 0.0f}, {0.0f, -1.0f, 0.0f}, 10.0f, Color::white, 3.0f, 40.0f).setShadow(Shadow::Cast);
+                cover = p.cube({.position = {0.0f, 2.0f, 0.0f}, .size = {0.5f, 0.1f, 0.5f}, .color = Color::black});
+                p.placeCamera({0.0f, 30.0f, 40.0f}, {0.0f, 0.0f, 0.0f}); // about half a metre a pixel : the lit disk is one or two pixels
+            };
+            d.start();
+            int lit = 0;
+            for (int step = 0; step < 6; ++step)
+            {
+                const float x = 0.19f * static_cast<float>(step);
+                CAPTURE(x);
+                lamp.setPosition({x, 2.5f, 0.31f * x});
+                cover.setPosition({x, 2.0f, 0.31f * x});
+                cover.setShadow(Shadow::NoCast);
+                d.game.setShadowHalfResolution(false);
+                const auto open = d.picture();
+                dump(open, "g1451-open-" + std::to_string(step));
+                cover.setShadow(Shadow::Cast |
+                                Shadow::Dedicated); // its own picture reaches past the cone, unlike the ordinary one of the lamp
+                const auto whole = d.picture();
+                d.game.setShadowHalfResolution(true);
+                const auto half = d.picture();
+                lit = std::max(lit, largestDifference(open, whole));
+                CHECK(largestDifference(whole, half) <= 2);
+            }
+            CHECK(lit > 20); // the lamp does light the ground when nothing covers it
+            CHECK(d.game.error().empty());
+            CHECK(d.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1312 setShadowHalfResolution : off by default ; on, almost the same picture (soft edges a little different), its pass "
+              "before the scene ; five shadowed lights, a shape that receives none, contact shadows ; off, the picture of before")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows().setSoftShadows();
+            CHECK_FALSE(d.game.shadowHalfResolution());
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+                p.cube({.position = {0.0f, 0.5f, 0.0f}, .size = {0.8f, 1.0f, 0.8f}, .color = Color::grey});
+                p.sphere({.position = {1.3f, 0.5f, 0.6f}, .size = {1.0f, 1.0f, 1.0f}, .color = Color::red});
+                // Receives no shadow : the half resolution must not give it one.
+                p.cube({.position = {-1.5f, 0.05f, 0.8f}, .size = {1.2f, 0.1f, 1.2f}, .color = Color::green}).setShadow(Shadow::NoReceive);
+                p.sunLight({0.6f, -1.0f, -0.4f}, Color::white, 0.5f);
+                // Four more shadowed lights : the fifth of all has no channel and is computed whole.
+                for (const float x : {-2.0f, -0.7f, 0.7f, 2.0f})
+                    p.spotLight({x, 3.0f, 2.0f}, {-0.3f * x, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f).setShadow(Shadow::Cast);
+                p.ambientLight(0.1f);
+                p.placeCamera({0.0f, 2.6f, 4.2f}, {0.0f, 0.2f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::SceneRenderer &renderer = d.application->scene();
+            const auto passes = [&] { return renderer.renderGraph().executionOrder(); };
+            const auto whole = d.picture();
+            CHECK(d.shadowViews() >= 5);
+            CHECK(std::ranges::count(passes(), "shadow.half") == 0);
+
+            d.game.setShadowHalfResolution(true);
+            CHECK(d.game.shadowHalfResolution());
+            const auto half = d.picture();
+            dump(whole, std::string("g1312-whole-") + std::string(rhi::toString(backend)));
+            dump(half, std::string("g1312-half-") + std::string(rhi::toString(backend)));
+            const std::vector<std::string> order = passes();
+            const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+            CHECK(rank("shadow.half") < rank("scene"));
+            CHECK(rank("half.guide") < rank("scene"));
+            // A still scene keeps its shadow images (G1317) ; redrawn, they come before the half-resolution pass that reads them.
+            CHECK(std::ranges::count(order, "shadow.atlas") == 0);
+            d.application->shadows()->invalidate();
+            d.frames(1);
+            const std::vector<std::string> redrawn = passes();
+            const auto atlas = std::ranges::find(redrawn, "shadow.atlas");
+            REQUIRE(atlas != redrawn.end());
+            CHECK(atlas < std::ranges::find(redrawn, "shadow.half"));
+            CHECK(largestDifference(d.picture(), half) == 0);
+            std::size_t apart = 0;
+            for (std::size_t i = 0; i < whole.rgba.size(); i += 4)
+                apart += std::abs(int{whole.rgba[i + 1]} - int{half.rgba[i + 1]}) > 24 ? 1u : 0u;
+            INFO("largest difference ", largestDifference(whole, half), ", pixels more than 24/255 apart: ", apart);
+            CHECK(apart < whole.rgba.size() / 4 / 100); // under 1 %, in the soft edges
+            CHECK(largestDifference(whole, half) > 0);  // the shadows do come from the half-resolution pass
+
+            // Fast edges : no whole computation in the programs. Five shadowed lights : the shadows keep it (one has no channel).
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Fast);
+            CHECK((d.game.halfResolutionEdges() == HalfResolutionEdges::Fast));
+            const auto defined = [&](const char *name)
+            { return std::ranges::any_of(renderer.shaderDefines(), [name](const auto &define) { return define.first == name; }); };
+            const auto fast = d.picture();
+            CHECK(defined("OROSMO_HALF_FAST_EDGES"));
+            CHECK_FALSE(defined("OROSMO_SHADOW_HALF_ALL"));
+            std::size_t fastApart = 0;
+            for (std::size_t i = 0; i < whole.rgba.size(); i += 4)
+                fastApart += std::abs(int{whole.rgba[i + 1]} - int{fast.rgba[i + 1]}) > 24 ? 1u : 0u;
+            INFO("fast edges: pixels more than 24/255 apart: ", fastApart);
+            CHECK(fastApart < whole.rgba.size() / 4 / 50); // under 2 %
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Exact);
+            CHECK(largestDifference(d.picture(), half) == 0);
+
+            d.game.setShadowHalfResolution(false);
+            CHECK(largestDifference(d.picture(), whole) == 0);
+            CHECK(std::ranges::count(passes(), "shadow.half") == 0);
+
+            // Contact shadows stay computed for each pixel, on top of the half-resolution shadows.
+            orosmo::renderer::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            renderer.setDepthAsTextureEnabled(true);
+            orosmo::renderer::ShadowSettings settings = shadows->settings();
+            settings.contactShadows = true;
+            REQUIRE(shadows->setSettings(settings).has_value());
+            d.game.setShadowHalfResolution(true);
+            d.picture();
+            CHECK(shadows->settings().halfResolution);
+            CHECK(shadows->stats().contactShadows);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("G1450 contact shadows before the scene, with a glass and a blended object that are not in the depth prepass : no draw "
+              "refused ; the picture of the march in the scene ; a draw outside the prepass brings that march back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        namespace rd = orosmo::renderer;
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows().setSoftShadows().setShadowHalfResolution(true);
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+                for (int i = 0; i < 6; ++i)
+                    p.cube(
+                        {.position = {-1.5f + 0.6f * static_cast<float>(i), 0.06f, 0.6f}, .size = glm::vec3(0.12f), .color = Color::grey});
+                p.sphere({.position = {0.9f, 0.4f, 1.2f}, .size = glm::vec3(0.8f), .color = Color::white, .roughness = 0.05f})
+                    .setTransmission(1.0f, 1.5f);
+                p.sunLight({0.5f, -0.8f, 0.6f}, Color::white, 1.0f);
+                p.ambientLight(0.1f);
+                p.placeCamera({0.0f, 1.4f, 3.2f}, {0.0f, 0.1f, 0.4f});
+            };
+            d.start();
+            rd::SceneRenderer &renderer = d.application->scene();
+            auto feature = rd::TransparentFeature::create(d.application->renderContext());
+            REQUIRE(feature.has_value());
+            auto added = renderer.addFeature(std::move(*feature));
+            REQUIRE(added.has_value());
+            auto *transparent = static_cast<rd::TransparentFeature *>(*added);
+            auto data = rd::MeshBuilder(rd::MeshLayout::kColored).addBox(glm::vec3(0.3f), glm::vec4(0.2f, 0.5f, 0.9f, 1.0f)).build();
+            REQUIRE(data.has_value());
+            auto pane = rd::Mesh::create(d.application->device(), *data);
+            REQUIRE(pane.has_value());
+            pane->setPosition({-0.8f, 0.4f, 1.3f});
+            bool outside = false;
+            d.application->onRender(
+                [&](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+                {
+                    if (outside)
+                    {
+                        const auto nothing = [](rhi::CommandEncoder &, rhi::BindGroupHandle) -> orosmo::core::Result<> { return {}; };
+                        if (auto r = frame.scene.drawCustom(nothing); !r)
+                            return std::unexpected(r.error());
+                    }
+                    auto r = transparent->submit(frame.scene, *pane, {.alpha = 0.4f});
+                    return r ? orosmo::core::Result<>{} : std::unexpected(r.error());
+                });
+            const auto off = d.picture();
+            rd::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            rd::ShadowSettings settings = shadows->settings();
+            settings.contactShadows = true;
+            REQUIRE(shadows->setSettings(settings).has_value());
+            const auto mask = d.picture();
+            const auto ran = [&](const char *name) { return std::ranges::count(renderer.renderGraph().executionOrder(), name); };
+            CHECK(ran("transmission") == 1);
+            CHECK(ran("shadow.contact") == 1);
+            CHECK(d.game.error().empty());
+            outside = true;
+            d.frames(4);
+            const auto march = d.picture();
+            CHECK(ran("shadow.contact") == 0);
+            CHECK(ran("shadow.contact.depth") == 1);
+            CHECK(shadows->stats().contactShadows);
+            std::size_t contact = 0;
+            std::size_t apart = 0;
+            for (std::size_t i = 0; i < off.rgba.size(); i += 4)
+            {
+                contact += std::abs(int{off.rgba[i + 1]} - int{mask.rgba[i + 1]}) > 8 ? 1u : 0u;
+                apart += std::abs(int{march.rgba[i + 1]} - int{mask.rgba[i + 1]}) > 8 ? 1u : 0u;
+            }
+            MESSAGE(std::string(rhi::toString(backend)), ": ", contact, " pixels in a contact shadow, ", apart, " differ from the march");
+            CHECK(contact > 0);
+            CHECK(apart * 1000 < off.rgba.size() / 4); // the blended box marches in the half-resolution depth : a few pixels
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("G1315 setHalfResolutionEdges : an application's own choice is kept until the game asks ; with fast edges a fifth shadowed "
+              "light changes the programs before the picture that shows it")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows().setSoftShadows().setShadowHalfResolution(true);
+            d.steps().start = [&](Scene &s)
+            {
+                Probe40 &p = static_cast<Probe40 &>(s);
+                p.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+                p.cube({.position = {0.0f, 0.5f, 0.0f}, .size = {0.8f, 1.0f, 0.8f}, .color = Color::grey});
+                p.sunLight({0.6f, -1.0f, -0.4f}, Color::white, 0.5f);
+                for (const float x : {-2.0f, 0.0f, 2.0f})
+                    p.spotLight({x, 3.0f, 2.0f}, {-0.3f * x, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f).setShadow(Shadow::Cast);
+                p.placeCamera({0.0f, 2.6f, 4.2f}, {0.0f, 0.2f, 0.0f});
+            };
+            auto created = app::Application::create(d.game.settings());
+            REQUIRE(created.has_value());
+            d.application = std::move(*created);
+            orosmo::renderer::SceneRenderer &renderer = d.application->scene();
+            renderer.setHalfLightingEdges(orosmo::renderer::HalfLightingEdges::kFast); // the application's own
+            REQUIRE(d.game.attach(*d.application, "probe").has_value());
+            CHECK((renderer.halfLightingEdges() == orosmo::renderer::HalfLightingEdges::kFast));
+            // The definitions the programs of the picture are made with (frozen at `beginFrame`), read while it is drawn.
+            bool all = false;
+            d.application->onRender(
+                [&all](app::Application &, app::RenderFrame &frame) -> orosmo::core::Result<>
+                {
+                    const auto info = frame.scene.sceneDrawInfo();
+                    REQUIRE(info.has_value());
+                    all = std::ranges::any_of(info->defines, [](const auto &define) { return define.first == "OROSMO_SHADOW_HALF_ALL"; });
+                    return {};
+                });
+            d.picture();
+            CHECK(all); // the sun and three spot lights : a channel each
+
+            // A baked light whose data is loaded has no shadow of its own any more : no channel, nothing remembered.
+            d.application->lights().setBakedLighting(orosmo::renderer::BakedLightingState::kLoaded);
+            const Entity baked = d.scene().spotLight({0.7f, 3.0f, 2.0f}, {-0.2f, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f);
+            baked.setLightMode(LightMode::Baked);
+            d.frames(2);
+            CHECK(all);
+            baked.setActive(false);
+            d.frames(1);
+            d.application->lights().setBakedLighting(orosmo::renderer::BakedLightingState::kNone);
+            d.frames(1);
+            CHECK(all);
+
+            const Entity fifth = d.scene().spotLight({-0.7f, 3.0f, 2.0f}, {0.2f, -1.0f, -0.6f}, 50.0f, Color::white, 1.0f, 12.0f);
+            fifth.setShadow(Shadow::Cast);
+            d.frames(1);
+            CHECK_FALSE(all); // counted before the programs of that picture were chosen
+            fifth.setActive(false);
+            d.frames(2);
+            CHECK_FALSE(all); // sticky : no recompilation each time a light comes and goes
+
+            d.game.setHalfResolutionEdges(HalfResolutionEdges::Exact);
+            CHECK((renderer.halfLightingEdges() == orosmo::renderer::HalfLightingEdges::kExact));
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("G1304 bloom and tonemapping redone after the reflections added later : same picture, still last in the graph")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.setBloom(Bloom::On);
+            d.steps().start = [](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .glow = {Color::white, 4.0f}});
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 6.0f, 8.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto bloomed = d.picture();
+            REQUIRE(d.application->bloomActive());
+            // Réflexions ajoutées après le bloom (rendues éteintes) : le bloom et le tonemapping sont recréés AVANT d'être retirés
+            // (G1304), puis remis après elles, mêmes réglages et même état : l'image ne change pas.
+            auto ssr = d.application->enableReflections();
+            INFO((ssr ? std::string() : ssr.error().message));
+            REQUIRE(ssr.has_value());
+            const std::vector<std::string> names = d.application->scene().featureNames();
+            const auto at = [&](const char *name) { return std::find(names.begin(), names.end(), name) - names.begin(); };
+            REQUIRE(at(orosmo::renderer::SsrFeature::kName) < static_cast<std::ptrdiff_t>(names.size()));
+            CHECK(at(orosmo::renderer::SsrFeature::kName) < at(orosmo::renderer::BloomFeature::kName));
+            CHECK(at(orosmo::renderer::BloomFeature::kName) < at(orosmo::renderer::TonemapFeature::kName));
+            CHECK(at(orosmo::renderer::TonemapFeature::kName) < static_cast<std::ptrdiff_t>(names.size()));
+            CHECK(largestDifference(bloomed, d.picture()) <= 1);
+            CHECK(d.application->bloomActive());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
     TEST_CASE("REN-42 areaLight and diskLight : light from a surface, one side ; size and sides ; refused values ; a shadow")
     {
         REQUIRE_GPU_ALLOWED();
@@ -678,7 +1017,8 @@ TEST_SUITE("app/simple/gpu")
             Driven40 d(backend);
             d.game.enableShadows();
             Entity panel{}, disk{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
                 panel = s.areaLight({0.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 3.0f, 1.0f, Color::white, 2.0f, 100.0f).setName("panel");
@@ -738,6 +1078,222 @@ TEST_SUITE("app/simple/gpu")
             panel.setActive(false);
             d.frames(3);
             CHECK(d.shadowViews() == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE(
+        "G1364 area lights without a shadow are computed in their own loop : same picture as in the common loop, where a shadowed one "
+        "stays (G1400)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity panel{};
+            d.steps().start = [&](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}, .color = Color::grey});
+                panel = s.areaLight({-2.0f, 2.0f, 0.0f}, {0.2f, -1.0f, 0.0f}, 3.0f, 0.3f, Color::white, 10.0f, 100.0f);
+                s.diskLight({3.0f, 3.0f, -2.0f}, {0.0f, -1.0f, 0.0f}, 0.5f, Color::white, 8.0f, 100.0f).setShadow(Shadow::NoCast);
+                s.pointLight({0.0f, 2.0f, 4.0f}, Color::white, 0.3f, 20.0f);
+                s.cube({.position = {2.5f, 1.0f, 3.0f},
+                        .size = {1.0f, 1.0f, 1.0f},
+                        .color = Color::black,
+                        .glow = {Color{1.0f, 0.5f, 0.2f, 1.0f}, 3.0f, true}})
+                    .setShadow(Shadow::NoCast); // nothing in the panel's light : its shadow changes nothing
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 10.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto apart = [&]
+            {
+                return std::ranges::any_of(d.application->scene().shaderDefines(),
+                                           [](const auto &define) { return define.first == "OROSMO_AREA_LIGHTS_UNSHADOWED"; });
+            };
+            const auto common = d.picture(); // the panel asks for a shadow : it stays in the loop of the other lights
+            CHECK_FALSE(apart());
+            panel.setShadow(Shadow::NoCast);
+            const auto alone = d.picture();
+            CHECK(apart());
+            CHECK(largestDifference(common, alone) <= 1);
+            std::size_t lit = 0;
+            for (std::size_t i = 1; i < alone.rgba.size(); i += 4)
+                lit += alone.rgba[i] > 40 ? 1u : 0u;
+            CHECK(lit > 200); // the lights are there : the two pictures are not both dark
+            panel.setShadow(Shadow::Cast);
+            CHECK(largestDifference(d.picture(), common) == 0);
+            CHECK_FALSE(apart());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE(
+        "G1400 a shadowed area light beside others that have none : its shadow is seen, the same with half-resolution shadows (its "
+        "own channel) and beyond four shadowed lights ; G1380 setAreaLightHalfResolution : on by default, almost the same picture off")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            CHECK(d.game.areaLightHalfResolution());
+            d.game.enableShadows().setSoftShadows().setAreaLightHalfResolution(false);
+            Entity panel{};
+            d.steps().start = [&](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey});
+                s.cube({.position = {-1.0f, 0.8f, 0.0f}, .size = {1.2f, 0.2f, 1.2f}, .color = Color::white}); // under the panel
+                panel = s.areaLight({-1.0f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.6f, 0.4f, Color::white, 14.0f, 40.0f);
+                s.diskLight({2.5f, 2.0f, -1.5f}, {0.0f, -1.0f, 0.0f}, 0.4f, Color::blue, 8.0f, 40.0f).setShadow(Shadow::NoCast);
+                s.areaLight({2.0f, 1.5f, 2.0f}, {0.0f, -1.0f, 0.2f}, 2.0f, 0.2f, Color::red, 5.0f, 40.0f).setShadow(Shadow::NoCast);
+                s.ambientLight(0.02f);
+                s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::SceneRenderer &renderer = d.application->scene();
+            renderer.setHalfAreaMinimum({.alone = 1, .shared = 1}); // the tile from the first light on (G1422)
+            const auto defined = [&](const char *name)
+            { return std::ranges::any_of(renderer.shaderDefines(), [name](const auto &define) { return define.first == name; }); };
+            const auto passes = [&](const char *name) { return std::ranges::count(renderer.renderGraph().executionOrder(), name); };
+            const auto farApart = [](const auto &a, const auto &b, int limit)
+            {
+                std::size_t count = 0;
+                for (std::size_t i = 0; i < a.rgba.size(); i += 4)
+                    count += std::abs(int{a.rgba[i]} - int{b.rgba[i]}) > limit ||
+                                     std::abs(int{a.rgba[i + 1]} - int{b.rgba[i + 1]}) > limit ||
+                                     std::abs(int{a.rgba[i + 2]} - int{b.rgba[i + 2]}) > limit
+                                 ? 1u
+                                 : 0u;
+                return count;
+            };
+            const auto whole = d.picture(); // the panel in the common loop, the two others in their own
+            const std::size_t pixels = whole.rgba.size() / 4;
+            CHECK(d.shadowViews() >= 1);
+            CHECK_FALSE(defined("OROSMO_AREA_LIGHTS_UNSHADOWED"));
+            panel.setShadow(Shadow::NoCast);
+            const auto noShadow = d.picture();
+            CHECK(defined("OROSMO_AREA_LIGHTS_UNSHADOWED"));
+            CHECK(farApart(whole, noShadow, 10) > pixels / 100); // the shadow of the slab
+            panel.setShadow(Shadow::Cast);
+
+            // Half-resolution shadows : every area light in one loop, the shadow of the panel read in its channel.
+            d.game.setShadowHalfResolution(true);
+            const auto half = d.picture();
+            CHECK(defined("OROSMO_SHADOW_HALF_ALL"));
+            INFO("half-resolution shadows: largest difference ", largestDifference(whole, half),
+                 ", more than 24/255 apart: ", farApart(whole, half, 24));
+            CHECK(farApart(whole, half, 24) < pixels / 100);
+            CHECK(farApart(half, noShadow, 10) > pixels / 100);
+
+            // And the lights that have none at half resolution too : the shadowed one is still computed whole.
+            d.game.setAreaLightHalfResolution(true);
+            CHECK(d.game.areaLightHalfResolution());
+            const auto both = d.picture();
+            CHECK(passes("area.half") == 1);
+            INFO("half-resolution area lights: largest difference ", largestDifference(half, both));
+            CHECK(largestDifference(half, both) <= 8);
+            CHECK(farApart(half, both, 2) < pixels / 100);
+            CHECK(largestDifference(half, both) > 0); // they do come from the tile
+
+            // Full-resolution shadows, the tile alone.
+            d.game.setShadowHalfResolution(false);
+            const auto alone = d.picture();
+            CHECK(passes("shadow.half") == 0);
+            CHECK(passes("area.half") == 1);
+            CHECK(largestDifference(whole, alone) <= 8);
+            CHECK(farApart(whole, alone, 2) < pixels / 100);
+
+            // Every area light shadowed : no pass left. Then the settings off again : the picture of the start.
+            d.game.setAreaLightHalfResolution(false);
+            CHECK(largestDifference(d.picture(), whole) == 0);
+            CHECK(passes("area.half") == 0);
+
+            // Five shadowed lights : more than the channels, the panel goes back to the common loop. Unlit spots : the same picture.
+            for (const float x : {-1.5f, -0.5f, 0.5f, 1.5f})
+                d.scene().spotLight({x, 3.0f, 2.0f}, {0.0f, -1.0f, 0.0f}, 30.0f, Color::black, 1.0f, 12.0f).setShadow(Shadow::Cast);
+            d.game.setShadowHalfResolution(true);
+            const auto five = d.picture();
+            CHECK_FALSE(defined("OROSMO_SHADOW_HALF_ALL"));
+            CHECK(farApart(whole, five, 24) < pixels / 100);
+            CHECK(farApart(five, noShadow, 10) > pixels / 100);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE(
+        "G1380 setAreaLightHalfResolution without enableShadows : an area light that asks for a shadow has none drawn : it is computed "
+        "at half resolution")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            Entity panel{};
+            d.steps().start = [&](Scene &scene)
+            {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey});
+                panel = s.areaLight({-1.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 2.0f, 0.4f, Color::white, 10.0f, 40.0f);
+                s.ambientLight(0.02f);
+                s.placeCamera({0.0f, 6.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            CHECK(d.application->scene().halfAreaLights());                       // on by default : nothing was asked for
+            d.application->scene().setHalfAreaMinimum({.alone = 1, .shared = 1}); // the tile from the first light on (G1422)
+            CHECK_FALSE(d.application->lights().realtimeShadows());               // known before the first picture
+            // Asked for in the component itself : the simple API asks for nothing without enableShadows.
+            d.application->world().get(panel, d.application->components().light)->castShadows = true;
+            const auto passes = [&] { return std::ranges::count(d.application->scene().renderGraph().executionOrder(), "area.half"); };
+            const auto half = d.picture();
+            CHECK(passes() == 1);
+            CHECK(channel(half, 48, 64, 1) > 40); // lit
+            panel.setActive(false);
+            d.frames(2);
+            CHECK(passes() == 1); // kept for a while : a light that blinks does not change the programs
+            d.frames(static_cast<int>(orosmo::renderer::SceneRenderer::kHalfAreaKeptFrames));
+            CHECK(passes() == 0); // no area light any more : nothing to compute
+            panel.setActive(true);
+            d.game.setAreaLightHalfResolution(false);
+            const auto whole = d.picture();
+            CHECK(passes() == 0);
+            CHECK(largestDifference(half, whole) <= 8);
+
+            // A shadow plugin added later by the program, not by the settings : the area light has its shadow again (review of #201).
+            CHECK_FALSE(d.application->lights().realtimeShadows());
+            auto shadows = orosmo::renderer::ShadowFeature::create(d.application->renderContext(), {});
+            REQUIRE(shadows.has_value());
+            (*shadows)->setLights(&d.application->lights());
+            REQUIRE(d.application->scene().addFeature(std::move(*shadows)).has_value());
+            d.frames(1);
+            CHECK(d.application->lights().realtimeShadows());
+            CHECK(d.application->lights().areaLightShadows());
+            d.application->scene().removeFeature("shadows");
+            d.frames(1);
+            CHECK_FALSE(d.application->lights().realtimeShadows());
+
+            // A second game refused by an application that already runs one leaves its setting alone ; `detach` gives back the
+            // application's own.
+            Game second(settings40(backend, &d.clock, false));
+            second.addScene<Probe40>("probe");
+            second.setAreaLightHalfResolution(true);
+            CHECK_FALSE(second.attach(*d.application, "probe").has_value());
+            CHECK_FALSE(d.application->scene().halfAreaLights());
+            d.game.detach();
+            d.application->scene().setHalfAreaLights(true); // the application's own
+            d.game.setAreaLightHalfResolution(false);
+            REQUIRE(d.game.attach(*d.application, "probe").has_value());
+            CHECK_FALSE(d.application->scene().halfAreaLights());
+            d.game.detach();
+            CHECK(d.application->scene().halfAreaLights());
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

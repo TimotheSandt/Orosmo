@@ -75,11 +75,16 @@ saute aussi le test qui en dépend, en le disant.
 make check
 ```
 
-Lance `check-repo` (binaires suivis, collisions de casse, CRLF), `check-layers` (dépendances entre couches), `check-api`
+Lance `check-repo` (binaires suivis, collisions de casse, CRLF, marqueurs de conflit de fusion), `check-layers` (dépendances entre couches), `check-api`
 (isolation des API graphiques) et `check-headers` (chaque en-tête public se compile seul). Détail :
 [Couches et modules](/interne/couches/#contrôles-automatiques).
 
-Formatage : `sh tools/format_sources.sh` (clang-format requis).
+Formatage : `sh tools/format_sources.sh` formate tout `include/`, `src/` et `tests/` (clang-format requis) ;
+`sh tools/format_sources.sh --check [--base <rev>] [fichiers]` vérifie sans rien écrire (code 1 si un fichier est à formater,
+2 si clang-format manque). Tout l'arbre est formaté par clang-format 19.1.1 depuis le reformatage de M10 bis (G1260) : la CI
+vérifie tous les fichiers et bloque la PR si l'un d'eux ne l'est pas. Prenez la même version majeure (19 ; Ubuntu 24.04 :
+`apt install clang-format-19`), une autre version peut formater autrement. Avec `--base <rev>`, seules les lignes changées
+depuis `<rev>` comptent ; pour formater seulement ces lignes : `git clang-format --binary clang-format-19 <rev>`.
 
 ## Images de référence
 
@@ -100,12 +105,13 @@ python3 tools/compare_png.py docs/BASELINE/reference/scene-opengl-demo-1280x720.
 | `--diff-out FICHIER` | — | Image des écarts : noir = identique, rouge = écart amplifié. |
 
 Le script sort avec 1 si les tailles diffèrent ou si la limite est dépassée (ligne `DIFFERENT`), 0 sinon. Les références
-sont dans `docs/BASELINE/reference/` (scène de la démo, ombres, post-traitements, scène mixte). La tolérance 8 / 2 % est
-celle de llvmpipe contre un GPU matériel.
+sont dans `docs/BASELINE/reference/` (scène de la démo, ombres, post-traitements, scène mixte, éclairage avancé). La tolérance 8 / 2 % est
+celle de llvmpipe contre un GPU matériel. En CI (tâche « Linux x64 (build, checks, capture) »), la comparaison de
+`scene-opengl-demo` est bloquante, comme celles de `make demo-capture`.
 
 | Commande | Effet |
 | --- | --- |
-| `make demo-capture` | Captures sans fenêtre de la démo (HUD, chaque onglet, thèmes, menus, post-traitements, scène animée) ; compare les post-traitements, la scène mixte et l'ombre tramée à leurs références. |
+| `make demo-capture` | Captures sans fenêtre de la démo (HUD, chaque onglet, thèmes, menus, post-traitements, scène animée) ; compare les ombres, la scène mixte, l'éclairage avancé (`--scene lighting`), les post-traitements, l'ombre tramée et l'anneau de focus à leurs références. |
 | `make demo-vulkan-check` | `tools/demo_parity.py` : chaque cas en OpenGL puis en Vulkan, `scene.png` et `ui.png` comparés, et 0 message de validation Vulkan exigé. `FULL=1` ajoute les cas de `demo-capture`. |
 
 Les mesures de performance comparées se font avec `tools/perf_compare.py` ([Mesurer](/guides/noyau/profilage/)). Le coût GPU de
@@ -122,18 +128,31 @@ Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance
 
 | Tâche | Contenu |
 | --- | --- |
-| Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
+| Format (clang-format 19) | clang-format 19 (paquet d'Ubuntu 24.04, 19.1.1) sur tous les fichiers C++ de `include/`, `src/` et `tests/` : `sh tools/format_sources.sh --check --clang-format clang-format-19`. Bloquant depuis le reformatage de l'arbre (G1260, A164 point 3) : un fichier mal formaté fait échouer le run ; pas encore un contrôle requis des règles de branche. Sauté pour un changement de documentation seule. |
+| Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make demo-vulkan-check` (parité Vulkan / OpenGL, validation Vulkan à zéro message), `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
 | Linux x64 (tests build), puis (tests, …) | L'exécutable des tests (release) est compilé **une fois**, publié en artefact, puis lancé en cinq parties parallèles (Mesa llvmpipe et lavapipe sous Xvfb) ; la tâche « Linux x64 (build, tests, checks, capture) » n'est verte que si tout l'est. |
 | Linux x64 ASan + UBSan | Même schéma : une compilation sous sanitizers, les mêmes cinq parties ; « Linux x64 (ASan + UBSan tests) » agrège. |
 | Linux x64 TSan | `make demo-test-unit SANITIZE=thread`. |
 | Linux arm64 | Build debug et `make demo-test`, d'un seul tenant (~35 min) : sur les PR vers `dev` ou `main`, les poussées sur `dev` et à la demande seulement (pas sur les PR vers un jalon). Contrôle requis de `main` : une PR vers `main` l'exécute (sauf contenu déjà validé par un push `dev` ou docs seules ; après un changement de base, fermer puis rouvrir la PR). |
 | Windows x64 (MinGW), macOS arm64 | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
 | macOS x64 (Intel) | Comme macOS arm64, sur les poussées sur `dev` et à la demande seulement (pas sur les PR) ; `main` est couvert par `build-engine.yml`. |
+| Linux x64 clang 19 | Build debug et compilation des tests (release, sans les lancer) avec clang 19 du paquet d'Ubuntu 24.04 (`clang-19`), `-Werror` : le code propre à Linux, que macOS ne compile pas, passe aussi par clang. Poussées sur `dev` et à la demande seulement, jamais sur les PR ; bloquant (un échec rend le run rouge) depuis ses premiers passages verts, mais pas un contrôle requis. |
 
 Les cinq parties sont décrites une seule fois dans `.github/test-parts.json` (filtres doctest `--test-suite`, `--test-case` et
 leurs `-exclude`) : `renderer/*` en deux, les autres suites, puis `app/simple/gpu` en deux. Avant de publier l'exécutable,
 `tools/check_test_parts.py` liste les cas avec les filtres de chaque partie et échoue si un cas n'est dans aucune partie ou dans
 deux : une nouvelle suite ne peut pas être oubliée.
+
+### Rapports de performance
+
+`.github/workflows/perf.yml`, à chaque poussée sur `dev` et sur `main` et à la demande (jamais sur une PR ; pas pour une poussée
+qui ne change que le site ou du Markdown) : build release, puis `tools/ci-perf-reports.sh` écrit le rapport `--perf-report` de
+six configurations de la démo (`default` sans interface et avec le HUD, `mixed`, `valley`, `anim`, `lighting`), sous OpenGL
+(llvmpipe) et Vulkan (lavapipe), sans fenêtre, en 1280 × 720. Les tableaux de `tools/perf_report.py` s'affichent sur la page du
+run ; les JSON sont dans l'artefact `perf-reports-linux-x64-mesa` (90 jours). **Aucun seuil** : la tâche n'échoue que si la démo
+plante ou n'écrit pas son rapport. Les temps viennent du processeur du runner, qui change d'un run à l'autre : on les compare
+entre runs de ce workflow, à processeur égal, jamais avec les budgets mesurés sur un vrai GPU (`docs/PERF_BUDGETS.md`, section
+« Rapports de la CI »). En local : `make all-release && sh tools/ci-perf-reports.sh build/perf-reports`.
 
 ### Caches
 
@@ -151,8 +170,8 @@ même version de Mesa et `LIBGL_ALWAYS_SOFTWARE=1`. Le GPU, le pilote et les mes
 
 ## Limites
 
-- La comparaison OpenGL/Vulkan est automatisée (`make demo-vulkan-check`), mais une seule référence OpenGL sert aux deux
-  backends et la comparaison ne fait partie ni de `make demo-test` ni de la CI.
+- La comparaison OpenGL/Vulkan est automatisée (`make demo-vulkan-check`, lancée par la CI Linux), mais une seule référence
+  OpenGL sert aux deux backends et la comparaison ne fait pas partie de `make demo-test`.
 - Les tests graphiques et les captures ne tournent en CI que sous Linux.
 - Metal n'est pas testé (backend absent).
 

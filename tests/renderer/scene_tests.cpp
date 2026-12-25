@@ -13,6 +13,7 @@
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -68,8 +69,8 @@ rd::MeshData triangleData(const std::array<float, 3> &color)
 {
     rd::MeshData d;
     // position, normale, couleur
-    d.vertices = {-3, -3, -1, 0, 0, 1, color[0], color[1], color[2],  //
-                  3,  -3, -1, 0, 0, 1, color[0], color[1], color[2],  //
+    d.vertices = {-3, -3, -1, 0, 0, 1, color[0], color[1], color[2], //
+                  3,  -3, -1, 0, 0, 1, color[0], color[1], color[2], //
                   0,  3,  -1, 0, 0, 1, color[0], color[1], color[2]};
     d.indices = {0, 1, 2};
     d.attributeSizes = {3, 3, 3};
@@ -123,7 +124,7 @@ TEST_SUITE("renderer/camera")
         CHECK(depthAt(depthCam, 0.5f) == doctest::Approx(1.0f));
         CHECK(depthAt(depthCam, 100.0f) == doctest::Approx(0.0f).epsilon(1e-6));
         CHECK(depthAt(depthCam, 10.0f) > depthAt(depthCam, 20.0f)); // le plus proche a la plus grande profondeur
-        rd::Camera infinite; // défaut : plan lointain infini
+        rd::Camera infinite;                                        // défaut : plan lointain infini
         infinite.setNearPlane(0.5f);
         CHECK_FALSE(std::isfinite(infinite.farPlane()));
         CHECK(depthAt(infinite, 0.5f) == doctest::Approx(1.0f));
@@ -149,7 +150,6 @@ TEST_SUITE("renderer/camera")
             CHECK(relative[c] == doctest::Approx(world[c]).epsilon(1e-5));
         }
         CHECK(camera.data(true).position[0] == 0.0f);
-
     }
 
     TEST_CASE("Camera: movement and rotation; the pitch cannot go within 10 degrees of the vertical")
@@ -429,7 +429,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("A63: setRenderIntoOutput draws the scene straight into the output (no upscale pass, same pixels) only when nothing else needs the scene target")
+    TEST_CASE("A63: setRenderIntoOutput draws the scene straight into the output (no upscale pass, same pixels) only when nothing else "
+              "needs the scene target")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -462,7 +463,8 @@ TEST_SUITE("renderer/scene")
                     });
             };
             auto order = [&]() { return scene.renderer->renderGraph().executionOrder(); };
-            auto has = [](const std::vector<std::string> &passes, const char *name) { return std::find(passes.begin(), passes.end(), name) != passes.end(); };
+            auto has = [](const std::vector<std::string> &passes, const char *name)
+            { return std::find(passes.begin(), passes.end(), name) != passes.end(); };
 
             CHECK_FALSE(scene.renderer->renderIntoOutput()); // désactivé par défaut
             const TextureHandle copied = scene.output(8, 8);
@@ -493,7 +495,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: render scale shrinks the scene target and upscales into the full-size output; modes and passes are extension points")
+    TEST_CASE("SceneRenderer: render scale shrinks the scene target and upscales into the full-size output; modes and passes are extension "
+              "points")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -536,7 +539,8 @@ TEST_SUITE("renderer/scene")
             {
                 int calls = 0;
                 std::string name() const noexcept override { return "recording"; }
-                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &source, const rd::UpscaleTarget &destination) override
+                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &source,
+                                               const rd::UpscaleTarget &destination) override
                 {
                     ++calls;
                     CHECK(source.width() == 8);
@@ -612,11 +616,15 @@ TEST_SUITE("renderer/scene")
             {
                 std::string name() const noexcept override { return "temporal"; }
                 rd::UpscaleRequirements requirements() const noexcept override { return {.needsJitter = true, .needsHistory = true}; }
-                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override { return {}; }
+                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override
+                {
+                    return {};
+                }
             };
             scene.renderer->registerUpscaleMode(std::make_unique<TemporalMode>());
             REQUIRE(scene.renderer->setActiveUpscaleMode("temporal"));
-            scene.renderer->setUpscalingEnabled(true); // un mode n'est exécuté (et ne reçoit le jitter) que si la mise à l'échelle est active
+            scene.renderer->setUpscalingEnabled(
+                true); // un mode n'est exécuté (et ne reçoit le jitter) que si la mise à l'échelle est active
             scene.renderer->setOutputResolution(8, 4);
             scene.renderer->setMotionVectorsEnabled(true);
             scene.renderer->setDepthAsTextureEnabled(true);
@@ -642,7 +650,7 @@ TEST_SUITE("renderer/scene")
             CHECK(scene.renderer->sceneTarget().info().depthSampled);
             frame();
             CHECK(scene.renderer->cameraJitter().x != 0.0f); // image suivante : Halton(2, 2) = 0,25
-            scene.renderer->setCameraJitter({0.0f, 0.0f}); // manuel
+            scene.renderer->setCameraJitter({0.0f, 0.0f});   // manuel
             CHECK((scene.renderer->jitterMode() == rd::SceneRenderer::JitterMode::kManual));
             frame();
             CHECK(scene.renderer->cameraJitter() == glm::vec2(0.0f));
@@ -667,7 +675,7 @@ TEST_SUITE("renderer/scene")
             CHECK((tests::errorOf(scene.renderer->drawMesh(*mesh, camera)) == ErrorCode::kInvalidArgument)); // hors image
             CHECK((tests::errorOf(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}})) == ErrorCode::kInvalidArgument));
             REQUIRE(scene.renderer->beginFrame(*encoder, {.clearColor = {0, 1, 0, 1}}).has_value());
-            CHECK((tests::errorOf(scene.renderer->beginFrame(*encoder)) == ErrorCode::kInvalidArgument)); // déjà ouverte
+            CHECK((tests::errorOf(scene.renderer->beginFrame(*encoder)) == ErrorCode::kInvalidArgument));    // déjà ouverte
             CHECK((tests::errorOf(scene.renderer->drawMesh(*mesh, camera)) == ErrorCode::kInvalidArgument)); // pas de programme
             REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
             REQUIRE(scene.gpu->submit(std::move(encoder)).has_value());
@@ -691,7 +699,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: upscale modes are initialized before activation and shut down when replaced; a refusal keeps the active mode; a mode does not run while upscaling is disabled (G99)")
+    TEST_CASE("SceneRenderer: upscale modes are initialized before activation and shut down when replaced; a refusal keeps the active "
+              "mode; a mode does not run while upscaling is disabled (G99)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -759,7 +768,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: frame generation reads the PREVIOUS image as history, resets it on the first frame, exposes its output; an unsupported mode is refused (G99)")
+    TEST_CASE("SceneRenderer: frame generation reads the PREVIOUS image as history, resets it on the first frame, exposes its output; an "
+              "unsupported mode is refused (G99)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -778,7 +788,8 @@ TEST_SUITE("renderer/scene")
                 bool isSupported(const rhi::Capabilities &) const noexcept override { return supported; }
                 bool initialize(rhi::Device &) override { return true; }
                 void shutdown() override { ++shutdowns; }
-                orosmo::core::Result<> generateFrame(rd::FrameContext &context, const rd::FrameGenerationInput &input, rd::FrameGenerationOutput &output) override
+                orosmo::core::Result<> generateFrame(rd::FrameContext &context, const rd::FrameGenerationInput &input,
+                                                     rd::FrameGenerationOutput &output) override
                 {
                     hadPrevious = !input.previousColor.isNull();
                     reset = input.resetHistory;
@@ -878,7 +889,8 @@ TEST_SUITE("renderer/scene")
             std::stringstream vs;
             vs << meshVs.rdbuf();
             dir.write("m.vert", vs.str());
-            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec3 normal;\nlayout(location = 1) in vec3 crntPos;\nlayout(location = 2) in vec3 color;\n"
+            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec3 normal;\nlayout(location = 1) in vec3 "
+                                "crntPos;\nlayout(location = 2) in vec3 color;\n"
                                 "layout(push_constant) uniform Push { int wire; int pad0; int pad1; int pad2; vec4 tint; } pc;\n"
                                 "layout(location = 0) out vec4 FragColor;\nvoid main() { FragColor = pc.tint; }\n");
             auto program = scene.library->loadGraphics(dir.path / "m.vert", dir.path / "m.frag");
@@ -909,7 +921,8 @@ TEST_SUITE("renderer/scene")
             CHECK(drawWithTint({1, 0, 0, 1}) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
 
             // Nouvelle révision : plus de push constants et une interface qui ne se lie plus (vec4 au lieu de vec3).
-            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec4 normal;\nlayout(location = 0) out vec4 FragColor;\nvoid main() { FragColor = normal; }\n");
+            dir.write("m.frag", "#version 450\nlayout(location = 0) in vec4 normal;\nlayout(location = 0) out vec4 FragColor;\nvoid main() "
+                                "{ FragColor = normal; }\n");
             REQUIRE(scene.library->pollHotReload() == 1);
             CHECK((*program)->reflection().pushConstantSize == 0u);
             // L'ancien pipeline continue ; ses constantes doivent être celles de CE dessin (vert), pas celles du précédent (rouge).
@@ -918,7 +931,61 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: the first SUPPORTED mode of a name is chosen; a failing end of frame leaves no stale generated image nor history")
+    TEST_CASE("G1462 a reloaded program that no longer links: the draws keep their last pipeline, one by one, instead of failing the frame")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Scene scene(backend);
+            REQUIRE(scene.gpu.device);
+            tests::TempDir dir("engine_scene_merge_reload");
+            std::ifstream meshVs(shaderDir() / "mesh.vert");
+            std::stringstream vs;
+            vs << meshVs.rdbuf();
+            dir.write("m.vert", vs.str());
+            dir.write("m.frag", "#version 450\nlayout(location = 2) in vec3 color;\nlayout(location = 0) out vec4 FragColor;\n"
+                                "void main() { FragColor = vec4(color, 1.0); }\n");
+            auto program = scene.library->loadGraphics(dir.path / "m.vert", dir.path / "m.frag");
+            REQUIRE(program.has_value());
+            std::vector<rd::Mesh> meshes;
+            for (int i = 0; i < 12; ++i)
+            {
+                auto mesh = i == 0 ? rd::Mesh::create(*scene.gpu.device, triangleData({0, 1, 0})) : meshes.front().share("copy");
+                REQUIRE(mesh.has_value());
+                mesh->setProgram(*program);
+                meshes.push_back(std::move(*mesh));
+            }
+            rd::Camera camera;
+            camera.setAspect(4, 4);
+            camera.setFarPlane(100.0f);
+            const TextureHandle out = scene.output(4, 4);
+            scene.renderer->setOutputResolution(4, 4);
+            const auto draw = [&](std::size_t count)
+            {
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(scene.renderer->beginFrame(e).has_value());
+                        REQUIRE(scene.renderer->setCamera(camera).has_value());
+                        for (std::size_t i = 0; i < count; ++i)
+                        {
+                            REQUIRE(scene.renderer->drawMesh(meshes[i], camera).has_value());
+                        }
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
+                    });
+                return rgba(scene.gpu.pixel(out, 2, 2));
+            };
+            const std::array<std::uint8_t, 4> green{0, 255, 0, 255};
+            CHECK(draw(1) == green); // trop peu pour regrouper : la variante à table n'existe pas encore
+            dir.write("m.frag", "#version 450\nlayout(location = 2) in vec4 color;\nlayout(location = 0) out vec4 FragColor;\n"
+                                "void main() { FragColor = color.grba; }\n");
+            REQUIRE(scene.library->pollHotReload() == 1);
+            CHECK(draw(meshes.size()) == green);
+            CHECK(scene.renderer->mergedDrawCount() == 0);
+        }
+    }
+
+    TEST_CASE(
+        "SceneRenderer: the first SUPPORTED mode of a name is chosen; a failing end of frame leaves no stale generated image nor history")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -935,7 +1002,10 @@ TEST_SUITE("renderer/scene")
                     ++inits;
                     return true;
                 }
-                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override { return {}; }
+                orosmo::core::Result<> upscale(rd::FrameContext &, const rd::RenderTarget &, const rd::UpscaleTarget &) override
+                {
+                    return {};
+                }
             };
             auto unsupported = std::make_unique<Named>();
             unsupported->supported = false;
@@ -957,7 +1027,8 @@ TEST_SUITE("renderer/scene")
                 bool isSupported(const rhi::Capabilities &) const noexcept override { return true; }
                 bool initialize(rhi::Device &) override { return true; }
                 void shutdown() override {}
-                orosmo::core::Result<> generateFrame(rd::FrameContext &, const rd::FrameGenerationInput &input, rd::FrameGenerationOutput &output) override
+                orosmo::core::Result<> generateFrame(rd::FrameContext &, const rd::FrameGenerationInput &input,
+                                                     rd::FrameGenerationOutput &output) override
                 {
                     reset = input.resetHistory;
                     hadPrevious = !input.previousColor.isNull();
@@ -988,12 +1059,12 @@ TEST_SUITE("renderer/scene")
             REQUIRE(frame());
             CHECK(flaky->hadPrevious); // historique écrit à l'image 1
             flaky->fail = true;
-            CHECK_FALSE(frame()); // l'image 3 échoue avant d'écrire l'historique
+            CHECK_FALSE(frame());                             // l'image 3 échoue avant d'écrire l'historique
             CHECK(scene.renderer->generatedFrame().isNull()); // pas le handle d'une image précédente
             flaky->fail = false;
             REQUIRE(frame());
             CHECK_FALSE(flaky->hadPrevious); // l'historique n'a pas été écrit à l'image 3 : pas d'image précédente valide...
-            CHECK(flaky->reset);              // ...et une réinitialisation est signalée
+            CHECK(flaky->reset);             // ...et une réinitialisation est signalée
 
             // Échec APRÈS la passe « history » (plugin dont la passe s'exécute ensuite) : la copie a réussi, mais l'image a échoué :
             // l'historique n'est pas publié comme « image précédente ».
@@ -1004,8 +1075,7 @@ TEST_SUITE("renderer/scene")
                 orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
                 {
                     builder.graph()
-                        .addPass("late.failure", rd::PassType::kGeneric,
-                                 [this](rd::RenderPassContext &) -> orosmo::core::Result<>
+                        .addPass("late.failure", rd::PassType::kGeneric, [this](rd::RenderPassContext &) -> orosmo::core::Result<>
                                  { return fail ? orosmo::core::makeError(ErrorCode::kUnknown, "late") : orosmo::core::Result<>{}; })
                         .sideEffect();
                     return {};
@@ -1029,7 +1099,8 @@ TEST_SUITE("renderer/scene")
         }
     }
 
-    TEST_CASE("SceneRenderer: a mesh drawn twice in one frame keeps both poses; transparents stay out of the depth prepass; the frame format is the one of beginFrame")
+    TEST_CASE("SceneRenderer: a mesh drawn twice in one frame keeps both poses; transparents stay out of the depth prepass; the frame "
+              "format is the one of beginFrame")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1040,8 +1111,8 @@ TEST_SUITE("renderer/scene")
             auto quad = [&](const std::array<float, 3> &c)
             {
                 rd::MeshData d;
-                d.vertices = {-1, -1, 0, 0, 0, 1, c[0], c[1], c[2], 1, -1, 0, 0, 0, 1, c[0], c[1], c[2],
-                              1,  1,  0, 0, 0, 1, c[0], c[1], c[2], -1, 1, 0, 0, 0, 1, c[0], c[1], c[2]};
+                d.vertices = {-1, -1, 0, 0, 0, 1, c[0], c[1], c[2], 1,  -1, 0, 0, 0, 1, c[0], c[1], c[2],
+                              1,  1,  0, 0, 0, 1, c[0], c[1], c[2], -1, 1,  0, 0, 0, 1, c[0], c[1], c[2]};
                 d.indices = {0, 1, 2, 0, 2, 3};
                 d.attributeSizes = {3, 3, 3};
                 auto mesh = rd::Mesh::create(*scene.gpu.device, d);
@@ -1150,7 +1221,8 @@ TEST_SUITE("renderer/scene")
                                         {
                                             // Ré-entrée : vider les dessins maintenant invaliderait ce rappel.
                                             refused = !scene.renderer->beginFrame(encoder).has_value();
-                                            return fail ? orosmo::core::makeError(ErrorCode::kUnknown, "draw failed") : orosmo::core::Result<>{};
+                                            return fail ? orosmo::core::makeError(ErrorCode::kUnknown, "draw failed")
+                                                        : orosmo::core::Result<>{};
                                         })
                                     .has_value());
                         const auto ended = scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}});
@@ -1165,6 +1237,221 @@ TEST_SUITE("renderer/scene")
                     REQUIRE(scene.renderer->beginFrame(e).has_value());
                     REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
                 });
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1462 a program freed and another made at the same address in one frame: the mesh is drawn with the new one")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Scene scene(backend);
+            REQUIRE(scene.gpu.device);
+            std::ifstream file(shaderDir() / "mesh.vert");
+            std::stringstream vertex;
+            vertex << file.rdbuf();
+            tests::TempDir dir("engine_scene_program");
+            dir.write("m.vert", vertex.str());
+            const auto program = [&](const char *name, const char *color)
+            {
+                dir.write(name, std::string("#version 450\nlayout(location = 0) in vec3 normal;\nlayout(location = 1) in vec3 crntPos;\n"
+                                            "layout(location = 2) in vec3 color;\nlayout(location = 9) flat in uint shadowFlags;\n"
+                                            "layout(location = 0) out vec4 FragColor;\n"
+                                            "void main() { FragColor = vec4(") +
+                                    color + ", 1.0) * (1.0 + 1e-6 * abs(normal.x + crntPos.x + color.x + float(shadowFlags))); }\n");
+                auto made = scene.library->loadGraphics(dir.path / "m.vert", dir.path / name);
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            scene.renderer->setDrawMerging(false); // le regroupement garde les programmes en vie
+            auto mesh = rd::Mesh::create(*scene.gpu.device, triangleData({1, 1, 1}));
+            REQUIRE(mesh.has_value());
+            rd::Camera camera;
+            camera.setAspect(4, 4);
+            camera.setFarPlane(100.0f);
+            const TextureHandle out = scene.output(4, 4);
+            scene.renderer->setOutputResolution(4, 4);
+            bool reused = false;
+            std::vector<std::shared_ptr<rd::ShaderProgram>> others; // à une autre adresse : gardés, pour ne pas la reprendre
+            scene.gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    REQUIRE(scene.renderer->beginFrame(e).has_value());
+                    REQUIRE(scene.renderer->setCamera(camera).has_value());
+                    mesh->setProgram(program("red.frag", "1.0, 0.0, 0.0"));
+                    const auto address = reinterpret_cast<std::uintptr_t>(mesh->program().get());
+                    mesh->setPosition({0.0f, 0.0f, -5.0f}); // derrière
+                    REQUIRE(scene.renderer->drawMesh(*mesh).has_value());
+                    mesh->setProgram(nullptr); // le maillage en était le seul propriétaire
+                    for (int i = 0; i < 16 && !reused; ++i)
+                    {
+                        others.push_back(program("green.frag", "0.0, 1.0, 0.0"));
+                        reused = reinterpret_cast<std::uintptr_t>(others.back().get()) == address;
+                    }
+                    mesh->setProgram(others.back());
+                    mesh->setPosition({0.0f, 0.0f, 0.0f});
+                    REQUIRE(scene.renderer->drawMesh(*mesh).has_value());
+                    REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {4, 4}}).has_value());
+                });
+            if (!reused)
+            {
+                MESSAGE("the allocator did not give the address again: nothing proven here");
+            }
+            CHECK(rgba(scene.gpu.pixel(out, 2, 2)) == std::array<std::uint8_t, 4>{0, 255, 0, 255});
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE(
+        "G1483 draws out of the camera's view are dropped: same picture to the byte, plugins keep the whole geometry; a moved vertex, "
+        "an unknown box or a shader of the game are never dropped")
+    {
+        // Plugin qui rejoue la géométrie : il doit la recevoir entière.
+        struct Replayer final : rd::RenderFeature
+        {
+            std::string name() const override { return "replayer"; }
+            bool wantsSceneGeometry() const noexcept override { return true; }
+            orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override
+            {
+                builder.graph()
+                    .addPass("replay", rd::PassType::kGeneric,
+                             [this](rd::RenderPassContext &ctx) -> orosmo::core::Result<>
+                             {
+                                 draws = ctx.frame()->geometry != nullptr ? ctx.frame()->geometry->size() : 0;
+                                 return {};
+                             })
+                    .sideEffect();
+                return {};
+            }
+            std::size_t draws = 0;
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr int kSide = 48;
+            Scene scene(backend);
+            REQUIRE(scene.gpu.device);
+            auto added = scene.renderer->addFeature(std::make_unique<Replayer>());
+            REQUIRE(added.has_value());
+            const auto *replayer = static_cast<const Replayer *>(*added);
+            auto lights = rd::LightManager::create(*scene.gpu.device);
+            REQUIRE(lights.has_value());
+            lights->setAmbientLight(glm::vec3(1.0f), 0.5f);
+            lights->addLight(rd::directionalLight({.direction = {0.3f, -1.0f, -0.5f}, .color = glm::vec3(1.0f), .intensity = 0.5f}));
+            REQUIRE(lights->upload().has_value());
+            scene.renderer->setLights(&*lights);
+            scene.renderer->setOutputResolution(kSide, kSide);
+            const TextureHandle out = scene.output(kSide, kSide);
+            auto data = rd::MeshBuilder(rd::MeshLayout::kColored).addBox(glm::vec3(0.4f), {0.9f, 0.5f, 0.2f, 1.0f}).build();
+            REQUIRE(data.has_value());
+            auto box = rd::Mesh::create(*scene.gpu.device, *data);
+            REQUIRE(box.has_value());
+            // Un cercle autour de la caméra : devant, à cheval sur les bords, sur les côtés, derrière.
+            constexpr int kCount = 48;
+            const auto placeOn = [](rd::Mesh &mesh, int i)
+            {
+                const float angle = 2.0f * glm::pi<float>() * static_cast<float>(i) / static_cast<float>(kCount);
+                mesh.setPosition({5.0f * std::sin(angle), 0.8f * std::sin(5.0f * angle), -5.0f * std::cos(angle)});
+                mesh.setRotation({0.0f, 40.0f * static_cast<float>(i), 15.0f});
+            };
+            rd::Camera camera;
+            camera.setAspect(kSide, kSide);
+            camera.setPosition({0.0f, 0.0f, 0.0f});
+            camera.setOrientation({0.0f, 0.0f, -1.0f});
+            const auto picture = [&](bool culling, rd::Mesh *extra = nullptr)
+            {
+                scene.renderer->setFrustumCulling(culling);
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(scene.renderer->setCamera(camera).has_value());
+                        for (int i = 0; i < kCount; ++i)
+                        {
+                            placeOn(*box, i);
+                            REQUIRE(scene.renderer->drawMesh(*box).has_value());
+                        }
+                        if (extra != nullptr)
+                        {
+                            REQUIRE(scene.renderer->drawMesh(*extra).has_value());
+                        }
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSide, kSide}}).has_value());
+                    });
+                auto bytes = scene.gpu->readTexture(out);
+                REQUIRE(bytes.has_value());
+                return *bytes;
+            };
+            CHECK(scene.renderer->frustumCulling()); // allumé par défaut
+            for (const bool merging : {true, false})
+            {
+                for (const bool prepass : {false, true})
+                {
+                    for (const bool relative : {false, true})
+                    {
+                        CAPTURE(merging);
+                        CAPTURE(prepass);
+                        CAPTURE(relative);
+                        scene.renderer->setDrawMerging(merging);
+                        scene.renderer->setDepthPrepass(prepass);
+                        scene.renderer->setCameraRelative(relative);
+                        const auto whole = picture(false);
+                        CHECK(scene.renderer->culledDrawCount() == 0);
+                        const auto culled = picture(true);
+                        CHECK(scene.renderer->culledDrawCount() > kCount / 2); // champ de 45 à 60 degrés : au moins la moitié est dehors
+                        CHECK(scene.renderer->culledDrawCount() < kCount);
+                        CHECK(replayer->draws == kCount);
+                        CHECK((whole == culled));
+                        CHECK(std::ranges::count_if(whole, [](std::byte b) { return b != std::byte{0}; }) > kSide * kSide + 200);
+                    }
+                }
+            }
+            scene.renderer->setCameraRelative(false);
+            const auto plain = picture(true);
+            const std::uint32_t dropped = scene.renderer->culledDrawCount();
+
+            // Sommets réécrits devant la caméra, la boîte de `create` est derrière : inconnue, donc dessiné.
+            auto moved = rd::Mesh::create(*scene.gpu.device, *data);
+            REQUIRE(moved.has_value());
+            moved->setPosition({0.0f, 0.0f, 20.0f});
+            const auto behind = picture(true, &*moved);
+            CHECK((behind == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped + 1);
+            std::vector<float> vertices = data->vertices;
+            const std::size_t stride = vertices.size() / 24;
+            for (std::size_t v = 0; v < vertices.size(); v += stride)
+            {
+                vertices[v + 2] -= 23.0f;
+            }
+            REQUIRE(moved->updateVertices(vertices).has_value());
+            const auto rewritten = picture(true, &*moved);
+            CHECK_FALSE((rewritten == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped);
+            // Sa boîte donnée, il est de nouveau écarté quand elle est dehors.
+            moved->setDeformedBounds({{-0.4f, -0.4f, -23.4f}, {0.4f, 0.4f, -22.6f}});
+            CHECK((picture(true, &*moved) == rewritten));
+            moved->setPosition({0.0f, 0.0f, 60.0f});
+            CHECK((picture(true, &*moved) == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped + 1);
+
+            // Vertex shader du jeu qui déplace ses sommets de derrière la caméra à devant : jamais écarté.
+            tests::TempDir dir("g1483");
+            std::ifstream source(shaderDir() / "mesh.vert");
+            std::stringstream text;
+            text << source.rdbuf();
+            std::string shader = text.str();
+            const std::string line = "crntPos = vec3(model.model * vec4(aPos, 1.0f));";
+            const std::size_t at = shader.find(line);
+            REQUIRE(at != std::string::npos);
+            shader.replace(at, line.size(), "crntPos = vec3(model.model * vec4(aPos, 1.0f)) - vec3(0.0f, 0.0f, 23.0f);");
+            std::ofstream(dir.path / "mesh.vert") << shader;
+            auto program = scene.library->loadGraphics(dir.path / "mesh.vert", shaderDir() / "mesh.frag");
+            INFO((program ? std::string() : program.error().message));
+            REQUIRE(program.has_value());
+            auto own = rd::Mesh::create(*scene.gpu.device, *data);
+            REQUIRE(own.has_value());
+            own->setPosition({0.0f, 0.0f, 20.0f});
+            own->setProgram(*program);
+            CHECK_FALSE((picture(true, &*own) == plain));
+            CHECK(scene.renderer->culledDrawCount() == dropped);
             scene.gpu.expectNoValidationErrors();
         }
     }

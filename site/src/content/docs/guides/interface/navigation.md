@@ -21,10 +21,10 @@ En-têtes : `orosmo/ui/ui.hpp`, `orosmo/ui/widget.hpp`, `orosmo/ui/gamepad_navig
 ```text
 Button("Play").id("play").tabIndex(1)
 Button("Options").id("options").tabIndex(2)
-Label("Version 0.9.0").focusable(false)
+Label("Version 0.10.0").focusable(false)
 ```
 
-En C++ : `ui.focus(widget)`, `ui.focusNext()` (et `focusNext(true)` pour revenir en arrière), `ui.focused()`.
+En C++ : `ui.focus(widget)`, `ui.scrollIntoView(widget)`, `ui.focusNext()` (et `focusNext(true)` pour revenir en arrière), `ui.focused()`.
 
 ## Flèches
 
@@ -59,7 +59,13 @@ ui.update(input, viewport);
 
 Sans focus, une direction le donne au premier widget. `Gamepads::simulate(slot, état)` remplace une manette réelle (tests).
 
-## Anneau de focus
+## Anneau de focus et défilement
+
+Quand un widget situé dans une `ScrollView` (ou dans plusieurs `ScrollView` imbriquées) reçoit le focus au clavier ou à la
+manette, chaque `ScrollView` ancêtre défile juste assez pour le rendre entièrement visible (`Ui::scrollIntoView`) ; si le
+widget est plus haut que la vue, son haut est aligné sur celui de la vue, sauf s'il couvre déjà toute la vue. Une vue où le widget est déjà visible ne bouge pas,
+et un clic à la souris ne déclenche aucun défilement. `ui.focus(widget)` appelé depuis le C++ ne fait pas défiler non plus :
+ajoutez `ui.scrollIntoView(*widget)` si un focus donné par programme doit aussi amener le widget dans la vue.
 
 Après une navigation au clavier ou à la manette (`Ui::focusVisible()`), le style `focusRing` du thème est dessiné autour du
 widget focalisé ; un clic l'éteint. Couleur, épaisseur, rayon et écart viennent du thème (`color.focus`, `border.focus`,
@@ -68,7 +74,8 @@ d'un style de widget s'applique aussi.
 
 ## Limites
 
-- Une `ScrollView` ne défile pas vers le widget focalisé (G222).
+- `ScrollView` ne défile que verticalement ; au bord de la vue, l'écart de l'anneau de focus (`focus.ringGap`) peut rester
+  coupé quand le widget touche ce bord (G1277).
 - Manettes : ni vibration, ni remappage en jeu (G223). Une manette sans disposition connue est ignorée et son GUID est
   écrit dans le journal : donnez sa correspondance (format SDL_GameControllerDB) dans la variable d'environnement
   `SDL_GAMECONTROLLERCONFIG` avant de lancer le programme.

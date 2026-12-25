@@ -7,6 +7,7 @@
 #include "rhi/gpu_fixture.hpp"
 #include "support/temp_dir.hpp"
 
+#include <orosmo/renderer/bind_group_cache.hpp>
 #include <orosmo/renderer/fullscreen_blit.hpp>
 #include <orosmo/renderer/gpu_buffer.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
@@ -16,6 +17,7 @@
 #include <orosmo/renderer/shader_library.hpp>
 #include <orosmo/renderer/texture.hpp>
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -108,6 +110,55 @@ TEST_SUITE("renderer/buffer")
     }
 }
 
+TEST_SUITE("renderer/bind-group-cache")
+{
+    TEST_CASE("BindGroupCache: same entries give the same group; an unused group is released after kKeepFrames frames")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const std::array<float, 4> value{1, 2, 3, 4};
+            const BufferHandle a = gpu.buffer(BufferUsage::kUniform, bytesOf(value), 0, "a");
+            const BufferHandle b = gpu.buffer(BufferUsage::kUniform, bytesOf(value), 0, "b");
+            const auto desc = [](BufferHandle buffer, std::uint64_t size)
+            {
+                return BindGroupDesc{.entries = {{.binding = 0, .type = BindingType::kUniformBuffer, .buffer = buffer, .size = size}},
+                                     .debugName = "cached"};
+            };
+            const std::uint32_t before = gpu->stats().bindGroups;
+            {
+                orosmo::renderer::BindGroupCache cache;
+                auto first = cache.get(*gpu.device, desc(a, 16));
+                REQUIRE(first.has_value());
+                auto same = cache.get(*gpu.device, desc(a, 16));
+                REQUIRE(same.has_value());
+                CHECK((*first == *same));
+                auto other = cache.get(*gpu.device, desc(b, 16));
+                REQUIRE(other.has_value());
+                CHECK_FALSE((*other == *first));
+                CHECK(cache.size() == 2);
+                CHECK(gpu->stats().bindGroups == before + 2);
+                // Refus du RHI : rendu tel quel, rien n'est gardé.
+                CHECK((tests::errorOf(cache.get(*gpu.device, desc(a, 4096))) == ErrorCode::kOutOfRange));
+                CHECK(cache.size() == 2);
+                // `a` sert à chaque image, `b` plus jamais.
+                for (std::uint64_t frame = 0; frame <= orosmo::renderer::BindGroupCache::kKeepFrames; ++frame)
+                {
+                    auto kept = cache.get(*gpu.device, desc(a, 16));
+                    REQUIRE(kept.has_value());
+                    CHECK((*kept == *first));
+                    cache.frameEnded();
+                }
+                CHECK(cache.size() == 1);
+                CHECK(gpu->stats().bindGroups == before + 1);
+            }
+            CHECK(gpu->stats().bindGroups == before); // le cache détruit rend ses groupes
+            gpu.expectNoValidationErrors();
+        }
+    }
+}
+
 TEST_SUITE("renderer/texture")
 {
     TEST_CASE("Texture: create with texels, filters decide the mips, upload, resize, readback, RAII release")
@@ -172,8 +223,8 @@ TEST_SUITE("renderer/texture")
             rd::Image image;
             image.width = 2;
             image.height = 2;
-            image.rgba = {255, 0, 0, 255, 0, 255, 0, 255,   // ligne du haut : rouge, vert
-                          0, 0, 255, 255, 255, 255, 0, 255}; // ligne du bas : bleu, jaune
+            image.rgba = {255, 0, 0,   255, 0,   255, 0, 255,  // ligne du haut : rouge, vert
+                          0,   0, 255, 255, 255, 255, 0, 255}; // ligne du bas : bleu, jaune
             REQUIRE(rd::savePng(image, dir.path / "tex.png").has_value());
             auto texture = rd::Texture::fromFile(*gpu.device, dir.path / "tex.png", rd::FilterMode::kNearest);
             REQUIRE(texture.has_value());
@@ -181,8 +232,8 @@ TEST_SUITE("renderer/texture")
             REQUIRE(bytes.has_value());
             const auto *p = reinterpret_cast<const std::uint8_t *>(bytes->data());
             // Repère du RHI (A26) : la première ligne de la texture est le haut de l'image, comme dans le fichier.
-            CHECK((p[0] == 255 && p[1] == 0 && p[2] == 0));   // première ligne lue = haut de l'image : rouge
-            CHECK((p[8] == 0 && p[9] == 0 && p[10] == 255));  // puis le bas : bleu
+            CHECK((p[0] == 255 && p[1] == 0 && p[2] == 0));  // première ligne lue = haut de l'image : rouge
+            CHECK((p[8] == 0 && p[9] == 0 && p[10] == 255)); // puis le bas : bleu
             CHECK_FALSE(rd::Texture::fromFile(*gpu.device, dir.path / "absent.png").has_value());
             gpu.expectNoValidationErrors();
         }
@@ -240,7 +291,7 @@ void main() { color = vec4(1.0, 0.0, 0.0, 1.0); id = 9u; })";
             REQUIRE(target->resize(16, 4).has_value());
             CHECK(target->width() == 16);
             CHECK(target->height() == 4);
-            CHECK(gpu->stats().textures == 3); // pas de fuite : les anciens sont détruits
+            CHECK(gpu->stats().textures == 3);          // pas de fuite : les anciens sont détruits
             REQUIRE(target->resize(16, 4).has_value()); // même taille : sans effet
             rd::RenderTargetInfo plain;
             plain.size = {4, 4};
@@ -273,7 +324,8 @@ TEST_SUITE("renderer/image")
             REQUIRE(gpu.device);
             TempDir dir;
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {4, 4}, "img");
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             gpu.run(
                 [&](CommandEncoder &e)
                 {
@@ -287,7 +339,11 @@ TEST_SUITE("renderer/image")
             REQUIRE(image.has_value());
             CHECK(image->width == 4);
             CHECK(image->height == 4);
-            auto at = [&](int x, int y) { return std::array<std::uint8_t, 4>{image->rgba[(y * 4 + x) * 4], image->rgba[(y * 4 + x) * 4 + 1], image->rgba[(y * 4 + x) * 4 + 2], image->rgba[(y * 4 + x) * 4 + 3]}; };
+            auto at = [&](int x, int y)
+            {
+                return std::array<std::uint8_t, 4>{image->rgba[(y * 4 + x) * 4], image->rgba[(y * 4 + x) * 4 + 1],
+                                                   image->rgba[(y * 4 + x) * 4 + 2], image->rgba[(y * 4 + x) * 4 + 3]};
+            };
             CHECK((at(0, 0) == std::array<std::uint8_t, 4>{255, 0, 0, 255})); // haut de l'image
             CHECK((at(0, 3) == std::array<std::uint8_t, 4>{0, 0, 255, 255})); // bas de l'image
 
@@ -353,8 +409,10 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             REQUIRE_FALSE(broken.has_value());
             CHECK(broken.error().message.find("broken.frag") != std::string::npos);
 
-            const std::string vsBinding = "#version 450\nlayout(set = 0, binding = 0, std140) uniform U { vec4 v; } u;\nvoid main() { gl_Position = u.v; }\n";
-            const std::string fsBinding = "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D t;\nlayout(location = 0) out vec4 c;\nvoid main() { c = texture(t, vec2(0)); }\n";
+            const std::string vsBinding =
+                "#version 450\nlayout(set = 0, binding = 0, std140) uniform U { vec4 v; } u;\nvoid main() { gl_Position = u.v; }\n";
+            const std::string fsBinding = "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D t;\nlayout(location = 0) out vec4 "
+                                          "c;\nvoid main() { c = texture(t, vec2(0)); }\n";
             auto conflict = library.graphicsFromSource("conflict", vsBinding, fsBinding);
             REQUIRE_FALSE(conflict.has_value());
             CHECK(conflict.error().message.find("different type") != std::string::npos);
@@ -364,7 +422,8 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
         }
     }
 
-    TEST_CASE("ShaderLibrary + PipelineCache: files, hot reload bumps the revision and the cache rebuilds; a broken edit keeps the old shader")
+    TEST_CASE(
+        "ShaderLibrary + PipelineCache: files, hot reload bumps the revision and the cache rebuilds; a broken edit keeps the old shader")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -381,7 +440,8 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             CHECK(library.pollHotReload() == 0);
 
             rd::PipelineCache cache(*gpu.device);
-            rd::RenderTarget target = tests::valueOf(rd::RenderTarget::create(*gpu.device, {.size = {4, 4}, .depth = false, .debugName = "t"}));
+            rd::RenderTarget target =
+                tests::valueOf(rd::RenderTarget::create(*gpu.device, {.size = {4, 4}, .depth = false, .debugName = "t"}));
             rd::GraphicsState state;
             state.raster.cull = CullMode::kNone;
             auto first = cache.graphics(**program, state);
@@ -409,10 +469,11 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             REQUIRE(cache.graphics(**program, state).has_value());
             CHECK(cache.hits() >= 2);
             drawFullscreen(gpu, target, tests::valueOf(cache.graphics(**program, state)));
-            CHECK(tests::valueOf(target.readPixelRgba8(0, 1, 1)) == std::array<std::uint8_t, 4>{0, 255, 0, 255}); // l'ancien shader tourne encore
+            CHECK(tests::valueOf(target.readPixelRgba8(0, 1, 1)) ==
+                  std::array<std::uint8_t, 4>{0, 255, 0, 255}); // l'ancien shader tourne encore
 
             dir.write("c.frag", redFs("vec4(0.0, 0.0, 1.0, 1.0)")); // corrigé : bleu
-            CHECK(library.pollHotReload() == 2); // après un échec, tous les étages sont recompilés et installés ensemble
+            CHECK(library.pollHotReload() == 2);                    // après un échec, tous les étages sont recompilés et installés ensemble
             CHECK_FALSE(library.lastError().has_value());
             drawFullscreen(gpu, target, tests::valueOf(cache.graphics(**program, state)));
             CHECK(tests::valueOf(target.readPixelRgba8(0, 1, 1)) == std::array<std::uint8_t, 4>{0, 0, 255, 255});
@@ -458,7 +519,8 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             REQUIRE(a.has_value());
             REQUIRE(b.has_value());
             CHECK(*a != *b);
-            rd::RenderTarget target = tests::valueOf(rd::RenderTarget::create(*gpu.device, {.size = {4, 4}, .depth = false, .debugName = "t"}));
+            rd::RenderTarget target =
+                tests::valueOf(rd::RenderTarget::create(*gpu.device, {.size = {4, 4}, .depth = false, .debugName = "t"}));
             drawFullscreen(gpu, target, *b);
             CHECK(tests::valueOf(target.readPixelRgba8(0, 1, 1)) == std::array<std::uint8_t, 4>{0, 255, 0, 255});
             gpu.expectNoValidationErrors();
@@ -472,9 +534,11 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             Gpu gpu(backend);
             REQUIRE(gpu.device);
             TempDir dir;
-            const std::string head = "#version 450\nvoid place() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+            const std::string head = "#version 450\nvoid place() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); "
+                                     "gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
             dir.write("v.vert", head + "layout(location = 0) out vec4 tint;\nvoid main() { place(); tint = vec4(1.0, 0.0, 0.0, 1.0); }\n");
-            dir.write("f.frag", "#version 450\nlayout(location = 0) in vec4 tint;\nlayout(location = 0) out vec4 c;\nvoid main() { c = tint; }\n");
+            dir.write("f.frag",
+                      "#version 450\nlayout(location = 0) in vec4 tint;\nlayout(location = 0) out vec4 c;\nvoid main() { c = tint; }\n");
             rd::ShaderLibrary library(*gpu.device, {.cacheDirectory = {}, .includeRoots = {dir.path}});
             auto program = library.loadGraphics(dir.path / "v.vert", dir.path / "f.frag");
             REQUIRE(program.has_value());
@@ -495,7 +559,8 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             const std::size_t misses = cache.misses();
             CHECK(cache.graphics(**program, state).has_value());
             CHECK(cache.misses() == misses); // la révision qui ne se lie pas n'est pas retentée à chaque image
-            rd::RenderTarget target = tests::valueOf(rd::RenderTarget::create(*gpu.device, {.size = {4, 4}, .depth = false, .debugName = "t"}));
+            rd::RenderTarget target =
+                tests::valueOf(rd::RenderTarget::create(*gpu.device, {.size = {4, 4}, .depth = false, .debugName = "t"}));
             drawFullscreen(gpu, target, *kept);
             CHECK(tests::valueOf(target.readPixelRgba8(0, 1, 1)) == std::array<std::uint8_t, 4>{255, 0, 0, 255});
         }
@@ -508,15 +573,19 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             Gpu gpu(backend);
             REQUIRE(gpu.device);
             TempDir dir;
-            const std::string place = "void place() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
-            dir.write("v.vert", "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\n" + place + "void main() { place(); gl_Position.w += u.k.w * 0.0; }\n");
-            dir.write("f.frag", "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\nlayout(location = 0) out vec4 c;\nvoid main() { c = u.k; }\n");
+            const std::string place = "void place() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(p * "
+                                      "2.0 - 1.0, 0.0, 1.0); }\n";
+            dir.write("v.vert", "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\n" + place +
+                                    "void main() { place(); gl_Position.w += u.k.w * 0.0; }\n");
+            dir.write("f.frag", "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\nlayout(location = 0) out vec4 "
+                                "c;\nvoid main() { c = u.k; }\n");
             rd::ShaderLibrary library(*gpu.device, {.cacheDirectory = {}, .includeRoots = {dir.path}});
             auto program = library.loadGraphics(dir.path / "v.vert", dir.path / "f.frag");
             REQUIRE(program.has_value());
             dir.write("v.vert", "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D u;\n" + place +
                                     "void main() { place(); gl_Position.w += textureLod(u, vec2(0.5), 0.0).w * 0.0; }\n");
-            dir.write("f.frag", "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D u;\nlayout(location = 0) out vec4 c;\nvoid main() { c = texture(u, vec2(0.5)); }\n");
+            dir.write("f.frag", "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D u;\nlayout(location = 0) out vec4 c;\nvoid "
+                                "main() { c = texture(u, vec2(0.5)); }\n");
             CHECK(library.pollHotReload() == 2); // ensemble : chacun seul aurait été refusé contre l'ancien étage opposé
             CHECK((*program)->revision() == 2);
             CHECK_FALSE(library.lastError().has_value());
@@ -533,12 +602,16 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             Gpu gpu(backend);
             REQUIRE(gpu.device);
             TempDir dir;
-            const std::string place = "void place() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
-            const std::string uboVs = "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\n" + place + "void main() { place(); gl_Position.w += u.k.w * 0.0; }\n";
-            const std::string uboFs = "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\nlayout(location = 0) out vec4 c;\nvoid main() { c = u.k; }\n";
+            const std::string place = "void place() { vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2); gl_Position = vec4(p * "
+                                      "2.0 - 1.0, 0.0, 1.0); }\n";
+            const std::string uboVs = "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\n" + place +
+                                      "void main() { place(); gl_Position.w += u.k.w * 0.0; }\n";
+            const std::string uboFs = "#version 450\nlayout(set = 0, binding = 0) uniform U { vec4 k; } u;\nlayout(location = 0) out vec4 "
+                                      "c;\nvoid main() { c = u.k; }\n";
             const std::string texVs = "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D u;\n" + place +
                                       "void main() { place(); gl_Position.w += textureLod(u, vec2(0.5), 0.0).w * 0.0; }\n";
-            const std::string texFs = "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D u;\nlayout(location = 0) out vec4 c;\nvoid main() { c = texture(u, vec2(0.5)); }\n";
+            const std::string texFs = "#version 450\nlayout(set = 0, binding = 0) uniform sampler2D u;\nlayout(location = 0) out vec4 "
+                                      "c;\nvoid main() { c = texture(u, vec2(0.5)); }\n";
             dir.write("v.vert", uboVs);
             dir.write("f.frag", uboFs);
             rd::ShaderLibrary library(*gpu.device, {.cacheDirectory = {}, .includeRoots = {dir.path}});
@@ -625,10 +698,12 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             const TextureHandle stale = gpu.target(Format::kRGBA8Unorm, {4, 4}, "stale");
             gpu->destroy(stale);
             auto e = gpu->createCommandEncoder();
-            CHECK((tests::errorOf((*blit)->copy(*e, source, (*blit)->linearSampler(), stale, Format::kRGBA8Unorm)) == ErrorCode::kNotFound));
+            CHECK(
+                (tests::errorOf((*blit)->copy(*e, source, (*blit)->linearSampler(), stale, Format::kRGBA8Unorm)) == ErrorCode::kNotFound));
             CHECK_FALSE(gpu->submit(std::move(e)).has_value());
             auto f = gpu->createCommandEncoder();
-            CHECK((tests::errorOf((*blit)->compose(*f, source, (*blit)->linearSampler(), stale, Format::kRGBA8Unorm)) == ErrorCode::kNotFound));
+            CHECK((tests::errorOf((*blit)->compose(*f, source, (*blit)->linearSampler(), stale, Format::kRGBA8Unorm)) ==
+                   ErrorCode::kNotFound));
             CHECK_FALSE(gpu->submit(std::move(f)).has_value());
         }
     }
@@ -648,7 +723,12 @@ void main() { c = texture(albedo, vec2(0.5)) * pc.tint; })";
             REQUIRE_FALSE(r.has_value());
             CHECK((tests::errorOf(r) == ErrorCode::kInvalidArgument));
             CHECK(target->color(0) == before);
-            CHECK_FALSE(rd::RenderTarget::create(*gpu.device, {.size = {4, 4}, .colorFormats = {Format::kD32Float}, .depth = false, .depthSampled = false, .debugName = "depth-as-color"}).has_value());
+            CHECK_FALSE(rd::RenderTarget::create(*gpu.device, {.size = {4, 4},
+                                                               .colorFormats = {Format::kD32Float},
+                                                               .depth = false,
+                                                               .depthSampled = false,
+                                                               .debugName = "depth-as-color"})
+                            .has_value());
         }
     }
 
@@ -678,7 +758,13 @@ void main() { data[gl_GlobalInvocationID.x] = 7u; })");
             g.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = ssbo}};
             auto group = gpu->createBindGroup(g);
             REQUIRE(group.has_value());
-            gpu.run([&](CommandEncoder &e) { e.bindComputePipeline(*pipe); e.setBindGroup(0, *group); e.dispatch(1, 1, 1); });
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, *group);
+                    e.dispatch(1, 1, 1);
+                });
             auto data = gpu->readBuffer(ssbo, 0, 64);
             REQUIRE(data.has_value());
             std::uint32_t words[16];
@@ -710,7 +796,8 @@ TEST_SUITE("renderer/gpu_timer")
             CHECK_FALSE(timer.isReady());
             CHECK_FALSE(timer.elapsed().has_value());
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {64, 64});
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             gpu.run(
                 [&](CommandEncoder &e)
                 {
@@ -744,7 +831,8 @@ TEST_SUITE("renderer/gpu_timer")
                 continue;
             }
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {64, 64});
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             rd::GpuTimer timer(*gpu.device, "reused");
             auto record = [&](CommandEncoder &e)
             {
@@ -785,7 +873,8 @@ TEST_SUITE("renderer/gpu_timer")
                 continue;
             }
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {512, 512});
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, R"(#version 450
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, R"(#version 450
 layout(location = 0) out vec4 outColor;
 void main() { vec4 c = vec4(0.0); for (int i = 0; i < 2000; ++i) c += sin(gl_FragCoord.xyxy * float(i) * 0.001); outColor = c * 1e-4; })"));
             auto measure = [&](int draws) -> double
@@ -822,7 +911,8 @@ void main() { vec4 c = vec4(0.0); for (int i = 0; i < 2000; ++i) c += sin(gl_Fra
 
 TEST_SUITE("renderer/gpu_timer/profiler")
 {
-    TEST_CASE("the Profiler timer provider writes into the current encoder and reports a GPU duration; without an encoder it gives no GPU timer (CPU measure)")
+    TEST_CASE("the Profiler timer provider writes into the current encoder and reports a GPU duration; without an encoder it gives no GPU "
+              "timer (CPU measure)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -838,7 +928,8 @@ TEST_SUITE("renderer/gpu_timer/profiler")
             CHECK(factory.CreateTimer("idle") == nullptr);
 
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {64, 64});
-            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
+            const PipelineHandle pipe =
+                gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
             auto encoder = gpu->createCommandEncoder();
             factory.setEncoder(encoder.get());
             auto timer = factory.CreateTimer("pass");

@@ -45,10 +45,7 @@ TEST_SUITE("core/container")
         CHECK(crc32({}) == 0u);
     }
 
-    TEST_CASE("API-19 fourcc puts the first letter in the low byte")
-    {
-        CHECK(fourcc("META") == 0x4154454Du);
-    }
+    TEST_CASE("API-19 fourcc puts the first letter in the low byte") { CHECK(fourcc("META") == 0x4154454Du); }
 
     TEST_CASE("API-19 a container reads back what was written, section by section")
     {

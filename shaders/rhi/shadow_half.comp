@@ -1,0 +1,87 @@
+#version 450
+// G1312 : ombres à demi-résolution (ShadowFeature, passe « shadow.half ») : visibilité (orosmoLightShadow) au pixel (2x, 2y) de quatre
+// lumières au plus (shadow_half_common.glsl). Les ombres de contact n'y sont pas : trop fines, le matériau les ajoute par pixel.
+// Groupe 0 : image (caméra 0, lumières 1, FrameData 2). Groupe 1 : half_common.glsl (0 à 2), ombres (6 à 8).
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/coords.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "frame_data.glsl"
+#include "light_block.glsl"
+#include "half_common.glsl"
+
+// Un calcul n'a ni fragment ni réglages de dessin (shadow_flags.glsl) : un dessin qui ne reçoit pas d'ombre ignore la tuile.
+#define OROSMO_SHADOW_FLAGS_GLSL
+const uint shadowFlags = 0u;
+#define OROSMO_SHADOW_PIXEL (vec2(gl_GlobalInvocationID.xy) + 0.5)
+#undef OROSMO_CONTACT_SHADOWS
+#include "shadow_receiver.glsl"
+#include "shadow_half_common.glsl"
+
+layout(set = 0, binding = 0, std140) uniform CamBlock
+{
+    vec3 position;
+    mat4 matrix;
+} camera;
+
+// Vrai si la sphère (centre à `fromLight` du sommet, rayon `radius`) est hors du cône d'axe `axis` et de demi-angle au cosinus `outer`.
+bool outsideCone(vec3 fromLight, float radius, vec3 axis, float outer)
+{
+    const float along = dot(fromLight, axis);
+    const float away = sqrt(max(dot(fromLight, fromLight) - along * along, 0.0));
+    return outer * away - sqrt(max(1.0 - outer * outer, 0.0)) * along > radius;
+}
+
+void main()
+{
+    bool inTile;
+    vec3 position;
+    vec3 normal;
+    const bool surface = halfSurface(inTile, position, normal);
+    if (!inTile)
+    {
+        return;
+    }
+    vec4 visibility = vec4(1.0);
+    if (surface)
+    {
+        bool grazing;
+        float around = halfFootprint(position, normal, camera.position, grazing);
+        around = grazing ? 1.0e30 : around; // vue trop rasante pour le borner : la lumière est toujours calculée
+        const vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
+        // Un seul appel à orosmoLightShadow, dans la boucle : le pilote copie la fonction à chaque appel (G1155).
+        for (int channel = 0; channel < OROSMO_SHADOW_HALF_LIGHTS; ++channel)
+        {
+            const int light = orosmoHalfShadowLight(channel);
+            if (light < 0)
+            {
+                continue;
+            }
+            const int type = lights.lights[light].type;
+            const vec3 away = type == 2 ? lights.lights[light].direction : lights.lights[light].position - offset - position;
+            const float span = length(away);
+            // G1451 : là où la lumière n'apporte rien, son ombre ne se voit pas ; `around` : un pixel que ce texel agrandit peut, lui, être
+            // éclairé. Une lumière de surface s'étend autour de son centre.
+            const float reach = type < 5 ? 0.0 : lights.lights[light].boundingRadius;
+            if (type != 2 && span > lights.lights[light].range + reach + around)
+            {
+                continue;
+            }
+            const vec3 toLight = away / max(span, 1.0e-6);
+            // Cônes inversés (intérieur plus large) : `spotCone` éclaire hors du cône extérieur, pas de rejet (comme light_clusters.comp).
+            if (type == 4 && lights.lights[light].innerCone >= lights.lights[light].outerCone &&
+                outsideCone(-away, around, normalize(lights.lights[light].direction), lights.lights[light].outerCone))
+            {
+                continue;
+            }
+            // Dos à la lumière : à l'ombre d'elle-même. Une lumière de surface dépasse de son centre, et le vernis suit une autre normale
+            // que celle-ci : toujours calculée.
+            if (type < 5 && dot(normal, toLight) < -0.05)
+            {
+                visibility[channel] = 0.0;
+                continue;
+            }
+            visibility[channel] = orosmoSlotShadow(channel, position, normal, toLight, camera.position);
+        }
+    }
+    halfStore(visibility);
+}

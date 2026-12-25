@@ -1,11 +1,12 @@
 // REN-18 : exposition automatique. Une passe générique en trois dispatchs compute : remise à zéro de l'histogramme, histogramme
-// de la luminance de la scène (256 cases en log2, tuiles 16×16 en mémoire partagée), moyenne géométrique + exposition visée +
-// adaptation. Le tampon d'exposition persiste d'une image à l'autre (adaptation) ; il est importé dans le graphe sous le nom
-// `post.exposure`, que le tonemapping lit s'il le trouve.
+// de la luminance de la scène (256 cases en log2, tuiles 16×16 en mémoire partagée ; un pixel lu par carré de `histogramStep` de côté,
+// G1440), moyenne géométrique + exposition visée + adaptation. Le tampon d'exposition persiste d'une image à l'autre (adaptation) ; il
+// est importé dans le graphe sous le nom `post.exposure`, que le tonemapping lit s'il le trouve.
 #include "orosmo/renderer/post_effects.hpp"
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 
@@ -117,6 +118,11 @@ core::Result<ExposureState> AutoExposureFeature::readExposure() const
     return ExposureState{.exposure = v.x, .averageLuminance = v.y, .target = v.z, .valid = v.w > 0.5f};
 }
 
+std::optional<std::uint64_t> AutoExposureFeature::declareSignature() const
+{
+    return 0; // réglages et temps écoulé lus à l'exécution (`run`) ; la taille de rendu est dans la clé du renderer
+}
+
 core::Result<> AutoExposureFeature::declare(RenderGraphBuilder &builder)
 {
     RenderGraph &graph = builder.graph();
@@ -124,58 +130,65 @@ core::Result<> AutoExposureFeature::declare(RenderGraphBuilder &builder)
     const rhi::Extent2D size = builder.resources().renderSize;
     const RgBuffer histogram = graph.importBuffer(kHistogramBuffer, histogramBuffer_, {.size = kHistogramBytes});
     const RgBuffer exposure = graph.importBuffer(kExposureBuffer, exposureBuffer_, {.size = kExposureBytes});
-    const AutoExposureSettings s = settings_;
+    graph.addPass(kName, PassType::kGeneric, [this, scene, size](RenderPassContext &ctx) { return run(ctx, ctx.texture(scene), size); })
+        .read(scene)
+        .write(histogram)
+        .write(exposure);
+    return {};
+}
+
+core::Result<> AutoExposureFeature::run(RenderPassContext &ctx, rhi::TextureHandle scene, rhi::Extent2D size)
+{
+    const AutoExposureSettings &s = settings_;
     const float maxLog2 = std::max(s.maxLog2, s.minLog2 + 1e-3f);
-    const glm::vec4 histogramPush(s.minLog2, maxLog2, static_cast<float>(size.width), static_cast<float>(size.height));
+    const std::uint32_t step = histogramStep(size.width, size.height);
+    struct HistogramPush
+    {
+        glm::vec4 params;
+        glm::vec4 sampling;
+    } const histogramPush{{s.minLog2, maxLog2, static_cast<float>(size.width), static_cast<float>(size.height)},
+                          {static_cast<float>(step), 0.0f, 0.0f, 0.0f}};
     struct AveragePush
     {
         glm::vec4 range;
         glm::vec4 exposure;
-    } averagePush{{s.minLog2, maxLog2, adaptationFactor(deltaSeconds_, s.adaptationSpeed), 0.0f},
-                  {s.key, std::exp2(s.minEv), std::exp2(std::max(s.maxEv, s.minEv)), 0.0f}};
-    graph
-        .addPass(kName, PassType::kGeneric,
-                 [this, scene, size, histogramPush, averagePush](RenderPassContext &ctx) -> core::Result<>
-                 {
-                     PipelineCache &pipelines = context_->pipelines();
-                     auto clear = pipelines.compute(*clear_);
-                     auto build = pipelines.compute(*histogram_);
-                     auto average = pipelines.compute(*average_);
-                     for (const auto *p : {&clear, &build, &average})
-                     {
-                         if (!*p)
-                         {
-                             return std::unexpected(p->error());
-                         }
-                     }
-                     rhi::BindGroupDesc desc;
-                     desc.entries.push_back(
-                         {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(scene), .sampler = context_->nearestSampler()});
-                     desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kStorageBuffer, .buffer = histogramBuffer_});
-                     desc.entries.push_back({.binding = 2, .type = rhi::BindingType::kStorageBuffer, .buffer = exposureBuffer_});
-                     desc.debugName = "post.auto-exposure";
-                     auto group = frameGroup(desc);
-                     if (!group)
-                     {
-                         return std::unexpected(group.error());
-                     }
-                     rhi::CommandEncoder &e = ctx.encoder();
-                     e.bindComputePipeline(*clear);
-                     e.setBindGroup(0, *group);
-                     e.dispatch(1, 1, 1);
-                     e.bindComputePipeline(*build);
-                     e.setBindGroup(0, *group);
-                     e.setPushConstants(asBytes(histogramPush));
-                     e.dispatch((size.width + kTile - 1) / kTile, (size.height + kTile - 1) / kTile, 1);
-                     e.bindComputePipeline(*average);
-                     e.setBindGroup(0, *group);
-                     e.setPushConstants(asBytes(averagePush));
-                     e.dispatch(1, 1, 1);
-                     return {};
-                 })
-        .read(scene)
-        .write(histogram)
-        .write(exposure);
+    } const averagePush{{s.minLog2, maxLog2, adaptationFactor(deltaSeconds_, s.adaptationSpeed), 0.0f},
+                        {s.key, std::exp2(s.minEv), std::exp2(std::max(s.maxEv, s.minEv)), 0.0f}};
+    PipelineCache &pipelines = context_->pipelines();
+    auto clear = pipelines.compute(*clear_);
+    auto build = pipelines.compute(*histogram_);
+    auto average = pipelines.compute(*average_);
+    for (const auto *p : {&clear, &build, &average})
+    {
+        if (!*p)
+        {
+            return std::unexpected(p->error());
+        }
+    }
+    rhi::BindGroupDesc desc;
+    desc.entries.push_back(
+        {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = scene, .sampler = context_->nearestSampler()});
+    desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kStorageBuffer, .buffer = histogramBuffer_});
+    desc.entries.push_back({.binding = 2, .type = rhi::BindingType::kStorageBuffer, .buffer = exposureBuffer_});
+    desc.debugName = "post.auto-exposure";
+    auto group = frameGroup(desc);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    rhi::CommandEncoder &e = ctx.encoder();
+    e.bindComputePipeline(*clear);
+    e.setBindGroup(0, *group);
+    e.dispatch(1, 1, 1);
+    e.bindComputePipeline(*build);
+    e.setBindGroup(0, *group);
+    e.setPushConstants(asBytes(histogramPush));
+    const std::uint32_t covered = kTile * step; // pixels de l'image couverts par un groupe
+    e.dispatch((size.width + covered - 1) / covered, (size.height + covered - 1) / covered, 1);
+    e.bindComputePipeline(*average);
+    e.setBindGroup(0, *group);
+    e.setPushConstants(asBytes(averagePush));
+    e.dispatch(1, 1, 1);
     return {};
 }
 

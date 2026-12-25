@@ -2,6 +2,9 @@
 
 #include "orosmo/renderer/blend_mode.hpp"
 #include "orosmo/renderer/image.hpp"
+#include "orosmo/core/log.hpp"
+
+#include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <array>
@@ -58,6 +61,7 @@ std::uint64_t mixFloats(std::uint64_t seed, std::span<const float> values) noexc
 std::uint64_t captureSignature(const Mesh &mesh, rhi::BindGroupHandle group) noexcept
 {
     std::uint64_t s = mixPassSignature(0, mesh.vertexBuffer());
+    s = mixPassSignature(s, static_cast<std::uint64_t>(mesh.vertexOffset())); // copies d'un personnage : même tampon (G1461)
     s = mixPassSignature(s, mesh.indexBuffer());
     s = mixPassSignature(s, std::uint64_t{mesh.indexCount()});
     s = mixPassSignature(s, group);
@@ -92,10 +96,10 @@ std::uint64_t lightsSignature(const LightManager &lights) noexcept
     const auto mixLight = [](std::uint64_t s, const Light &l)
     {
         s = mixPassSignature(s, static_cast<std::uint64_t>(l.type));
-        const std::array<float, 20> values{l.position.x, l.position.y, l.position.z, l.direction.x, l.direction.y,
+        const std::array<float, 20> values{l.position.x,  l.position.y, l.position.z, l.direction.x, l.direction.y,
                                            l.direction.z, l.color.r,    l.color.g,    l.color.b,     l.strength,
-                                           l.outerCone,  l.innerCone,  l.a,          l.b,           l.axis.x,
-                                           l.axis.y,     l.axis.z,     l.halfWidth,  l.halfHeight,  l.twoSided ? 1.0f : 0.0f};
+                                           l.outerCone,   l.innerCone,  l.a,          l.b,           l.axis.x,
+                                           l.axis.y,      l.axis.z,     l.halfWidth,  l.halfHeight,  l.twoSided ? 1.0f : 0.0f};
         s = mixFloats(s, values);
         s = mixPassSignature(s, static_cast<std::uint64_t>(l.mobility));
         return mixPassSignature(s, static_cast<std::uint64_t>(l.shadowMode));
@@ -137,10 +141,15 @@ core::Result<std::unique_ptr<SceneRenderer>> SceneRenderer::create(rhi::Device &
     // Anneau des données par image : FrameData à 0 (FrameResources::buffer la lit là), la caméra et les tranches du modèle après,
     // chacune alignée pour un tampon uniforme (décalages dynamiques du groupe 2).
     const std::uint64_t alignment = std::max<std::uint64_t>(device.capabilities().minUniformAlignment, 1);
-    renderer->ring_ = FrameRing(rhi::BufferUsage::kUniform | rhi::BufferUsage::kVertex, "scene.frame-ring", framesInFlight);
+    // G1462 : les dessins regroupés lisent ces tranches en table, une ligne de 256 octets chacune (ModelData de mesh.vert) depuis le
+    // début de l'anneau ; leurs lignes y sont aussi.
+    constexpr std::uint64_t kModelRow = 256;
+    renderer->ring_ =
+        FrameRing(rhi::BufferUsage::kUniform | rhi::BufferUsage::kVertex | rhi::BufferUsage::kStorage, "scene.frame-ring", framesInFlight);
     renderer->cameraOffset_ = alignUp(sizeof(FrameData), alignment);
-    renderer->modelBase_ = alignUp(renderer->cameraOffset_ + sizeof(CameraData), alignment);
-    renderer->modelSliceStride_ = alignUp(Mesh::kModelBlockSize, alignment);
+    renderer->modelBase_ = alignUp(renderer->cameraOffset_ + sizeof(CameraData), std::max(alignment, kModelRow));
+    renderer->modelSliceStride_ = alignUp(Mesh::kModelBlockSize, std::max(alignment, kModelRow));
+    renderer->mergeSupported_ = renderer->modelSliceStride_ == kModelRow && device.capabilities().maxStorageBufferBindings > 2 * 8;
     renderer->slotGroups_.resize(renderer->ring_.framesInFlight());
     renderer->frameResources_.data = &renderer->frameData_;
     renderer->graph_.setFrameResources(&renderer->frameResources_);
@@ -171,10 +180,16 @@ SceneRenderer::~SceneRenderer()
     }
     graph_.reset(); // les passes retiennent des pointeurs vers ce renderer et ses plugins
     features_.clear();
+    device_.destroy(transmissionColor_); // M10 bis L9 (destruction différée par le RHI)
+    if (!transmissionSampler_.isNull())
+    {
+        device_.destroy(transmissionSampler_);
+    }
     for (SlotGroups &groups : slotGroups_)
     {
         device_.destroy(groups.frame);
         device_.destroy(groups.model);
+        device_.destroy(groups.table);
     }
 }
 
@@ -195,9 +210,106 @@ std::vector<Define> SceneRenderer::shaderDefines() const
         const std::vector<Define> wanted = feature->shaderDefines();
         defines.insert(defines.end(), wanted.begin(), wanted.end());
     }
+    if (!areaLightPrograms_ && !activeLights().hadAreaLight()) // G1420
+    {
+        defines.emplace_back(kNoAreaLightsDefine, "1");
+    }
     const std::vector<Define> aov = aovShaderDefines();
     defines.insert(defines.end(), aov.begin(), aov.end());
+    if (const std::uint32_t tiles = halfLightingTiles(); tiles != 0) // G1312 : nombre de tuiles de la texture
+    {
+        defines.emplace_back("OROSMO_HALF_LIGHTING", std::to_string(halfTileCount(tiles)));
+        // G1450 : la texture est liée, même pour un programme qui renonce à l'éclairage à demi-résolution (verre, G1413 : il retire la
+        // définition d'au-dessus).
+        defines.emplace_back("OROSMO_HALF_BOUND", "1");
+        if ((tiles & halfTileBit(kHalfAreaTile)) != 0) // G1380
+        {
+            defines.emplace_back("OROSMO_AREA_HALF", "1");
+        }
+        if ((tiles & halfTileBit(kHalfEdgeTiles)) != 0) // G1471
+        {
+            defines.emplace_back("OROSMO_AREA_EDGES", "1");
+        }
+        if (halfEdges_ == HalfLightingEdges::kFast)
+        {
+            defines.emplace_back("OROSMO_HALF_FAST_EDGES", "1");
+        }
+    }
+    // REN-35 (M10 bis, G1043) : vues « cascades » et « clusters » : elles passent par des macros des programmes de maillage
+    // ordinaires (mesh.frag), pas par un programme de remplacement. Inertes sans ombres (OROSMO_SHADOWS) ni forward+
+    // (OROSMO_FORWARD_PLUS) : le shader garde ses gardes `#ifdef`, l'image est inchangée.
+    if (debugView_ == DebugView::kCascades)
+    {
+        defines.emplace_back("OROSMO_CASCADE_DEBUG", "1");
+    }
+    else if (debugView_ == DebugView::kClusters)
+    {
+        defines.emplace_back("OROSMO_CLUSTER_DEBUG", "1");
+    }
     return defines;
+}
+
+bool SceneRenderer::drawsRealtimeShadows() const noexcept
+{
+    return std::ranges::any_of(features_, [](const std::unique_ptr<RenderFeature> &feature) { return feature->drawsRealtimeShadows(); });
+}
+
+bool SceneRenderer::usesLightClusters() const noexcept
+{
+    return std::ranges::any_of(features_, [](const std::unique_ptr<RenderFeature> &feature) { return feature->usesLightClusters(); });
+}
+
+std::uint32_t SceneRenderer::featureHalfTiles() const noexcept
+{
+    std::uint32_t tiles = 0;
+    for (const std::unique_ptr<RenderFeature> &feature : features_)
+    {
+        tiles |= feature->halfLightingTiles();
+    }
+    return tiles;
+}
+
+bool SceneRenderer::halfAreaPays() const noexcept
+{
+    const bool shared = featureHalfTiles() != 0;
+    const double areas = std::max(shared ? halfAreaMinimum_.shared : halfAreaMinimum_.alone, 1u);
+    const double locals = std::max(shared ? halfAreaMinimum_.localsShared : halfAreaMinimum_.localsAlone, 1u);
+    // Part du seuil atteinte : les deux sortes de lumières s'additionnent (G1470). Déjà faite, la tuile reste jusqu'à un quart sous le
+    // seuil : un nombre qui va et vient autour de lui ne change rien.
+    const LightManager &lights = activeLights();
+    const double share = lights.unshadowedAreaLightCount() / areas + lights.unshadowedLocalLightCount() / locals;
+    const double wanted = usesLightClusters() ? 2.0 : 1.0;
+    return share >= (halfAreaKept_ != 0 ? 0.75 * wanted : wanted);
+}
+
+bool SceneRenderer::wantsHalfAreaTile() const noexcept
+{
+    return halfAreaLights_ && !severalLights_ && (halfAreaKept_ != 0 || halfAreaPays());
+}
+
+bool SceneRenderer::halfAreaEdgesPay() const noexcept
+{
+    const std::uint64_t minimum = std::max(usesLightClusters() ? halfAreaMinimum_.edgesClustered : halfAreaMinimum_.edges, 1u);
+    return activeLights().unshadowedAreaLightCount() >= (halfEdgesKept_ != 0 ? minimum - minimum / 4 : minimum);
+}
+
+bool SceneRenderer::wantsHalfAreaEdges() const noexcept { return halfEdgesKept_ != 0 || halfAreaEdgesPay(); }
+
+std::uint32_t SceneRenderer::halfLightingTiles() const noexcept
+{
+    std::uint32_t tiles = featureHalfTiles();
+    if (wantsHalfAreaTile())
+    {
+        tiles |= halfTileBit(kHalfAreaTile) | (wantsHalfAreaEdges() ? halfTileBit(kHalfEdgeTiles) : 0u);
+    }
+    if (tiles == 0 || !device_.capabilities().compute)
+    {
+        return 0;
+    }
+    // Les normales de la pré-passe prennent un attachement : s'il en manque, pas de demi-résolution (calcul entier, même image).
+    AovSet aovs = requestedAovs();
+    aovs.add(Aov::kNormals);
+    return aovs.count() + 1 <= device_.capabilities().maxColorAttachments ? tiles : 0;
 }
 
 std::vector<Define> SceneRenderer::lightmapShaderDefines() const
@@ -301,7 +413,8 @@ core::Result<RenderFeature *> SceneRenderer::addFeature(std::unique_ptr<RenderFe
     {
         // Revue PR #37 : les définitions des programmes sont figées à beginFrame ; un plugin ajouté ensuite (forward+) préparerait
         // des données que les dessins de l'image ne liraient pas.
-        return makeError(ErrorCode::kBusy, "SceneRenderer::addFeature: refused during a frame (between beginFrame and the end of endFrame)");
+        return makeError(ErrorCode::kBusy,
+                         "SceneRenderer::addFeature: refused during a frame (between beginFrame and the end of endFrame)");
     }
     if (!feature->supports(device_.capabilities()))
     {
@@ -311,13 +424,16 @@ core::Result<RenderFeature *> SceneRenderer::addFeature(std::unique_ptr<RenderFe
     {
         if (existing->name() == feature->name())
         {
-            return makeError(ErrorCode::kAlreadyExists, "SceneRenderer::addFeature: a feature named '" + feature->name() + "' is registered");
+            return makeError(ErrorCode::kAlreadyExists,
+                             "SceneRenderer::addFeature: a feature named '" + feature->name() + "' is registered");
         }
     }
-    if (const std::uint32_t needed = (activeAovs() | feature->requiredAovs()).count() + 1; needed > device_.capabilities().maxColorAttachments)
+    if (const std::uint32_t needed = (activeAovs() | feature->requiredAovs()).count() + 1;
+        needed > device_.capabilities().maxColorAttachments)
     {
         return makeError(ErrorCode::kUnsupported, "SceneRenderer::addFeature: '" + feature->name() + "' needs " + std::to_string(needed) +
-                                                      " color attachments, the device has " + std::to_string(device_.capabilities().maxColorAttachments));
+                                                      " color attachments, the device has " +
+                                                      std::to_string(device_.capabilities().maxColorAttachments));
     }
     features_.push_back(std::move(feature));
     ++pluginsRevision_; // A61 C : nouveau plugin, graphe reconstruit
@@ -373,7 +489,8 @@ core::Result<> SceneRenderer::setSceneColorFormat(rhi::Format format)
 {
     if (format != rhi::Format::kRGBA8Unorm && format != rhi::Format::kRGBA16Float && format != rhi::Format::kRGBA32Float)
     {
-        return makeError(ErrorCode::kInvalidArgument, std::string("SceneRenderer::setSceneColorFormat: unsupported format ") + rhi::toString(format));
+        return makeError(ErrorCode::kInvalidArgument,
+                         std::string("SceneRenderer::setSceneColorFormat: unsupported format ") + rhi::toString(format));
     }
     sceneColorFormat_ = format;
     return {};
@@ -426,10 +543,14 @@ bool SceneRenderer::setActiveUpscaleMode(const std::string &name)
         activeUpscaleMode_->shutdown();
     }
     activeUpscaleMode_ = candidate;
+    advancedRan_ = false; // le nouveau mode part d'un historique vide
     return true;
 }
 
-std::string SceneRenderer::activeUpscaleMode() const { return activeUpscaleMode_ == nullptr ? std::string("disabled") : activeUpscaleMode_->name(); }
+std::string SceneRenderer::activeUpscaleMode() const
+{
+    return activeUpscaleMode_ == nullptr ? std::string("disabled") : activeUpscaleMode_->name();
+}
 
 std::vector<std::string> SceneRenderer::registeredUpscaleModes() const
 {
@@ -482,7 +603,8 @@ core::Result<> SceneRenderer::setFrameGenerationMode(std::unique_ptr<IFrameGener
     {
         if (!mode->isSupported(device_.capabilities()))
         {
-            return makeError(ErrorCode::kUnsupported, "setFrameGenerationMode: '" + mode->description().name + "' is not supported by this device");
+            return makeError(ErrorCode::kUnsupported,
+                             "setFrameGenerationMode: '" + mode->description().name + "' is not supported by this device");
         }
         if (!mode->initialize(device_))
         {
@@ -507,22 +629,9 @@ bool SceneRenderer::needsJitter() const noexcept
 
 bool SceneRenderer::needsHistory() const noexcept
 {
-    return (modeRuns() && activeUpscaleMode_->requirements().needsHistory) || (frameGenMode_ != nullptr && frameGenMode_->description().needsHistory);
+    return (modeRuns() && activeUpscaleMode_->requirements().needsHistory) ||
+           (frameGenMode_ != nullptr && frameGenMode_->description().needsHistory);
 }
-
-namespace
-{
-bool sameEntries(const std::vector<rhi::BindGroupEntry> &a, const std::vector<rhi::BindGroupEntry> &b)
-{
-    return std::ranges::equal(a, b,
-                              [](const rhi::BindGroupEntry &x, const rhi::BindGroupEntry &y)
-                              {
-                                  return x.binding == y.binding && x.type == y.type && x.buffer == y.buffer && x.offset == y.offset &&
-                                         x.size == y.size && x.dynamicOffset == y.dynamicOffset && x.texture == y.texture &&
-                                         x.sampler == y.sampler && x.mipLevel == y.mipLevel;
-                              });
-}
-} // namespace
 
 core::Result<> SceneRenderer::rebuildFrameGroup(LightManager &lights, bool featuresDeclared)
 {
@@ -532,7 +641,7 @@ core::Result<> SceneRenderer::rebuildFrameGroup(LightManager &lights, bool featu
     SlotGroups &slot = slotGroups_[ring_.slot()];
     const rhi::BufferHandle buffer = ring_.buffer();
     if (!slot.frame.isNull() && slot.buffer == buffer && slot.lights == lights.buffer().handle() &&
-        (!featuresDeclared || sameEntries(slot.features, featureFrameBindings_)))
+        (!featuresDeclared || slot.features == featureFrameBindings_))
     {
         frameGroup_ = slot.frame;
         frameResources_.group = frameGroup_;
@@ -542,7 +651,8 @@ core::Result<> SceneRenderer::rebuildFrameGroup(LightManager &lights, bool featu
     desc.entries.push_back(
         {.binding = 0, .type = rhi::BindingType::kUniformBuffer, .buffer = buffer, .offset = cameraOffset_, .size = sizeof(CameraData)});
     desc.entries.push_back({.binding = 1, .type = rhi::BindingType::kStorageBuffer, .buffer = lights.buffer().handle()});
-    desc.entries.push_back({.binding = kFrameDataBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = buffer, .offset = 0, .size = sizeof(FrameData)});
+    desc.entries.push_back(
+        {.binding = kFrameDataBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = buffer, .offset = 0, .size = sizeof(FrameData)});
     desc.entries.insert(desc.entries.end(), featureFrameBindings_.begin(), featureFrameBindings_.end());
     desc.debugName = "scene.frame[" + std::to_string(ring_.slot()) + "]";
     auto group = device_.createBindGroup(desc);
@@ -570,7 +680,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     {
         // Appelé depuis un dessin ou une passe de l'image en cours d'exécution (endFrame) : vider les dessins invaliderait celui
         // qui s'exécute.
-        return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::beginFrame: the previous frame is still executing (called from endFrame)");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "SceneRenderer::beginFrame: the previous frame is still executing (called from endFrame)");
     }
     if (outputWidth_ <= 0 || outputHeight_ <= 0)
     {
@@ -586,12 +697,24 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         frameWidth_ = outputWidth_;
         frameHeight_ = outputHeight_;
     }
+    // A147 : un mode temporel exécuté (TAAU) choisit la longueur de la suite selon l'échelle (plus de phases quand elle baisse).
+    const std::uint32_t modeLength = modeRuns() ? activeUpscaleMode_->jitterSequenceLength(scaled() ? renderScale_ : 1.0f) : 0u;
+    jitterLengthInUse_ = modeLength > 0 ? modeLength : jitterSequenceLength_;
+    if (modeRuns() && activeUpscaleMode_->runsAtNativeScale() && !warnedDoubleTemporal_ &&
+        std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsJitter(); }))
+    {
+        warnedDoubleTemporal_ = true;
+        LOG_WARNING("SceneRenderer: the temporal upscale mode '", activeUpscaleMode_->name(),
+                    "' and a temporal plugin (TAA) both accumulate history; disable the TAA (AntiAliasing::select(kNone))");
+    }
     if (jitterMode_ == JitterMode::kAuto)
     {
         if (needsJitter()) // seul un mode exécuté qui demande le jitter le reçoit
         {
-            currentJitter_ = haltonJitter(jitterIndex_, jitterSequenceLength_, frameWidth_, frameHeight_);
-            jitterIndex_ = (jitterIndex_ + 1) % jitterSequenceLength_;
+            // L'indice est ramené dans la période courante : elle change avec l'échelle sous TAAU (32 à 0,5, 14 à 0,77).
+            jitterIndex_ %= jitterLengthInUse_;
+            currentJitter_ = haltonJitter(jitterIndex_, jitterLengthInUse_, frameWidth_, frameHeight_);
+            jitterIndex_ = (jitterIndex_ + 1) % jitterLengthInUse_;
         }
         else
         {
@@ -602,6 +725,16 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
 
     RenderTargetInfo info;
     info.size = {static_cast<std::uint32_t>(frameWidth_), static_cast<std::uint32_t>(frameHeight_)};
+    // Avant les AOV : la tuile décide des normales, donc de la place des autres cibles, la même pour les définitions de shader (G1380).
+    if (activeLights().hadAreaLight())
+    {
+        keepAreaLights(); // avant revision(), plus bas
+    }
+    severalLights_ = severalLights_ || std::exchange(halfEmptied_, false);
+    halfAreaKept_ = !halfAreaLights_ || severalLights_ ? 0
+                    : halfAreaPays()                   ? kHalfAreaKeptFrames
+                                                       : halfAreaKept_ - std::min(halfAreaKept_, 1u);
+    halfEdgesKept_ = halfAreaKept_ == 0 ? 0 : halfAreaEdgesPay() ? kHalfAreaKeptFrames : halfEdgesKept_ - std::min(halfEdgesKept_, 1u);
     aovActive_ = activeAovs();
     if (aovActive_.count() + 1 > device_.capabilities().maxColorAttachments)
     {
@@ -611,7 +744,17 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     aovLayout_ = AovLayout(aovActive_);
     info.colorFormats = aovLayout_.colorFormats(sceneColorFormat_); // sans AOV : la couleur seule, comme avant
     info.depth = true;
-    info.depthSampled = depthAsTextureEnabled_;
+    halfTiles_ = halfLightingTiles();
+    halfFeatures_.clear();
+    for (const auto &feature : features_)
+    {
+        if (halfTiles_ != 0 && feature->halfLightingTiles() != 0)
+        {
+            halfFeatures_.push_back(feature.get());
+        }
+    }
+    info.depthSampled = depthAsTextureEnabled_ || halfTiles_ != 0 ||
+                        std::ranges::any_of(features_, [](const auto &feature) { return feature->samplesSceneDepth(); });
     info.debugName = "scene";
     if (!sceneTarget_.valid())
     {
@@ -645,8 +788,10 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         return r;
     }
     frameOptions_ = options;
-    prepassThisFrame_ = depthPrepass_;
+    prepassThisFrame_ = depthPrepass_ || halfTiles_ != 0;
     draws_.clear();
+    recordMemos_.clear();
+    pushBytes_.clear();
     geometry_.clear();
     geometrySignature_ = 0;
     geometryWanted_ = std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsSceneGeometry(); });
@@ -662,12 +807,57 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         resolvedRevision_ = current;
         resolvedDefines_ = lastDefines_;
         resolvedLightmapDefines_ = lastLightmapDefines_;
-        pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
-        pbrLightmapPrograms_.clear();
-        defaultProgram_.reset();
-        defaultLightmapProgram_.reset();
+        clearResolvedPrograms();
     }
     return {};
+}
+
+void SceneRenderer::clearResolvedPrograms() noexcept
+{
+    ++programGeneration_;
+    pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
+    pbrLightmapPrograms_.clear();
+    defaultProgram_.reset();
+    defaultLightmapProgram_.reset();
+}
+
+void SceneRenderer::setLights(LightManager *lights)
+{
+    lights_ = lights;
+    if (activeLights().hadAreaLight())
+    {
+        keepAreaLights();
+    }
+}
+
+void SceneRenderer::followAreaLights()
+{
+    if (!areaLightPrograms_ && activeLights().hadAreaLight()) // ajoutée depuis beginFrame
+    {
+        keepAreaLights();
+    }
+}
+
+std::uint64_t SceneRenderer::programGeneration()
+{
+    followAreaLights();
+    return programGeneration_;
+}
+
+void SceneRenderer::keepAreaLights()
+{
+    if (areaLightPrograms_)
+    {
+        return;
+    }
+    areaLightPrograms_ = true;
+    if (frameOpen_) // les dessins qui suivent dans cette image les voient déjà ; les autres définitions restent celles de beginFrame
+    {
+        const auto dropped = [](const Define &define) { return define.first == kNoAreaLightsDefine; };
+        std::erase_if(resolvedDefines_, dropped);
+        std::erase_if(resolvedLightmapDefines_, dropped);
+        clearResolvedPrograms();
+    }
 }
 
 core::Result<> SceneRenderer::setCamera(Camera &camera)
@@ -687,8 +877,158 @@ core::Result<> SceneRenderer::setCamera(Camera &camera)
     return {};
 }
 
-core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset, bool lightmapped)
+core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines)
 {
+    if (!frameOpen_)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::pbrProgram: no frame is open");
+    }
+    followAreaLights();
+    std::vector<Define> defines = resolvedDefines_;
+    defines.insert(defines.end(), extraDefines.begin(), extraDefines.end());
+    return pbrShaders_->program(features, defines);
+}
+
+core::Result<> SceneRenderer::ensureTransmissionColor(rhi::Extent2D size, rhi::Format format)
+{
+    if (transmissionSampler_.isNull())
+    {
+        rhi::SamplerDesc sd;
+        sd.minFilter = rhi::Filter::kLinear;
+        sd.magFilter = rhi::Filter::kLinear;
+        sd.mipFilter = rhi::Filter::kLinear;
+        sd.addressU = rhi::AddressMode::kClampToEdge;
+        sd.addressV = rhi::AddressMode::kClampToEdge;
+        sd.debugName = "scene.transmission";
+        auto sampler = device_.createSampler(sd);
+        if (!sampler)
+        {
+            return std::unexpected(sampler.error());
+        }
+        transmissionSampler_ = *sampler;
+    }
+    if (!transmissionColor_.isNull() && transmissionSize_.width == size.width && transmissionSize_.height == size.height &&
+        transmissionFormat_ == format)
+    {
+        return {};
+    }
+    rhi::TextureDesc desc;
+    desc.format = format;
+    desc.size = {size.width, size.height, 1};
+    desc.mipLevels = 0; // chaîne complète : flou selon la rugosité (niveau de mip)
+    desc.usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget;
+    desc.debugName = "scene.transmission";
+    auto texture = device_.createTexture(desc);
+    if (!texture)
+    {
+        return std::unexpected(texture.error());
+    }
+    device_.destroy(transmissionColor_); // destruction différée : une image en vol a pu la lire
+    transmissionColor_ = *texture;
+    transmissionSize_ = size;
+    transmissionFormat_ = format;
+    return {};
+}
+
+core::Result<> SceneRenderer::copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor)
+{
+    transmissionRead_ = transmissionRead();
+    if (transmissionRead_.levels > 0)
+    {
+        // G1340 : seulement les texels que les dessins transmissifs lisent. Niveau 0 au plus proche ; niveau 1 depuis la scène
+        // elle-même (même contenu que le niveau 0) au filtre linéaire, comme `generateMips`. Le reste de la texture n'est pas écrit.
+        const auto level = [&](std::uint32_t mip, const rhi::Rect &area, rhi::SamplerHandle sampler) -> core::Result<>
+        {
+            rhi::RenderPassDesc pass;
+            pass.colors.push_back({.texture = transmissionColor_, .mipLevel = mip, .load = rhi::LoadOp::kDontCare});
+            pass.debugName = "transmission.copy";
+            ctx.encoder().beginRenderPass(pass);
+            ctx.encoder().setScissor(area);
+            auto r = blit_->draw(ctx.encoder(), ctx.texture(sceneColor), sampler, transmissionFormat_);
+            ctx.encoder().endRenderPass();
+            return r;
+        };
+        const rhi::Rect &area = transmissionRead_.area;
+        if (auto r = level(0, area, blit_->nearestSampler()); !r || transmissionRead_.levels < 2)
+        {
+            return r;
+        }
+        const std::int32_t x = area.x / 2;
+        const std::int32_t y = area.y / 2;
+        const auto end = [](std::int32_t from, std::uint32_t extent, std::uint32_t size)
+        { return std::min((from + static_cast<std::int32_t>(extent) + 1) / 2, static_cast<std::int32_t>(std::max(size / 2, 1u))); };
+        const std::int32_t right = std::max(end(area.x, area.width, transmissionSize_.width), x + 1);
+        const std::int32_t bottom = std::max(end(area.y, area.height, transmissionSize_.height), y + 1);
+        return level(1, {x, y, static_cast<std::uint32_t>(right - x), static_cast<std::uint32_t>(bottom - y)}, blit_->linearSampler());
+    }
+    // Copie 1:1 (texels au centre : échantillonneur au plus proche), puis la chaîne de mips (filtre linéaire du backend).
+    if (auto r = blit_->copy(ctx.encoder(), ctx.texture(sceneColor), blit_->nearestSampler(), transmissionColor_, transmissionFormat_,
+                             "transmission.copy");
+        !r)
+    {
+        return r;
+    }
+    ctx.encoder().generateMips(transmissionColor_);
+    return {};
+}
+
+SceneRenderer::TransmissionRead SceneRenderer::transmissionRead() const
+{
+    // Le tri linéaire entre niveaux lit les niveaux floor(lod) et floor(lod) + 1, quatre texels de chacun : au niveau 1, jusqu'à deux
+    // texels de lui de part et d'autre, soit quatre du niveau 0 ; le reste de la marge couvre le décalage des tailles impaires et le
+    // sous-pixel de la caméra (jitter).
+    constexpr std::int32_t kMargin = 8;
+    const glm::mat4 viewProjection = glm::make_mat4(cameraData_.matrix);
+    TransmissionRead read{.area = {}, .levels = 1};
+    for (const SceneDraw &draw : draws_)
+    {
+        if (!draw.transmission || draw.culled)
+        {
+            continue;
+        }
+        if (draw.material == nullptr || !draw.transmissionBox.valid())
+        {
+            return {};
+        }
+        const PbrParams &params = draw.material->params();
+        // Rugosité la plus forte du matériau (la carte ne fait que la réduire ; mesh_pbr.frag la borne à 0,03).
+        const float roughness = std::clamp(params.roughness, 0.03f, 1.0f);
+        const float lod = transmissionLod(roughness, params.ior, static_cast<float>(transmissionSize_.width));
+        if (!(lod < 1.0f)) // verre dépoli : niveaux 2 et au-delà
+        {
+            return {};
+        }
+        if (lod > 0.0f)
+        {
+            read.levels = 2;
+        }
+        read.area = rectUnion(read.area, transmissionReadRect(draw.transmissionBox, params.thickness * draw.transmissionScale,
+                                                              viewProjection, transmissionSize_, kMargin));
+    }
+    return read;
+}
+
+const SceneRenderer::RecordMemo *SceneRenderer::findMemo(const Mesh &mesh, const ShaderProgram &program) const
+{
+    constexpr std::size_t kRecent = 8; // les sortes de dessins d'un modèle ; au-delà, la recherche ordinaire
+    const std::size_t count = std::min(recordMemos_.size(), kRecent);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const RecordMemo &memo = recordMemos_[recordMemos_.size() - 1 - i];
+        if (memo.program == program.id() && memo.revision == program.revision() && memo.cull == mesh.cullMode() &&
+            memo.frontFace == mesh.frontFace() && memo.material.blend == mesh.aovMaterial().blend &&
+            memo.material.request == mesh.aovMaterial().request && sameVertexLayouts(memo.layouts, mesh))
+        {
+            return &memo;
+        }
+    }
+    return nullptr;
+}
+
+core::Result<> SceneRenderer::recordPipelines(const Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram,
+                                              const ShaderProgram &program, bool lines, bool lightmapStream, SceneDraw &draw)
+{
+    const ShaderProgram &drawProgram = *meshProgram;
     GraphicsState state;
     state.vertexBuffers = mesh.vertexBuffers();
     state.vertexAttributes = mesh.vertexAttributes();
@@ -704,23 +1044,9 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     const bool prepass = prepassThisFrame_ && !lines && blendModeState(mesh.aovMaterial().blend).depthWrite;
     if (prepass)
     {
-        state.depth = {true, false, rhi::CompareOp::kGreaterEqual};
+        state.depth = kAfterPrepassDepth;
     }
     state.depthFormat = rhi::Format::kD32Float;
-    // Mode de debug (REN-35) : un maillage texturé (uv à l'emplacement 2, groupe 1 de textures) prend la variante texturée.
-    const bool textured = !mesh.textureGroup().isNull() &&
-                          std::ranges::any_of(mesh.vertexAttributes(), [](const rhi::VertexAttribute &a)
-                                              { return a.location == 2 && a.binding == 0 && a.format == rhi::VertexFormat::kFloat2; });
-    // M10 L7c-1 : vue des UV2, variante qui lit le second flux pour un maillage qui en a un.
-    const bool lightmapView = debugView_ == DebugView::kLightmapUv && mesh.hasLightmapUvs() && debugViewLightmapProgram_;
-    const ShaderProgram &program = !replacesMeshProgram() || !debugViewProgram_ ? drawProgram
-                                   : lightmapView && textured                  ? *debugViewLightmapTexturedProgram_
-                                   : lightmapView                              ? *debugViewLightmapProgram_
-                                   : textured && debugViewTexturedProgram_     ? *debugViewTexturedProgram_
-                                                                               : *debugViewProgram_;
-    // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
-    // M10 L7c-6 : la variante avec lightmap du dessin (`lightmapped`) le lit aussi.
-    const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
     if (lightmapStream)
     {
         state.vertexBuffers.push_back(Mesh::lightmapUvLayout());
@@ -737,16 +1063,11 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     {
         return std::unexpected(pipeline.error());
     }
-    SceneDraw draw;
     draw.pipeline = *pipeline;
     if (prepass)
     {
-        GraphicsState depthOnly = state;
-        depthOnly.depth = {true, true, rhi::CompareOp::kGreater};
-        for (rhi::ColorTargetState &t : depthOnly.colorTargets)
-        {
-            t.writeMask = rhi::ColorWriteMask::kNone; // mêmes attachements que la scène, aucune écriture de couleur
-        }
+        // Les normales pour l'éclairage à demi-résolution (G1312).
+        GraphicsState depthOnly = depthPrepassState(state, prepassFlag(), aovLayout_.index(Aov::kNormals));
         depthOnly.debugName += ".prepass";
         auto prepassPipeline = pipelines_.graphics(drawProgram, depthOnly);
         if (!prepassPipeline)
@@ -755,23 +1076,105 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         }
         draw.prepassPipeline = *prepassPipeline;
     }
-    // Taille de la révision qui a construit CE pipeline (après un rechargement qui ne se lie pas, c'est l'ancienne). Les valeurs
-    // sont celles de CE dessin : copiées maintenant.
-    const std::uint32_t pushSize = pipelines_.pushConstantSize(*pipeline);
+    if (mergeSupported_ && mergeDraws_ && !lines && &program == &drawProgram && debugView_ == DebugView::kNone && !mesh.instanced())
+    {
+        if (const BlendModeState blend = blendModeState(mesh.aovMaterial().blend); blend.depthWrite && !blend.readsSceneColor)
+        {
+            noteMergeSource(draw, meshProgram, state);
+        }
+    }
+    return {};
+}
+
+core::Result<> SceneRenderer::record(Mesh &mesh, const std::shared_ptr<ShaderProgram> &meshProgram, bool lines, std::uint32_t modelOffset,
+                                     bool lightmapped)
+{
+    const ShaderProgram &drawProgram = *meshProgram;
+    // Mode de debug (REN-35) : un maillage texturé (uv à l'emplacement 2, groupe 1 de textures) prend la variante texturée.
+    const bool textured = replacesMeshProgram() && !mesh.textureGroup().isNull() &&
+                          std::ranges::any_of(mesh.vertexAttributes(), [](const rhi::VertexAttribute &a)
+                                              { return a.location == 2 && a.binding == 0 && a.format == rhi::VertexFormat::kFloat2; });
+    // M10 L7c-1 : vue des UV2, variante qui lit le second flux pour un maillage qui en a un.
+    const bool lightmapView = debugView_ == DebugView::kLightmapUv && mesh.hasLightmapUvs() && debugViewLightmapProgram_;
+    const ShaderProgram &program = !replacesMeshProgram() || !debugViewProgram_ ? drawProgram
+                                   : lightmapView && textured                   ? *debugViewLightmapTexturedProgram_
+                                   : lightmapView                               ? *debugViewLightmapProgram_
+                                   : textured && debugViewTexturedProgram_      ? *debugViewTexturedProgram_
+                                                                                : *debugViewProgram_;
+    // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
+    // M10 L7c-6 : la variante avec lightmap du dessin (`lightmapped`) le lit aussi.
+    const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
+    SceneDraw draw;
+    std::uint32_t pushSize = 0;
+    bool bounded = false;
+    const bool plain = !lines && debugView_ == DebugView::kNone && !lightmapStream && !mesh.instanced();
+    if (const RecordMemo *memo = plain ? findMemo(mesh, drawProgram) : nullptr; memo != nullptr)
+    {
+        draw.pipeline = memo->pipeline;
+        draw.prepassPipeline = memo->prepassPipeline;
+        draw.mergeable = memo->mergeable;
+        pushSize = memo->pushSize;
+        bounded = memo->keepsVertices;
+    }
+    else
+    {
+        if (auto r = recordPipelines(mesh, meshProgram, program, lines, lightmapStream, draw); !r)
+        {
+            return r;
+        }
+        // Taille de la révision qui a construit CE pipeline (après un rechargement qui ne se lie pas, c'est l'ancienne).
+        pushSize = pipelines_.pushConstantSize(draw.pipeline);
+        bounded = keepsVertices(drawProgram);
+        if (plain)
+        {
+            recordMemos_.push_back({.program = drawProgram.id(),
+                                    .revision = drawProgram.revision(),
+                                    .cull = mesh.cullMode(),
+                                    .frontFace = mesh.frontFace(),
+                                    .material = mesh.aovMaterial(),
+                                    .layouts = mesh.layouts(),
+                                    .pipeline = draw.pipeline,
+                                    .prepassPipeline = draw.prepassPipeline,
+                                    .pushSize = pushSize,
+                                    .mergeable = draw.mergeable,
+                                    .keepsVertices = bounded});
+        }
+    }
+    // Les valeurs sont celles de CE dessin : copiées maintenant.
     if (pushSize > 0)
     {
-        draw.pushConstants.assign(pushSize, std::byte{0});
-        if (const std::size_t n = std::min<std::size_t>(pushSize, mesh.pushConstants().size()); n > 0) // memcpy(…, nullptr, 0) est un comportement indéfini
+        draw.pushOffset = static_cast<std::uint32_t>(pushBytes_.size());
+        draw.pushSize = pushSize;
+        pushBytes_.resize(pushBytes_.size() + pushSize, std::byte{0});
+        std::byte *constants = pushBytes_.data() + draw.pushOffset;
+        if (const std::size_t n = std::min<std::size_t>(pushSize, mesh.pushConstants().size());
+            n > 0) // memcpy(…, nullptr, 0) est un comportement indéfini
         {
-            std::memcpy(draw.pushConstants.data(), mesh.pushConstants().data(), n);
+            std::memcpy(constants, mesh.pushConstants().data(), n);
         }
         if (pushSize >= sizeof(std::int32_t))
         {
             const std::int32_t flag = lines ? 1 : 0; // convention mesh.frag : premier entier = fil de fer
-            std::memcpy(draw.pushConstants.data(), &flag, sizeof flag);
+            std::memcpy(constants, &flag, sizeof flag);
         }
     }
     draw.lights = &activeLights(); // les lumières choisies au moment du dessin, comme avant l'enregistrement différé
+    // M10 bis L9 : un mode qui lit la scène (kTransmission) est joué après la copie de la scène opaque (passe « transmission »).
+    draw.transmission = !lines && blendModeState(mesh.aovMaterial().blend).readsSceneColor;
+    if (draw.transmission)
+    {
+        const glm::vec3 toCamera = mesh.position() - glm::vec3(cameraWorld_);
+        draw.distance2 = glm::dot(toCamera, toCamera);
+        if (&program == &drawProgram && mesh.program() == nullptr && mesh.material() != nullptr && !mesh.instanced() &&
+            mesh.staticVertices() && mesh.localBounds().valid())
+        {
+            glm::mat4 model = mesh.modelMatrix(); // comme prepareTransform : relatif à l'origine de la caméra
+            model[3] -= glm::vec4(cameraOrigin_, 0.0f);
+            draw.transmissionBox = mesh.localBounds().transformed(model);
+            draw.transmissionScale =
+                std::max({glm::length(glm::vec3(model[0])), glm::length(glm::vec3(model[1])), glm::length(glm::vec3(model[2]))});
+        }
+    }
     draw.textureGroup = mesh.textureGroup();
     draw.material = mesh.material(); // revue PR #37 : un setMaterial avant endFrame ne détruit pas le groupe de CE dessin
     draw.modelOffset = modelOffset;
@@ -780,7 +1183,22 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     draw.lightmapUvBuffer = lightmapStream ? mesh.lightmapUvBuffer() : rhi::BufferHandle{};
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
+    draw.baseVertex = mesh.vertexOffset();
+    if (lightmapStream && draw.baseVertex != 0)
+    {
+        // Le premier sommet décalerait aussi les UV2, dont le tampon n'a que ceux du maillage (personnage dans un tampon commun, G1461) :
+        // c'est la liaison des sommets qui est décalée.
+        draw.vertexOffset = static_cast<std::uint64_t>(draw.baseVertex) * mesh.vertexBuffers().front().stride;
+        draw.baseVertex = 0;
+    }
     draw.instanceCount = mesh.instanceCount();
+    if (mesh.vertexBounds().valid() && draw.instanceBuffer.isNull()) // sinon : inconnue (sommets réécrits)
+    {
+        // Le modèle du bloc est celui que lisent les shaders (relatif à la caméra en rendu relatif), pour CE dessin.
+        glm::mat4 model(1.0f);
+        std::memcpy(&model, mesh.modelBlock().data(), sizeof model);
+        draw.bounds = mesh.vertexBounds().around(model);
+    }
     // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
     if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
     {
@@ -789,6 +1207,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         geometry.modelOffset = modelOffset;
         geometry.materialGroup = draw.textureGroup;
         geometry.frontFace = mesh.frontFace();
+        geometry.bounds = draw.bounds; // les programmes de la capture sont ceux du moteur
         if (!geometry.materialGroup.isNull())
         {
             for (const rhi::ReflectedBinding &b : drawProgram.reflection().bindings)
@@ -805,12 +1224,50 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         geometry_.push_back(geometry);
         geometrySignature_ = mixPassSignature(geometrySignature_, captureSignature(mesh, draw.textureGroup));
     }
+    if (!bounded)
+    {
+        draw.bounds = Aabb::empty();
+    }
     draws_.push_back(std::move(draw));
     return {};
 }
 
+// Vertex shader du moteur : il pose les sommets par la matrice du modèle, sans les déplacer.
+bool SceneRenderer::keepsVertices(const ShaderProgram &program) const
+{
+    const std::filesystem::path &file = program.vertexFile();
+    return std::ranges::any_of(std::array{"mesh.vert", "mesh_textured.vert", "mesh_pbr.vert"},
+                               [&](const char *name) { return file == shaderDirectory_ / name; });
+}
+
+void SceneRenderer::cullDraws()
+{
+    culledCount_ = 0;
+    if (!frustumCulling_)
+    {
+        return;
+    }
+    // Matrice des vertex shaders de l'image, décalage du sous-pixel compris.
+    const Frustum frustum = Frustum::fromMatrix(glm::make_mat4(cameraData_.matrix));
+    for (SceneDraw &draw : draws_)
+    {
+        if (!draw.bounds.valid())
+        {
+            continue;
+        }
+        // Arrondi des positions calculées par le GPU.
+        const glm::vec3 reach = glm::max(glm::abs(draw.bounds.min), glm::abs(draw.bounds.max));
+        const glm::vec3 slack(1e-5f * std::max({reach.x, reach.y, reach.z}));
+        draw.culled = frustum.outside({draw.bounds.min - slack, draw.bounds.max + slack});
+        culledCount_ += draw.culled ? 1u : 0u;
+    }
+}
+
 // Ancienne signature : comportement d'avant M8 (programme imposé obligatoire), fil de fer de la caméra donnée.
-core::Result<> SceneRenderer::drawMesh(Mesh &mesh, const Camera &camera) { return drawMeshWith(mesh, camera.wireframe() || wireframe_, false); }
+core::Result<> SceneRenderer::drawMesh(Mesh &mesh, const Camera &camera)
+{
+    return drawMeshWith(mesh, camera.wireframe() || wireframe_, false);
+}
 
 core::Result<> SceneRenderer::drawMesh(Mesh &mesh) { return drawMeshWith(mesh, cameraWireframe_ || wireframe_, true); }
 
@@ -824,6 +1281,7 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
     }
+    followAreaLights();
     // M10 L7c-6 : variante avec lightmap, pour un dessin qui en porte une (page, UV2) quand un plugin de lightmaps est chargé. Un
     // mode de debug qui remplace le programme des maillages garde la variante ordinaire (pré-passe comprise).
     bool lightmapped = !resolvedLightmapDefines_.empty() && mesh.hasLightmap() && mesh.hasLightmapUvs() && !mesh.instanced() &&
@@ -837,10 +1295,25 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
     }
-    // Vecteurs de mouvement : l'historique du modèle n'est suivi que si l'AOV existe (sinon l'envoi est celui d'avant).
-    const TransformHistory history = aovActive_.has(Aov::kMotion)
-                                               ? TransformHistory{frameIndex_ + 1, hasPreviousFrame_ ? previousCameraOrigin_ : cameraOrigin_}
-                                               : TransformHistory{};
+    // M10 bis L9 (G1101) : en OIT pondéré, un matériau PBR mélangé est accumulé par le premier plugin « receveur de transparents »
+    // enregistré (M10 bis L20, `RenderFeature::receivesTransparents` : `TransparentFeature`, avec ses dépôts, indépendamment de
+    // l'ordre) au lieu d'être dessiné sans tri dans la passe de scène.
+    if (transparencyMode_ == TransparencyMode::kWeightedBlended && !wireframe && mesh.material() != nullptr &&
+        !(replacesMeshProgram() && debugViewProgram_))
+    {
+        const BlendMode blend = mesh.aovMaterial().blend;
+        if (blend == BlendMode::kBlend || blend == BlendMode::kPremultiplied)
+        {
+            for (const auto &feature : features_)
+            {
+                if (feature->receivesTransparents())
+                {
+                    return feature->receiveTransparent(*this, mesh, blend);
+                }
+            }
+        }
+    }
+    const TransformHistory history = motionHistory();
     // Bloc calculé côté CPU seulement : la tranche de l'image (anneau) le porte au GPU ; le tampon propre du maillage n'est plus
     // réécrit à chaque image (Mesh::uploadTransform le met à jour pour qui le lit lui-même).
     if (auto r = mesh.prepareTransform(cameraOrigin_, history); !r)
@@ -853,11 +1326,11 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return std::unexpected(slice.error());
     }
-    if (auto r = record(mesh, **program, false, *slice, lightmapped); !r)
+    if (auto r = record(mesh, *program, false, *slice, lightmapped); !r)
     {
         return r;
     }
-    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, **program, true, *slice, lightmapped) : core::Result<>{};
+    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, *program, true, *slice, lightmapped) : core::Result<>{};
 }
 
 core::Result<std::uint32_t> SceneRenderer::recordModelSlice(const Mesh &mesh)
@@ -917,10 +1390,34 @@ core::Result<> SceneRenderer::uploadFrameRing()
         slot.modelBuffer = ring_.buffer();
     }
     modelSliceGroup_ = slot.model;
+    const bool replayedFromTable = mergeSupported_ && mergeDraws_ && !geometry_.empty(); // G1481
+    if ((!mergedDraws_.empty() || replayedFromTable) && (slot.table.isNull() || slot.tableBuffer != ring_.buffer()))
+    {
+        rhi::BindGroupDesc group;
+        group.entries.push_back({.binding = 0, .type = rhi::BindingType::kStorageBuffer, .buffer = ring_.buffer()});
+        group.debugName = "scene.model-table[" + std::to_string(ring_.slot()) + "]";
+        auto created = device_.createBindGroup(group);
+        if (!created)
+        {
+            return std::unexpected(created.error());
+        }
+        device_.destroy(slot.table);
+        slot.table = *created;
+        slot.tableBuffer = ring_.buffer();
+    }
+    modelTableGroup_ = slot.table;
     frameResources_.modelGroup = modelSliceGroup_;
+    frameResources_.modelTable = replayedFromTable ? modelTableGroup_ : rhi::BindGroupHandle{};
+    frameResources_.modelRowBytes = static_cast<std::uint32_t>(modelSliceStride_);
     frameResources_.buffer = ring_.buffer();
     // Une seule écriture pour toute l'image, dans une zone que plus aucune image en vol ne lit.
     return ring_.write(0, std::span<const std::byte>(ringBytes_));
+}
+
+core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo()
+{
+    followAreaLights();
+    return std::as_const(*this).sceneDrawInfo();
 }
 
 core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo() const
@@ -929,10 +1426,39 @@ core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo() const
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::sceneDrawInfo: no frame is open");
     }
-    return SceneDrawInfo{sceneTarget_.info().colorFormats, rhi::Format::kD32Float, cameraOrigin_};
+    return SceneDrawInfo{sceneTarget_.info().colorFormats,
+                         rhi::Format::kD32Float,
+                         cameraOrigin_,
+                         aovActive_,
+                         resolvedDefines_,
+                         motionHistory(),
+                         debugView_,
+                         prepassFlag()};
 }
 
-core::Result<> SceneRenderer::drawCustom(SceneDrawCallback draw)
+TransformHistory SceneRenderer::motionHistory() const noexcept
+{
+    // Vecteurs de mouvement : l'historique du modèle n'est suivi que si l'AOV existe (sinon l'envoi est celui d'avant).
+    return aovActive_.has(Aov::kMotion) ? TransformHistory{frameIndex_ + 1, hasPreviousFrame_ ? previousCameraOrigin_ : cameraOrigin_}
+                                        : TransformHistory{};
+}
+
+std::int32_t SceneRenderer::prepassFlag() const noexcept { return !prepassThisFrame_ ? 0 : halfTiles_ != 0 ? 3 : 2; }
+
+GraphicsState depthPrepassState(GraphicsState state, std::int32_t prepassFlag, std::optional<std::uint32_t> normals)
+{
+    state.depth = {true, true, rhi::CompareOp::kGreater};
+    for (std::size_t i = 0; i < state.colorTargets.size(); ++i)
+    {
+        if (prepassFlag != 3 || i != normals)
+        {
+            state.colorTargets[i].writeMask = rhi::ColorWriteMask::kNone;
+        }
+    }
+    return state;
+}
+
+core::Result<> SceneRenderer::drawCustom(SceneDrawCallback draw, SceneDrawCallback prepass)
 {
     if (!frameOpen_)
     {
@@ -945,6 +1471,7 @@ core::Result<> SceneRenderer::drawCustom(SceneDrawCallback draw)
     SceneDraw recorded;
     recorded.lights = &activeLights();
     recorded.custom = std::move(draw);
+    recorded.customPrepass = std::move(prepass);
     draws_.push_back(std::move(recorded));
     return {};
 }
@@ -1009,13 +1536,55 @@ core::Result<> SceneRenderer::drawDebug(const DebugDraw &debug)
     return {};
 }
 
-core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass)
+void SceneRenderer::pushDrawConstants(rhi::CommandEncoder &e, const SceneDraw &draw, bool prepass) const
 {
-    for (const SceneDraw &draw : draws_)
+    const std::span<const std::byte> values = std::span(pushBytes_).subspan(draw.pushOffset, draw.pushSize);
+    if (prepass && values.size() >= sizeof(std::int32_t))
     {
-        if (prepass && draw.prepassPipeline.isNull())
+        // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage), 3 si elle
+        // écrit aussi les normales (G1312).
+        std::vector<std::byte> constants(values.begin(), values.end());
+        const std::int32_t flag = prepassFlag();
+        std::memcpy(constants.data(), &flag, sizeof flag);
+        e.setPushConstants(constants);
+    }
+    else if (!values.empty())
+    {
+        e.setPushConstants(values);
+    }
+}
+
+core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bool transmission)
+{
+    // M10 bis L9 : la passe « transmission » joue les dessins transmissifs de l'arrière vers l'avant (égalité : ordre d'enregistrement).
+    std::vector<std::uint32_t> order;
+    if (transmission)
+    {
+        for (std::uint32_t i = 0; i < draws_.size(); ++i)
+        {
+            if (draws_[i].transmission)
+            {
+                order.push_back(i);
+            }
+        }
+        std::ranges::stable_sort(order, [this](std::uint32_t a, std::uint32_t b) { return draws_[a].distance2 > draws_[b].distance2; });
+    }
+    const bool merged = !transmission && !plays_.empty(); // G1462
+    const std::size_t count = transmission ? order.size() : merged ? plays_.size() : draws_.size();
+    for (std::size_t k = 0; k < count; ++k)
+    {
+        const SceneDraw &draw = draws_[transmission ? order[k] : merged ? plays_[k].draw : k];
+        if (draw.culled)
+        {
+            continue; // hors champ
+        }
+        if (prepass && draw.prepassPipeline.isNull() && !draw.customPrepass)
         {
             continue; // dessin externe, lignes, fil de fer : seulement dans la passe de scène
+        }
+        if (!prepass && !transmission && draw.transmission)
+        {
+            continue; // M10 bis L9 : joué par la passe « transmission »
         }
         // Les lumières ont pu changer pendant l'image (setLights après beginFrame) : le groupe suit avant chaque dessin.
         if (auto r = rebuildFrameGroup(*draw.lights, true); !r)
@@ -1024,10 +1593,15 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass)
         }
         if (draw.custom)
         {
-            if (auto r = draw.custom(e, frameGroup_); !r)
+            if (auto r = (prepass ? draw.customPrepass : draw.custom)(e, frameGroup_); !r)
             {
                 return r;
             }
+            continue;
+        }
+        if (merged && plays_[k].merged >= 0)
+        {
+            playMerged(e, mergedDraws_[static_cast<std::size_t>(plays_[k].merged)], prepass);
             continue;
         }
         e.setPipeline(prepass ? draw.prepassPipeline : draw.pipeline);
@@ -1044,19 +1618,8 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass)
         }
         const std::uint32_t modelOffset = draw.modelOffset;
         e.setBindGroup(2, modelSliceGroup_, std::span(&modelOffset, 1)); // la tranche de CE dessin
-        if (prepass && draw.pushConstants.size() >= sizeof(std::int32_t))
-        {
-            // Convention mesh.frag : premier entier = 2 dans la pré-passe (couleur masquée, le shader saute son éclairage).
-            std::vector<std::byte> constants = draw.pushConstants;
-            const std::int32_t flag = 2;
-            std::memcpy(constants.data(), &flag, sizeof flag);
-            e.setPushConstants(constants);
-        }
-        else if (!draw.pushConstants.empty())
-        {
-            e.setPushConstants(draw.pushConstants);
-        }
-        e.setVertexBuffer(0, draw.vertexBuffer);
+        pushDrawConstants(e, draw, prepass);
+        e.setVertexBuffer(0, draw.vertexBuffer, draw.vertexOffset);
         if (!draw.instanceBuffer.isNull())
         {
             e.setVertexBuffer(1, draw.instanceBuffer);
@@ -1066,7 +1629,7 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass)
             e.setVertexBuffer(Mesh::kLightmapUvBinding, draw.lightmapUvBuffer);
         }
         e.setIndexBuffer(draw.indexBuffer, rhi::IndexType::kUint32);
-        e.drawIndexed(draw.count, draw.instanceCount);
+        e.drawIndexed(draw.count, draw.instanceCount, 0, draw.baseVertex);
     }
     return {};
 }
@@ -1157,10 +1720,75 @@ bool SceneRenderer::outputSampled(rhi::TextureHandle texture) const
     return desc && rhi::hasFlag(desc->usage, rhi::TextureUsage::kSampled);
 }
 
+bool SceneRenderer::outputRefinable(const UpscaleTarget &output) const
+{
+    return output.format == rhi::Format::kRGBA8Unorm && outputSampled(output.texture);
+}
+
 void SceneRenderer::setRenderGraphCaching(bool enabled) noexcept
 {
     graphCaching_ = enabled;
     graphValid_ = false; // la prochaine image reconstruit (et garde ou non) le graphe
+}
+
+void SceneRenderer::mergePixelStages()
+{
+    stageHost_ = nullptr;
+    stages_.clear();
+    const auto host = std::ranges::find_if(features_, [](const auto &f) { return f->takesPixelStages(); });
+    if (host == features_.end())
+    {
+        return;
+    }
+    std::optional<PixelStageKind> last;
+    for (auto it = std::next(host); it != features_.end(); ++it)
+    {
+        const std::optional<PixelStageKind> kind = (*it)->pixelStage();
+        if (kind && (!last || *kind > *last))
+        {
+            stages_.push_back(it->get());
+            last = kind;
+        }
+        else if (!(*it)->leavesSceneColor())
+        {
+            break; // ce plugin lit ou écrit la scène : ce qui le suit garde sa passe
+        }
+    }
+    stageHost_ = stages_.empty() ? nullptr : host->get();
+}
+
+RenderFeature *SceneRenderer::scenePresenter(const UpscaleTarget &output) const
+{
+    // Mêmes conditions que le dessin droit dans la sortie (A63), sauf le format et les AOV : l'effet lit la cible de scène.
+    if (!renderIntoOutput_ || output.texture.isNull() || scaled() || modeRuns() || needsHistory() || frameGenMode_ != nullptr ||
+        !postProcessPasses_.empty() || output.size.width != static_cast<std::uint32_t>(frameWidth_) ||
+        output.size.height != static_cast<std::uint32_t>(frameHeight_))
+    {
+        return nullptr;
+    }
+    // G1491 : l'effet qui corrige la sortie sur place laisse un effet d'avant l'écrire ; sans lui, il l'écrit lui-même.
+    const bool refinable = outputRefinable(output);
+    RenderFeature *presenter = nullptr;
+    for (auto it = features_.rbegin(); it != features_.rend(); ++it)
+    {
+        if ((*it)->canPresentScene())
+        {
+            if (!refinable || !(*it)->refinesOutput())
+            {
+                return it->get();
+            }
+            presenter = presenter == nullptr ? it->get() : presenter;
+        }
+        else if (!(*it)->leavesSceneColor() && std::ranges::find(stages_, it->get()) == stages_.end())
+        {
+            break; // ce plugin écrit dans la scène (ou la lit) après l'effet
+        }
+        if (presenter != nullptr && !(*it)->leavesOutput())
+        {
+            break; // une superposition avant la correction : elle n'en fait pas partie
+        }
+    }
+    return presenter;
 }
 
 core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHistory)
@@ -1169,11 +1797,14 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     const rhi::Extent2D renderSize{static_cast<std::uint32_t>(frameWidth_), static_cast<std::uint32_t>(frameHeight_)};
     // A63 : la scène va droit dans la sortie quand la copie 1:1 serait la seule chose entre les deux (voir setRenderIntoOutput).
     // La couleur de scène et la sortie sont alors UNE ressource du graphe : l'ordre des passes qui écrivent la sortie est gardé.
-    const bool intoOutput = renderIntoOutput_ && !output.texture.isNull() && !scaled() && !modeRuns() && !needsHistory() && frameGenMode_ == nullptr &&
-                            postProcessPasses_.empty() && aovLayout_.set().list().empty() && output.format == sceneTarget_.info().colorFormats[0] &&
-                            output.size.width == renderSize.width && output.size.height == renderSize.height &&
-                            std::ranges::none_of(features_, [](const auto &f) { return f->postProcessesScene(); }) && outputSampled(output.texture);
-    renderedIntoOutput_ = intoOutput;
+    const bool intoOutput =
+        renderIntoOutput_ && !output.texture.isNull() && !scaled() && !modeRuns() && !needsHistory() && frameGenMode_ == nullptr &&
+        postProcessPasses_.empty() && aovLayout_.set().list().empty() && output.format == sceneTarget_.info().colorFormats[0] &&
+        output.size.width == renderSize.width && output.size.height == renderSize.height &&
+        std::ranges::none_of(features_, [](const auto &f) { return f->postProcessesScene(); }) && outputSampled(output.texture);
+    mergePixelStages();
+    presenter_ = intoOutput ? nullptr : scenePresenter(output);
+    renderedIntoOutput_ = intoOutput || presenter_ != nullptr;
 
     // ── Historique en double tampon : lecture de l'image précédente, copie de l'image courante dans l'autre tampon ──────
     // L'historique n'est « l'image précédente » que s'il a été écrit avec succès à l'image précédente, à la même taille.
@@ -1199,6 +1830,7 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     // Lus par les passes du renderer à l'exécution (graphe gardé : rien n'est copié à la déclaration).
     passOutput_ = output;
     passResetHistory_ = resetHistoryNextFrame_ || !previousValid;
+    passResetRequested_ = resetHistoryNextFrame_;
     passPreviousHistory_ = previousValid ? history_[lastHistory_].color(0) : rhi::TextureHandle{};
     passNextHistory_ = next;
 
@@ -1219,8 +1851,12 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     }
 
     // ── Plugins : préparation de l'image (toujours), avant de décider si le graphe resert ─────────────────────────────
+    const PrepassContent prepassContent{
+        .halfLighting = halfTiles_ != 0 && prepassThisFrame_ && !sceneTarget_.depth().isNull(),
+        .complete = prepassThisFrame_ && std::ranges::none_of(draws_, [](const SceneDraw &d) { return d.custom && !d.customPrepass; })};
     for (const auto &feature : features_)
     {
+        feature->observePrepass(prepassContent); // G1450
         if (auto r = feature->prepare(frameData_); !r)
         {
             return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
@@ -1239,6 +1875,8 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.aovs = aovLayout_.set();
     key.depth = !sceneTarget_.depth().isNull();
     key.intoOutput = intoOutput;
+    key.presenter = presenter_;
+    key.stages = stages_;
     key.prepass = prepassThisFrame_;
     key.clearDepth = frameOptions_.clearDepth;
     key.clearColor = frameOptions_.clearColor;
@@ -1247,6 +1885,27 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.scaledFrame = scaled();
     key.history = history;
     key.previousHistory = previousValid;
+    // M10 bis L9 : passes de transmission seulement pour une image qui a un dessin transmissif.
+    transmissionDraws_ =
+        static_cast<std::uint32_t>(std::ranges::count_if(draws_, [](const SceneDraw &d) { return d.transmission && !d.culled; }));
+    transmissionThisFrame_ = transmissionDraws_ > 0;
+    key.transmission = transmissionThisFrame_;
+    if (halfTiles_ != 0)
+    {
+        const HalfLighting::LightTile lights{.clustered = usesLightClusters(),
+                                             .areaLights = areaLightPrograms_ || activeLights().hadAreaLight()};
+        if (auto r = half_.ensure(device_, library_, shaderDirectory_, renderSize, halfTiles_, lights); !r)
+        {
+            return r;
+        }
+    }
+    key.halfTiles = halfTiles_;
+    key.halfTexture = halfTiles_ != 0 ? half_.texture() : rhi::TextureHandle{};
+    key.handOffs.clear();
+    for (std::size_t i = 0; i < features_.size(); ++i)
+    {
+        key.handOffs.push_back(sceneReplacedAfter(i));
+    }
     key.signatures.clear();
     bool cacheable = graphCaching_;
     for (const auto &feature : features_)
@@ -1260,6 +1919,14 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
         {
             graphValid_ = false;
             return r;
+        }
+        for (const auto &feature : features_) // G1490
+        {
+            if (auto r = feature->refreshPasses(graph_); !r)
+            {
+                graphValid_ = false;
+                return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            }
         }
         featureFrameBindings_ = graphFrameBindings_; // liaisons du groupe 0 déclarées avec le graphe
         graphReused_ = true;
@@ -1293,6 +1960,18 @@ core::Result<> SceneRenderer::refreshGraphImports(const UpscaleTarget &output)
             return r;
         }
     }
+    if (in.nextScene.valid())
+    {
+        auto next = sceneTarget_.alternateColor();
+        if (!next)
+        {
+            return std::unexpected(next.error());
+        }
+        if (auto r = set(in.nextScene, *next); !r)
+        {
+            return r;
+        }
+    }
     for (const Aov aov : aovLayout_.set().list()) // mêmes AOV qu'à la déclaration (dans la clé du graphe)
     {
         if (auto r = set(in.aovs[static_cast<std::size_t>(aov)], sceneTarget_.color(*aovLayout_.index(aov))); !r)
@@ -1311,6 +1990,33 @@ core::Result<> SceneRenderer::refreshGraphImports(const UpscaleTarget &output)
     return in.nextHistory.valid() ? set(in.nextHistory, history_[passNextHistory_].color(0)) : core::Result<>{};
 }
 
+bool SceneRenderer::acceptsAdditionAfter(std::size_t feature) const noexcept
+{
+    return feature + 1 < features_.size() && features_[feature + 1]->acceptsSceneAddition();
+}
+
+bool SceneRenderer::sceneReplacedAfter(std::size_t feature) const noexcept
+{
+    for (std::size_t i = feature + 1; i < features_.size(); ++i)
+    {
+        if (std::ranges::find(stages_, features_[i].get()) != stages_.end())
+        {
+            continue; // appliqué par l'effet d'avant (G1442) : aucune passe
+        }
+        switch (features_[i]->sceneColorUse(acceptsAdditionAfter(i)))
+        {
+            case SceneColorUse::kNone:
+            case SceneColorUse::kReads:
+                break;
+            case SceneColorUse::kReplaces:
+                return true;
+            case SceneColorUse::kModifies:
+                return false;
+        }
+    }
+    return false; // la mise à l'échelle et les post-traitements lisent la cible du renderer
+}
+
 core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool intoOutput)
 {
     graph_.reset();
@@ -1319,6 +2025,7 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     RenderGraphBuilder::Resources known;
     known.renderSize = renderSize;
     known.outputSize = output.size;
+    known.sceneFormat = intoOutput ? output.format : sceneTarget_.info().colorFormats[0];
     if (intoOutput)
     {
         known.output = graph_.importTexture("output", output.texture, {.format = output.format, .size = output.size});
@@ -1326,13 +2033,15 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     }
     else
     {
-        known.sceneColor = graph_.importTexture("scene.color", sceneTarget_.color(0), {.format = sceneTarget_.info().colorFormats[0], .size = renderSize});
+        known.sceneColor =
+            graph_.importTexture("scene.color", sceneTarget_.color(0), {.format = sceneTarget_.info().colorFormats[0], .size = renderSize});
     }
     for (const Aov aov : aovLayout_.set().list())
     {
         const AovInfo &info = aovInfo(aov);
-        const RgTexture texture = graph_.importTexture(aov == Aov::kMotion ? std::string("scene.motion") : "scene.aov." + std::string(info.name),
-                                                       sceneTarget_.color(*aovLayout_.index(aov)), {.format = info.format, .size = renderSize});
+        const RgTexture texture =
+            graph_.importTexture(aov == Aov::kMotion ? std::string("scene.motion") : "scene.aov." + std::string(info.name),
+                                 sceneTarget_.color(*aovLayout_.index(aov)), {.format = info.format, .size = renderSize});
         known.aovs[static_cast<std::size_t>(aov)] = texture;
         if (aov == Aov::kMotion)
         {
@@ -1341,7 +2050,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     }
     if (!sceneTarget_.depth().isNull())
     {
-        known.sceneDepth = graph_.importTexture("scene.depth", sceneTarget_.depth(), {.format = rhi::Format::kD32Float, .size = renderSize});
+        known.sceneDepth =
+            graph_.importTexture("scene.depth", sceneTarget_.depth(), {.format = rhi::Format::kD32Float, .size = renderSize});
     }
     if (!output.texture.isNull() && !intoOutput)
     {
@@ -1358,13 +2068,50 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     const bool prepass = prepassThisFrame_ && known.sceneDepth.valid();
     if (prepass)
     {
-        auto depth = graph_.addPass("depth-prepass", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), true); });
-        depth.writeColor(known.sceneColor, rhi::LoadOp::kClear, frameOptions_.clearColor);
-        for (const Aov aov : aovLayout_.set().list()) // mêmes attachements que la scène ; la pré-passe n'écrit AUCUN AOV (masque nul)
+        auto depth =
+            graph_.addPass("depth-prepass", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), true); });
+        // G1381 : mêmes attachements que la scène (ses pipelines sont construits pour eux), mais la pré-passe n'en écrit aucun, sauf
+        // les normales quand l'éclairage à demi-résolution les lit (drapeau 3, G1312) : les autres ne sont ni effacés ni chargés ici,
+        // la passe de scène les efface avant de les écrire.
+        depth.writeColor(known.sceneColor, rhi::LoadOp::kDontCare);
+        for (const Aov aov : aovLayout_.set().list())
         {
-            depth.writeColor(known.aovs[static_cast<std::size_t>(aov)], rhi::LoadOp::kClear, aovInfo(aov).clear);
+            const bool written = prepassFlag() == 3 && aov == Aov::kNormals;
+            depth.writeColor(known.aovs[static_cast<std::size_t>(aov)], written ? rhi::LoadOp::kClear : rhi::LoadOp::kDontCare,
+                             aovInfo(aov).clear);
         }
         depth.writeDepth(known.sceneDepth, frameOptions_.clearDepth ? rhi::LoadOp::kClear : rhi::LoadOp::kLoad, 0.0f);
+    }
+
+    // ── Éclairage à demi-résolution (G1312) : après la pré-passe, avant la scène qui le lit ───────────────────────────
+    std::optional<HalfLightingTargets> halfTargets;
+    if (halfTiles_ != 0 && prepass)
+    {
+        auto targets = half_.declareGuide(graph_, pipelines_, known.sceneDepth, known.aovs[static_cast<std::size_t>(Aov::kNormals)]);
+        if (!targets)
+        {
+            return std::unexpected(targets.error());
+        }
+        halfTargets = *targets;
+        featureFrameBindings_.push_back({.binding = kHalfLightingBinding,
+                                         .type = rhi::BindingType::kSampledTexture,
+                                         .texture = half_.texture(),
+                                         .sampler = half_.sampler()});
+        RenderGraphBuilder builder(graph_, known, device_.capabilities(), "scene", &featureFrameBindings_);
+        for (RenderFeature *feature : halfFeatures_)
+        {
+            if (auto r = feature->declareHalfLighting(builder, *halfTargets); !r)
+            {
+                return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            }
+        }
+        if ((halfTiles_ & halfTileBit(kHalfAreaTile)) != 0) // G1380
+        {
+            if (auto r = half_.declareArea(graph_, pipelines_, *halfTargets); !r)
+            {
+                return r;
+            }
+        }
     }
 
     // ── Passe de scène : joue les dessins enregistrés ────────────────────────────────────────────────────────────────
@@ -1382,6 +2129,49 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
             const bool clear = frameOptions_.clearDepth && !prepass; // après la pré-passe : sa profondeur est gardée
             scene.writeDepth(known.sceneDepth, clear ? rhi::LoadOp::kClear : rhi::LoadOp::kLoad, 0.0f); // reverse-Z : 0 au loin
         }
+        if (halfTargets)
+        {
+            scene.read(halfTargets->target);
+        }
+    }
+
+    // ── M10 bis L9 (REN-38) : copie de la scène opaque avec mips, puis dessins transmissifs qui la lisent ────────────────
+    // Déclarées après la scène et avant les plugins : les transparents (TransparentFeature, OIT) et les post-traitements passent
+    // après, la copie ne contient que la scène opaque.
+    if (transmissionThisFrame_)
+    {
+        if (auto r = ensureTransmissionColor(renderSize, frameColorFormat()); !r)
+        {
+            return r;
+        }
+        const RgTexture copy =
+            graph_.importTexture("scene.transmission", transmissionColor_,
+                                 {.format = transmissionFormat_,
+                                  .size = renderSize,
+                                  .mipLevels = static_cast<std::uint32_t>(std::bit_width(std::max(renderSize.width, renderSize.height))),
+                                  .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget});
+        const RgTexture sceneColor = known.sceneColor;
+        graph_
+            .addPass("transmission.copy", PassType::kGeneric,
+                     [this, sceneColor](RenderPassContext &ctx) { return copyTransmissionColor(ctx, sceneColor); })
+            .read(sceneColor)
+            .write(copy);
+        auto pass = graph_.addPass("transmission", PassType::kRaster,
+                                   [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), false, true); });
+        pass.read(copy);
+        pass.writeColor(known.sceneColor, rhi::LoadOp::kLoad);
+        for (const Aov aov : aovLayout_.set().list()) // mêmes attachements que la scène (les pipelines sont construits pour eux)
+        {
+            pass.writeColor(known.aovs[static_cast<std::size_t>(aov)], rhi::LoadOp::kLoad);
+        }
+        if (known.sceneDepth.valid())
+        {
+            pass.writeDepth(known.sceneDepth, rhi::LoadOp::kLoad);
+        }
+        featureFrameBindings_.push_back({.binding = kTransmissionColorBinding,
+                                         .type = rhi::BindingType::kSampledTexture,
+                                         .texture = transmissionColor_,
+                                         .sampler = transmissionSampler_});
     }
 
     // ── Historique (ressources de l'image, voir buildGraph) ──────────────────────────────────────────────────────────
@@ -1400,44 +2190,71 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     graphImports_.nextHistory = nextHistory;
 
     // ── Mise à l'échelle (ou copie 1:1) vers la sortie ────────────────────────────────────────────────────────────────
-    if (!intoOutput && (modeRuns() || !scaled()))
+    std::optional<RenderGraph::PassBuilder> presentPass;
+    if (presenter_ != nullptr)
+    {
+        // G1344 : le dernier effet écrit la sortie à la place de la copie ; il ajoute ses lectures dans `declarePasses`.
+        presentPass = graph_.addPass(presenter_->name(), PassType::kRaster,
+                                     [this](RenderPassContext &ctx) { return presenter_->presentScene(ctx, passOutput_.format); });
+        presentPass->writeColor(known.output, rhi::LoadOp::kDontCare);
+    }
+    else if (!intoOutput && (modeRuns() || !scaled()))
     {
         if (!known.output.valid())
         {
             return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::endFrame: the output texture is null");
         }
-        auto upscale = graph_.addPass(
-            "upscale", PassType::kGeneric,
-            [this](RenderPassContext &ctx) -> core::Result<>
-            {
-                const UpscaleTarget &output = passOutput_;
-                FrameContext context{device_, ctx.encoder(), *blit_};
-                if (!modeRuns())
-                {
-                    // Sans mise à l'échelle (ou sans mode), l'ancien rendu allait droit à l'écran : on garde une copie 1:1.
-                    return blit_->copy(ctx.encoder(), sceneTarget_.color(0), blit_->nearestSampler(), output.texture, output.format, "present");
-                }
-                if (activeUpscaleMode_->advanced())
-                {
-                    auto *advanced = static_cast<IAdvancedUpscaleMode *>(activeUpscaleMode_); // advanced() : pas de RTTI
-                    UpscaleInput input;
-                    input.color = sceneTarget_.color(0);
-                    input.depth = sceneTarget_.depth();
-                    input.motionVectors = aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
-                    input.historyColor = passPreviousHistory_;
-                    input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
-                    // Taille de la texture de sortie (celle que le mode écrit), comme l'adaptateur `upscale()` : elle peut différer
-                    // de `setOutputResolution` (`endFrame(rhi::TextureHandle)` étire la scène sur la texture).
-                    input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
-                    input.jitter = currentJitter_;
-                    input.deltaTimeSeconds = deltaTime_;
-                    input.resetHistory = passResetHistory_;
-                    UpscaleOutput out;
-                    out.output = output.texture;
-                    return advanced->execute(context, input, out);
-                }
-                return activeUpscaleMode_->upscale(context, sceneTarget_, output);
-            });
+        auto upscale =
+            graph_.addPass("upscale", PassType::kGeneric,
+                           [this](RenderPassContext &ctx) -> core::Result<>
+                           {
+                               const UpscaleTarget &output = passOutput_;
+                               FrameContext context{device_, ctx.encoder(), *blit_};
+                               if (!modeRuns())
+                               {
+                                   // Sans mise à l'échelle (ou sans mode), l'ancien rendu allait droit à l'écran : on garde une copie 1:1.
+                                   return blit_->copy(ctx.encoder(), sceneTarget_.color(0), blit_->nearestSampler(), output.texture,
+                                                      output.format, "present");
+                               }
+                               if (activeUpscaleMode_->advanced())
+                               {
+                                   auto *advanced = static_cast<IAdvancedUpscaleMode *>(activeUpscaleMode_); // advanced() : pas de RTTI
+                                   UpscaleInput input;
+                                   input.color = sceneTarget_.color(0);
+                                   input.depth = sceneTarget_.depth();
+                                   input.motionVectors = aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
+                                   input.historyColor = passPreviousHistory_;
+                                   input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
+                                   // Taille de la texture de sortie (celle que le mode écrit), comme l'adaptateur `upscale()` : elle peut
+                                   // différer de `setOutputResolution` (`endFrame(rhi::TextureHandle)` étire la scène sur la texture).
+                                   input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
+                                   input.jitter = currentJitter_;
+                                   input.deltaTimeSeconds = deltaTime_;
+                                   // A147 : un mode qui garde son propre historique (TAAU, à la taille de sortie) reçoit la demande de
+                                   // l'application, et une réinitialisation s'il n'a pas tourné à l'image précédente (mise à l'échelle
+                                   // coupée une image, image ratée) : les matrices « précédentes » ont avancé sans lui, son historique ne
+                                   // leur correspond plus. Le choix se fait sur le mode lui-même : un générateur d'images peut demander
+                                   // l'historique du renderer (revue CodeRabbit de #126).
+                                   const bool ownHistory = !advanced->requirements().needsHistory;
+                                   const bool continuous = advancedRan_ && advancedRunFrame_ + 1 == frameIndex_;
+                                   input.resetHistory = ownHistory ? (passResetRequested_ || !continuous) : passResetHistory_;
+                                   UpscaleOutput out;
+                                   out.output = output.texture;
+                                   advancedRan_ = false; // seule une exécution réussie garde la continuité
+                                   if (auto r = advanced->execute(context, input, out); !r)
+                                   {
+                                       return r;
+                                   }
+                                   advancedRan_ = true;
+                                   advancedRunFrame_ = frameIndex_;
+                                   if (ownHistory)
+                                   {
+                                       resetHistoryNextFrame_ = false; // demande transmise (sans passe « history » pour la consommer)
+                                   }
+                                   return core::Result<>{};
+                               }
+                               return activeUpscaleMode_->upscale(context, sceneTarget_, output);
+                           });
         // readFinal : les post-traitements des plugins, déclarés plus tard, s'exécutent avant la mise à l'échelle.
         upscale.readFinal(known.sceneColor).write(known.output);
         if (known.sceneDepth.valid())
@@ -1457,30 +2274,30 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
     // ── Génération d'images ───────────────────────────────────────────────────────────────────────────────────────────
     if (frameGenMode_ != nullptr)
     {
-        auto generation = graph_.addPass("frame-generation", PassType::kGeneric,
-                                         [this](RenderPassContext &ctx) -> core::Result<>
-                                         {
-                                             const UpscaleTarget &output = passOutput_;
-                                             FrameContext context{device_, ctx.encoder(), *blit_};
-                                             FrameGenerationInput input;
-                                             input.currentColor = sceneTarget_.color(0);
-                                             input.previousColor = passPreviousHistory_;
-                                             input.depth = sceneTarget_.depth();
-                                             input.motionVectors =
-                                                 aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
-                                             input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
-                                             input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
-                                             input.jitter = currentJitter_;
-                                             input.deltaTimeSeconds = deltaTime_;
-                                             input.resetHistory = passResetHistory_;
-                                             FrameGenerationOutput out;
-                                             if (auto r = frameGenMode_->generateFrame(context, input, out); !r)
-                                             {
-                                                 return r;
-                                             }
-                                             generatedFrame_ = out.generatedFrame;
-                                             return core::Result<>{};
-                                         });
+        auto generation =
+            graph_.addPass("frame-generation", PassType::kGeneric,
+                           [this](RenderPassContext &ctx) -> core::Result<>
+                           {
+                               const UpscaleTarget &output = passOutput_;
+                               FrameContext context{device_, ctx.encoder(), *blit_};
+                               FrameGenerationInput input;
+                               input.currentColor = sceneTarget_.color(0);
+                               input.previousColor = passPreviousHistory_;
+                               input.depth = sceneTarget_.depth();
+                               input.motionVectors = aovLayout_.set().has(Aov::kMotion) ? sceneTarget_.color(1) : rhi::TextureHandle{};
+                               input.renderResolution = {static_cast<float>(frameWidth_), static_cast<float>(frameHeight_)};
+                               input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
+                               input.jitter = currentJitter_;
+                               input.deltaTimeSeconds = deltaTime_;
+                               input.resetHistory = passResetHistory_;
+                               FrameGenerationOutput out;
+                               if (auto r = frameGenMode_->generateFrame(context, input, out); !r)
+                               {
+                                   return r;
+                               }
+                               generatedFrame_ = out.generatedFrame;
+                               return core::Result<>{};
+                           });
         generation.readFinal(known.sceneColor).sideEffect(); // son image appartient au mode : effet hors du graphe
         if (previousHistory.valid())
         {
@@ -1521,11 +2338,60 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
 
     // ── Plugins (préparés par buildGraph) ─────────────────────────────────────────────────────────────────────────────
     RenderGraphBuilder builder(graph_, known, device_.capabilities(), "scene", &featureFrameBindings_);
-    for (const auto &feature : features_)
-    {
-        if (auto r = feature->declarePasses(builder); !r)
+    // G1341 : un effet qui remplace la scène écrit dans la couleur de rechange de la cible, échangée avec la première avant
+    // l'exécution (endFrame) : `sceneTarget_.color(0)` est toujours l'image finie pour ce qui passe après les effets.
+    builder.provideNextSceneColor(
+        [this, intoOutput, renderSize](rhi::Format format) -> RgTexture
         {
-            return makeError(r.error().code, "feature '" + feature->name() + "': " + r.error().message, r.error().where);
+            if (intoOutput || sceneTarget_.info().colorFormats.front() != format)
+            {
+                return {};
+            }
+            auto next = sceneTarget_.alternateColor();
+            if (!next)
+            {
+                LOG_WARNING("SceneRenderer: no second scene color (", next.error().message, "); effects copy the scene instead");
+                return {};
+            }
+            graphImports_.nextScene = graph_.importTexture("scene.color.next", *next, {.format = format, .size = renderSize});
+            return graphImports_.nextScene;
+        });
+    if (presentPass)
+    {
+        builder.setPresentPass(presenter_, *presentPass);
+    }
+    builder.setPixelStages(stageHost_, stages_); // G1442
+    for (std::size_t i = 0; i < features_.size(); ++i)
+    {
+        builder.setAdditionAccepted(acceptsAdditionAfter(i));       // G1343
+        builder.setSceneColorHandOffAllowed(sceneReplacedAfter(i)); // G1430 ; dans la clé du graphe
+        if (auto r = features_[i]->declarePasses(builder); !r)
+        {
+            return makeError(r.error().code, "feature '" + features_[i]->name() + "': " + r.error().message, r.error().where);
+        }
+        if (features_[i].get() == presenter_) // G1491
+        {
+            graphImports_.sceneReplaced = builder.sceneReplaced();
+            builder.continueOnOutput(output.format);
+        }
+    }
+    if (presenter_ == nullptr)
+    {
+        graphImports_.sceneReplaced = builder.sceneReplaced();
+    }
+    if (!graphImports_.nextScene.valid())
+    {
+        sceneTarget_.releaseAlternateColor(); // plus aucun effet ne remplace la scène : sa mémoire est rendue
+    }
+    const RgTexture finalScene = builder.resources().sceneColor;
+    if (finalScene != known.sceneColor)
+    {
+        for (const char *reader : {"upscale", "frame-generation", "history"}) // déclarées avant les effets
+        {
+            if (auto pass = graph_.pass(reader))
+            {
+                pass->readFinal(finalScene);
+            }
         }
     }
 
@@ -1548,8 +2414,8 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
                          FrameContext context{device_, ctx.encoder(), *blit_};
                          return post->process(context, sceneTarget_);
                      })
-            .read(known.sceneColor)
-            .write(known.sceneColor);
+            .read(finalScene)
+            .write(finalScene);
     }
     return {};
 }
@@ -1601,9 +2467,12 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
         ~EndOfFrame()
         {
             self.draws_.clear();
+            self.plays_.clear();
+            self.mergedDraws_.clear();
             self.geometry_.clear();
             self.debugVertices_.clear();
             self.ringBytes_.clear();
+            self.half_.frameEnded();
             for (const auto &feature : self.features_)
             {
                 feature->frameEnded();
@@ -1633,6 +2502,11 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     {
         return r;
     }
+    cullDraws();
+    if (auto r = mergeDraws(); !r) // G1462 : ajoute ses lignes à l'anneau
+    {
+        return r;
+    }
     if (auto r = uploadFrameRing(); !r)
     {
         return r;
@@ -1640,6 +2514,16 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     if (auto r = rebuildFrameGroup(activeLights(), false); !r) // le tampon de la zone a pu grandir
     {
         return r;
+    }
+    const bool severalLights =
+        std::ranges::any_of(draws_, [frameLights = &activeLights()](const SceneDraw &draw) { return draw.lights != frameLights; });
+    halfEmptied_ = severalLights && halfTiles_ != 0 && featureHalfTiles() == 0 && halfEdges_ == HalfLightingEdges::kExact;
+    half_.setEmptied(halfEmptied_);
+    if (halfEmptied_)
+    {
+        LOG_WARNING(
+            "SceneRenderer: draws of one frame use several LightManagers: their lights are computed for each pixel, no longer at half "
+            "resolution (setHalfAreaLights)");
     }
     if (auto r = buildGraph(output, hadHistory); !r)
     {
@@ -1652,21 +2536,23 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     }
     // Les liaisons des plugins (clusters du forward+, REN-04) sont calculées pour les lumières actives à endFrame : un dessin
     // enregistré avec un autre LightManager lirait des listes d'indices d'un autre tampon. Refusé plutôt que rendu faux.
-    if (!featureFrameBindings_.empty())
+    if (severalLights && std::ranges::any_of(featureFrameBindings_, [this](const rhi::BindGroupEntry &entry)
+                                             { return !halfEmptied_ || entry.binding != kHalfLightingBinding; }))
     {
-        LightManager *frameLights = &activeLights();
-        for (const SceneDraw &draw : draws_)
-        {
-            if (draw.lights != frameLights)
-            {
-                return makeError(ErrorCode::kUnsupported, "SceneRenderer::endFrame: plugin frame bindings (forward+ clusters) are built for the lights "
-                                                          "active at endFrame; a draw was recorded with another LightManager");
-            }
-        }
+        return makeError(ErrorCode::kUnsupported,
+                         "SceneRenderer::endFrame: plugin frame bindings (forward+ clusters) are built for the lights "
+                         "active at endFrame; a draw was recorded with another LightManager");
+    }
+    if (graphImports_.sceneReplaced)
+    {
+        sceneTarget_.swapAlternateColor(); // G1341 : le graphe garde ses ressources importées ; `color(0)` est la scène finie
     }
     if (auto r = graph_.execute(encoder); !r)
     {
         graphValid_ = false; // une passe a échoué : l'image suivante redéclare tout
+        // Une passe suivante a pu échouer après la mise à l'échelle : l'encodeur abandonne aussi ses commandes, son
+        // historique n'a pas été écrit pour ces matrices (revue CodeRabbit de #126).
+        advancedRan_ = false;
         return r;
     }
     historyValid_ = historyWritten_;
@@ -1681,8 +2567,9 @@ core::Result<> SceneRenderer::saveColorPng(const std::filesystem::path &path) co
     }
     if (renderedIntoOutput_)
     {
-        return makeError(ErrorCode::kUnsupported, "SceneRenderer::saveColorPng: the last frame was drawn into the output (setRenderIntoOutput), "
-                                                  "the scene target was not written");
+        return makeError(ErrorCode::kUnsupported,
+                         "SceneRenderer::saveColorPng: the last frame was drawn into the output (setRenderIntoOutput), "
+                         "the scene target does not hold the finished picture");
     }
     return savePng(device_, sceneTarget_.color(0), path);
 }

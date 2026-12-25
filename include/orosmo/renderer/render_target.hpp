@@ -65,6 +65,12 @@ class RenderTarget
     void reset() noexcept;
     bool valid() const noexcept { return device_ != nullptr && !colors_.empty(); }
     rhi::TextureHandle color(std::uint32_t index = 0) const { return colors_.at(index); }
+    // G1341 : couleur de rechange, seconde texture de même taille et de même format que `color(0)`, créée à la première demande et
+    // détruite avec les autres. Un effet qui lit `color(0)` y écrit son résultat, puis `swapAlternateColor` échange les deux : rien
+    // n'est recopié.
+    core::Result<rhi::TextureHandle> alternateColor();
+    void swapAlternateColor() noexcept;
+    void releaseAlternateColor() noexcept;
     rhi::TextureHandle depth() const noexcept { return depth_; }
     // Échantillonneur linéaire, bords étirés : celui qu'on lie avec `color(i)` pour lire la cible dans un shader.
     rhi::SamplerHandle sampler() const noexcept { return sampler_; }
@@ -75,11 +81,13 @@ class RenderTarget
 
   private:
     core::Result<> allocate();
+    core::Result<rhi::TextureHandle> allocateTexture(rhi::Format format, bool sampled, const std::string &suffix);
     void release() noexcept;
     void swap(RenderTarget &other) noexcept
     {
         std::swap(device_, other.device_);
         std::swap(colors_, other.colors_);
+        std::swap(alternate_, other.alternate_);
         std::swap(depth_, other.depth_);
         std::swap(sampler_, other.sampler_);
         std::swap(info_, other.info_);
@@ -87,6 +95,7 @@ class RenderTarget
 
     rhi::Device *device_ = nullptr;
     std::vector<rhi::TextureHandle> colors_;
+    rhi::TextureHandle alternate_; // G1341
     rhi::TextureHandle depth_;
     rhi::SamplerHandle sampler_;
     RenderTargetInfo info_;

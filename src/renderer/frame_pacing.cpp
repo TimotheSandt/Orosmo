@@ -9,12 +9,12 @@ std::string_view framePacingModeName(FramePacingMode mode) noexcept
 {
     switch (mode)
     {
-    case FramePacingMode::kVSync:
-        return "vsync";
-    case FramePacingMode::kLimited:
-        return "limited";
-    case FramePacingMode::kUnlimited:
-        return "unlimited";
+        case FramePacingMode::kVSync:
+            return "vsync";
+        case FramePacingMode::kLimited:
+            return "limited";
+        case FramePacingMode::kUnlimited:
+            return "unlimited";
     }
     return "vsync";
 }
@@ -23,12 +23,12 @@ std::string describeFramePacing(const FramePacing &pacing)
 {
     switch (pacing.mode)
     {
-    case FramePacingMode::kVSync:
-        return "vsync";
-    case FramePacingMode::kLimited:
-        return "limit " + std::to_string(clampFpsLimit(pacing.fpsLimit)) + " FPS";
-    case FramePacingMode::kUnlimited:
-        return "unlimited";
+        case FramePacingMode::kVSync:
+            return "vsync";
+        case FramePacingMode::kLimited:
+            return "limit " + std::to_string(clampFpsLimit(pacing.fpsLimit)) + " FPS";
+        case FramePacingMode::kUnlimited:
+            return "unlimited";
     }
     return "vsync";
 }

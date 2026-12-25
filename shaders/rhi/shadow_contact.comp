@@ -1,0 +1,95 @@
+#version 450
+// G1450 : ombres de contact du soleil, avant la scène (ShadowFeature, passe « shadow.contact ») : pour chaque pixel de la pré-passe, la même
+// marche que orosmoContactShadow, dans la profondeur de l'image en cours. Un texel du masque vaut pour 2 × 2 pixels : bit x + 2y à 1 si le
+// pixel (2X + x, 2Y + y) est caché. Un groupe traite un carré (contact_common.glsl) et ne marche que si quelque chose peut
+// cacher un de ses rayons (shadow_contact_reach.comp).
+// Groupe 0 : image (lumières 1, FrameData 2). Groupe 1 : profondeur et normales de la pré-passe (0, 1), masque (2), carrés à parcourir (3),
+// ombres (6 à 8).
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/coords.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "frame_data.glsl"
+#include "light_block.glsl"
+#include "contact_common.glsl"
+
+#define OROSMO_SHADOW_FLAGS_GLSL
+const uint shadowFlags = 0u;
+#define OROSMO_SHADOW_PIXEL vec2(0.0)
+#undef OROSMO_CONTACT_SHADOWS
+#include "shadow_receiver.glsl"
+
+layout(local_size_x = OROSMO_CONTACT_GROUP, local_size_y = OROSMO_CONTACT_GROUP) in;
+
+layout(set = 1, binding = 0) uniform sampler2D sceneDepth;   // reverse-Z : 0 au loin
+layout(set = 1, binding = 1) uniform sampler2D sceneNormals; // octaédrique dans [0, 1] ; < 0 : pas de géométrie
+layout(set = 1, binding = 2, r32ui) uniform writeonly uimage2D contactMask;
+layout(set = 1, binding = 3) uniform usampler2D contactReach;
+
+// Vrai si le pixel est caché : voir orosmoContactShadow (shadow_receiver.glsl), même départ, mêmes pas.
+bool contactHidden(ivec2 pixel, ivec2 size, vec3 toSun, vec4 increment)
+{
+    const vec2 encoded = texelFetch(sceneNormals, pixel, 0).rg;
+    const float depth = texelFetch(sceneDepth, pixel, 0).r;
+    const vec3 n = octDecode(encoded);
+    if (depth <= 0.0 || encoded.x < 0.0 || dot(n, toSun) <= 0.0)
+    {
+        return false;
+    }
+    const vec4 d = orosmoShadows.contactDepth;
+    const float perspective = d.z > 0.0 ? 0.0 : 1.0;
+    const vec2 at = vec2(pixel) + 0.5;
+    const vec4 surface = orosmoContactClip(at, depth, vec2(size));
+    const float pixelSize = d.w * mix(1.0, surface.w, perspective);
+    const int steps = int(orosmoShadows.contact.y);
+    const vec4 first = surface + frame.viewProj * vec4(n * (2.0 * pixelSize), 0.0) + increment * orosmoPcssNoise(at);
+    for (int i = 0; i < steps; i += 4)
+    {
+        vec4 ray = vec4(0.0);
+        vec4 scene = vec4(0.0);
+        for (int k = 0; k < 4; ++k)
+        {
+            const vec4 clip = first + increment * float(i + k);
+            const vec3 ndc = clip.xyz / max(clip.w, 1e-6);
+            const vec2 uv = vec2(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y);
+            const ivec2 texel = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+            const float stored = texelFetch(sceneDepth, texel, 0).r;
+            if (i + k < steps && clip.w > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))))
+            {
+                ray[k] = d.z > 0.0 ? (d.y - ndc.z) / d.x : d.y / (ndc.z + d.x);
+                scene[k] = d.z > 0.0 ? (d.y - stored) / d.x : d.y / (stored + d.x);
+            }
+        }
+        const vec4 delta = ray - scene;
+        const vec4 bias = 2.0 * d.w * mix(vec4(1.0), ray, perspective);
+        if (dot(vec4(greaterThan(delta, bias)) * vec4(lessThan(delta, vec4(orosmoShadows.contact.z))), vec4(1.0)) > 0.0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+void main()
+{
+    const ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(texel, imageSize(contactMask))))
+    {
+        return; // carré qui dépasse le bord de l'image
+    }
+    uint bits = 0u;
+    if (texelFetch(contactReach, ivec2(gl_WorkGroupID.xy), 0).r != 0u)
+    {
+        const ivec2 size = textureSize(sceneDepth, 0);
+        const vec3 toSun = normalize(lights.lights[int(orosmoShadows.owners[0].x)].direction);
+        const vec4 increment = frame.viewProj * vec4(toSun * (orosmoShadows.contact.x / orosmoShadows.contact.y), 0.0);
+        for (int k = 0; k < 4; ++k)
+        {
+            const ivec2 pixel = texel * 2 + ivec2(k & 1, k >> 1);
+            if (pixel.x < size.x && pixel.y < size.y && contactHidden(pixel, size, toSun, increment))
+            {
+                bits |= 1u << k;
+            }
+        }
+    }
+    imageStore(contactMask, texel, uvec4(bits));
+}

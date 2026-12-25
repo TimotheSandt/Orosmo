@@ -1,9 +1,9 @@
-// Images vivantes de la démo (apps/demo/src/UI/demo_ui_state.cpp, DemoUiState::refreshLiveImages) : la prévisualisation et la
+// Images vivantes de la démo (apps/demo/src/ui/demo_ui_state.cpp, DemoUiState::refreshLiveImages) : la prévisualisation et la
 // boussole ne sont dessinées que si l'onglet « Windows » de l'interface complète est affiché et que leurs entrées ont changé.
 // Sans GPU.
 #include "support/test_support.hpp"
 
-#include "UI/demo_ui_state.hpp"
+#include "ui/demo_ui_state.hpp"
 
 #include <algorithm>
 #include <cstdint>

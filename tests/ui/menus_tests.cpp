@@ -35,7 +35,7 @@ TEST_SUITE("ui/menus")
         REQUIRE(h.ui.modalOpen());
         CHECK(dialog.panel().rect().size.x == doctest::Approx(200));
         CHECK(UiHarness::center(dialog.panel()).x == doctest::Approx(200)); // centrée
-        h.click(UiHarness::center(button)); // derrière le voile : rien, et le clic sur le voile ferme
+        h.click(UiHarness::center(button));                                 // derrière le voile : rien, et le clic sur le voile ferme
         CHECK(behind == 1);
         CHECK_FALSE(open);
         h.frame();
@@ -127,7 +127,7 @@ TEST_SUITE("ui/menus")
         CHECK(enabled);
         h.click(UiHarness::center(view));
         h.click(UiHarness::center(second));
-        h.moveTo({390, 290}); // le pointeur loin des menus
+        h.moveTo({390, 290});             // le pointeur loin des menus
         h.click(UiHarness::center(view)); // rouvert : rien n'est resté survolé, appuyé ou avec le focus
         h.moveTo({390, 290});
         CHECK(first.state() == ui::WidgetState::kNormal);

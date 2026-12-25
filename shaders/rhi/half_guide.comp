@@ -1,0 +1,20 @@
+#version 450
+// G1312 : repère de l'éclairage à demi-résolution (HalfLighting, passe « half.guide ») : normale et profondeur linéaire du pixel
+// (2x, 2y), lues par half_lighting.glsl pour n'agrandir que depuis la même surface.
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/coords.glsl"
+#include "frame_data.glsl"
+#include "half_common.glsl"
+
+void main()
+{
+    bool inTile;
+    vec3 position;
+    vec3 normal;
+    const bool surface = halfSurface(inTile, position, normal);
+    if (!inTile)
+    {
+        return;
+    }
+    halfStore(surface && halfPush.emptied == 0u ? vec4(octEncode(normal), -(frame.view * vec4(position, 1.0)).z, 1.0) : vec4(0.0));
+}

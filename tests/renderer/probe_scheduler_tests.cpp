@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <span>
 #include <vector>
 
 namespace rd = orosmo::renderer;
@@ -32,10 +33,7 @@ std::vector<glm::vec3> grid(int nx, int ny, int nz)
     return positions;
 }
 
-bool unique(const std::vector<std::uint32_t> &batch)
-{
-    return std::set<std::uint32_t>(batch.begin(), batch.end()).size() == batch.size();
-}
+bool unique(const std::vector<std::uint32_t> &batch) { return std::set<std::uint32_t>(batch.begin(), batch.end()).size() == batch.size(); }
 
 // Trajet de caméra reproductible (aucune horloge) : un cercle au-dessus de la grille, regard vers le centre.
 rd::ProbeScheduleView pathView(int frame)
@@ -180,8 +178,8 @@ TEST_SUITE("renderer/gi/scheduler")
               "a change wakes it; changes every frame keep it updating with the age guarantee")
     {
         const auto positions = grid(6, 2, 5); // 60 sondes
-        const rd::ProbeScheduleSettings settings{.budget = 8, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 3,
-                                                 .prioritizeCamera = true, .maxProbeAge = 10};
+        const rd::ProbeScheduleSettings settings{
+            .budget = 8, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 3, .prioritizeCamera = true, .maxProbeAge = 10};
         const rd::ProbeScheduleView view{.position = {0.0f, 0.0f, 0.0f}, .forward = {1.0f, 0.0f, 0.0f}, .unit = 1.0f};
         rd::ProbeScheduler scheduler;
         scheduler.reset(positions);
@@ -268,9 +266,88 @@ TEST_SUITE("renderer/gi/scheduler")
 
     TEST_CASE("Probe scheduler: convergence passes deduced from the hysteresis (residual below 1/256 of the change), or given")
     {
-        CHECK(rd::ProbeScheduler::convergencePassesFor(0, 0.85f) == 72);
-        CHECK(rd::ProbeScheduler::convergencePassesFor(0, 0.5f) == 20);
+        // Le fondu (6, 1 et 0 captures qui gardent une part de l'ancienne valeur), puis 8 captures prises telles quelles.
+        CHECK(rd::ProbeScheduler::convergencePassesFor(0, 0.85f) == 14);
+        CHECK(rd::ProbeScheduler::convergencePassesFor(0, 0.5f) == 9);
         CHECK(rd::ProbeScheduler::convergencePassesFor(0, 0.0f) == 8);
         CHECK(rd::ProbeScheduler::convergencePassesFor(5, 0.85f) == 5);
+        CHECK(rd::ProbeScheduler::fadePassesFor(0.85f) == 6);
+        CHECK(rd::ProbeScheduler::fadePassesFor(0.8f) == 4); // 1 / (1 - 0,8f) = 5,0000003 : pas une capture de plus
+        CHECK(rd::ProbeScheduler::fadePassesFor(0.0f) == 0);
+        // L'écart au point fixe après toute la phase, pour un albédo moyen de 0,5 (chaque capture ajoute un rebond).
+        for (const float h : {0.0f, 0.3f, 0.5f, 0.85f, 0.95f, 0.99f})
+        {
+            CAPTURE(h);
+            const std::uint32_t passes = rd::ProbeScheduler::convergencePassesFor(0, h);
+            double residual = 1.0;
+            for (std::uint32_t k = 0; k < passes; ++k)
+            {
+                const double kept = rd::ProbeScheduler::fadeHysteresis(k, passes, h);
+                residual *= kept + (1.0 - kept) * 0.5;
+            }
+            CHECK(residual <= 1.0 / 256.0);
+        }
+    }
+
+    TEST_CASE("G1330 fade of a change: no capture moves a probe further than the first one does, nothing of the old value is left at the "
+              "end, even with fewer passes than the fade asks for")
+    {
+        for (const float h : {0.0f, 0.5f, 0.8f, 0.85f, 0.97f})
+        {
+            for (const std::uint32_t passes : {1u, 3u, 8u, rd::ProbeScheduler::convergencePassesFor(0, h)})
+            {
+                CAPTURE(h);
+                CAPTURE(passes);
+                const float step = std::max(1.0f - h, 1.0f / static_cast<float>(passes)); // part du changement prise par capture
+                float left = 1.0f;                                                        // part de la valeur d'avant
+                for (std::uint32_t k = 0; k < passes; ++k)
+                {
+                    const float kept = rd::ProbeScheduler::fadeHysteresis(k, passes, h);
+                    CHECK(kept >= 0.0f);
+                    CHECK(kept <= h + 1e-6f);
+                    CHECK(left - left * kept <= step + 1e-4f);
+                    left *= kept;
+                }
+                CHECK(left == 0.0f);
+                CHECK(rd::ProbeScheduler::fadeHysteresis(passes, passes, h) == 0.0f); // sonde reprise pour compléter un lot
+                CHECK(rd::ProbeScheduler::fadeHysteresis(60000, passes, h) == 0.0f);
+            }
+        }
+    }
+
+    TEST_CASE("G1330 blank probes skip the fade: never captured, or moved by a cascade, they only ask for the passes after it; probes "
+              "that had a value, or that change again, ask for all of them")
+    {
+        const auto positions = grid(4, 1, 2); // 8 sondes, toutes prises à chaque image
+        const rd::ProbeScheduleSettings settings{
+            .budget = 8, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 14, .fadePasses = 6, .prioritizeCamera = false};
+        const auto phase = [&](rd::ProbeScheduler &scheduler)
+        {
+            std::vector<std::uint32_t> batch;
+            int frames = 0;
+            while (scheduler.active() && frames < 100)
+            {
+                scheduler.select(settings, {}, batch);
+                ++frames;
+            }
+            return frames;
+        };
+        rd::ProbeScheduler scheduler;
+        scheduler.reset(positions);
+        scheduler.wake(); // GiFeature : le premier résumé de la scène est un changement ; rien à fondre pour autant
+        CHECK(phase(scheduler) == 8);
+        scheduler.wake();
+        CHECK(phase(scheduler) == 14);
+        // Une sonde déplacée (entrée dans une cascade) : neuve de nouveau.
+        const std::uint32_t moved = 3;
+        scheduler.relocate(std::span(&moved, 1), std::span(&positions[0], 1), 0);
+        CHECK(phase(scheduler) == 8);
+        // Données chargées (kProbeWithValue) : une valeur d'avant à fondre.
+        const std::vector<std::int64_t> filled(positions.size(), rd::ProbeScheduler::kProbeWithValue);
+        scheduler.rebuild(positions, {}, filled);
+        CHECK(phase(scheduler) == 14);
+        const std::vector<std::int64_t> blank(positions.size(), -1);
+        scheduler.rebuild(positions, {}, blank);
+        CHECK(phase(scheduler) == 8);
     }
 }

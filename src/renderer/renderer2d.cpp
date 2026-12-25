@@ -110,7 +110,9 @@ core::Result<SpriteMaterial> Renderer2D::material(const Texture &texture, bool n
     for (const bool useNearest : {false, true})
     {
         rhi::BindGroupDesc desc;
-        desc.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = texture.handle(),
+        desc.entries.push_back({.binding = 0,
+                                .type = rhi::BindingType::kSampledTexture,
+                                .texture = texture.handle(),
                                 .sampler = useNearest ? nearestSampler_ : linearSampler_});
         desc.debugName = "renderer2d.material";
         auto group = device_.createBindGroup(desc);
@@ -143,17 +145,14 @@ core::Result<> Renderer2D::draw(const Sprite &s)
         return makeError(ErrorCode::kInvalidArgument, "Renderer2D::draw: unknown sprite material");
     }
     const auto first = static_cast<std::uint32_t>(spriteData_.size() / kSpriteFloats);
-    spriteData_.insert(spriteData_.end(), {s.position.x, s.position.y, s.size.x, s.size.y, s.uvMin.x, s.uvMin.y, s.uvMax.x, s.uvMax.y, s.color.r,
-                                           s.color.g, s.color.b, s.color.a, s.pivot.x, s.pivot.y, s.rotation, 0.0f});
+    spriteData_.insert(spriteData_.end(), {s.position.x, s.position.y, s.size.x, s.size.y, s.uvMin.x, s.uvMin.y, s.uvMax.x, s.uvMax.y,
+                                           s.color.r, s.color.g, s.color.b, s.color.a, s.pivot.x, s.pivot.y, s.rotation, 0.0f});
     items_.push_back({s.z, Kind::kSprite, s.material.id, sequence_++, first, 1});
     ++stats_.sprites;
     return {};
 }
 
-void Renderer2D::vertex(const glm::vec2 &p, const glm::vec4 &c)
-{
-    shapeData_.insert(shapeData_.end(), {p.x, p.y, c.r, c.g, c.b, c.a});
-}
+void Renderer2D::vertex(const glm::vec2 &p, const glm::vec4 &c) { shapeData_.insert(shapeData_.end(), {p.x, p.y, c.r, c.g, c.b, c.a}); }
 void Renderer2D::quad(const glm::vec2 &a, const glm::vec2 &b, const glm::vec2 &c, const glm::vec2 &d, const glm::vec4 &color)
 {
     vertex(a, color);
@@ -265,7 +264,8 @@ void Renderer2D::polyline(std::span<const glm::vec2> points, float thickness, co
         {
             std::swap(from, to); // sens antihoraire
         }
-        const auto steps = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::ceil((to - from) / twoPi * static_cast<float>(arcSegments))));
+        const auto steps =
+            std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::ceil((to - from) / twoPi * static_cast<float>(arcSegments))));
         for (std::uint32_t k = 0; k < steps; ++k)
         {
             const float a0 = from + (to - from) * static_cast<float>(k) / static_cast<float>(steps);
@@ -396,7 +396,8 @@ void Renderer2D::ring(const glm::vec2 &center, float inner, float outer, const g
     }
 }
 
-void Renderer2D::circleOutline(const glm::vec2 &center, float radius, float thickness, const glm::vec4 &color, std::uint32_t segments, float z)
+void Renderer2D::circleOutline(const glm::vec2 &center, float radius, float thickness, const glm::vec4 &color, std::uint32_t segments,
+                               float z)
 {
     if (!(radius > 0.0f) || !(thickness > 0.0f) || !std::isfinite(radius))
     {
@@ -472,19 +473,26 @@ void Renderer2D::polygon(std::span<const glm::vec2> points, const glm::vec4 &col
     addShape(z, first);
 }
 
-core::Result<rhi::PipelineHandle> Renderer2D::pipeline(const ShaderProgram &program, rhi::Format format, bool sprite, rhi::Format depthFormat)
+core::Result<rhi::PipelineHandle> Renderer2D::pipeline(const ShaderProgram &program, rhi::Format format, bool sprite,
+                                                       rhi::Format depthFormat)
 {
     GraphicsState state;
     state.raster.cull = rhi::CullMode::kNone;
     if (depthFormat != rhi::Format::kUndefined)
     {
-        state.depth = {true, false, rhi::CompareOp::kGreaterEqual}; // reverse-Z : le plus proche a la plus grande profondeur ; lecture seule
+        state.depth = {true, false,
+                       rhi::CompareOp::kGreaterEqual}; // reverse-Z : le plus proche a la plus grande profondeur ; lecture seule
         state.depthFormat = depthFormat;
     }
     rhi::ColorTargetState target;
     target.format = format;
-    target.blend = {true, rhi::BlendFactor::kSrcAlpha, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd,
-                    rhi::BlendFactor::kOne, rhi::BlendFactor::kOneMinusSrcAlpha, rhi::BlendOp::kAdd};
+    target.blend = {true,
+                    rhi::BlendFactor::kSrcAlpha,
+                    rhi::BlendFactor::kOneMinusSrcAlpha,
+                    rhi::BlendOp::kAdd,
+                    rhi::BlendFactor::kOne,
+                    rhi::BlendFactor::kOneMinusSrcAlpha,
+                    rhi::BlendOp::kAdd};
     state.colorTargets.assign(1, target);
     if (sprite)
     {
@@ -496,7 +504,8 @@ core::Result<rhi::PipelineHandle> Renderer2D::pipeline(const ShaderProgram &prog
     }
     else
     {
-        state.vertexBuffers.push_back({.binding = 0, .stride = kShapeVertexFloats * sizeof(float), .stepRate = rhi::VertexStepRate::kVertex});
+        state.vertexBuffers.push_back(
+            {.binding = 0, .stride = kShapeVertexFloats * sizeof(float), .stepRate = rhi::VertexStepRate::kVertex});
         state.vertexAttributes.push_back({.location = 0, .binding = 0, .format = rhi::VertexFormat::kFloat2, .offset = 0});
         state.vertexAttributes.push_back({.location = 1, .binding = 0, .format = rhi::VertexFormat::kFloat4, .offset = 8});
     }
@@ -504,8 +513,8 @@ core::Result<rhi::PipelineHandle> Renderer2D::pipeline(const ShaderProgram &prog
     return pipelines_.graphics(program, state);
 }
 
-core::Result<> Renderer2D::render(rhi::CommandEncoder &encoder, rhi::TextureHandle target, rhi::Format format, rhi::Extent2D size, bool loadExisting,
-                                  const glm::vec4 &clearColor)
+core::Result<> Renderer2D::render(rhi::CommandEncoder &encoder, rhi::TextureHandle target, rhi::Format format, rhi::Extent2D size,
+                                  bool loadExisting, const glm::vec4 &clearColor)
 {
     Render2DOptions options;
     options.loadExisting = loadExisting;
@@ -542,7 +551,8 @@ core::Result<> Renderer2D::render(rhi::CommandEncoder &encoder, rhi::TextureHand
     stats_.bufferBytes = 0;
 
     // Tri stable : z, puis type, puis matériau ; l'ordre de dépôt départage le reste.
-    std::ranges::sort(items_, [](const Item &a, const Item &b)
+    std::ranges::sort(items_,
+                      [](const Item &a, const Item &b)
                       {
                           // NaN dans une catégorie à part (en dernier) : ordre strict faible, valeurs finies inchangées.
                           const bool nanA = std::isnan(a.z);
@@ -636,7 +646,8 @@ core::Result<> Renderer2D::render(rhi::CommandEncoder &encoder, rhi::TextureHand
     std::memcpy(push.viewProj, &viewProj[0][0], sizeof(push.viewProj));
 
     rhi::RenderPassDesc pass;
-    pass.colors.push_back({.texture = target, .load = loadExisting ? rhi::LoadOp::kLoad : rhi::LoadOp::kClear,
+    pass.colors.push_back({.texture = target,
+                           .load = loadExisting ? rhi::LoadOp::kLoad : rhi::LoadOp::kClear,
                            .clearColor = {clearColor.r, clearColor.g, clearColor.b, clearColor.a}});
     if (depthTested)
     {
@@ -650,7 +661,8 @@ core::Result<> Renderer2D::render(rhi::CommandEncoder &encoder, rhi::TextureHand
     for (const Run &run : runs)
     {
         const bool sprite = run.kind == Kind::kSprite;
-        auto pipe = pipeline(sprite ? *spriteProgram_ : *shapeProgram_, format, sprite, depthTested ? options.depthFormat : rhi::Format::kUndefined);
+        auto pipe = pipeline(sprite ? *spriteProgram_ : *shapeProgram_, format, sprite,
+                             depthTested ? options.depthFormat : rhi::Format::kUndefined);
         if (!pipe)
         {
             status = std::unexpected(pipe.error());

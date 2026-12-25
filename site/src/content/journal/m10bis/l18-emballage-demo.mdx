@@ -1,0 +1,77 @@
+---
+title: "M10 bis · L18 : la démo à télécharger"
+description: "Lot L18 du jalon M10 bis : la démo emballée pour Linux et Windows par la CI de release, le nom du binaire de la démo dans un clone neuf, orosmo build qui demande le nom d'un jeu resté au modèle, une boule de verre dans la scène lighting et le site publié par Cloudflare Pages."
+jalon: M10 bis
+lot: L18
+libelle: "L18 · La démo à télécharger"
+ordre: 18
+etat: fusionné
+maj: 2026-12-13
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import verreAvant from '../../../assets/journal/m10bis/l18-verre-avant.webp';
+import verreApres from '../../../assets/journal/m10bis/l18-verre-apres.webp';
+
+Lot fusionné dans `milestone/M10bis` (PR #157, `feat/M10bis-L18-emballage-demo`). Il ne touche ni au RHI ni au renderer : il emballe la démo pour qu'on
+puisse l'essayer sans rien compiler, et termine des points laissés ouverts par les lots L9 et L17.
+
+## Ce qui change
+
+- **La démo à télécharger** (*downloadable demo*). La CI de release construit deux archives de plus :
+  `orosmo-demo-linux-x64.tar.gz` et `orosmo-demo-windows-x64.zip`. Chacune contient le programme, ce qu'il lit au
+  lancement (shaders, police, thèmes, objets compilés), un `README.md` (lancer, choisir l'API, les touches, les pilotes
+  requis) et les licences. Rien d'autre à installer que le pilote graphique. Le programme est construit comme le projet
+  d'un utilisateur, contre le paquet du moteur : bibliothèques tierces liées en statique, sans `libstdc++` partagée. Avant
+  de publier la release, la CI décompresse l'archive Linux dans un Ubuntu neuf et lance la démo (`fresh-demo-linux`).
+  Commande locale identique : `make demo-package`. Page : [Télécharger la démo](/demarrer/demo/#télécharger-la-démo).
+- **Le nom du binaire de la démo**. Dans un clone neuf, `make all-release` donne `apps/demo/bin/release/Orosmo` (il
+  donnait `{{PROJECT_NAME}}`, le nom du modèle d'`orosmo init`). Le `Makefile` racine passe le nom ; le modèle ne change
+  pas. `tools/perf_compare.py` et `tools/lighting_costs.py` cherchent ce nom.
+- **`orosmo build` et un nom resté au modèle**. Un projet dont `config.mk` garde `{{PROJECT_NAME}}` (copié à la main au lieu
+  de passer par `orosmo init`) reçoit d'abord un nom : `orosmo build` le demande dans un terminal, ou le prend de
+  `--name MonJeu`, puis remplace les variables du modèle comme `orosmo init`. Hors terminal sans `--name`, l'erreur dit
+  quoi faire. Page : [`orosmo build`](/reference/commande-orosmo/).
+- **Une boule de verre dans la scène `lighting`**. Le verre du [lot L9](/journal/m10bis/l9-transmission/) se voit enfin
+  dans la démo : une boule (transmission 1, indice de réfraction 1,5, volume légèrement teinté) posée sur un socle, entre
+  la sphère bleue et le cube qui luit, décrite par un fichier d'objet (`apps/demo/assets/verre.object.json`). Le socle la
+  met à hauteur de la pièce : posée au sol, vue d'en haut, elle ne réfractait que le sol.
+- **Le site publié par Cloudflare Pages**. Le site suit `main` : chaque fusion le publie. La page de déploiement dit
+  maintenant ce qui se passe vraiment (la CI des PR vérifie, Cloudflare publie), et la ligne WEB-04 de la checklist passe
+  à « Fait ».
+
+## La boule de verre
+
+<Comparaison
+  avant={verreAvant}
+  apres={verreApres}
+  altAvant="La scène lighting : une pièce aux murs rouge et vert, une sphère bleue, un cube qui luit en jaune et un tabouret."
+  altApres="La même pièce avec une boule de verre sur un socle gris, entre la sphère bleue et le cube : à travers elle, un pied du tabouret apparaît courbé et grossi, avec un petit reflet."
+  avantNom="Sans verre"
+  apresNom="Boule de verre"
+>
+  Scène `lighting` de la démo (Vulkan, 1280 × 720) : la boule de verre (ior 1,5) réfracte ce qui est derrière elle, ici un pied du tabouret.
+</Comparaison>
+
+## Mesures
+
+<Mesures gpu="Intel Arc (Mesa 26.1.6), Linux x64, g++ 13.3" resolution="1280 × 720" methode="make demo-package, archive décompressée dans un dossier vide et lancée sans fenêtre (OpenGL, Vulkan, Mesa 25.2.8 de la CI)" source="docs/STATUS.md, « M10 bis lot L18 »">
+
+| Mesure | Avant | Après |
+| --- | --- | --- |
+| Archive de la démo Linux (`orosmo-demo-linux-x64.tar.gz`) | — | 13,9 Mo (33 Mo décompressée) ; dépend seulement de `libc` et `libm` |
+| Binaire de la démo dans un clone neuf | `apps/demo/bin/release/{{PROJECT_NAME}}` | `apps/demo/bin/release/Orosmo` |
+| Passes de la scène `lighting` | sans `transmission` | `transmission.copy` et `transmission` en plus |
+| Messages de validation Vulkan (scène `lighting`) | 0 | 0 |
+
+</Mesures>
+
+## Limites
+
+- Pas d'archive macOS : la CI macOS n'est pas assez sûre pour publier un programme (G1235). L'archive Windows est
+  construite par la CI mais jamais lancée (G1236).
+- Le programme Linux demande la glibc 2.38 ou plus récente (Ubuntu 24.04 et suivants, G1237).
+- Les liens de téléchargement mènent à la dernière release : ils ne marcheront qu'à la prochaine (G1238).
+- Le verre réfracte en espace écran : ce qui sort de l'écran ou se trouve devant la boule n'apparaît pas à travers elle
+  (G1241, comme au lot L9).

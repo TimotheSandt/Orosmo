@@ -7,6 +7,8 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
@@ -21,13 +23,35 @@ struct Aabb
 
     glm::vec3 center() const noexcept { return (min + max) * 0.5f; }
     glm::vec3 extents() const noexcept { return (max - min) * 0.5f; } // demi-tailles
-    float radius() const noexcept { return glm::length(extents()); } // rayon de la sphère englobante centrée
+    float radius() const noexcept { return glm::length(extents()); }  // rayon de la sphère englobante centrée
     bool valid() const noexcept { return min.x <= max.x && min.y <= max.y && min.z <= max.z; }
     // Boîte vide (min > max) : neutre pour `merge`.
     static Aabb empty() noexcept;
-    void merge(const Aabb &other) noexcept;
+    void merge(const Aabb &other) noexcept
+    {
+        min = glm::min(min, other.min);
+        max = glm::max(max, other.max);
+    }
     // Boîte englobant la boîte transformée (méthode d'Arvo : exacte pour les huit coins).
     Aabb transformed(const glm::mat4 &transform) const noexcept;
+    // Comme `transformed`, agrandie de l'arrondi, en moitié moins de calcul : pour les milliers de boîtes d'une image.
+    Aabb around(const glm::mat4 &transform) const noexcept
+    {
+        const glm::vec3 c = center();
+        const glm::vec3 e = glm::max(c - min, max - c); // centre arrondi : la plus grande des deux moitiés
+        const float *m = &transform[0][0];
+        std::array<float, 4> lo; // quatre lignes : les colonnes entières se calculent ensemble
+        std::array<float, 4> hi;
+        for (std::size_t r = 0; r < 4; ++r)
+        {
+            const float middle = m[r] * c.x + m[4 + r] * c.y + m[8 + r] * c.z + m[12 + r];
+            const float half = std::abs(m[r]) * e.x + std::abs(m[4 + r]) * e.y + std::abs(m[8 + r]) * e.z;
+            const float reach = half + 4e-7f * (std::abs(middle) + half);
+            lo[r] = middle - reach;
+            hi[r] = middle + reach;
+        }
+        return {{lo[0], lo[1], lo[2]}, {hi[0], hi[1], hi[2]}};
+    }
 };
 
 enum class CullResult : std::uint8_t
@@ -47,6 +71,22 @@ class Frustum
     static Frustum fromMatrix(const glm::mat4 &viewProjection) noexcept;
 
     CullResult test(const Aabb &box) const noexcept;
+    // `test(box) == CullResult::kOutside`, pour les listes de milliers de boîtes.
+    bool outside(const Aabb &box) const noexcept
+    {
+        const glm::vec3 c = box.center();
+        const glm::vec3 e = box.extents();
+        for (std::size_t i = 0; i < count_; ++i)
+        {
+            const glm::vec4 &p = planes_[i];
+            const glm::vec3 n(p);
+            if (glm::dot(n, c) + p.w + glm::dot(glm::abs(n), e) < 0.0f)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
     bool contains(const glm::vec3 &point) const noexcept;
     std::span<const glm::vec4> planes() const noexcept { return {planes_.data(), count_}; }
 
@@ -83,7 +123,7 @@ float projectedRadiusPixels(const Aabb &box, const CullView &view) noexcept;
 struct CullStats
 {
     std::uint32_t nodesVisited = 0;
-    std::uint32_t objectsTested = 0;  // objets testés un par un (ceux d'un nœud entièrement dedans ne le sont pas contre les plans)
+    std::uint32_t objectsTested = 0; // objets testés un par un (ceux d'un nœud entièrement dedans ne le sont pas contre les plans)
     std::uint32_t visible = 0;
     std::uint32_t frustumCulled = 0;  // objets rejetés par la pyramide (un nœud rejeté compte tout son contenu)
     std::uint32_t smallCulled = 0;    // objets rejetés parce que trop petits à l'écran
@@ -121,7 +161,8 @@ class Bvh
         std::uint32_t total = 0; // objets du sous-arbre
     };
     std::uint32_t buildNode(std::span<const Aabb> boxes, std::uint32_t first, std::uint32_t count);
-    void acceptAll(const Node &node, const CullView &view, std::span<const Aabb> boxes, std::vector<std::uint32_t> &visible, CullStats &stats) const;
+    void acceptAll(const Node &node, const CullView &view, std::span<const Aabb> boxes, std::vector<std::uint32_t> &visible,
+                   CullStats &stats) const;
 
     std::vector<Node> nodes_;
     std::vector<std::uint32_t> indices_;

@@ -1,0 +1,70 @@
+---
+title: "M10 bis · L5 : transparence indépendante de l'ordre"
+description: "Lot L5 du jalon M10 bis : transparence pondérée indépendante de l'ordre de dessin (weighted blended OIT), désactivée par défaut."
+jalon: M10 bis
+lot: L5
+libelle: "L5 · Transparence sans tri (OIT)"
+ordre: 5
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import trieA from '../../../assets/journal/m10bis/l5-trie-ordre-a.webp';
+import trieB from '../../../assets/journal/m10bis/l5-trie-ordre-b.webp';
+import oitA from '../../../assets/journal/m10bis/l5-oit-ordre-a.webp';
+import oitB from '../../../assets/journal/m10bis/l5-oit-ordre-b.webp';
+
+Lot fusionné dans `milestone/M10bis` (PR #125).
+
+## Ce qui change
+
+Jusqu'ici, les objets transparents (vitres, fumée, verre) étaient triés de l'arrière vers l'avant, puis dessinés dans cet ordre. Quand deux vitres se croisent, aucun ordre n'est juste partout : un côté du croisement est correct, l'autre est faux.
+
+Le moteur sait maintenant faire de la transparence indépendante de l'ordre (*order-independent transparency*, OIT) dans sa version pondérée (*weighted blended OIT*, McGuire et Bavoil, 2013), comme l'option « OIT » d'Unreal. Chaque fragment transparent ajoute sa couleur, pondérée par sa profondeur, dans une cible d'accumulation. Une passe finale compose la moyenne pondérée sur l'image opaque. L'image obtenue ne dépend donc plus de l'ordre dans lequel les objets sont déposés.
+
+## Comment l'activer
+
+C'est désactivé par défaut : sans cet appel, l'image est identique à l'octet près (vérifié par un test sur OpenGL et Vulkan).
+
+```cpp
+renderer.setTransparencyMode(rd::TransparencyMode::kWeightedBlended); // kSorted : retour au tri
+```
+
+Dans l'API simple : `game.setTransparencyMode(TransparencyMode::WeightedBlended)`.
+
+## Avant et après
+
+Test à 128 × 128, trois plans de même centre qui se croisent, alpha 0,5, même caméra, Vulkan. Dans chaque comparaison, on ne change que l'ordre de dépôt des plans. Avec le tri, l'image change : **87 / 255** d'écart. Avec l'OIT pondéré, elle ne bouge presque pas : **1 / 255** (arrondi des demi-flottants).
+
+<Comparaison
+  avant={trieA}
+  apres={trieB}
+  altAvant="Trois plans translucides qui se croisent, rendus avec le tri : la partie centrale est bleutée."
+  altApres="Les mêmes plans déposés dans l'ordre inverse, avec le tri : la partie centrale est devenue brune, l'image a changé."
+  avantNom="Trié, ordre A"
+  apresNom="Trié, ordre B"
+  pixels
+>
+  Mode trié (par défaut) : inverser l'ordre de dépôt des plans change l'image.
+</Comparaison>
+
+<Comparaison
+  avant={oitA}
+  apres={oitB}
+  altAvant="Les mêmes plans avec l'OIT pondéré : un dégradé de couleurs au centre."
+  altApres="Les mêmes plans déposés dans l'ordre inverse, avec l'OIT pondéré : le dégradé est le même."
+  avantNom="OIT, ordre A"
+  apresNom="OIT, ordre B"
+  pixels
+>
+  OIT pondéré : même image dans les deux ordres, à 1 / 255 près.
+</Comparaison>
+
+## Coût et limites
+
+- **Coût mesuré** (indicatif, Intel Arc, 640 × 360, 16 plans plein écran, image entière) : en Vulkan, **0,37 ms** trié contre **0,52 ms** en OIT (0,69 ms avec le repli en deux passes) ; en OpenGL, 0,45 ms, 0,56 ms et 0,79 ms. Mesuré sur un seul GPU partagé avec d'autres tâches ; à remesurer lors de la passe de performance (lot L15, G1104). L'OIT ajoute aussi deux cibles à la taille de rendu (10 octets par pixel).
+- **Approximation** (G1100) : les couches se mélangent en moyenne pondérée par la profondeur, pas dans l'ordre exact. Une vitre presque opaque devant une autre ne la cache pas complètement. Au-delà d'une vingtaine de couches d'alpha 1 très près de la caméra, l'accumulation en demi-flottant déborde : `oit_resolve.frag` ramène alors les infinis à 65504, ce qui garde la moyenne finie mais approchée (couleur plus claire, jamais de NaN ni de noir ; test « REN-40 overflow »). Les versions exactes (listes chaînées par pixel) ou à moments restent à faire.
+- **Pas encore dans l'API simple pour les modèles glTF** (G1101) : les maillages transparents dessinés par `drawMesh` (matériaux PBR, glTF `BLEND`) ne passent pas encore par l'OIT. L'appel `setTransparencyMode` n'a donc d'effet visible que pour les objets déposés dans `TransparentFeature`. Prévu avec le lot L9 (transmission et volume), qui fait aussi passer les matériaux PBR transparents par l'OIT.
+- **Pas de sorties auxiliaires** (G1102) : les objets accumulés n'écrivent ni normales, ni identifiant, ni mouvement.
+- **Repli sans mélange par cible** (G1103) : si le GPU n'a pas `independentBlend`, l'accumulation se fait en deux passes (même image, géométrie dessinée deux fois). Tous les GPU de test l'ont ; le repli est vérifié par simulation seulement.

@@ -41,8 +41,7 @@ struct Error
 // Result<T> : valeur ou Error. Result<> : succès sans valeur.
 template <typename T = void> using Result = std::expected<T, Error>;
 
-inline std::unexpected<Error> makeError(ErrorCode code, std::string message,
-                                        std::source_location where = std::source_location::current())
+inline std::unexpected<Error> makeError(ErrorCode code, std::string message, std::source_location where = std::source_location::current())
 {
     return std::unexpected<Error>(Error{code, std::move(message), where});
 }
@@ -58,11 +57,11 @@ AssertHandler setAssertHandler(AssertHandler handler) noexcept;
 
 } // namespace orosmo::core
 
-#define ENGINE_ASSERT_ALWAYS(cond, msg)                                                                              \
-    do                                                                                                               \
-    {                                                                                                                \
-        if (!(cond)) [[unlikely]]                                                                                    \
-            ::orosmo::core::assertFailed(#cond, (msg), std::source_location::current());                            \
+#define ENGINE_ASSERT_ALWAYS(cond, msg)                                                                                                    \
+    do                                                                                                                                     \
+    {                                                                                                                                      \
+        if (!(cond)) [[unlikely]]                                                                                                          \
+            ::orosmo::core::assertFailed(#cond, (msg), std::source_location::current());                                                   \
     } while (0)
 
 #ifdef NDEBUG

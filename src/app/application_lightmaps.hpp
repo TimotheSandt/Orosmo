@@ -17,10 +17,17 @@
 // place d'atlas par (entité, dessin). Un dessin dont la primitive n'a pas d'UV2 dans [0, 1]² cache et renvoie la lumière sans
 // recevoir de lightmap. Un modèle animé (skin ou animation), en foule ou caché est ignoré. Les objets des formes et des modèles
 // sont triés ensemble, par empreinte.
+//
+// M10 bis (G1090) : la géométrie d'un dessin de modèle lu d'un fichier d'objet porte l'empreinte de ses sources
+// (`assets::MeshPrimitive::sourceFingerprint`, la même lue des sources ou d'un `.asset` compilé) : l'empreinte de l'objet
+// (`LightmapContributor::fingerprint`) la prend à la place du hachage de la géométrie et des compteurs. Un éclairage cuit par
+// `orosmo bake` (version debug, qui lit les sources) est ainsi lu par la version finale (qui lit les `.asset`, sommets réordonnés et
+// quantifiés), et inversement. Le reste de l'empreinte (transformation, échelle, résolution) est inchangé.
 #pragma once
 
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/render_components.hpp>
+#include <orosmo/assets/model.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/core/error.hpp>
 #include <orosmo/core/resources.hpp>
@@ -43,6 +50,7 @@ namespace orosmo::renderer
 class LightmapFeature;
 class LightManager;
 class MeshBuilder;
+class RenderContext;
 class SceneRenderer;
 class ShadowFeature;
 } // namespace orosmo::renderer
@@ -58,6 +66,8 @@ struct LightmapGeometry
     std::vector<glm::vec2> lightmapUvs;
     std::vector<std::uint32_t> indices;
     glm::vec3 vertexColor{1.0f}; // moyenne des couleurs des sommets (rgb) : albédo d'un maillage sans matériau
+    // M10 bis (G1090) : empreinte des sources (primitive d'un fichier d'objet) : remplace celle de la géométrie ci-dessus.
+    std::optional<assets::GeometryFingerprint> source;
 };
 
 // Géométrie d'un constructeur avec UV2 (`MeshBuilder::enableLightmapUvs`) ; nul sans UV2 ou si elles sont invalides.
@@ -89,7 +99,7 @@ inline constexpr std::size_t kNoModelItem = static_cast<std::size_t>(-1);
 struct LightmapContributor
 {
     scene::Entity entity{};
-    core::Handle<renderer::Mesh> mesh{}; // une forme (`MeshRenderer`) ; nul pour un dessin de modèle
+    core::Handle<renderer::Mesh> mesh{};       // une forme (`MeshRenderer`) ; nul pour un dessin de modèle
     core::Handle<anim::AnimatedModel> model{}; // M10 L7c-8 : un dessin de modèle (`AnimatedModelComponent`)
     std::size_t item = kNoModelItem;           // son dessin dans `RenderModel::items()`
     std::shared_ptr<const LightmapGeometry> geometry;
@@ -100,13 +110,16 @@ struct LightmapContributor
     renderer::LightmapMaterial material{};
 
     renderer::LightmapAtlasInstance instance() const;
+    // Empreinte de l'objet (`renderer::lightmapSceneFingerprint` de son instance ; M10 bis, G1090 : géométrie et compteurs pris de
+    // `geometry->source` quand elle existe). Celle de l'ordre canonique, de la cuisson et du chargement.
+    renderer::LightmapObjectFingerprint fingerprint() const;
 };
 
 struct LightmapContributors
 {
     std::vector<LightmapContributor> objects; // les `receivers` récepteurs d'abord
     std::size_t receivers = 0;
-    std::size_t skipped = 0; // contribuent mais ignorés (instanciés, sans géométrie gardée, UV2 invalides…), journalisés
+    std::size_t skipped = 0;       // contribuent mais ignorés (instanciés, sans géométrie gardée, UV2 invalides…), journalisés
     std::size_t skippedModels = 0; // M10 L7c-8 : modèles ignorés (animés, en foule), journalisés
 };
 
@@ -127,8 +140,10 @@ struct LightmapBakeJob
 std::unique_ptr<LightmapBakeJob> prepareLightmapBake(SceneRenderSystem &system, SceneResources &resources,
                                                      const LightmapGeometries &geometries, const renderer::LightmapSettings &settings);
 
-// Cuisson CPU (`bakeLightmaps`, tous les cœurs) ; erreurs de `bakeLightmaps`, préfixées.
-core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job);
+// Cuisson (`bakeLightmaps`) : traceur CPU sur tous les cœurs, ou GPU selon `job.settings.lightmapper` (M10 bis L14,
+// `makeLightmapTracer` : `context` nul ou GPU sans compute : CPU, avec un message) ; durée et traceur journalisés. Erreurs de
+// `bakeLightmaps`, préfixées.
+core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job, renderer::RenderContext *context = nullptr);
 
 // Chargement : empreinte de la scène comparée à celle des données (`applyLightmaps`) ; si elles correspondent, chaque récepteur
 // reçoit son `lightmapIndex` et, s'il a le programme imposé récepteur d'ombres de `shadows`, sa variante avec lightmap
@@ -136,9 +151,10 @@ core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job)
 // lues. Erreurs de `applyLightmaps`. M10 L7c-8 : les dessins des modèles reçoivent leur place par
 // `SceneRenderSystem::setModelLightmaps`, et leur modèle la variante avec lightmap de ses programmes
 // (`RenderModel::setLightmapDefines` ; un échec de compilation est journalisé, le modèle garde alors ses programmes).
-core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights, const renderer::LightmapData &data,
-                                       SceneRenderSystem &system, SceneResources &resources, const LightmapGeometries &geometries,
-                                       const renderer::SceneRenderer &scene, renderer::ShadowFeature *shadows);
+core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights,
+                                       const renderer::LightmapData &data, SceneRenderSystem &system, SceneResources &resources,
+                                       const LightmapGeometries &geometries, const renderer::SceneRenderer &scene,
+                                       renderer::ShadowFeature *shadows);
 
 // Plus aucun index de lightmap dans les composants ni de place de modèle (`clearBakedLighting`, repli, nouvelles données).
 void clearLightmapIndices(SceneRenderSystem &system);

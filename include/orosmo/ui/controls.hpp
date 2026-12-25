@@ -122,10 +122,22 @@ class TextArea : public Widget
 {
   public:
     explicit TextArea(Binding<std::string> value);
-    TextArea &setLineNumbers(bool on) { lineNumbers_ = on; return *this; }
-    TextArea &setReadOnly(bool on) { readOnly_ = on; return *this; }
+    TextArea &setLineNumbers(bool on)
+    {
+        lineNumbers_ = on;
+        return *this;
+    }
+    TextArea &setReadOnly(bool on)
+    {
+        readOnly_ = on;
+        return *this;
+    }
     // Retour à la ligne automatique à la largeur du widget (aux espaces si possible). Par défaut : oui.
-    TextArea &setWrap(bool on) { wrap_ = on; return *this; }
+    TextArea &setWrap(bool on)
+    {
+        wrap_ = on;
+        return *this;
+    }
     bool wraps() const noexcept { return wrap_; }
     // Rangées affichées (une ligne longue en donne plusieurs avec le retour automatique) ; après une mise en page.
     std::size_t rowCount(const Ui &ui) const;
@@ -162,9 +174,9 @@ class TextArea : public Widget
     struct Line
     {
         std::size_t begin;
-        std::size_t end;    // sans le '\n'
-        bool first = true;  // début d'une ligne du texte (numéro affiché)
-        bool last = true;   // fin d'une ligne du texte
+        std::size_t end;        // sans le '\n'
+        bool first = true;      // début d'une ligne du texte (numéro affiché)
+        bool last = true;       // fin d'une ligne du texte
         std::size_t number = 0; // numéro de la ligne du texte (0 : la première)
     };
     std::vector<Line> lines(const Ui &ui, const Style &style) const;

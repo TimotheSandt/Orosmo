@@ -16,9 +16,11 @@
 
 #include <orosmo/assets/render_model.hpp>
 #include <orosmo/core/profiler.hpp>
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
+#include <orosmo/renderer/half_lighting.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/ibl.hpp>
 #include <orosmo/renderer/light.hpp>
@@ -36,6 +38,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -224,8 +227,8 @@ struct GiScene
     }
 };
 
-// Boîte de Cornell : intérieur [-2, 2] × [0, 3] × [-2, 2], murs de 0,2 m, lumière ponctuelle sous le plafond.
-void buildCornell(GiScene &scene)
+// La pièce et la caméra de la boîte de Cornell, sans lumière : intérieur [-2, 2] × [0, 3] × [-2, 2], murs de 0,2 m.
+void buildCornellRoom(GiScene &scene)
 {
     const glm::vec3 white(0.75f);
     scene.add(box({0, -0.1f, 0}, {2.2f, 0.1f, 2.2f}, white, "cornell.floor"));
@@ -234,12 +237,18 @@ void buildCornell(GiScene &scene)
     scene.add(box({2.1f, 1.5f, 0}, {0.1f, 1.6f, 2.2f}, {0.05f, 0.85f, 0.05f}, "cornell.green"));
     scene.add(box({0, 1.5f, -2.1f}, {2.2f, 1.6f, 0.1f}, white, "cornell.back"));
     scene.add(box({0, 1.5f, 2.1f}, {2.2f, 1.6f, 0.1f}, white, "cornell.front"));
+    scene.camera.setPosition({0.0f, 2.2f, 1.8f});
+    scene.camera.lookAt({0.0f, 0.0f, -0.2f});
+}
+
+// Boîte de Cornell : la pièce, et une lumière ponctuelle sous le plafond.
+void buildCornell(GiScene &scene)
+{
+    buildCornellRoom(scene);
     // Portée infinie : sans atténuation (la portée finie ramène l'intensité au seuil 1/256 à cette distance).
     scene.lights->addLight(
         rd::pointLight({.position = {0.0f, 2.6f, 0.0f}, .color = glm::vec3(1.0f), .intensity = 1.0f, .range = INFINITY}));
     REQUIRE(scene.lights->upload().has_value());
-    scene.camera.setPosition({0.0f, 2.2f, 1.8f});
-    scene.camera.lookAt({0.0f, 0.0f, -0.2f});
 }
 
 constexpr rd::IrradianceVolumeDesc kCornellVolume{.boxMin = {-1.85f, 0.1f, -1.85f}, .boxMax = {1.85f, 2.9f, 1.85f}, .spacing = 0.925f};
@@ -336,6 +345,7 @@ int renderUntilAsleep(GiScene &scene, const rd::GiFeature &gi)
         scene.render();
         ++frames;
     } while (gi.stats().updating && frames < 400);
+    INFO("the probes still update after ", frames, " frames (bound of renderUntilAsleep)");
     REQUIRE_FALSE(gi.stats().updating);
     return frames;
 }
@@ -387,6 +397,80 @@ int maxImageDifference(const std::vector<std::uint8_t> &a, const std::vector<std
 
 TEST_SUITE("renderer/gi/gpu")
 {
+    TEST_CASE("GI captures: each face records only the draws it can see, and the volume is the same to the byte")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            enum class Bounds
+            {
+                kOwn,     // ceux de `create`
+                kUnknown, // des sommets réécrits (les mêmes) rendent la boîte du maillage inconnue, aucun dessin n'est écarté
+                kGiven,   // G1480 : réécrits, puis bornés par celui qui les écrit (skinning)
+            };
+            // `merged` : dessins des captures lus en table, sans rien relier (G1481).
+            const auto capture = [&](Bounds bounds, bool merged = true) -> std::pair<std::vector<std::byte>, rd::GiStats>
+            {
+                GiScene scene(backend);
+                REQUIRE(scene.gpu.device);
+                scene.renderer->setDrawMerging(merged);
+                buildCornell(scene);
+                const rd::MeshData block = box({0, 0, 0}, {0.15f, 0.2f, 0.1f}, {0.2f, 0.4f, 0.9f}, "cornell.block");
+                for (const glm::vec3 &at : {glm::vec3(-1.2f, 0.3f, -1.1f), glm::vec3(1.3f, 0.4f, 0.9f), glm::vec3(0.1f, 2.2f, -1.4f)})
+                {
+                    rd::Mesh &mesh = scene.add(block);
+                    mesh.setPosition(at);
+                    CHECK(mesh.staticVertices());
+                    if (bounds != Bounds::kOwn)
+                    {
+                        REQUIRE(mesh.updateVertices(block.vertices).has_value());
+                        CHECK_FALSE(mesh.staticVertices());
+                        CHECK_FALSE(mesh.vertexBounds().valid());
+                    }
+                    if (bounds == Bounds::kGiven)
+                    {
+                        mesh.setDeformedBounds({glm::vec3(-0.15f, -0.2f, -0.1f), glm::vec3(0.15f, 0.2f, 0.1f)});
+                    }
+                }
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+                scene.render(3);
+                auto data = gi.readVolumeData();
+                INFO((data ? std::string() : data.error().message));
+                REQUIRE(data.has_value());
+                scene.gpu.expectNoValidationErrors();
+                return {rd::encodeIrradianceVolume(*data), gi.stats()};
+            };
+            const auto [culled, few] = capture(Bounds::kOwn);
+            const auto [whole, more] = capture(Bounds::kUnknown);
+            const auto [given, asFew] = capture(Bounds::kGiven);
+            const auto [oneByOne, sameFew] = capture(Bounds::kOwn, false);
+            CHECK((given == culled));
+            CHECK(asFew.drawsRecorded == few.drawsRecorded);
+            CHECK((oneByOne == culled));
+            CHECK(sameFew.drawsRecorded == few.drawsRecorded);
+            CHECK(few.drawsReplayed == 9);
+            CHECK(more.drawsReplayed == 9);
+            CHECK(few.probesCaptured == more.probesCaptured);
+            REQUIRE(few.probesCaptured > 0);
+            const std::uint32_t faces = 6 * few.probesCaptured;
+            INFO("draws recorded: ", few.drawsRecorded, " culled, ", more.drawsRecorded, " with unknown bounds, ", 9 * faces, " in all");
+            CHECK(few.drawsRecorded > 0);
+            CHECK(few.drawsRecorded < more.drawsRecorded); // les trois blocs, écartés seulement quand leur boîte est connue
+            CHECK(more.drawsRecorded >= 3 * faces);
+            CHECK(more.drawsRecorded < 9 * faces); // les murs derrière la face
+            CHECK((culled == whole));
+
+            // Sommets écrits par un compute (skinning) : la boîte de `create` ne les borne pas.
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            rd::MeshData skinned = box({0, 0, 0}, glm::vec3(0.1f), glm::vec3(1.0f), "skinned");
+            skinned.extraVertexUsage = BufferUsage::kStorage;
+            auto mesh = rd::Mesh::create(*gpu.device, skinned);
+            REQUIRE(mesh.has_value());
+            CHECK_FALSE(mesh->staticVertices());
+        }
+    }
+
     TEST_CASE("GI Cornell box: with the irradiance volume the floor near the red wall turns red and near the green wall green; "
               "disabled or without a volume the image is unchanged; read back, encoded and reloaded the volume gives the same image")
     {
@@ -449,6 +533,251 @@ TEST_SUITE("renderer/gi/gpu")
             const TextureHandle off = scene.render();
             CHECK(diff(scene.at(off, nearRed), redBefore) <= 1);
             CHECK(diff(scene.at(off, nearGreen), greenBefore) <= 1);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1312 half-resolution GI: off, no pass nor texture; on, the same picture as every pixel computed (at most 8/255, less than "
+              "0.5 % of the pixels more than 2/255 apart), its two "
+              "passes after the depth prepass and before the scene, the prepass forced; off again, the picture of before")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            // Un objet au milieu : ses bords (deux surfaces voisines à l'écran) refont le calcul entier.
+            scene.add(box({0.4f, 0.4f, 0.1f}, {0.35f, 0.4f, 0.35f}, glm::vec3(0.7f), "half.box"));
+            rd::GiFeature &gi = scene.addGi(fastSettings());
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            // 256 pixels : deux voisins de demi-résolution y sont à quelques centimètres, comme à l'écran (à 64, ils voient des lumières
+            // différentes).
+            constexpr Extent2D kLarge{256, 256};
+            scene.renderer->setOutputResolution(kLarge.width, kLarge.height);
+            const auto picture = [&](int frames)
+            {
+                const TextureHandle image = scene.render(frames, kLarge);
+                TextureCopy c;
+                c.size = {kLarge.width, kLarge.height, 1};
+                auto raw = scene.gpu.device->readTexture(image, c);
+                REQUIRE(raw.has_value());
+                std::vector<std::uint8_t> bytes(raw->size());
+                std::memcpy(bytes.data(), raw->data(), bytes.size());
+                return bytes;
+            };
+            for (int frame = 0; frame < 400 && (frame == 0 || gi.stats().updating); ++frame)
+            {
+                scene.render(1, kLarge);
+            }
+            REQUIRE_FALSE(gi.stats().updating);
+            const std::vector<std::uint8_t> whole = picture(1);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            CHECK(scene.renderer->halfLighting().texture().isNull());
+            const auto passes = [&] { return scene.renderer->renderGraph().executionOrder(); };
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
+            CHECK_FALSE(scene.renderer->depthPrepass());
+
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            rd::GiSettings settings = gi.settings();
+            settings.halfResolution = true;
+            REQUIRE(gi.setSettings(settings).has_value());
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfGiTile));
+            const std::vector<std::uint8_t> half = picture(2);
+            CHECK(gi.stats().wakeups == wakeups); // les sondes ne changent pas : rien à recapturer
+            CHECK(scene.renderer->halfLighting().tileCount() == 2);
+            CHECK(scene.renderer->halfLighting().tileSize().width == kLarge.width / 2);
+            const std::vector<std::string> order = passes();
+            const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+            REQUIRE(rank("scene") < static_cast<std::ptrdiff_t>(order.size()));
+            CHECK(rank("depth-prepass") < rank("half.guide"));
+            CHECK(rank("half.guide") < rank("scene"));
+            CHECK(rank("gi.half") < rank("scene"));
+            CHECK(rank("depth-prepass") < rank("gi.half"));
+            // Quelques pixels, là où la lumière tourne vite (coins de la boîte, sondes cachées par un mur) ; rien ailleurs.
+            CHECK(maxImageDifference(whole, half) <= 8);
+            std::size_t visible = 0;
+            for (std::size_t p = 0; p < whole.size(); p += 4)
+            {
+                visible += std::abs(int{whole[p]} - int{half[p]}) > 2 || std::abs(int{whole[p + 1]} - int{half[p + 1]}) > 2 ||
+                                   std::abs(int{whole[p + 2]} - int{half[p + 2]}) > 2
+                               ? 1u
+                               : 0u;
+            }
+            INFO("pixels more than 2/255 apart: ", visible, " of ", whole.size() / 4);
+            CHECK(visible < whole.size() / 4 / 200); // moins de 0,5 %
+            CHECK(half != std::vector<std::uint8_t>(half.size(), 0));
+
+            // Éteint de nouveau : l'image d'avant, à l'octet.
+            settings.halfResolution = false;
+            REQUIRE(gi.setSettings(settings).has_value());
+            CHECK(picture(2) == whole);
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
+
+            // Désactivé avec le réglage allumé : plus aucune tuile.
+            settings.halfResolution = true;
+            REQUIRE(gi.setSettings(settings).has_value());
+            gi.setEnabled(false);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            scene.render(1, kLarge);
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("G1380 half-resolution area lights: off by default; on, a fourth tile and the pass 'area.half' between the guide and the "
+              "scene, almost the same picture as every pixel computed; off again, the picture of before; also without a plugin that asks "
+              "for the half resolution; nothing without an area light that has no shadow")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            // Pas de lumière ponctuelle : seules les lampes de surface, et leur rebond, éclairent la pièce.
+            buildCornellRoom(scene);
+            scene.add(box({0.4f, 0.4f, 0.1f}, {0.35f, 0.4f, 0.35f}, glm::vec3(0.7f), "half.box"));
+            // Un panneau sous le plafond, tourné vers le sol, et un disque devant le mur du fond, tourné vers la caméra : le sol au
+            // pied du disque est l'endroit où leur lumière tourne le plus vite.
+            scene.lights->addLight(rd::rectLight({.position = {-0.6f, 2.9f, 0.0f},
+                                                  .direction = {0, -1, 0},
+                                                  .width = 1.6f,
+                                                  .height = 1.0f,
+                                                  .color = {1.0f, 0.8f, 0.5f},
+                                                  .intensity = 6.0f,
+                                                  .range = 8.0f}));
+            scene.lights->addLight(rd::diskLight(
+                {.position = {0.9f, 0.6f, -1.9f}, .direction = {0, 0, 1}, .radius = 0.3f, .color = {0.4f, 0.6f, 1.0f}, .intensity = 3.0f}));
+            REQUIRE(scene.lights->upload().has_value());
+            rd::GiSettings settings = fastSettings();
+            settings.halfResolution = true;
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            constexpr Extent2D kLarge{256, 256};
+            scene.renderer->setOutputResolution(kLarge.width, kLarge.height);
+            const auto picture = [&](int frames)
+            {
+                const TextureHandle image = scene.render(frames, kLarge);
+                TextureCopy c;
+                c.size = {kLarge.width, kLarge.height, 1};
+                auto raw = scene.gpu.device->readTexture(image, c);
+                REQUIRE(raw.has_value());
+                std::vector<std::uint8_t> bytes(raw->size());
+                std::memcpy(bytes.data(), raw->data(), bytes.size());
+                return bytes;
+            };
+            for (int frame = 0; frame < 400 && (frame == 0 || gi.stats().updating); ++frame)
+            {
+                scene.render(1, kLarge);
+            }
+            REQUIRE_FALSE(gi.stats().updating);
+            const auto passes = [&] { return scene.renderer->renderGraph().executionOrder(); };
+
+            // Éteint par défaut : la tuile de l'éclairage global seulement, les lampes de surface calculées à chaque pixel.
+            CHECK_FALSE(scene.renderer->halfAreaLights());
+            scene.renderer->setHalfAreaMinimum({.alone = 1, .shared = 1}); // dès la première lumière (G1422)
+            const std::vector<std::uint8_t> whole = picture(2);
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfGiTile));
+            CHECK(scene.renderer->halfLighting().tileCount() == 2);
+            CHECK(std::ranges::count(passes(), "area.half") == 0);
+
+            scene.renderer->setHalfAreaLights(true);
+            CHECK(scene.renderer->halfLightingTiles() == (rd::halfTileBit(rd::kHalfGiTile) | rd::halfTileBit(rd::kHalfAreaTile)));
+            const std::vector<std::uint8_t> half = picture(2);
+            CHECK(scene.renderer->halfLighting().tileCount() == 4);
+            const std::vector<std::string> order = passes();
+            const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+            REQUIRE(rank("scene") < static_cast<std::ptrdiff_t>(order.size()));
+            CHECK(rank("half.guide") < rank("area.half"));
+            CHECK(rank("area.half") < rank("scene"));
+            // L'agrandissement change à peine l'image.
+            std::size_t visible = 0;
+            for (std::size_t p = 0; p < whole.size(); p += 4)
+            {
+                visible += std::abs(int{whole[p]} - int{half[p]}) > 2 || std::abs(int{whole[p + 1]} - int{half[p + 1]}) > 2 ||
+                                   std::abs(int{whole[p + 2]} - int{half[p + 2]}) > 2
+                               ? 1u
+                               : 0u;
+            }
+            // Le sol sous le panneau est éclairé dans les deux images : la tuile porte bien la lumière.
+            const auto under = scene.pixelOf({-0.6f, 0.0f, 0.3f}); // sur la grille de 64 pixels
+            const std::size_t lit =
+                (static_cast<std::size_t>(under.second) * 4 * kLarge.width + static_cast<std::size_t>(under.first) * 4) * 4;
+            REQUIRE(lit + 4 <= whole.size());
+            CHECK(int{whole[lit]} > 40);
+            CHECK(int{half[lit]} > 40);
+            const int largest = maxImageDifference(whole, half);
+            INFO("largest difference: ", largest, ", pixels more than 2/255 apart: ", visible, " of ", whole.size() / 4);
+            CHECK(largest <= 8);
+            CHECK(visible < whole.size() / 4 / 200); // moins de 0,5 %
+            // Et la tuile est bien lue : un agrandissement ne redonne pas, à l'octet, l'image calculée pixel par pixel.
+            CHECK(half != whole);
+
+            // Éteint de nouveau : l'image d'avant, à l'octet.
+            scene.renderer->setHalfAreaLights(false);
+            CHECK(picture(2) == whole);
+            CHECK(std::ranges::count(passes(), "area.half") == 0);
+
+            // Sans plugin qui demande la demi-résolution : la tuile seule, avec la pré-passe et son repère. Éclairage global éteint : les
+            // changements de lumière qui suivent ne réveillent pas les sondes.
+            gi.setEnabled(false);
+            const std::vector<std::uint8_t> plain = picture(2);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            scene.renderer->setHalfAreaLights(true);
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
+            const std::vector<std::uint8_t> alone = picture(2);
+            CHECK(maxImageDifference(plain, alone) <= 8);
+            CHECK(alone != plain);
+            CHECK(std::ranges::count(passes(), "area.half") == 1);
+
+            // Toutes ombrées, ou aucune : rien à y mettre. Sans ombres dessinées, une lumière qui en demande une y va quand même.
+            for (std::size_t i = 0; i < scene.lights->lights().size(); ++i)
+            {
+                rd::Light light = *scene.lights->light(i);
+                light.shadowMode = rd::ShadowMode::kDynamic;
+                REQUIRE(scene.lights->setLight(i, light).has_value());
+            }
+            REQUIRE(scene.lights->upload().has_value());
+            scene.render(1, kLarge);
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile)); // gardée un moment : une lampe peut clignoter
+            scene.render(static_cast<int>(rd::SceneRenderer::kHalfAreaKeptFrames), kLarge);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            CHECK(picture(2) == plain); // pas de plugin d'ombres ici : même lumière, calculée à chaque pixel
+            CHECK(std::ranges::count(passes(), "area.half") == 0);
+            CHECK(std::ranges::count(passes(), "half.guide") == 0);
+            scene.lights->setRealtimeShadows(false);
+            REQUIRE(scene.lights->upload().has_value());
+            CHECK(scene.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
+            CHECK(picture(2) == alone);
+
+            // Image où la tuile expire : les normales de la pré-passe partent, et l'albédo, qui les suit, est écrit à sa nouvelle place
+            // (revue de #200).
+            REQUIRE(scene.renderer->declareAov(rd::Aov::kAlbedo).has_value());
+            scene.render(2, kLarge);
+            scene.lights->setRealtimeShadows(true);
+            REQUIRE(scene.lights->upload().has_value());
+            for (std::uint32_t frame = 0; frame <= rd::SceneRenderer::kHalfAreaKeptFrames && scene.renderer->halfLightingTiles() != 0;
+                 ++frame)
+            {
+                scene.render(1, kLarge);
+            }
+            REQUIRE(scene.renderer->halfLightingTiles() == 0);
+            TextureCopy c;
+            c.size = {kLarge.width, kLarge.height, 1};
+            auto albedo =
+                scene.gpu.device->readTexture(scene.renderer->sceneTarget().color(*scene.renderer->aovLayout().index(rd::Aov::kAlbedo)), c);
+            REQUIRE(albedo.has_value());
+            CHECK(std::to_integer<int>((*albedo)[lit]) > 40);
+            scene.renderer->releaseAov(rd::Aov::kAlbedo);
+
+            while (!scene.lights->lights().empty())
+            {
+                scene.lights->removeLight(std::size_t{0});
+            }
+            REQUIRE(scene.lights->upload().has_value());
+            scene.render(static_cast<int>(rd::SceneRenderer::kHalfAreaKeptFrames), kLarge);
+            CHECK(scene.renderer->halfLightingTiles() == 0);
+            scene.lights->addLight(rd::diskLight({.position = {0, 1, 0}, .radius = 0.3f, .intensity = 0.0f})); // éteinte : rien à y mettre
+            REQUIRE(scene.lights->upload().has_value());
+            CHECK(scene.renderer->halfLightingTiles() == 0);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }
@@ -678,8 +1007,8 @@ TEST_SUITE("renderer/gi/gpu")
             // Copie : INFO est évalué à la demande (jusqu'au MESSAGE de la fin du cas), après `scene.removeGi()` qui détruit `gi`.
             const std::uint32_t passes = gi.stats().convergencePasses;
             INFO("first phase: ", first, " frames, ", passes, " passes per probe");
-            CHECK(passes == 20); // déduit de l'hystérésis 0,5
-            CHECK(first >= 20 * 27 / 16);
+            CHECK(passes == 9);          // déduit de l'hystérésis 0,5 : une capture de fondu, huit prises telles quelles (G1330)
+            CHECK(first >= 8 * 27 / 16); // grille neuve : rien à fondre
             const std::uint64_t updates = gi.stats().probeUpdates;
             const std::uint64_t reflections = gi.stats().reflectionUpdates;
             TextureHandle still{};
@@ -713,8 +1042,9 @@ TEST_SUITE("renderer/gi/gpu")
             continuous.prioritizeCamera = false;
             rd::GiFeature &reference = scene.addGi(continuous);
             REQUIRE(reference.setVolume(kSmallCornellVolume).has_value());
-            REQUIRE(reference.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
-                        .has_value());
+            REQUIRE(
+                reference.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                    .has_value());
             const std::vector<std::uint8_t> continuousImage = readImage(scene, scene.render(100));
             CHECK(reference.stats().probesCaptured == 16);
             CHECK(reference.stats().updating);
@@ -722,6 +1052,81 @@ TEST_SUITE("renderer/gi/gpu")
             MESSAGE(std::string(tests::backendName(backend)), " GI on change: first phase ", first, " frames, after the light moved ",
                     second, " frames, then asleep; largest difference with the continuous mode (whole image): ", largest, "/255");
             CHECK(largest <= 3);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("GI G1330 convergence: with the default hysteresis a new grid rests after 8 captures per probe and a moved light after 14; "
+              "both pictures are those of a grid captured 40 times without memory; the reflection probe follows the change at once, then "
+              "one frame in eight; the borders of the visibility tiles copy their neighbours")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 27; // la grille entière à chaque image : une image par capture
+            settings.hysteresis = rd::GiSettings{}.hysteresis;
+            const rd::ReflectionProbeDesc probe{
+                .position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}};
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(gi.addReflectionProbe(probe).has_value());
+            const std::uint64_t start = gi.stats().probeUpdates;
+            renderUntilAsleep(scene, gi);
+            CHECK(gi.stats().convergencePasses == 14);
+            CHECK(gi.stats().probeUpdates - start == 8 * 27);
+            const std::vector<std::uint8_t> first = readImage(scene, scene.render());
+
+            moveCornellLight(scene, {-1.2f, 2.4f, 0.6f});
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            const std::uint64_t reflections = gi.stats().reflectionUpdates;
+            scene.render();
+            CHECK(gi.stats().reflectionsCaptured == 1); // l'image du changement
+            renderUntilAsleep(scene, gi);
+            CHECK(gi.stats().probeUpdates - updates == 14 * 27);
+            CHECK(gi.stats().reflectionUpdates - reflections == 3); // le changement, huit images plus tard, la grille au repos
+            const std::vector<std::uint8_t> moved = readImage(scene, scene.render());
+
+            // Bordures de l'atlas de visibilité, écrites par la projection.
+            auto raw = scene.gpu.device->readTexture(gi.visibilityTexture());
+            REQUIRE(raw.has_value());
+            std::vector<std::uint16_t> texels(raw->size() / sizeof(std::uint16_t));
+            std::memcpy(texels.data(), raw->data(), texels.size() * sizeof(std::uint16_t));
+            const std::uint32_t width = rd::giVisibilityAtlasSize(27).x;
+            int wrong = 0;
+            for (std::uint32_t p = 0; p < 27; ++p)
+            {
+                for (std::uint32_t y = 0; y < rd::kGiVisibilityTile; ++y)
+                {
+                    for (std::uint32_t x = 0; x < rd::kGiVisibilityTile; ++x)
+                    {
+                        const glm::uvec2 source = rd::visibilityBorderSource({x, y}) + 1u;
+                        const std::size_t at = (std::size_t{y} * width + p * rd::kGiVisibilityTile + x) * 4;
+                        const std::size_t from = (std::size_t{source.y} * width + p * rd::kGiVisibilityTile + source.x) * 4;
+                        wrong += texels[at] != texels[from] || texels[at + 1] != texels[from + 1] || texels[at] == 0 ? 1 : 0;
+                    }
+                }
+            }
+            CHECK(wrong == 0);
+
+            // Référence : 40 captures sans mémoire de chaque sonde (0,75 d'albédo : 1e-5 du changement).
+            scene.removeGi();
+            rd::GiSettings exact = settings;
+            exact.hysteresis = 0.0f;
+            exact.updateMode = rd::GiUpdateMode::kContinuous;
+            rd::GiFeature &reference = scene.addGi(exact);
+            REQUIRE(reference.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(reference.addReflectionProbe(probe).has_value());
+            const int movedError = maxImageDifference(moved, readImage(scene, scene.render(40)));
+            moveCornellLight(scene, {0.0f, 2.6f, 0.0f});
+            const int firstError = maxImageDifference(first, readImage(scene, scene.render(40)));
+            MESSAGE(std::string(tests::backendName(backend)),
+                    " GI convergence: largest difference with 40 captures without memory: new grid ", firstError, "/255, moved light ",
+                    movedError, "/255");
+            CHECK(firstError <= 2);
+            CHECK(movedError <= 2);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }
@@ -1050,7 +1455,7 @@ TEST_SUITE("renderer/gi/gpu")
                 continue;
             }
             buildCornell(scene);
-            rd::GiSettings settings; // budget par défaut (8 sondes de 6 × 16²), kOnChange
+            rd::GiSettings settings;        // budget par défaut (8 sondes de 6 × 16²), kOnChange
             settings.convergencePasses = 8; // phase courte pour la mesure (125 sondes : 16 images par passage)
             rd::GiFeature &gi = scene.addGi(settings);
             REQUIRE(gi.setVolume(kCornellVolume).has_value());
@@ -1118,8 +1523,10 @@ TEST_SUITE("renderer/gi/gpu")
             const double second = phase(secondFrames);
             MESSAGE(std::string(tests::backendName(backend)), " GI on change, budget ", settings.probesPerFrame, " probes x 6 x ",
                     settings.captureResolution, "^2, ", gi.stats().convergencePasses, " passes: first phase ", firstFrames, " frames at ",
-                    first, " ms/frame (captures + projection + reflection), still scene 0 GI passes over 30 frames (0 ms), after the "
-                    "light moved ", secondFrames, " frames at ", second, " ms/frame (scene ", ms("scene"), " ms)");
+                    first,
+                    " ms/frame (captures + projection + reflection), still scene 0 GI passes over 30 frames (0 ms), after the "
+                    "light moved ",
+                    secondFrames, " frames at ", second, " ms/frame (scene ", ms("scene"), " ms)");
             CHECK(firstFrames >= 8 * 125 / 8);
             CHECK(secondFrames >= 8 * 125 / 8);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
@@ -1174,7 +1581,7 @@ BakeRun bake(GiScene &scene, const rd::GiBakeSettings &settings)
     run.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
     run.data = std::move(*data);
     CHECK((scene.lights->bakedLighting() == rd::BakedLightingState::kNone)); // état d'avant rendu
-    CHECK(scene.gi->settings().dynamicUpdates);                            // réglages d'avant rendus
+    CHECK(scene.gi->settings().dynamicUpdates);                              // réglages d'avant rendus
     return run;
 }
 
@@ -1240,15 +1647,18 @@ TEST_SUITE("renderer/baked-lighting/gpu")
             rd::GiFeature &gi = scene.addGi(fastSettings());
             REQUIRE(gi.setVolume(kCornellVolume).has_value());
             const BakeRun first = bake(scene, {.bounces = 8, .captureResolution = 16});
-            MESSAGE(std::string(tests::backendName(backend)), " bake of the Cornell box (125 probes, 8 bounces, 6 x 16^2 per probe, "
-                    "6 draws): ", first.frames, " frames, ", first.milliseconds, " ms (shared GPU: indicative)");
+            MESSAGE(std::string(tests::backendName(backend)),
+                    " bake of the Cornell box (125 probes, 8 bounces, 6 x 16^2 per probe, "
+                    "6 draws): ",
+                    first.frames, " frames, ", first.milliseconds, " ms (shared GPU: indicative)");
             CHECK(first.frames == static_cast<int>(first.planned));
             REQUIRE(first.data.volume.has_value());
             CHECK(first.data.reflections.empty());
             CHECK(std::ranges::count(first.data.volume->state, rd::kProbeValid) > 0);
 
             // Fichier : écrit, relu, mêmes octets.
-            const fs::path file = fs::temp_directory_path() / ("orosmo_l7_cornell_" + std::string(tests::backendName(backend)) + ".oglight");
+            const fs::path file =
+                fs::temp_directory_path() / ("orosmo_l7_cornell_" + std::string(tests::backendName(backend)) + ".oglight");
             REQUIRE(rd::saveBakedLighting(file, first.data).has_value());
             auto loaded = rd::loadBakedLighting(file);
             INFO((loaded ? std::string() : loaded.error().message));
@@ -1424,6 +1834,425 @@ TEST_SUITE("renderer/baked-lighting/gpu")
                      got[1], " ", got[2]);
                 CHECK(diff(got, expected[i]) <= 2);
             }
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+}
+
+// ── M10 bis L12 : éclairage global à plusieurs grilles (REN-15, REN-16) ──────────────────────────────────────────────────
+namespace
+{
+
+// Grille dont toutes les sondes sont valides, d'irradiance uniforme `color`, rien ne cache rien.
+rd::IrradianceVolumeData uniformVolume(const rd::IrradianceVolumeDesc &desc, const glm::vec3 &color)
+{
+    auto layout = rd::IrradianceVolumeLayout::create(desc);
+    REQUIRE(layout.has_value());
+    rd::IrradianceVolumeData data = rd::IrradianceVolumeData::empty(*layout);
+    for (std::uint32_t p = 0; p < layout->probeCount(); ++p)
+    {
+        data.irradiance[p] = rd::ShIrradiance::uniform(color);
+        data.state[p] = rd::kProbeValid;
+    }
+    for (glm::vec2 &m : data.visibility)
+    {
+        m = glm::vec2(1000.0f, 1000.0f * 1000.0f);
+    }
+    return data;
+}
+
+// Sol blanc vu de dessus, sans lumière ni ambiante : seule la lumière des grilles l'éclaire.
+void buildFloor(GiScene &scene)
+{
+    scene.add(box({0.0f, -0.1f, 0.0f}, {2.5f, 0.1f, 2.5f}, glm::vec3(0.75f), "l12.floor"));
+    scene.camera.setPosition({0.0f, 2.4f, 0.001f});
+    scene.camera.lookAt({0.0f, 0.0f, 0.0f});
+}
+
+constexpr rd::IrradianceVolumeDesc kCoarse{.boxMin = {-2.0f, -0.5f, -2.0f}, .boxMax = {2.0f, 1.0f, 2.0f}, .spacing = 1.0f};
+constexpr rd::IrradianceVolumeDesc kFine{.boxMin = {-0.6f, -0.3f, -0.6f}, .boxMax = {0.6f, 0.3f, 0.6f}, .spacing = 0.3f};
+// Loin de tout (aucun pixel) et plus fin : premier dans l'ordre de lecture, poids nul partout.
+constexpr rd::IrradianceVolumeDesc kFar{.boxMin = {40.0f, 0.0f, 40.0f}, .boxMax = {42.0f, 1.0f, 42.0f}, .spacing = 0.25f};
+
+} // namespace
+
+TEST_SUITE("renderer/gi/gpu")
+{
+    TEST_CASE("M10bis-L12 several volumes (loaded data, no capture): one volume gives the same image byte for byte through every "
+              "API (setVolumeData, setVolumesData, addVolumeData, with a far finer volume); two overlapping volumes: the finer wins "
+              "inside its box, the coarser outside, blended over half a cell; equal spacings: the first added wins")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildFloor(scene);
+            const rd::IrradianceVolumeData coarse = uniformVolume(kCoarse, {0.1f, 0.8f, 0.1f});
+            const rd::IrradianceVolumeData fine = uniformVolume(kFine, {0.9f, 0.1f, 0.1f});
+            const rd::IrradianceVolumeData blue = uniformVolume(kFine, {0.1f, 0.1f, 0.9f});
+            const rd::IrradianceVolumeData far = uniformVolume(kFar, {1.0f, 1.0f, 1.0f});
+
+            // Une grille, par l'API de L6.
+            rd::GiFeature &gi = scene.addGi(frozenSettings());
+            REQUIRE(gi.setVolumeData(coarse).has_value());
+            CHECK(gi.volumeCount() == 1);
+            const std::vector<std::uint8_t> single = readImage(scene, scene.render());
+            CHECK(gi.stats().grids == 1);
+            CHECK(gi.stats().probesCaptured == 0);
+            // Par setVolumesData, par addVolumeData, puis avec une grille de plus, loin : la même image, octet pour octet.
+            REQUIRE(gi.setVolumesData(std::span(&coarse, 1)).has_value());
+            CHECK(maxImageDifference(readImage(scene, scene.render()), single) == 0);
+            gi.clearVolume();
+            CHECK(gi.volumeCount() == 0);
+            auto first = gi.addVolumeData(coarse);
+            REQUIRE(first.has_value());
+            CHECK(maxImageDifference(readImage(scene, scene.render()), single) == 0);
+            auto farId = gi.addVolumeData(far);
+            REQUIRE(farId.has_value());
+            const std::vector<std::uint8_t> withFar = readImage(scene, scene.render());
+            CHECK(gi.stats().grids == 2);
+            CHECK(gi.readOrder().front() == 1); // la grille lointaine, plus fine, est lue d'abord (poids nul ici)
+            CHECK(maxImageDifference(withFar, single) == 0);
+            gi.removeVolume(*farId);
+            CHECK(gi.volumeIds() == std::vector<rd::GiFeature::VolumeId>{*first});
+
+            // Deux grilles qui se chevauchent : le centre (dans la fine) rouge, le bord (hors de la fine) vert.
+            auto fineId = gi.addVolumeData(fine);
+            REQUIRE(fineId.has_value());
+            const TextureHandle both = scene.render();
+            const auto center = scene.at(both, scene.pixelOf({0.0f, 0.0f, 0.0f}));
+            const auto outer = scene.at(both, scene.pixelOf({1.4f, 0.0f, 0.0f}));
+            const auto border = scene.at(both, scene.pixelOf({0.675f, 0.0f, 0.0f})); // un quart de cellule fine hors de sa boîte
+            const auto plain = scene.at(scene.render(), scene.pixelOf({1.4f, 0.0f, 0.0f}));
+            INFO("center ", center[0], " ", center[1], " ", center[2], ", border ", border[0], " ", border[1], " ", border[2], ", outer ",
+                 outer[0], " ", outer[1], " ", outer[2]);
+            CHECK(center[0] > center[1] + 60); // la fine l'emporte
+            CHECK(outer[1] > outer[0] + 60);   // la grossière dehors
+            CHECK(diff(outer, plain) == 0);
+            CHECK(border[0] > outer[0] + 20); // fondu : entre les deux
+            CHECK(border[1] > center[1] + 20);
+            CHECK(border[0] < center[0] - 10);
+            CHECK(border[1] < outer[1] - 10);
+            // Dans la grille grossière, hors de la fine : la même image qu'avec la grossière seule.
+            CHECK(diff(outer, scene.at(scene.render(), scene.pixelOf({1.4f, 0.0f, 0.0f}))) == 0);
+            {
+                const auto alone = single;
+                const std::vector<std::uint8_t> now = readImage(scene, scene.render());
+                const auto [ox, oy] = scene.pixelOf({1.4f, 0.0f, 0.0f});
+                const std::size_t at = (static_cast<std::size_t>(oy) * kSize + static_cast<std::size_t>(ox)) * 4;
+                CHECK(now[at] == alone[at]);
+                CHECK(now[at + 1] == alone[at + 1]);
+            }
+
+            // Même espacement : la première ajoutée l'emporte (rouge), puis, la rouge retirée, la bleue.
+            auto blueId = gi.addVolumeData(blue);
+            REQUIRE(blueId.has_value());
+            CHECK(diff(scene.at(scene.render(), scene.pixelOf({0.0f, 0.0f, 0.0f})), center) == 0);
+            gi.removeVolume(*fineId);
+            const auto blueCenter = scene.at(scene.render(), scene.pixelOf({0.0f, 0.0f, 0.0f}));
+            CHECK(blueCenter[2] > blueCenter[0] + 60);
+            // Huit volumes au plus.
+            for (int i = 0; gi.volumeCount() < rd::kMaxGiVolumes; ++i)
+            {
+                REQUIRE(gi.addVolumeData(uniformVolume({.boxMin = glm::vec3(100.0f + 3.0f * static_cast<float>(i)),
+                                                        .boxMax = glm::vec3(101.0f + 3.0f * static_cast<float>(i)),
+                                                        .spacing = 1.0f},
+                                                       glm::vec3(1.0f)))
+                            .has_value());
+            }
+            auto ninth = gi.addVolumeData(far);
+            REQUIRE_FALSE(ninth.has_value());
+            CHECK((ninth.error().code == core::ErrorCode::kOutOfRange));
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("M10bis-L12 dynamic: two volumes share one capture budget and both converge; a cascade around the camera converges, "
+              "then a step of one cell captures only the slice that came in; cascades off once the volumes are no longer captured "
+              "(baked data), unless keepWithBakedData")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            settings.convergencePasses = 3; // peu d'images (rendu logiciel de la CI) : le cas vérifie le partage, pas la convergence
+            rd::GiFeature &gi = scene.addGi(settings);
+            auto big = gi.addVolume(kSmallCornellVolume); // 27 sondes
+            REQUIRE(big.has_value());
+            auto small = gi.addVolume({.boxMin = {-1.5f, 0.2f, -1.5f}, .boxMax = {-0.5f, 1.2f, -0.5f}, .spacing = 0.5f}); // 27 sondes
+            REQUIRE(small.has_value());
+            CHECK(gi.volumeProbeCount() == 54);
+            CHECK(gi.scheduler().probeCount() == 54);
+            int frames = 0;
+            std::uint64_t captured = 0;
+            do
+            {
+                scene.render();
+                CHECK(gi.stats().probesCaptured <= 16); // un seul budget pour les deux grilles
+                captured += gi.stats().probesCaptured;
+                ++frames;
+            } while (gi.stats().updating && frames < 100);
+            INFO("two volumes still update after ", frames, " frames (54 probes, 16 per frame, 3 passes: 11 expected)");
+            REQUIRE_FALSE(gi.stats().updating);
+            const std::uint32_t passes = gi.stats().convergencePasses;
+            CHECK(passes == 3);
+            CHECK(captured >= std::uint64_t{54} * passes);
+            for (const rd::GiFeature::VolumeId id : {*big, *small})
+            {
+                auto data = gi.readVolumeData(id);
+                REQUIRE(data.has_value());
+                CHECK(std::ranges::count(data->state, rd::kProbeEmpty) == 0); // chaque sonde des deux grilles capturée
+            }
+            CHECK(gi.stats().grids == 2);
+
+            // Une cascade de 4 × 4 × 4 sondes à 0,5 m : premier placement, convergée comme une grille neuve.
+            REQUIRE(gi.setCascades({.count = 1, .spacing = 0.5f, .scale = 2.0f, .probesPerAxis = 4}).has_value());
+            CHECK(gi.cascadesActive());
+            CHECK(gi.scheduler().probeCount() == 118);
+            renderUntilAsleep(scene, gi);
+            CHECK(gi.stats().grids == 3);
+            REQUIRE(gi.cascade(0) != nullptr);
+            CHECK(gi.cascade(0)->placed());
+            // Les volumes gardent leurs données (rien recapturé à zéro) : leurs sondes sont toujours valides.
+            {
+                auto data = gi.readVolumeData(*big);
+                REQUIRE(data.has_value());
+                CHECK(std::ranges::count(data->state, rd::kProbeEmpty) == 0);
+            }
+            const std::uint64_t before = gi.stats().probeUpdates;
+            const glm::ivec3 origin = gi.cascade(0)->origin();
+            // Un pas d'une cellule de la cascade en x : une tranche de 16 sondes entre, elle seule est capturée (2 passages).
+            scene.camera.setPosition({0.5f, 2.2f, 1.8f});
+            scene.camera.lookAt({0.5f, 0.0f, -0.2f});
+            scene.render();
+            CHECK(gi.stats().probesScrolled == 16);
+            CHECK(gi.cascade(0)->origin() == origin + glm::ivec3(1, 0, 0));
+            CHECK(gi.stats().pendingProbes == 16);
+            const int after = renderUntilAsleep(scene, gi);
+            CHECK(after == 1); // 16 sondes, budget 16, 2 passages : cette image et la précédente
+            CHECK(gi.stats().probeUpdates - before == 32);
+            CHECK(gi.stats().scrolledProbeTotal == 64 + 16);
+
+            // Revue de la PR #148 : plugin éteint, le défilement attend (rien de vidé ni déplacé) ; rallumé, la tranche entrée
+            // depuis est reprise.
+            gi.setEnabled(false);
+            const glm::ivec3 kept = gi.cascade(0)->origin();
+            scene.camera.setPosition({1.0f, 2.2f, 1.8f});
+            scene.camera.lookAt({1.0f, 0.0f, -0.2f});
+            scene.render();
+            CHECK(gi.stats().probesScrolled == 0);
+            CHECK(gi.cascade(0)->origin() == kept);
+            gi.setEnabled(true);
+            scene.render();
+            CHECK(gi.stats().probesScrolled == 16);
+            CHECK(gi.cascade(0)->origin() == kept + glm::ivec3(1, 0, 0));
+            renderUntilAsleep(scene, gi);
+
+            // Données cuites (plus de capture des grilles) : cascades coupées (A139 Q16), sauf keepWithBakedData.
+            rd::GiSettings frozen = gi.settings();
+            frozen.dynamicUpdates = false;
+            REQUIRE(gi.setSettings(frozen).has_value());
+            CHECK_FALSE(gi.cascadesActive());
+            scene.render();
+            CHECK(gi.stats().grids == 2);
+            CHECK(gi.scheduler().probeCount() == 0);
+            CHECK_FALSE(gi.wantsSceneGeometry());
+            rd::GiCascadeSettings keep = gi.cascades();
+            keep.keepWithBakedData = true;
+            REQUIRE(gi.setCascades(keep).has_value());
+            CHECK(gi.cascadesActive());
+            CHECK(gi.scheduler().probeCount() == 64); // seules les cascades sont capturées
+            scene.render();
+            CHECK(gi.stats().grids == 3);
+            CHECK(gi.stats().probesScrolled == 64); // reprise complète (données d'avant la coupure)
+            renderUntilAsleep(scene, gi);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("M10bis-L12 limits (review of PR #148): cascades that are off are not stored and do not count against the 32768 "
+              "probes of baked data; a refused baked file keeps the mode before; a grid that starts mid-row of the atlas with full rows "
+              "reads back exactly")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            auto layout = rd::IrradianceVolumeLayout::create({.boxMin = glm::vec3(-3.1f), .boxMax = glm::vec3(3.1f), .spacing = 0.2f});
+            REQUIRE(layout.has_value());
+            REQUIRE(layout->probeCount() == rd::kMaxIrradianceProbes);
+            rd::BakedLighting full;
+            full.volume = rd::IrradianceVolumeData::empty(*layout);
+            const rd::GiCascadeSettings four{.count = 4, .spacing = 0.5f, .scale = 2.0f, .probesPerAxis = 8}; // 2048 sondes
+
+            // Cascades gardées avec les données cuites : 32768 + 2048 sondes, refusé ; captures, cascades et volumes d'avant gardés.
+            {
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                rd::GiCascadeSettings keep = four;
+                keep.keepWithBakedData = true;
+                REQUIRE(gi.setCascades(keep).has_value());
+                REQUIRE(gi.addVolume(kSmallCornellVolume).has_value());
+                auto refused = rd::applyBakedLighting(gi, nullptr, full);
+                REQUIRE_FALSE(refused.has_value());
+                CHECK((refused.error().code == core::ErrorCode::kOutOfRange));
+                CHECK(gi.settings().dynamicUpdates); // le mode d'avant
+                CHECK(gi.cascadesActive());
+                CHECK(gi.volumeProbeCount() == 27);
+                scene.render();
+                CHECK(gi.stats().grids == 5);
+                scene.removeGi();
+            }
+            // Cascades coupées par les données cuites : pas rangées, le fichier de 32768 sondes est lu.
+            {
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                REQUIRE(gi.setCascades(four).has_value());
+                REQUIRE(gi.cascade(3) != nullptr);
+                auto loaded = rd::applyBakedLighting(gi, nullptr, full);
+                INFO((loaded ? std::string() : loaded.error().message));
+                REQUIRE(loaded.has_value());
+                CHECK(gi.volumeProbeCount() == rd::kMaxIrradianceProbes);
+                CHECK_FALSE(gi.cascadesActive());
+                CHECK(gi.cascade(0) == nullptr); // pas rangées
+                CHECK(gi.cascades().count == 4); // réglage gardé
+                // Les garder maintenant dépasserait la limite : refusé, réglage d'avant gardé.
+                rd::GiCascadeSettings keep = four;
+                keep.keepWithBakedData = true;
+                auto more = gi.setCascades(keep);
+                REQUIRE_FALSE(more.has_value());
+                CHECK((more.error().code == core::ErrorCode::kOutOfRange));
+                CHECK_FALSE(gi.cascades().keepWithBakedData);
+                scene.render();
+                CHECK(gi.stats().grids == 1);
+                // Captures rallumées sans le volume : les cascades sont rangées de nouveau.
+                gi.clearVolume();
+                rd::GiSettings dynamic = gi.settings();
+                dynamic.dynamicUpdates = true;
+                REQUIRE(gi.setSettings(dynamic).has_value());
+                CHECK(gi.cascadesActive());
+                REQUIRE(gi.cascade(3) != nullptr);
+                scene.render();
+                CHECK(gi.stats().grids == 4);
+                scene.removeGi();
+            }
+            // Atlas : 27 sondes, puis une grille de 150 (fin de la ligne 0, ligne 1 complète, début de la ligne 2), relue exactement.
+            {
+                rd::GiFeature &gi = scene.addGi(frozenSettings());
+                REQUIRE(gi.addVolume(kSmallCornellVolume).has_value());
+                auto wide = rd::IrradianceVolumeLayout::create({.boxMin = glm::vec3(-2.0f), .boxMax = {2.0f, 2.0f, 3.0f}, .spacing = 1.0f});
+                REQUIRE(wide.has_value());
+                REQUIRE(wide->probeCount() == 150);
+                rd::IrradianceVolumeData data = rd::IrradianceVolumeData::empty(*wide);
+                for (std::uint32_t p = 0; p < 150; ++p)
+                {
+                    data.irradiance[p] = rd::ShIrradiance::uniform(glm::vec3(static_cast<float>(p) / 150.0f, 0.5f, 0.25f));
+                    data.state[p] = rd::kProbeValid;
+                    for (std::uint32_t i = 0; i < rd::kGiVisibilityTexels * rd::kGiVisibilityTexels; ++i)
+                    {
+                        data.visibility[std::size_t{p} * rd::kGiVisibilityTexels * rd::kGiVisibilityTexels + i] =
+                            glm::vec2(static_cast<float>(p), static_cast<float>(i)); // entiers : exacts en demi-précision
+                    }
+                }
+                auto id = gi.addVolumeData(data);
+                REQUIRE(id.has_value());
+                auto back = gi.readVolumeData(*id);
+                REQUIRE(back.has_value());
+                CHECK(back->visibility == data.visibility);
+                CHECK(back->state == data.state);
+                CHECK(largestVolumeDifference(*back, data) == 0.0f);
+                scene.removeGi();
+            }
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+}
+
+TEST_SUITE("renderer/baked-lighting/gpu")
+{
+    TEST_CASE("M10bis-L12 bake of two volumes: both baked together (the same data at two bakes), written as one OGBL v2 file with "
+              "two OGIV, read back without any capture (the same image as the data applied, cascades off); a one-volume file is "
+              "still read")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            setCornellLight(scene, rd::LightMobility::kStatic, rd::ShadowMode::kNone);
+            const rd::IrradianceVolumeDesc corner{.boxMin = {-1.8f, 0.2f, -1.8f}, .boxMax = {-0.6f, 1.4f, -0.6f}, .spacing = 0.6f};
+            const auto bakeTwice = [&]()
+            {
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                REQUIRE(gi.addVolume(kSmallCornellVolume).has_value());
+                REQUIRE(gi.addVolume(corner).has_value());
+                REQUIRE(gi.setCascades({.count = 1, .probesPerAxis = 4}).has_value()); // coupées pendant la cuisson
+                BakeRun run = bake(scene, {.bounces = 4, .captureResolution = 16});
+                CHECK(gi.cascades().count == 1); // rendues après
+                CHECK(run.frames == static_cast<int>(run.planned));
+                scene.removeGi();
+                return run;
+            };
+            const BakeRun first = bakeTwice();
+            REQUIRE(first.data.volume.has_value());
+            REQUIRE(first.data.additionalVolumes.size() == 1);
+            CHECK(first.data.volume->layout.probeCount() == 27);
+            CHECK(first.data.additionalVolumes[0].layout.probeCount() == 27);
+            CHECK(std::ranges::count(first.data.additionalVolumes[0].state, rd::kProbeEmpty) == 0);
+            const BakeRun second = bakeTwice();
+            REQUIRE(second.data.additionalVolumes.size() == 1);
+            const float largest = std::max(largestVolumeDifference(*first.data.volume, *second.data.volume),
+                                           largestVolumeDifference(first.data.additionalVolumes[0], second.data.additionalVolumes[0]));
+            const bool identical = rd::encodeBakedLighting(first.data) == rd::encodeBakedLighting(second.data);
+            MESSAGE(std::string(tests::backendName(backend)), " two bakes of two volumes: largest difference ", largest,
+                    identical ? " (identical bytes)" : " (not bit for bit)");
+            CHECK(largest <= 1e-4f);
+
+            // Fichier : deux OGIV, relu tel quel.
+            const fs::path file =
+                fs::temp_directory_path() / ("orosmo_l12_two_volumes_" + std::string(tests::backendName(backend)) + ".oglight");
+            REQUIRE(rd::saveBakedLighting(file, first.data).has_value());
+            auto loaded = rd::loadBakedLighting(file);
+            REQUIRE(loaded.has_value());
+            CHECK(rd::encodeBakedLighting(*loaded) == rd::encodeBakedLighting(first.data));
+            std::error_code ec;
+            fs::remove(file, ec);
+
+            // Relu sans capture (même avec des cascades demandées : coupées) : l'image des données appliquées.
+            rd::GiFeature &frozen = scene.addGi(frozenSettings());
+            REQUIRE(frozen.setCascades({.count = 2, .probesPerAxis = 4}).has_value());
+            auto applied = rd::applyBakedLighting(frozen, &*scene.lights, *loaded);
+            REQUIRE(applied.has_value());
+            REQUIRE(scene.lights->upload().has_value());
+            CHECK(frozen.volumeCount() == 2);
+            CHECK_FALSE(frozen.cascadesActive());
+            const std::vector<std::uint8_t> reloaded = readImage(scene, scene.render(3));
+            CHECK(frozen.stats().probeUpdates == 0);
+            CHECK(frozen.stats().grids == 2);
+            CHECK_FALSE(frozen.wantsSceneGeometry());
+            REQUIRE(frozen.setVolumesData(first.data.volumes()).has_value());
+            CHECK(maxImageDifference(readImage(scene, scene.render()), reloaded) == 0);
+            // Lu sur le GPU : les mêmes grilles.
+            const std::vector<rd::GiFeature::VolumeId> ids = frozen.volumeIds();
+            REQUIRE(ids.size() == 2);
+            auto back = frozen.readVolumeData(ids[1]);
+            REQUIRE(back.has_value());
+            CHECK(largestVolumeDifference(*back, first.data.additionalVolumes[0]) <= 1e-3f);
+
+            // Un fichier à un seul volume (comme avant L12) : toujours lu, une grille.
+            rd::BakedLighting one = first.data;
+            one.additionalVolumes.clear();
+            auto oneBack = rd::decodeBakedLighting(rd::encodeBakedLighting(one));
+            REQUIRE(oneBack.has_value());
+            scene.lights->setBakedLighting(rd::BakedLightingState::kNone);
+            scene.removeGi();
+            rd::GiFeature &single = scene.addGi(frozenSettings());
+            REQUIRE(rd::applyBakedLighting(single, &*scene.lights, *oneBack).has_value());
+            CHECK(single.volumeCount() == 1);
+            scene.render();
+            CHECK(single.stats().grids == 1);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }

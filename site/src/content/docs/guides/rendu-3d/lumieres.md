@@ -79,9 +79,12 @@ lights.addLight(rd::diskLight({.position = {3.0f, 2.5f, 0.0f}, .direction = {0.0
   de la portée autour de la lumière, et pour une lumière à une face, seulement devant elle).
 - **Ombres** : avec le plugin d'ombres, celle d'un projecteur placé au centre, ouvert à 75° de l'axe. C'est une
   approximation : bord net, rien hors de ce cône ni derrière une lumière double face.
+- **Coût** : une lampe sans ombre (`shadowMode` à `kNone`) coûte nettement moins. Si aucune lumière de surface de la scène n'a d'ombre, le
+  shader les calcule à part, avant l'éclairage global et les ombres ; une seule lampe ombrée les ramène toutes dans la boucle commune.
 
-Le calcul suit les *Linearly Transformed Cosines* (Heitz et al., 2016) : le diffus est exact (facteur de forme du
-polygone), le reflet GGX utilise une table précalculée (`kLtcTable`, 32 × 32, générée par `tools/ltc_fit.py`). Un disque
+Le calcul suit les *Linearly Transformed Cosines* (Heitz et al., 2016) : près de la lampe, le diffus est exact (facteur de forme
+du polygone) ; au-delà d'environ trois fois sa demi-diagonale, un développement autour de son centre le remplace, à 1e-4 près pour un
+facteur de forme de 0 à 1. Le reflet GGX utilise une table précalculée (`kLtcTable`, 32 × 32, générée par `tools/ltc_fit.py`). Un disque
 est intégré comme un polygone de 16 côtés de même aire. Les deux programmes de maillage (`mesh.frag`, `mesh_pbr.frag`) les
 rendent, en forward comme en forward+, sous Vulkan et OpenGL ; voir
 [`tests/renderer/area_light_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/area_light_tests.cpp),
@@ -119,9 +122,17 @@ rd::GlowLightStats stats = rd::glowLights(sources, rd::kDefaultGlowLightBudget, 
   émission × facteur de forme. Une carte d'émission compte par sa couleur moyenne (`Texture::average`, formats RGBA8).
 - **Pas d'auto-éclairage** : chaque lumière de surface n'éclaire que devant elle et est posée un peu devant la face qu'elle
   remplace ; l'objet est donc derrière toutes ses lumières. Ces lumières ne projettent pas d'ombre.
+- **Dans l'ombre des autres lumières** : les ombres du soleil ou d'une lampe n'arrêtent pas la lumière d'un objet lumineux.
+  L'ombre que le soleil donne de l'objet, sur le sol à côté de lui, reçoit donc sa lumière, autant que s'il n'y avait pas de
+  soleil ; elle s'ajoute aussi au sol au soleil. Cette ombre reste visible tant que l'objet éclaire moins que le soleil à cet
+  endroit, comme en vrai : il ne lui manque que le soleil. Dans la démo (`--scene lighting`), le cube orange fait passer le sol
+  de son ombre d'une luminance de 44 à 94 (sur 255), le sol au soleil juste à côté de 133 à 163. Pour qu'elle s'efface, il faut
+  une lueur plus forte que le soleil (`Glow` : force) ou un soleil plus faible.
 - **Budget** : `glowLights` donne d'abord une lumière à chaque objet, du plus puissant au moins puissant, puis leur forme
   complète si le budget le permet, sinon une ponctuelle ; au-delà, plus rien (`GlowLightStats::reduced`, `dropped`).
   `SceneRenderSystem::setEmissiveLightBudget` règle ce budget (32 par défaut).
+- **Un cube coûte une lumière** : ses six rectangles comptent dans le budget, mais le tampon du GPU les réunit en un pavé, et un pixel ne
+  calcule que les faces tournées vers lui (trois au plus).
 
 Voir [`tests/renderer/glow_light_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/glow_light_tests.cpp)
 (apport nul sur les faces de l'objet, facteur de forme et r² / d²).
@@ -162,7 +173,7 @@ if (auto r = lights.setLight(0, sun); !r) { /* kOutOfRange : index périmé */ }
 if (auto r = lights.upload(); !r) { /* erreur */ }
 ```
 
-Adapté de `DemoScene::syncLights` ([`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp)).
+Adapté de `DemoScene::syncLights` ([`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp)).
 Autres appels : `addLights(vector)`, `removeLight(index)`, `removeLight(light)` (premier élément égal), `resetAmbientLight()`.
 
 ## Passer au forward+
@@ -181,7 +192,7 @@ std::vector<rd::Define> defines = forwardPlus ? rd::forwardPlusDefines() : std::
 auto program = shaders.loadGraphics(shaderDir / "mesh.vert", shaderDir / "mesh.frag", defines);
 ```
 
-Adapté de `Game::init` ([`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp)).
+Adapté de `Game::init` ([`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp)).
 Pour les matériaux PBR, passez `rd::forwardPlusDefines()` en macros en plus de `PbrShaderCache::program`.
 `rd::disableForwardPlus(renderer)` retire le plugin et la pré-passe ; les maillages doivent alors reprendre le programme sans
 ces macros. Le forward et le forward+ donnent la même image tant que les budgets ne sont pas dépassés.
@@ -190,8 +201,8 @@ ces macros. Le forward et le forward+ donnent la même image tant que les budget
 |---|---|---|---|
 | `gridX`, `gridY` | `uint32_t` | `16`, `9` | Cases de l'écran (en NDC, indépendantes de la résolution). |
 | `gridZ` | `uint32_t` | `24` | Tranches de profondeur, exponentielles. |
-| `maxLightsPerCluster` | `uint32_t` | `128` | Lumières listées par cluster ; les suivantes sont ignorées. |
-| `maxLights` | `uint32_t` | `65536` | Lumières examinées, dans l'ordre du tampon. |
+| `maxLightsPerCluster` | `uint32_t` | `128` | Lumières listées par cluster ; les suivantes sont ignorées (les lumières de surface sont en fin de liste : elles manquent en premier). |
+| `maxLights` | `uint32_t` | `65536` | Lumières examinées parmi celles qui éclairent, dans l'ordre du tampon, celles de surface en dernier. |
 | `nearDepth` | `float` | `0.1` | Début de la tranche 1 (m). |
 | `farDepth` | `float` | `500` | Fin de l'avant-dernière tranche ; la dernière va à l'infini. |
 
@@ -216,7 +227,10 @@ apps/demo/bin/debug/main --lighting forwardplus --lights 1000
 - Lumières de surface : ombre approchée (projecteur au centre), disque intégré comme un polygone de 16 côtés, reflets des
   matériaux simples approchés, coût non mesuré (G910 à G915).
 - Objets lumineux : lumières sans ombre, maillages quelconques approchés par une ponctuelle, motif d'une carte d'émission
-  perdu, budget de 32 lumières (G930 à G934).
+  perdu, budget de 32 lumières (G930 à G934) ; l'ombre que leur donnent les autres lumières reste visible si leur lueur est
+  plus faible que ces lumières (comportement juste, G1301).
+- La première lumière de surface (ou le premier objet lumineux) ajoutée en cours de partie fait recompiler les programmes de maillage :
+  tant qu'il n'y en a pas, leur calcul n'y est pas. Une image longue (190 à 320 ms mesurés) la première fois sur une machine, rien de visible ensuite. `renderer.keepAreaLights()` avant la première image l'évite (G1425).
 - Pas d'éclairage précalculé (lightmaps).
 - En forward+ : un seul `LightManager` par image, et les dessins externes (`drawCustom`, objets instanciés) ne passent pas
   par la pré-passe et lisent toutes les lumières.
@@ -226,6 +240,7 @@ Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Ombres](/guides/rendu-3d/ombres/)
 - [Éclairage d'environnement et sondes](/guides/rendu-3d/environnement-ibl/)
 - [Options de la démo](/reference/options-demo/)

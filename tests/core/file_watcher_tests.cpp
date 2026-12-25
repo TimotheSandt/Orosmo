@@ -76,10 +76,12 @@ TEST_SUITE("core/file_watcher")
         const fs::path f = t.path / "settings.json";
         FileWatcher w;
         int n = 0;
-        w.watch(f, [&](const FileEvent &e) {
-            ++n;
-            CHECK(e.path == f);
-        });
+        w.watch(f,
+                [&](const FileEvent &e)
+                {
+                    ++n;
+                    CHECK(e.path == f);
+                });
         CHECK(w.poll() == 0);
         write(f, "{}");
         CHECK(w.poll() == 1);
@@ -109,10 +111,12 @@ TEST_SUITE("core/file_watcher")
         FileWatcher w;
         FileWatcher::WatchId id = 0;
         int n = 0;
-        id = w.watch(t.path, [&](const FileEvent &) {
-            ++n;
-            w.unwatch(id);
-        });
+        id = w.watch(t.path,
+                     [&](const FileEvent &)
+                     {
+                         ++n;
+                         w.unwatch(id);
+                     });
         write(t.path / "a", "1");
         write(t.path / "b", "2");
         w.poll();
@@ -133,7 +137,8 @@ TEST_SUITE("core/file_watcher")
         PermissionGuard guard{t.path / "sub"};
         fs::permissions(t.path / "sub", fs::perms::none);
         std::error_code ec;
-        const bool enforced = !fs::is_directory(t.path / "sub", ec) || [&] {
+        const bool enforced = !fs::is_directory(t.path / "sub", ec) || [&]
+        {
             std::error_code e2;
             fs::directory_iterator it(t.path / "sub", e2);
             return static_cast<bool>(e2);

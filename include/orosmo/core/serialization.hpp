@@ -105,22 +105,24 @@ template <typename T> Result<> fromJsonValue(T &out, const Json &j, const std::s
         if (!j.is_object())
             return std::unexpected(detail::parseError(path, "object"));
         Result<> status;
-        forEachField(out, [&](const char *name, auto &member, const Range &r) {
-            if (!status)
-                return;
-            auto it = j.find(name);
-            if (it == j.end())
-                return; // absent : valeur par défaut gardée
-            const std::string childPath = path.empty() ? name : path + "." + name;
-            status = fromJsonValue(member, *it, childPath);
-            if (status && r.bounded)
-            {
-                if constexpr (std::is_arithmetic_v<std::remove_cvref_t<decltype(member)>>)
-                    if (!r.contains(static_cast<double>(member)))
-                        status = makeError(ErrorCode::kOutOfRange, childPath + ": outside [" + std::to_string(r.min) + ", " +
-                                                                       std::to_string(r.max) + "]");
-            }
-        });
+        forEachField(out,
+                     [&](const char *name, auto &member, const Range &r)
+                     {
+                         if (!status)
+                             return;
+                         auto it = j.find(name);
+                         if (it == j.end())
+                             return; // absent : valeur par défaut gardée
+                         const std::string childPath = path.empty() ? name : path + "." + name;
+                         status = fromJsonValue(member, *it, childPath);
+                         if (status && r.bounded)
+                         {
+                             if constexpr (std::is_arithmetic_v<std::remove_cvref_t<decltype(member)>>)
+                                 if (!r.contains(static_cast<double>(member)))
+                                     status = makeError(ErrorCode::kOutOfRange, childPath + ": outside [" + std::to_string(r.min) + ", " +
+                                                                                    std::to_string(r.max) + "]");
+                         }
+                     });
         return status;
     }
     else if constexpr (std::is_same_v<T, bool>)
@@ -190,8 +192,7 @@ template <Reflected T> Json saveDocument(const T &object)
 
 template <Reflected T> Result<> loadDocument(T &out, Json document, const MigrationTable &migrations = {})
 {
-    if (!document.is_object() || !document.contains("version") || !document["version"].is_number_integer() ||
-        !document.contains("data"))
+    if (!document.is_object() || !document.contains("version") || !document["version"].is_number_integer() || !document.contains("data"))
         return makeError(ErrorCode::kParse, "document must be {\"version\": int, \"data\": ...}");
     const Json &rawVersion = document["version"];
     int version = 0;
@@ -206,8 +207,8 @@ template <Reflected T> Result<> loadDocument(T &out, Json document, const Migrat
     if (version < 0)
         return makeError(ErrorCode::kParse, "document version must not be negative");
     if (version > current)
-        return makeError(ErrorCode::kVersionMismatch, "document version " + std::to_string(version) +
-                                                         " is newer than supported version " + std::to_string(current));
+        return makeError(ErrorCode::kVersionMismatch,
+                         "document version " + std::to_string(version) + " is newer than supported version " + std::to_string(current));
     Json data = std::move(document["data"]);
     for (; version < current; ++version)
     {

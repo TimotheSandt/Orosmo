@@ -394,11 +394,12 @@ preload-release: $(TARGET) $(ASSETS_GOAL) | $(_PRELOAD_TEST)
 # run-debug / run-dev / run-release: build the requested variant if needed, then run it.
 # BUILD_TYPE is set at parse time via the findstring block above, so $(TARGET) already
 # points to the correct binary (bin/debug/main or bin/release/<name>).
+# ARGS (run too): options given to the program, e.g. `make run ARGS="--api opengl"`.
 run-debug run-dev: $(TARGET) $(GAME_MODULE)
-	@./$(TARGET)
+	@./$(TARGET) $(ARGS)
 
 run-release: $(TARGET)
-	@./$(TARGET)
+	@./$(TARGET) $(ARGS)
 
 # run: launch the most recently compiled binary (debug or release).
 # Recompiles it if sources are out-of-date. Builds debug from scratch if nothing exists.
@@ -408,11 +409,11 @@ run:
 	if [ -f "$$REL" ] && { [ ! -f "$$DBG" ] || [ "$$REL" -nt "$$DBG" ]; }; then \
 	    $(MAKE) release; \
 	    printf "Running [release] $$REL\n"; \
-	    "./$$REL"; \
+	    "./$$REL" $(ARGS); \
 	else \
 	    $(MAKE) debug; \
 	    printf "Running [debug]   $$DBG\n"; \
-	    "./$$DBG"; \
+	    "./$$DBG" $(ARGS); \
 	fi
 
 # ── Link ──────────────────────────────────────────────────────────────────────
@@ -600,7 +601,7 @@ $(TEST_GAME_STATIC): $(TEST_GAME_STATIC_OBJS) $(ENGINE_LIBS) | bin/tests
 	    ! printf '%s\n' "$$syms" | grep -E 'orosmo::platform::DynamicLibrary|GameModule::load\(|DynamicReloader|ViewHost::mountFromLibrary|DevReloader|runCommand' \
 	    || { echo "$@ : code de rechargement lié dans la version statique (symboles ci-dessus)"; rm -f $@; exit 1; }
 
-# Les tests incluent aussi les vues générées de la démo (UI/Views/*.gen.h) : elles doivent exister avant leur compilation.
+# Les tests incluent aussi les vues générées de la démo (ui/views/*.gen.h) : elles doivent exister avant leur compilation.
 $(OBJ_DIR)/tests/%.o: $(TEST_DIR)/%.cpp | $(TEST_GEN_CPP) $(TEST_VIEW_GEN) $(GEN_CPP_SOURCES) $(GEN_REDIRECT_SOURCES)
 	@mkdir -p "$(dir $@)"
 	$(call ors_compile,CXX)

@@ -7,15 +7,17 @@ rejoué (DETERMINISTIC_PATHS), ces fonctions, les fonctions de glm qui les appel
 distributions de <random> (algorithmes propres à chaque bibliothèque standard) et la lecture d'une horloge. sqrt, les
 opérations + - * / et les comparaisons sont exactes (IEEE 754) et restent permises. Commentaires et chaînes ignorés.
 Dans les fichiers des lightmaps (SIGNED_ZERO_PATHS, octets hachés), le signe d'un zéro doit aussi être le même partout : `-v` sur
-un vecteur glm vaut -v avec glm 0.9.9 (apt, Linux) et 0 - v avec glm 1.0 (vcpkg, Windows, macOS), -0 ou +0 pour une composante
-nulle (cause de l'écart de la cuisson sous Windows, G1013) ; ce contrôle y refuse donc l'opposé d'un vecteur glm déclaré dans le
-fichier (écrire `negated(v)`) et copysign / signbit, qui lisent ce signe. Sort avec 1 s'il trouve quelque chose (`make check`).
+un vecteur glm vaut -v avec glm 0.9.9 (apt, Linux jusqu'au 2026-12-11) et 0 - v avec glm 1.0 (vcpkg, partout depuis), -0 ou +0
+pour une composante nulle (cause de l'écart de la cuisson sous Windows, G1013) ; ce contrôle y refuse donc l'opposé d'un vecteur
+glm déclaré dans le fichier (écrire `negated(v)`) et copysign / signbit, qui lisent ce signe. Gardé avec une seule version de glm
+(G892) : un projet peut compiler le moteur avec une autre glm, et le comportement de `-v` peut changer d'une version à l'autre. Sort avec 1 s'il trouve quelque chose (`make check`).
 """
 import os, re, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Dossiers et fichiers du chemin rejoué : boucle de simulation, monde et sauvegarde, générateur, scénario de la démo, paysage de
-# `--scene valley` (géométrie générée par graine) ; cuisson des lightmaps (M10 L7c, A138 : mêmes octets sur toutes les plateformes).
+# `--scene valley` (géométrie générée par graine) ; cuisson des lightmaps (M10 L7c, A138 : mêmes octets sur toutes les plateformes) ;
+# BVH à deux niveaux du tracé logiciel (M10 bis L7, EXT-03 : mêmes octets).
 DETERMINISTIC_PATHS = [
     "src/sim",
     "include/orosmo/sim",
@@ -24,12 +26,14 @@ DETERMINISTIC_PATHS = [
     "include/orosmo/renderer/lightmap_atlas.hpp",
     "include/orosmo/core/random.hpp",
     "include/orosmo/core/hash.hpp",
-    "apps/demo/src/Sim",
-    "apps/demo/src/Scene/valley_layout.hpp",
-    "apps/demo/src/Scene/valley_layout.cpp",
+    "apps/demo/src/sim",
+    "apps/demo/src/scene/valley_layout.hpp",
+    "apps/demo/src/scene/valley_layout.cpp",
     "src/renderer/lightmap",
     "src/renderer/triangle_bvh.cpp",
     "include/orosmo/renderer/triangle_bvh.hpp",
+    "src/renderer/ray_tracing_bvh.cpp",
+    "include/orosmo/renderer/ray_tracing_bvh.hpp",
     "include/orosmo/renderer/lightmap_tracer.hpp",
     "include/orosmo/renderer/lightmap_settings.hpp",
     "include/orosmo/renderer/lightmap_denoise.hpp",
@@ -39,6 +43,8 @@ SIGNED_ZERO_PATHS = [
     "src/renderer/lightmap",
     "src/renderer/triangle_bvh.cpp",
     "include/orosmo/renderer/triangle_bvh.hpp",
+    "src/renderer/ray_tracing_bvh.cpp",
+    "include/orosmo/renderer/ray_tracing_bvh.hpp",
     "include/orosmo/renderer/lightmap_tracer.hpp",
     "include/orosmo/renderer/lightmap_settings.hpp",
     "include/orosmo/renderer/lightmap_denoise.hpp",

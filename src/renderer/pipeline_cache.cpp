@@ -2,6 +2,7 @@
 
 #include <orosmo/core/log.hpp>
 
+#include <cstdint>
 #include <type_traits>
 
 namespace orosmo::renderer
@@ -14,14 +15,7 @@ template <typename T> void put(std::string &key, const T &value)
     static_assert(std::is_trivially_copyable_v<T>);
     key.append(reinterpret_cast<const char *>(&value), sizeof(T));
 }
-template <typename T> void putAll(std::string &key, const std::vector<T> &values)
-{
-    put(key, values.size());
-    for (const T &v : values)
-    {
-        put(key, v);
-    }
-}
+std::uint64_t handleKey(rhi::PipelineHandle h) noexcept { return (std::uint64_t{h.index} << 32) | h.generation; }
 // Les structures du RHI ont des octets de remplissage : on sérialise champ par champ, jamais l'objet entier.
 void putBlend(std::string &key, const rhi::BlendState &b)
 {
@@ -37,10 +31,9 @@ void putBlend(std::string &key, const rhi::BlendState &b)
 
 // Une entrée par (programme, état) : l'identifiant de programme est unique dans le processus (ShaderLibrary), la révision n'est
 // pas dans la clé. Aucune recherche n'a donc à parcourir la table.
-template <typename Build>
-core::Result<rhi::PipelineHandle> PipelineCache::lookup(std::string key, const ShaderProgram &program, Build &&build)
+template <typename Build> core::Result<rhi::PipelineHandle> PipelineCache::lookup(const ShaderProgram &program, Build &&build)
 {
-    auto it = entries_.find(key);
+    auto it = entries_.find(key_);
     if (it != entries_.end() && (it->second.revision == program.revision() || it->second.failedRevision == program.revision()))
     {
         ++hits_;
@@ -57,18 +50,21 @@ core::Result<rhi::PipelineHandle> PipelineCache::lookup(std::string key, const S
         // Rechargement qui ne se lie pas : on garde l'ancien pipeline (ShaderLibrary garde aussi ses anciens étages en cas d'échec).
         it->second.failedRevision = program.revision();
         lastError_ = pipeline.error();
-        LOG_ERROR(1, "Pipeline rebuild failed for '", program.name(), "' (revision ", program.revision(), "), keeping the previous one: ",
-                  pipeline.error().message);
+        LOG_ERROR(1, "Pipeline rebuild failed for '", program.name(), "' (revision ", program.revision(),
+                  "), keeping the previous one: ", pipeline.error().message);
         return it->second.pipeline;
     }
+    const Entry built{*pipeline, program.revision(), 0, program.reflection().pushConstantSize};
+    pushSizes_[handleKey(*pipeline)] = built.pushConstantSize;
     if (it != entries_.end())
     {
+        pushSizes_.erase(handleKey(it->second.pipeline));
         device_.destroy(it->second.pipeline);
-        it->second = Entry{*pipeline, program.revision(), 0, program.reflection().pushConstantSize};
+        it->second = built;
     }
     else
     {
-        entries_.emplace(std::move(key), Entry{*pipeline, program.revision(), 0, program.reflection().pushConstantSize});
+        entries_.emplace(key_, built);
     }
     return *pipeline;
 }
@@ -79,7 +75,8 @@ core::Result<rhi::PipelineHandle> PipelineCache::graphics(const ShaderProgram &p
     {
         return core::makeError(core::ErrorCode::kInvalidArgument, "PipelineCache::graphics: '" + program.name() + "' is a compute program");
     }
-    std::string key = "g";
+    std::string &key = key_;
+    key.assign(1, 'g');
     put(key, program.id());
     put(key, state.vertexBuffers.size());
     for (const auto &b : state.vertexBuffers)
@@ -112,7 +109,7 @@ core::Result<rhi::PipelineHandle> PipelineCache::graphics(const ShaderProgram &p
     }
     put(key, state.depthFormat);
 
-    return lookup(std::move(key), program,
+    return lookup(program,
                   [&]() -> core::Result<rhi::PipelineHandle>
                   {
                       rhi::GraphicsPipelineDesc desc;
@@ -134,11 +131,13 @@ core::Result<rhi::PipelineHandle> PipelineCache::compute(const ShaderProgram &pr
 {
     if (!program.isCompute())
     {
-        return core::makeError(core::ErrorCode::kInvalidArgument, "PipelineCache::compute: '" + program.name() + "' is not a compute program");
+        return core::makeError(core::ErrorCode::kInvalidArgument,
+                               "PipelineCache::compute: '" + program.name() + "' is not a compute program");
     }
-    std::string key = "c";
+    std::string &key = key_;
+    key.assign(1, 'c');
     put(key, program.id());
-    return lookup(std::move(key), program,
+    return lookup(program,
                   [&]() -> core::Result<rhi::PipelineHandle>
                   {
                       rhi::ComputePipelineDesc desc;
@@ -150,14 +149,8 @@ core::Result<rhi::PipelineHandle> PipelineCache::compute(const ShaderProgram &pr
 
 std::uint32_t PipelineCache::pushConstantSize(rhi::PipelineHandle pipeline) const noexcept
 {
-    for (const auto &[key, entry] : entries_)
-    {
-        if (entry.pipeline == pipeline)
-        {
-            return entry.pushConstantSize;
-        }
-    }
-    return 0;
+    const auto found = pushSizes_.find(handleKey(pipeline));
+    return found != pushSizes_.end() ? found->second : 0;
 }
 
 void PipelineCache::clear()
@@ -167,6 +160,7 @@ void PipelineCache::clear()
         device_.destroy(entry.pipeline);
     }
     entries_.clear();
+    pushSizes_.clear();
 }
 
 } // namespace orosmo::renderer

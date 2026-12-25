@@ -7,9 +7,9 @@
 #include "orosmo/renderer/shader_library.hpp"
 #include "orosmo/rhi/device.hpp"
 
-#include <map>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace orosmo::renderer
@@ -40,6 +40,7 @@ class PipelineCache
     // Détruit tous les pipelines (les handles rendus deviennent périmés).
     void clear();
 
+    rhi::Device &device() const noexcept { return device_; }
     std::size_t size() const noexcept { return entries_.size(); }
     std::size_t hits() const noexcept { return hits_; }
     std::size_t misses() const noexcept { return misses_; }
@@ -54,14 +55,17 @@ class PipelineCache
     struct Entry
     {
         rhi::PipelineHandle pipeline;
-        std::uint64_t revision = 0;       // révision du programme pour laquelle `pipeline` a été construit
-        std::uint64_t failedRevision = 0; // révision qui n'a pas pu être construite (pas de nouvel essai pour elle)
+        std::uint64_t revision = 0;         // révision du programme pour laquelle `pipeline` a été construit
+        std::uint64_t failedRevision = 0;   // révision qui n'a pas pu être construite (pas de nouvel essai pour elle)
         std::uint32_t pushConstantSize = 0; // de la révision `revision`
     };
-    template <typename Build> core::Result<rhi::PipelineHandle> lookup(std::string key, const ShaderProgram &program, Build &&build);
+    // Cherche `key_` (la clé que `graphics` ou `compute` vient d'écrire).
+    template <typename Build> core::Result<rhi::PipelineHandle> lookup(const ShaderProgram &program, Build &&build);
 
     rhi::Device &device_;
-    std::map<std::string, Entry> entries_;
+    std::unordered_map<std::string, Entry> entries_;
+    std::unordered_map<std::uint64_t, std::uint32_t> pushSizes_; // par pipeline vivant : `pushConstantSize` est lue à chaque dessin
+    std::string key_; // réutilisée : une recherche n'alloue rien. Un seul fil, comme le périphérique (src/rhi/README.md)
     std::size_t hits_ = 0;
     std::size_t misses_ = 0;
     std::optional<core::Error> lastError_;

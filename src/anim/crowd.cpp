@@ -1,6 +1,7 @@
 #include "orosmo/anim/crowd.hpp"
 
 #include "orosmo/core/hash.hpp"
+#include "orosmo/core/log.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
 #include "orosmo/renderer/material.hpp"
 
@@ -48,15 +49,12 @@ bool CrowdRenderer::supportedBy(const rhi::Capabilities &capabilities) noexcept
     return capabilities.maxStorageBufferBindings > kPaletteFlatBinding;
 }
 
-CrowdRenderer::~CrowdRenderer()
-{
-    device_.destroy(paletteGroup_);
-}
+CrowdRenderer::~CrowdRenderer() { device_.destroy(paletteGroup_); }
 
 core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &device, renderer::ShaderLibrary &library,
-                                                                   renderer::PipelineCache &pipelines, const std::filesystem::path &shaderDirectory,
-                                                                   const assets::Model &model, const assets::RenderModel &render,
-                                                                   const CrowdOptions &options)
+                                                                   renderer::PipelineCache &pipelines,
+                                                                   const std::filesystem::path &shaderDirectory, const assets::Model &model,
+                                                                   const assets::RenderModel &render, const CrowdOptions &options)
 {
     if (!supportedBy(device.capabilities()))
     {
@@ -77,6 +75,7 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
     float maxSum = -std::numeric_limits<float>::infinity();
 
     std::vector<char> seen(render.meshCount(), 0);
+    bool warnedTextureLimit = false; // un seul avertissement par foule, comme PbrShaderCache
     for (const assets::RenderModel::Item &item : render.items())
     {
         const int skin = model.nodes[static_cast<std::size_t>(item.node)].skin;
@@ -101,8 +100,9 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
             {
                 if (prim.joints[v][k] >= skinData.joints.size())
                 {
-                    return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: " + name + " vertex " + std::to_string(v) + " uses joint " +
-                                                                      std::to_string(prim.joints[v][k]) + " beyond its skin");
+                    return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: " + name + " vertex " + std::to_string(v) +
+                                                                      " uses joint " + std::to_string(prim.joints[v][k]) +
+                                                                      " beyond its skin");
                 }
                 influences[v].joints[k] = out->skinOffsets_[static_cast<std::size_t>(skin)] + prim.joints[v][k];
                 influences[v].weights[k] = prim.weights[v][k];
@@ -122,8 +122,24 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         }
         const auto &materials = render.materials();
         const auto &material = prim.material >= 0 ? materials[static_cast<std::size_t>(prim.material)] : materials.back();
-        std::vector<renderer::Define> defines = renderer::pbrDefines(material->features());
+        // M10 bis L8 (A139 Q4) : même budget de textures que PbrShaderCache (normale du vernis, puis parallaxe, retirées au-delà).
+        const std::uint32_t limit = device.capabilities().maxSampledTexturesPerStage;
+        const renderer::PbrTextureFit fit = renderer::fitPbrTextureLimit(material->features(), options.extraDefines, limit);
+        if ((fit.removed != 0 || !fit.fits) && !warnedTextureLimit)
+        {
+            warnedTextureLimit = true;
+            LOG_WARNING("Crowd '", name, "': ", renderer::pbrSampledTextureCount(material->features(), options.extraDefines),
+                        " sampled textures for ", limit, " allowed per fragment stage (Capabilities::maxSampledTexturesPerStage)",
+                        (fit.removed & renderer::kPbrClearcoatNormalMap) != 0 ? "; drawn without its clearcoat normal map" : "",
+                        (fit.removed & renderer::kPbrParallax) != 0 ? "; drawn without parallax" : "",
+                        fit.fits ? "" : "; still over the limit", " (warned once)");
+        }
+        // M10 bis L9 : une foule est dessinée dans la passe de scène, avant la copie de la scène : sans transmission (G1164).
+        const std::uint32_t features =
+            fit.features & ~(renderer::kPbrTransmission | renderer::kPbrTransmissionMap | renderer::kPbrThicknessMap);
+        std::vector<renderer::Define> defines = renderer::pbrDefines(features);
         defines.insert(defines.end(), options.extraDefines.begin(), options.extraDefines.end());
+        defines.emplace_back("OROSMO_OUTSIDE_PREPASS", "1"); // G1315 : jamais d'éclairage lu à demi-résolution sans son calcul entier
         auto program = library.loadGraphics(shaderDirectory / "mesh_pbr_crowd.vert", shaderDirectory / "mesh_pbr.frag", defines);
         if (!program)
         {
@@ -141,7 +157,8 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         Batch batch;
         batch.mesh = &render.mesh(item.mesh);
         batch.program = *program;
-        batch.material = material->group();
+        batch.defines = std::move(defines);
+        batch.material = material;
         batch.cull = material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack;
         batch.influences = std::move(*buffer);
         out->batches_.push_back(std::move(batch));
@@ -184,64 +201,89 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(const rendere
 
 core::Result<> CrowdRenderer::agentPalette(const Pose &pose, std::span<core::Mat4> out) const
 {
+    std::vector<core::Mat4> nodes; // à cet appel seul : plusieurs fils peuvent calculer leurs palettes ensemble
+    return agentPalette(pose, out, nodes);
+}
+
+core::Result<> CrowdRenderer::agentPalette(const Pose &pose, std::span<core::Mat4> out, std::vector<core::Mat4> &nodes) const
+{
     if (out.size() != jointCount_)
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::agentPalette: expected " + std::to_string(jointCount_) + " matrices");
     }
-    auto world = worldMatrices(parents_, pose);
-    if (!world)
+    if (auto r = worldMatrices(parents_, pose, nodes); !r)
     {
-        return std::unexpected(world.error());
+        return r;
     }
     for (std::size_t s = 0; s < skins_.size(); ++s)
     {
-        const std::vector<core::Mat4> palette = jointPalette(skins_[s], *world, -1);
-        std::copy(palette.begin(), palette.end(), out.begin() + skinOffsets_[s]);
+        const std::span<core::Mat4> palette = out.subspan(skinOffsets_[s], skins_[s].joints.size());
+        jointPalette(skins_[s], nodes, -1, palette);
     }
     return {};
 }
 
-core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std::span<const std::uint32_t> clips, std::span<const float> times)
+core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std::span<const std::uint32_t> clips,
+                                        std::span<const float> times)
 {
     if (clips_.empty())
     {
-        return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: the crowd was not created from an AnimatedModel (no clips)");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "CrowdRenderer::setAgents: the crowd was not created from an AnimatedModel (no clips)");
     }
     if (worlds.size() != clips.size() || worlds.size() != times.size())
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: one clip and one time per agent");
     }
-    poses_.resize(worlds.size(), rest_);
-    revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
         if (clips[a] >= clips_.size())
         {
-            return makeError(ErrorCode::kOutOfRange, "CrowdRenderer::setAgents: agent " + std::to_string(a) + " plays clip " + std::to_string(clips[a]) +
-                                                         " of " + std::to_string(clips_.size()));
+            return makeError(ErrorCode::kOutOfRange, "CrowdRenderer::setAgents: agent " + std::to_string(a) + " plays clip " +
+                                                         std::to_string(clips[a]) + " of " + std::to_string(clips_.size()));
         }
         if (!std::isfinite(times[a]))
         {
-            return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: agent " + std::to_string(a) + " has a non-finite time");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "CrowdRenderer::setAgents: agent " + std::to_string(a) + " has a non-finite time");
         }
+    }
+    palettes_.resize(worlds.size() * jointCount_);
+    revisions_.clear();
+    clipAgents_.resize(worlds.size());
+    for (std::size_t a = 0; a < worlds.size(); ++a)
+    {
         const Clip &clip = clips_[clips[a]];
         float t = clip.duration() > 0.0f ? std::fmod(times[a], clip.duration()) : 0.0f;
         if (t < 0.0f)
         {
             t += clip.duration();
         }
-        poses_[a] = rest_;
-        if (auto r = clip.sample(t, poses_[a]); !r)
+        clipAgents_[a] = {clips[a], t};
+        pose_ = rest_;
+        if (auto r = clip.sample(t, pose_); !r)
         {
             return r;
         }
-        core::Fnv1a hash; // M10 L8c : la pose est fixée par le clip et le temps (ramené dans le clip)
-        hashMatrix(hash, worlds[a]);
-        hash.u64(clips[a]);
-        hash.f32(t);
-        revisions_[a] = hash.value();
+        if (auto r = agentPalette(pose_, std::span(palettes_).subspan(a * jointCount_, jointCount_), nodes_); !r)
+        {
+            return r;
+        }
     }
-    return setPoses(worlds, poses_);
+    return upload(worlds);
+}
+
+std::uint64_t CrowdRenderer::agentRevision(std::size_t agent) const noexcept
+{
+    if (agent < clipAgents_.size() && agent < worlds_.size())
+    {
+        core::Fnv1a hash; // M10 L8c : la pose est fixée par le clip et le temps (ramené dans le clip)
+        hashMatrix(hash, worlds_[agent]);
+        hash.u64(clipAgents_[agent].clip);
+        hash.f32(clipAgents_[agent].time);
+        return hash.value();
+    }
+    return agent < revisions_.size() ? revisions_[agent] : 0;
 }
 
 core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std::span<const Pose> poses)
@@ -250,6 +292,7 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: one pose per agent");
     }
+    clipAgents_.clear();
     revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
@@ -277,7 +320,7 @@ core::Result<> CrowdRenderer::setPoses(std::span<const core::Mat4> worlds, std::
     palettes_.resize(worlds.size() * jointCount_);
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
-        if (auto r = agentPalette(poses[a], std::span(palettes_).subspan(a * jointCount_, jointCount_)); !r)
+        if (auto r = agentPalette(poses[a], std::span(palettes_).subspan(a * jointCount_, jointCount_), nodes_); !r)
         {
             return r;
         }
@@ -285,7 +328,8 @@ core::Result<> CrowdRenderer::setPoses(std::span<const core::Mat4> worlds, std::
     return upload(worlds);
 }
 
-core::Result<> CrowdRenderer::ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name, bool &recreated)
+core::Result<> CrowdRenderer::ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name,
+                                           bool &recreated)
 {
     recreated = false;
     if (buffer.valid() && buffer.size() >= bytes)
@@ -311,9 +355,10 @@ core::Result<> CrowdRenderer::setAgentPalettes(std::span<const core::Mat4> world
 {
     if (palettes.size() != worlds.size() * jointCount_)
     {
-        return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgentPalettes: expected " + std::to_string(worlds.size() * jointCount_) +
-                                                          " palette matrices");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "CrowdRenderer::setAgentPalettes: expected " + std::to_string(worlds.size() * jointCount_) + " palette matrices");
     }
+    clipAgents_.clear();
     revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
@@ -362,6 +407,54 @@ core::Result<> CrowdRenderer::upload(std::span<const core::Mat4> worlds)
     return paletteBuffer_.update(0, std::as_bytes(palettes));
 }
 
+core::Result<std::shared_ptr<renderer::ShaderProgram>> CrowdRenderer::batchProgram(Batch &batch, bool areaLights)
+{
+    if (areaLights || library_ == nullptr)
+    {
+        return batch.program;
+    }
+    if (batch.programWithoutAreaLights == nullptr)
+    {
+        std::vector<renderer::Define> defines = batch.defines;
+        defines.emplace_back(renderer::kNoAreaLightsDefine, "1");
+        auto program = library_->loadGraphics(shaderDirectory_ / "mesh_pbr_crowd.vert", shaderDirectory_ / "mesh_pbr.frag", defines);
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        batch.programWithoutAreaLights = *program;
+    }
+    return batch.programWithoutAreaLights;
+}
+
+// Programme d'une foule qui est dans la pré-passe : le sien, plus la sortie des normales quand la pré-passe les écrit (elles servent à
+// l'éclairage à demi-résolution du décor autour d'elle).
+core::Result<std::shared_ptr<renderer::ShaderProgram>> CrowdRenderer::prepassProgram(Batch &batch, const renderer::SceneDrawInfo &info)
+{
+    std::vector<renderer::Define> added;
+    for (const renderer::Define &define : info.defines)
+    {
+        if (define.first == renderer::kNoAreaLightsDefine ||
+            (info.prepassFlag == 3 && define.first == renderer::aovInfo(renderer::Aov::kNormals).define))
+        {
+            added.push_back(define);
+        }
+    }
+    std::shared_ptr<renderer::ShaderProgram> &program = batch.prepassPrograms[added];
+    if (program == nullptr)
+    {
+        std::vector<renderer::Define> defines = batch.defines;
+        defines.insert(defines.end(), added.begin(), added.end());
+        auto loaded = library_->loadGraphics(shaderDirectory_ / "mesh_pbr_crowd.vert", shaderDirectory_ / "mesh_pbr.frag", defines);
+        if (!loaded)
+        {
+            return std::unexpected(loaded.error());
+        }
+        program = *loaded;
+    }
+    return program;
+}
+
 core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene, bool wireframe)
 {
     CrowdDrawStats stats;
@@ -387,7 +480,9 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
         scratch_[a].info = glm::uvec4(static_cast<std::uint32_t>(a) * jointCount_, 0, 0, 0);
     }
     bool recreated = false;
-    if (auto r = ensureBuffer(instanceBuffer_, scratch_.size() * sizeof(CrowdGpuInstance), rhi::BufferUsage::kVertex, "crowd.instances", recreated); !r)
+    if (auto r = ensureBuffer(instanceBuffer_, scratch_.size() * sizeof(CrowdGpuInstance), rhi::BufferUsage::kVertex, "crowd.instances",
+                              recreated);
+        !r)
     {
         return std::unexpected(r.error());
     }
@@ -408,11 +503,22 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
         std::uint32_t indexCount = 0;
     };
     std::vector<Command> commands;
+    std::vector<Command> prepassCommands; // les mêmes, dans la pré-passe de profondeur (G1484)
+    const bool inPrepass = depthPrepass_ && library_ != nullptr && info->prepassFlag != 0;
+    // G1420 : les définitions de l'image disent si la scène a (ou a eu) une lumière de surface.
+    const bool areaLights =
+        std::ranges::none_of(info->defines, [](const renderer::Define &define) { return define.first == renderer::kNoAreaLightsDefine; });
     for (int pass = 0; pass < (wireframe ? 2 : 1); ++pass)
     {
         const bool lines = pass == 1;
-        for (const Batch &batch : batches_)
+        for (Batch &batch : batches_)
         {
+            const bool prepass = inPrepass && !lines;
+            auto program = prepass ? prepassProgram(batch, *info) : batchProgram(batch, areaLights);
+            if (!program)
+            {
+                return std::unexpected(program.error());
+            }
             // Base commune avec le dessin instancié (cull, profondeur reverse-Z, cibles), puis nos trois liaisons de sommets.
             renderer::GraphicsState state = renderer::instancedGraphicsState(*batch.mesh, batch.cull, *info, lines);
             state.vertexBuffers = batch.mesh->vertexBuffers();
@@ -426,20 +532,45 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
                 state.vertexAttributes.push_back({.location = 8 + c, .binding = 2, .format = rhi::VertexFormat::kFloat4, .offset = c * 16});
             }
             state.vertexAttributes.push_back({.location = 12, .binding = 2, .format = rhi::VertexFormat::kUint4, .offset = 64});
-            state.debugName = batch.program->name() + ".crowd" + (lines ? ".lines" : "");
-            auto pipeline = pipelines_.graphics(*batch.program, state);
+            state.debugName = (*program)->name() + ".crowd" + (lines ? ".lines" : "");
+            if (prepass)
+            {
+                state.depth = renderer::kAfterPrepassDepth;
+            }
+            auto pipeline = pipelines_.graphics(**program, state);
             if (!pipeline)
             {
                 return std::unexpected(pipeline.error());
             }
             Command c;
             c.pipeline = *pipeline;
-            c.material = batch.material;
+            c.material = batch.material->group();
             c.pushConstants = renderer::instancedPushConstants(pipelines_, *pipeline, renderer::InstanceMaterial{}, lines);
             c.vertices = batch.mesh->vertexBuffer();
             c.influences = batch.influences.handle();
             c.indices = batch.mesh->indexBuffer();
             c.indexCount = batch.mesh->indexCount();
+            if (prepass)
+            {
+                const renderer::AovLayout layout(info->aovs);
+                renderer::GraphicsState early = state;
+                renderer::aovColorTargets(early.colorTargets, layout, info->colorFormats.front(), {renderer::Aov::kNormals},
+                                          (*program)->reflection().colorOutputs);
+                early = renderer::depthPrepassState(std::move(early), info->prepassFlag, layout.index(renderer::Aov::kNormals));
+                early.debugName += ".prepass";
+                auto earlyPipeline = pipelines_.graphics(**program, early);
+                if (!earlyPipeline)
+                {
+                    return std::unexpected(earlyPipeline.error());
+                }
+                Command first = c;
+                first.pipeline = *earlyPipeline;
+                if (first.pushConstants.size() >= sizeof(std::int32_t))
+                {
+                    std::memcpy(first.pushConstants.data(), &info->prepassFlag, sizeof(std::int32_t)); // comme SceneRenderer::playDraws
+                }
+                prepassCommands.push_back(std::move(first));
+            }
             commands.push_back(std::move(c));
             ++stats.drawCalls;
             stats.instances += static_cast<std::uint32_t>(agents_);
@@ -448,10 +579,12 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
     const rhi::BufferHandle instances = instanceBuffer_.handle();
     const rhi::BindGroupHandle palettes = paletteGroup_;
     const auto count = static_cast<std::uint32_t>(agents_);
-    auto record = scene.drawCustom(
-        [commands = std::move(commands), instances, palettes, count](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
+    const auto play = [instances, palettes, count](std::vector<Command> list) -> renderer::SceneDrawCallback
+    {
+        return
+            [list = std::move(list), instances, palettes, count](rhi::CommandEncoder &e, rhi::BindGroupHandle frameGroup) -> core::Result<>
         {
-            for (const Command &c : commands)
+            for (const Command &c : list)
             {
                 e.setPipeline(c.pipeline);
                 e.setBindGroup(0, frameGroup);
@@ -468,7 +601,10 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
                 e.drawIndexed(c.indexCount, count, 0, 0, 0);
             }
             return {};
-        });
+        };
+    };
+    auto record = scene.drawCustom(play(std::move(commands)),
+                                   prepassCommands.empty() ? renderer::SceneDrawCallback{} : play(std::move(prepassCommands)));
     if (!record)
     {
         return std::unexpected(record.error());
@@ -521,7 +657,7 @@ core::Result<> CrowdRenderer::prepareShadowDraws(std::span<const std::uint32_t> 
             return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: no shader library for the shadow variant");
         }
         auto program = library_->loadGraphics(shaderDirectory_ / "mesh_pbr_crowd.vert", shaderDirectory_ / "shadow_caster.frag",
-                                               {{"OROSMO_CROWD_SHADOW", "1"}});
+                                              {{"OROSMO_CROWD_SHADOW", "1"}});
         if (!program)
         {
             return std::unexpected(program.error());
@@ -535,8 +671,8 @@ core::Result<> CrowdRenderer::prepareShadowDraws(std::span<const std::uint32_t> 
         const std::uint32_t agent = items[i];
         if (agent >= agents_)
         {
-            return makeError(ErrorCode::kOutOfRange, "CrowdRenderer::prepareShadowDraws: agent " + std::to_string(agent) + " of " +
-                                                         std::to_string(agents_));
+            return makeError(ErrorCode::kOutOfRange,
+                             "CrowdRenderer::prepareShadowDraws: agent " + std::to_string(agent) + " of " + std::to_string(agents_));
         }
         for (int c = 0; c < 4; ++c)
         {
@@ -558,8 +694,8 @@ core::Result<> CrowdRenderer::prepareShadowDraws(std::span<const std::uint32_t> 
     return shadowInstanceBuffer_.update(0, std::as_bytes(std::span(shadowScratch_)));
 }
 
-core::Result<std::uint32_t> CrowdRenderer::recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection, std::uint32_t first,
-                                                             std::uint32_t count)
+core::Result<std::uint32_t> CrowdRenderer::recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection,
+                                                             std::uint32_t first, std::uint32_t count)
 {
     if (!shadowProgram_ || paletteGroup_.isNull() || !shadowInstanceBuffer_.valid())
     {

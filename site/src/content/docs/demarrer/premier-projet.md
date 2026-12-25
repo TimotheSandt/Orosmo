@@ -6,7 +6,8 @@ sidebar:
   label: Créer un projet
 ---
 
-Cette page suppose qu'Orosmo est installé (voir [Installer Orosmo](/demarrer/installation/)). Ordre de lecture : cette
+Cette page suppose qu'Orosmo est installé (voir [Installer Orosmo](/demarrer/installation/) ; le parcours le plus court, du
+dépôt à une première scène, est le [Démarrage rapide](/demarrer/demarrage-rapide/)). Ordre de lecture : cette
 page, puis [Lire la boucle d'une application](/demarrer/premiere-application/) (le code du projet créé, et les conventions
 des exemples du wiki), puis [Explorer la démo](/demarrer/demo/) pour voir chaque fonction, puis les guides.
 
@@ -28,7 +29,10 @@ recompilée et rechargée sans fermer le jeu (F5, ou `--reload auto` à chaque e
 [Modifier les scènes en direct](/guides/application/api-simple/#modifier-les-scènes-en-direct)).
 
 `orosmo init` sans nom initialise le dossier courant, qui donne son nom au projet. Quand un nom est donné, le dossier ne doit
-pas exister.
+pas exister. Avec `-C dossier` (même écriture que `orosmo build -C`, sens de `git -C` et `make -C`), le projet est créé ou
+initialisé dans ce dossier, comme si la commande y était lancée : `orosmo init MonJeu -C ~/jeux` crée `~/jeux/MonJeu`,
+`orosmo init -C ~/jeux/MonJeu` (sans nom) initialise ce dossier, qui donne son nom au projet. Le dossier de `-C` est créé
+s'il manque, avec ses parents ; un chemin qui n'est pas un dossier est refusé.
 
 | Fichier créé | Rôle |
 |---|---|
@@ -62,14 +66,14 @@ repli), `--headless`, `--size <L>x<H>`, `--frames <N>`, `--capture <dossier>`, `
 Le projet nomme sa version du moteur dans `config.mk` :
 
 ```makefile title="config.mk"
-OROSMO_VERSION := 0.9.0
+OROSMO_VERSION := 0.10.0
 ```
 
-Le `Makefile` demande son chemin à l'outil (`orosmo path 0.9.0`). Si cette version n'est pas installée, il s'arrête avec la
+Le `Makefile` demande son chemin à l'outil (`orosmo path 0.10.0`). Si cette version n'est pas installée, il s'arrête avec la
 commande à lancer :
 
 ```text
-Orosmo 0.9.0 is not installed: run "orosmo install 0.9.0" (or pass ENGINE_DIR=/path/to/engine)
+Orosmo 0.10.0 is not installed: run "orosmo install 0.10.0" (or pass ENGINE_DIR=/path/to/engine)
 ```
 
 Deux projets peuvent utiliser deux versions différentes : chacune est installée une fois dans `~/.orosmo/engines/`. Pour

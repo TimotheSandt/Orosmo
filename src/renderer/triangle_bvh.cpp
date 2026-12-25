@@ -141,59 +141,32 @@ struct Split
     float cost = kInfinity;  // SAH relative (aires × nombres), sans le coût de traversée
 };
 
-} // namespace
-
-core::Result<TriangleBvh> TriangleBvh::build(std::span<const BvhTriangle> triangles)
+// Construction commune (triangles et boîtes) : SAH binnée sur les boîtes `boxes` de centres `centers`. `order` reçoit, pour chaque
+// position de feuille, l'index de la boîte ; `nodes` et `stats` l'arbre. Code d'origine de TriangleBvh::build (L7c-3), inchangé.
+void buildNodes(const std::vector<Bounds> &boxes, const std::vector<glm::vec3> &centers, std::vector<BvhNode> &nodes,
+                std::vector<std::uint32_t> &order, BvhStats &stats)
 {
-    if (triangles.size() >= std::numeric_limits<std::uint32_t>::max())
-    {
-        return makeError(ErrorCode::kInvalidArgument, "TriangleBvh: too many triangles (2^32 - 2 at most)");
-    }
-    for (const BvhTriangle &t : triangles)
-    {
-        for (const glm::vec3 &p : t.positions)
-        {
-            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
-            {
-                return makeError(ErrorCode::kInvalidArgument, "TriangleBvh: non-finite vertex");
-            }
-        }
-    }
-    TriangleBvh out;
-    const auto count = static_cast<std::uint32_t>(triangles.size());
-    if (count == 0)
-    {
-        return out;
-    }
-
-    std::vector<Bounds> boxes(count);
-    std::vector<glm::vec3> centers(count);
-    std::vector<std::uint32_t> order(count);
+    const auto count = static_cast<std::uint32_t>(boxes.size());
+    order.resize(count);
     for (std::uint32_t i = 0; i < count; ++i)
     {
-        for (const glm::vec3 &p : triangles[i].positions)
-        {
-            boxes[i].grow(p);
-        }
-        centers[i] = (boxes[i].lo + boxes[i].hi) * 0.5f;
         order[i] = i;
     }
-
     struct Pending
     {
         std::uint32_t node;
         std::uint32_t depth;
     };
-    out.nodes_.reserve(std::size_t{2} * count);
-    out.nodes_.push_back(BvhNode{.first = 0, .count = count});
+    nodes.reserve(std::size_t{2} * count);
+    nodes.push_back(BvhNode{.first = 0, .count = count});
     std::vector<Pending> stack{{0u, 1u}};
     while (!stack.empty())
     {
         const Pending pending = stack.back();
         stack.pop_back();
-        const std::uint32_t first = out.nodes_[pending.node].first;
-        const std::uint32_t size = out.nodes_[pending.node].count;
-        out.stats_.depth = std::max(out.stats_.depth, pending.depth);
+        const std::uint32_t first = nodes[pending.node].first;
+        const std::uint32_t size = nodes[pending.node].count;
+        stats.depth = std::max(stats.depth, pending.depth);
 
         Bounds bounds;
         Bounds centerBounds;
@@ -204,8 +177,8 @@ core::Result<TriangleBvh> TriangleBvh::build(std::span<const BvhTriangle> triang
         }
         // Boîte agrandie d'un rien (relatif à sa taille et à sa distance à l'origine) : élagage conservateur malgré l'arrondi.
         const glm::vec3 pad = (bounds.hi - bounds.lo) * 1e-5f + (glm::abs(bounds.lo) + glm::abs(bounds.hi)) * 1e-6f;
-        out.nodes_[pending.node].lo = bounds.lo - pad;
-        out.nodes_[pending.node].hi = bounds.hi + pad;
+        nodes[pending.node].lo = bounds.lo - pad;
+        nodes[pending.node].hi = bounds.hi + pad;
 
         Split best;
         if (size > 1 && pending.depth < kBvhMaxDepth)
@@ -264,8 +237,8 @@ core::Result<TriangleBvh> TriangleBvh::build(std::span<const BvhTriangle> triang
         const float splitCost = area > 0.0f ? kTraversalCost + best.cost / area : kTraversalCost + best.cost;
         if (best.axis < 0 || (size <= kBvhMaxLeafSize && leafCost <= splitCost))
         {
-            ++out.stats_.leaves;
-            out.stats_.maxLeafSize = std::max(out.stats_.maxLeafSize, size);
+            ++stats.leaves;
+            stats.maxLeafSize = std::max(stats.maxLeafSize, size);
             continue;
         }
 
@@ -287,21 +260,92 @@ core::Result<TriangleBvh> TriangleBvh::build(std::span<const BvhTriangle> triang
             }
         }
         const std::uint32_t leftSize = i - first;
-        const auto children = static_cast<std::uint32_t>(out.nodes_.size());
-        out.nodes_.push_back(BvhNode{.first = first, .count = leftSize});
-        out.nodes_.push_back(BvhNode{.first = i, .count = size - leftSize});
-        out.nodes_[pending.node].first = children;
-        out.nodes_[pending.node].count = 0;
+        const auto children = static_cast<std::uint32_t>(nodes.size());
+        nodes.push_back(BvhNode{.first = first, .count = leftSize});
+        nodes.push_back(BvhNode{.first = i, .count = size - leftSize});
+        nodes[pending.node].first = children;
+        nodes[pending.node].count = 0;
         stack.push_back({children + 1, pending.depth + 1});
         stack.push_back({children, pending.depth + 1});
     }
+
+    stats.nodes = static_cast<std::uint32_t>(nodes.size());
+}
+
+} // namespace
+
+core::Result<TriangleBvh> TriangleBvh::build(std::span<const BvhTriangle> triangles)
+{
+    if (triangles.size() >= std::numeric_limits<std::uint32_t>::max())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "TriangleBvh: too many triangles (2^32 - 2 at most)");
+    }
+    for (const BvhTriangle &t : triangles)
+    {
+        for (const glm::vec3 &p : t.positions)
+        {
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "TriangleBvh: non-finite vertex");
+            }
+        }
+    }
+    TriangleBvh out;
+    const auto count = static_cast<std::uint32_t>(triangles.size());
+    if (count == 0)
+    {
+        return out;
+    }
+
+    std::vector<Bounds> boxes(count);
+    std::vector<glm::vec3> centers(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        for (const glm::vec3 &p : triangles[i].positions)
+        {
+            boxes[i].grow(p);
+        }
+        centers[i] = (boxes[i].lo + boxes[i].hi) * 0.5f;
+    }
+    std::vector<std::uint32_t> order;
+    buildNodes(boxes, centers, out.nodes_, order, out.stats_);
 
     out.triangles_.reserve(count);
     for (const std::uint32_t index : order)
     {
         out.triangles_.push_back(pack(triangles[index], index));
     }
-    out.stats_.nodes = static_cast<std::uint32_t>(out.nodes_.size());
+    return out;
+}
+
+core::Result<BoxBvh> buildBoxBvh(std::span<const BvhBounds> boxes)
+{
+    if (boxes.size() >= std::numeric_limits<std::uint32_t>::max())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "buildBoxBvh: too many boxes (2^32 - 2 at most)");
+    }
+    const auto count = static_cast<std::uint32_t>(boxes.size());
+    std::vector<Bounds> bounds(count);
+    std::vector<glm::vec3> centers(count);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const BvhBounds &b = boxes[i];
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            if (!std::isfinite(b.lo[axis]) || !std::isfinite(b.hi[axis]) || !(b.lo[axis] <= b.hi[axis]))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "buildBoxBvh: non-finite or inverted box");
+            }
+        }
+        bounds[i].grow(b.lo);
+        bounds[i].grow(b.hi);
+        centers[i] = (bounds[i].lo + bounds[i].hi) * 0.5f;
+    }
+    BoxBvh out;
+    if (count > 0)
+    {
+        buildNodes(bounds, centers, out.nodes, out.order, out.stats);
+    }
     return out;
 }
 

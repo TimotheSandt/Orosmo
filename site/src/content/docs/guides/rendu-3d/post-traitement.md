@@ -1,6 +1,6 @@
 ---
 title: "HDR et post-traitement"
-description: "Passer la scène en HDR et ajouter tonemapping, bloom, exposition automatique, étalonnage par LUT et vignettage."
+description: "Passer la scène en HDR et ajouter tonemapping, bloom, exposition automatique, étalonnage par LUT, vignettage, profondeur de champ et flou de mouvement."
 sidebar:
   order: 7
   label: HDR et post-traitement
@@ -27,7 +27,7 @@ fx->bloom->settings().intensity = 0.15f;
 if (auto r = fx->sync(renderer); !r) { /* erreur */ }  // scène en RGBA16F au prochain beginFrame
 ```
 
-Adapté de `Game::createPostEffects` ([`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp)).
+Adapté de `Game::createPostEffects` ([`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp)).
 Dans la démo :
 
 ```bash
@@ -158,39 +158,117 @@ floor.setSurface(0.05f, 1.0f);                                  // maillage par 
 
 | Option (`SsrSettings`) | Type | Défaut | Effet |
 | --- | --- | --- | --- |
-| `steps` | `uint32_t` | `32` | Pas (marche linéaire) ou itérations (Hi-Z) par rayon, 1 à 256. |
+| `steps` | `uint32_t` | `32` | Pas par rayon (marche linéaire), 1 à 256 ; la marche Hi-Z en fait deux itérations par pas (`ssrHiZIterations`). |
 | `intensity` | `float` | `1` | 0 : aucun effet ; 1 : la réflexion trouvée remplace celle de l'environnement. |
 | `maxRoughness` | `float` | `0.5` | Rugosité à partir de laquelle rien n'est reflété (le défaut des maillages sans matériau est 0,5). |
 | `roughnessFadeStart` | `float` | `0.3` | Réflexion entière jusqu'ici, puis elle s'éteint jusqu'à `maxRoughness`. |
 | `maxDistance` | `float` | `50` | Longueur du rayon (unités du monde). |
-| `thickness` | `float` | `0.5` | Épaisseur supposée d'une surface : derrière, le rayon passe. |
+| `thickness` | `float` | `0.5` | Épaisseur supposée d'une surface : un point touché s'efface de la moitié de l'épaisseur à l'épaisseur derrière la surface vue (`ssrThicknessFade`) ; au-delà, le rayon passe. |
 | `edgeFade` | `float` | `0.1` | Part de l'image, depuis chaque bord, où la réflexion s'efface. |
-| `preferHiZ` | `bool` | `true` | Marche par pyramide de profondeur (compute) ; sans compute ou à `false`, marche linéaire. |
+| `preferHiZ` | `bool` | `true` | Marche par pyramides de profondeur la plus proche et la plus lointaine (compute) ; sans compute ou à `false`, marche linéaire. |
+| `guideSpacing` | `uint32_t` | `1` | Rayons guides (Hi-Z) : 2, 4 ou 8, un rayon complet tous les 2, 4 ou 8 pixels, les autres partent près du point que leurs voisins ont touché. Moins cher ; un objet très fin peut manquer dans le reflet. 1 : aucun. |
 
 Un rayon qui sort de l'image, va trop loin ou ne touche rien laisse le pixel tel quel : avec l'IBL, le matériau garde le reflet de
 l'environnement. Désactivé (`setEnabled(false)`), l'effet ne déclare aucune passe et l'image ne change pas ; tant qu'il est
-enregistré, la scène écrit les quatre sorties auxiliaires qu'il lit (normales, matériau, profondeur linéaire, albédo).
-Seul ce qui est à l'image est reflété, sans flou selon la rugosité ; les objets instanciés n'y participent pas
-([État du projet](/projet/etat/), G916 à G921).
+enregistré, la scène écrit les deux sorties auxiliaires qu'il lit (normales, réflectance) ; il lit aussi la profondeur de la scène.
+La couleur touchée est lue en bilinéaire et moyennée sur le cône du reflet (`ssrConeRadius` : rugosité² × longueur du rayon à
+l'écran, au plus 8 pixels, neuf lectures fixes, sans bruit) ; la confiance s'efface aussi quand le rayon revient vers la caméra
+(`ssrTowardCameraFade`). Seul ce qui est à l'image est reflété ; ce qu'il peut et ne peut pas refléter :
+[Éclairage avancé](/guides/rendu-3d/eclairage-avance/#ce-que-les-réflexions-écran-reflètent) ([État du projet](/projet/etat/),
+G916 à G921, G1298 à G1300).
+
+## Profondeur de champ et flou de mouvement
+
+`rd::DepthOfFieldFeature` et `rd::MotionBlurFeature` (M10 bis L2, `orosmo/renderer/camera_effects.hpp`) imitent un appareil
+photo. Ils sont éteints par défaut et ne font pas partie de `addPostEffects` : `rd::addCameraEffects` les crée tous les deux,
+**après** le TAA et **avant** `addPostEffects`.
+
+Dans l'API simple (REN-20), sans écrire `orosmo::renderer::` :
+
+```cpp
+game.setDepthOfField(5.0f, 1.4f);       // mise au point à 5 m, f/1.4, focale du champ de vision de la caméra
+game.setDepthOfField(5.0f, 2.8f, 85.0f); // la même chose avec un objectif de 85 mm
+game.setMotionBlur(0.5f);               // avant run : obturateur ouvert la moitié de l'image (180°)
+game.disableDepthOfField();             // et disableMotionBlur()
+```
+
+Ils sont éteints par défaut, réglables à tout moment (le flou de mouvement avant `run`, pour que les formes écrivent leur
+mouvement), et les valeurs hors bornes sont refusées avec un message : mise au point au-delà de 0 m, ouverture de 0,7 à 32,
+focale 0 (champ de vision) ou de 1 à 1000 mm, intensité du flou de 0 à 1. Le programme d'une `app::Application` passe par
+`Application::setDepthOfField` et `setMotionBlur` ; tout jeu accepte `--dof D,N[,F]` et `--motion-blur S`, qui l'emportent
+sur ses réglages. La démo a les mêmes options : `--dof 6,2.8` ou `--motion-blur 0.5`
+([Options de la démo](/reference/options-demo/#rendu)).
+
+```cpp
+auto post = rd::PostContext::create(context);                   // RenderContext du programme
+auto taa = rd::addTemporalAntiAliasing(renderer, *post);        // facultatif
+auto camera = rd::addCameraEffects(renderer, *post);            // rend aussi la profondeur de la scène lisible
+auto fx = rd::addPostEffects(renderer, device, shaders, pipelines, shaderDir);
+
+rd::DepthOfFieldSettings &dof = camera->depthOfField->settings();
+dof.focusDistance = 5.0f;   // mise au point à 5 m
+dof.aperture = 1.4f;        // f/1.4 : beaucoup de flou
+camera->depthOfField->setEnabled(true);
+camera->motionBlur->setEnabled(true);  // obturateur ouvert la moitié de l'image (shutter 0,5)
+```
+
+**Profondeur de champ (depth of field).** Le flou suit une lentille mince (thin lens) : un point à la distance z fait sur le
+capteur un disque, le cercle de confusion (circle of confusion), dont le diamètre vaut `A · f · |z − S| / (z · (S − f))`, avec
+la mise au point S, la focale f et la pupille A = f / N. Devant la mise au point, le premier plan flou déborde sur ce qui est
+derrière lui ; derrière, le fond se fond sans baver sur un objet net. Le flou est calculé à demi-résolution.
+
+| Option (`DepthOfFieldSettings`) | Type | Défaut | Effet |
+| --- | --- | --- | --- |
+| `focusDistance` | `float` | `10` | Distance de mise au point (m), le long de l'axe de la vue. |
+| `aperture` | `float` | `2.8` | Ouverture en f-stop (N) : plus petite, plus de flou. |
+| `focalLength` | `float` | `0` | Focale (mm). 0 : déduite du champ de vision de la caméra et de `sensorHeight`. |
+| `sensorHeight` | `float` | `24` | Hauteur du capteur (mm) ; 24 : plein format. |
+| `maxCocRadius` | `float` | `16` | Rayon de flou maximal (pixels), 1 à 64. |
+| `sampleCount` | `uint32_t` | `48` | Échantillons par pixel de demi-résolution, 8 à 128. |
+
+Comme en photo, un grand angle a beaucoup de netteté : avec un champ de vision de 70° (focale de 17 mm), même f/1.4 floute peu.
+Un champ de vision étroit (16°, soit 85 mm) ou une `focalLength` explicite donnent un flou marqué.
+
+**Flou de mouvement (motion blur).** Par objet : chaque pixel est flouté le long de son déplacement depuis l'image précédente
+(vecteurs de mouvement de la scène), multiplié par `shutter`. Un objet qui avance de 20 pixels par image laisse une traînée de
+10 pixels avec `shutter` = 0,5, centrée sur sa position. Caméra et scène immobiles : image inchangée.
+
+| Option (`MotionBlurSettings`) | Type | Défaut | Effet |
+| --- | --- | --- | --- |
+| `shutter` | `float` | `0.5` | Part de l'intervalle entre deux images où l'obturateur est ouvert (0,5 : 180°), 0 à 1. |
+| `maxBlurPixels` | `float` | `32` | Longueur maximale de la traînée (pixels), 2 à 128. |
+| `sampleCount` | `uint32_t` | `16` | Échantillons le long du mouvement, 4 à 64. |
+
+Les objets instanciés (culling CPU ou GPU) écrivent leur vecteur de mouvement depuis M10 bis L10 et sont floutés comme les autres ;
+les foules (`CrowdRenderer`) ne le sont pas encore (G1140). Le ciel n'est pas flouté par
+une rotation de la caméra (G1031).
 
 ## Ordre des effets
 
 L'ordre des passes est l'ordre d'enregistrement. `addPostEffects` enregistre : exposition automatique, bloom, tonemapping,
-étalonnage, vignettage. Enregistrez-le après les plugins qui complètent la scène (transparents, 2D dans le monde), après le
-TAA, et avant FXAA ou SMAA et l'interface (voir [Anticrénelage](/guides/rendu-3d/anticrenelage/)). La démo retire puis
+étalonnage, vignettage. L'étalonnage et le vignettage placés juste après le tonemapping sont appliqués dans sa passe : ils ne coûtent
+presque rien, tant qu'aucun plugin qui touche à la scène ne s'intercale. Enregistrez-le après les plugins qui complètent la scène (transparents, 2D dans le monde), après le
+TAA et des effets de caméra (`addCameraEffects`), et avant FXAA ou SMAA et l'interface (voir
+[Anticrénelage](/guides/rendu-3d/anticrenelage/)). La démo retire puis
 réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le dernier.
 
 ## Limites
 
-- Pas de profondeur de champ, de flou de mouvement ni de mise à l'échelle du type FSR.
-- Chaque effet qui relit la scène recopie son résultat (une copie plein écran par effet).
-- L'exposition automatique mesure toute l'image, sans pondération au centre.
+- L'agrandissement par défaut est une copie bilinéaire ; FSR1 se choisit à part ([FSR1](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net)).
+  Aucun effet ne s'exécute après la mise à l'échelle (grain de film, G1083). Une seule caméra par scène dans l'API simple : la
+  profondeur de champ est réglée pour le jeu, pas par caméra. Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
+- Sur une scène HDR, un effet remplace la scène sans recopie, et le tonemapping ajoute lui-même le bloom ; sur une scène RGBA8, chaque
+  effet qui relit la scène recopie encore son résultat (une copie plein écran par effet), sauf la profondeur de champ et, caméra immobile,
+  le flou de mouvement, qui n'écrivent que les parties floues ou en mouvement.
+- L'exposition automatique mesure l'image entière, sans pondération au centre. Elle lit un pixel sur quelques-uns, répartis régulièrement
+  (au moins 256 par côté) : l'exposition obtenue est la même à une fraction de pour cent près.
 - Pas de sortie HDR vers l'écran (PQ, scRGB).
 
 Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Anticrénelage](/guides/rendu-3d/anticrenelage/)
 - [Textures](/guides/contenus/textures/)
 - [Options de la démo](/reference/options-demo/)

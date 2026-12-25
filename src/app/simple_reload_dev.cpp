@@ -21,7 +21,9 @@ namespace app = orosmo::app;
 class ProjectBuilder final : public SceneBuilder
 {
   public:
-    explicit ProjectBuilder(app::BuildSchedulerSettings settings) : scheduler_(std::move(settings)), all_(scheduler_.settings().extensions) {}
+    explicit ProjectBuilder(app::BuildSchedulerSettings settings) : scheduler_(std::move(settings)), all_(scheduler_.settings().extensions)
+    {
+    }
 
     void watch(HotReload mode) override
     {

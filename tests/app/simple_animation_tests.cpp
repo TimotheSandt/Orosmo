@@ -3,8 +3,8 @@
 // argument (`play(e, clip, 0.2f)`) ; `if (!play(...))` reste.
 // Fondu (pose entre les deux clips), fin d'un clip joué une fois (`onEnd` une fois, pas après `stopAnimation`, pas après un
 // changement de scène ; `Stopped` pour la forme à deux cas), arrêt par nom (un nom qui ne joue pas : rien, un message en
-// debug) et `stopAnimations`, `animation`, `animationTime`, pause, modèle arrivé après `desyncStart`, niveaux de détail en phase (fondu et fin).
-// Lot 2 (couches) : `playOn` (os du clip, `.bones`), `playOver` (additif, poids), plus petite couche libre, `.layer(n)`, `play` qui
+// debug) et `stopAnimations`, `animation`, `animationTime`, pause, modèle arrivé après `desyncStart`, niveaux de détail en phase (fondu et
+// fin). Lot 2 (couches) : `playOn` (os du clip, `.bones`), `playOver` (additif, poids), plus petite couche libre, `.layer(n)`, `play` qui
 // arrête tout sauf `.keep(...)`, arrêt par nom sur toute couche, fin d'une couche (fondu de sortie, `onEnd`), chaîne dans
 // n'importe quel ordre, os inconnu, pause, niveaux de détail et `desyncStart` avec des couches.
 // API-41 : numéros des couches (0 l'animation par défaut, 1 `play`, 2 et plus `playOn` / `playOver`) : les tests du lot 2 suivent.
@@ -182,7 +182,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven39 d(backend);
             Entity arm{}, box{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 s.placeCamera({0, 1, 4}, {0, 1, 0});
                 s.ambientLight(1.0f);
@@ -215,7 +216,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(player->inTransition());
             CHECK(player->blendWeight() == doctest::Approx(0.0f));
             CHECK(angleOf(player->pose().nodes[2].rotation) == doctest::Approx(kBendAngle * bendTime).epsilon(0.02)); // same picture : bend
-            d.frames(15); // 0.25 s : half way
+            d.frames(15);                                                                                             // 0.25 s : half way
             CHECK(player->inTransition());
             CHECK(player->blendWeight() == doctest::Approx(0.5f).epsilon(0.05));
             const float elbow = angleOf(player->pose().nodes[2].rotation);    // bend fading out
@@ -241,7 +242,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-39 play once and onEnd: run once at the end, at most one picture after it ; never for a loop ; the chain in the same picture")
+    TEST_CASE(
+        "API-39 play once and onEnd: run once at the end, at most one picture after it ; never for a loop ; the chain in the same picture")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -253,21 +255,31 @@ TEST_SUITE("app/simple/gpu")
             int endedAt = -1;
             int picture = 0;
             std::vector<AnimationEnd> whys;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 arm = s.model(makeArm39());
                 looping = s.model(makeArm39());
                 // 0.5 s once (speed 2), then « twist » once, from the onEnd.
                 Probe39 *self = &s;
-                s.play(arm, "bend").speed(2.0f).onEnd([&ended, &endedAt, &picture, &arm, self] {
-                    ++ended;
-                    endedAt = picture;
-                    self->play(arm, "twist").onEnd([](AnimationEnd) {});
-                });
-                s.play(looping, "bend").loop().speed(4.0f).onEnd([&loopEnded](AnimationEnd why) {
-                    ++loopEnded;
-                    CHECK(why == AnimationEnd::Stopped);
-                });
+                s.play(arm, "bend")
+                    .speed(2.0f)
+                    .onEnd(
+                        [&ended, &endedAt, &picture, &arm, self]
+                        {
+                            ++ended;
+                            endedAt = picture;
+                            self->play(arm, "twist").onEnd([](AnimationEnd) {});
+                        });
+                s.play(looping, "bend")
+                    .loop()
+                    .speed(4.0f)
+                    .onEnd(
+                        [&loopEnded](AnimationEnd why)
+                        {
+                            ++loopEnded;
+                            CHECK(why == AnimationEnd::Stopped);
+                        });
             };
             d.start();
             Probe39 &s = d.scene();
@@ -284,7 +296,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(s.animation(arm) == "twist");
             d.frames(120); // twist ends : its onEnd (empty form) ; bend not again
             CHECK(ended == 1);
-            CHECK(loopEnded == 0); // 2 s at speed 4 : 8 turns, never an end
+            CHECK(loopEnded == 0);              // 2 s at speed 4 : 8 turns, never an end
             CHECK(s.animation(arm) == "twist"); // ended : its last pose is held
             CHECK(player->finished());
 
@@ -296,7 +308,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-39 stopAnimation by name: rest pose, at once or faded ; onEnd not run (Stopped for the second form) ; another name does nothing")
+    TEST_CASE("API-39 stopAnimation by name: rest pose, at once or faded ; onEnd not run (Stopped for the second form) ; another name does "
+              "nothing")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -306,7 +319,8 @@ TEST_SUITE("app/simple/gpu")
             Entity first{}, second{};
             int finished = 0;
             std::vector<AnimationEnd> whys;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 first = s.model(makeArm39());
                 second = s.model(makeArm39());
@@ -375,7 +389,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-39 the settings of the chain apply together in the picture of play, whatever their order ; later, loop and speed in place")
+    TEST_CASE(
+        "API-39 the settings of the chain apply together in the picture of play, whatever their order ; later, loop and speed in place")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -383,7 +398,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven39 d(backend);
             Entity a{}, b{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 a = s.model(makeArm39());
                 b = s.model(makeArm39());
@@ -436,7 +452,8 @@ TEST_SUITE("app/simple/gpu")
             Driven39 d(backend);
             int ended = 0;
             bool made = false;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 if (std::exchange(made, true))
                     return; // the scene « other » : nothing
@@ -462,7 +479,8 @@ TEST_SUITE("app/simple/gpu")
             Driven39 d(backend);
             Entity arm{};
             Animation kept;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 arm = s.model(makeArm39());
                 CHECK(s.animation(arm).empty());
@@ -517,7 +535,8 @@ TEST_SUITE("app/simple/gpu")
             Entity arm{}, stopped{};
             int ended = 0;
             std::string asked;
-            d.steps().desync = [&](Scene &scene) {
+            d.steps().desync = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 arm = s.model(file);
                 stopped = s.model(file);
@@ -555,7 +574,8 @@ TEST_SUITE("app/simple/gpu")
             Driven39 d(backend);
             Entity tree{};
             int ended = 0;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
                 tree = s.model(makeArm39(), {.position = {0.0f, 0.0f, -5.0f}});
@@ -604,7 +624,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-39 (frozen before the layers) several plays in one picture, the order of the Stopped ends, stopAnimations and a replaced handle")
+    TEST_CASE("API-39 (frozen before the layers) several plays in one picture, the order of the Stopped ends, stopAnimations and a "
+              "replaced handle")
     {
         // Règle 2 : le comportement du lot 1 que les couches (lot 2) ne doivent pas changer pour un jeu qui ne s'en sert pas.
         REQUIRE_GPU_ALLOWED();
@@ -613,7 +634,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven39 d(backend);
             Entity one{}, two{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 one = s.model(makeArm39());
                 two = s.model(makeArm39());
@@ -629,7 +651,8 @@ TEST_SUITE("app/simple/gpu")
             // Ends that are not natural, said in the order they happened : the replaced « two », then the stopped « one ».
             std::vector<int> order;
             s.play(one, "bend").loop().onEnd([&order](AnimationEnd why) { order.push_back(why == AnimationEnd::Stopped ? 1 : -1); });
-            const Animation first = s.play(two, "bend").onEnd([&order](AnimationEnd why) { order.push_back(why == AnimationEnd::Stopped ? 2 : -2); });
+            const Animation first =
+                s.play(two, "bend").onEnd([&order](AnimationEnd why) { order.push_back(why == AnimationEnd::Stopped ? 2 : -2); });
             d.frames(5);
             s.play(two, "twist", 0.2f);
             CHECK(s.stopAnimation(one, "bend"));
@@ -668,7 +691,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-39 layers: playOn moves the bones of its clip only, playOver adds with a weight, the smallest free layer, stopAnimation on any layer")
+    TEST_CASE("API-39 layers: playOn moves the bones of its clip only, playOver adds with a weight, the smallest free layer, stopAnimation "
+              "on any layer")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -676,7 +700,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven39 d(backend);
             Entity arm{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 s.placeCamera({0, 1, 4}, {0, 1, 0});
                 arm = s.model(makeArm39());
@@ -688,7 +713,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(p != nullptr);
             d.frames(30);
 
-            // playOn : the elbow only (the bone « bend » animates), on layer 2 (API-41 : the smallest free from 2) ; the shoulder goes on with « twist ».
+            // playOn : the elbow only (the bone « bend » animates), on layer 2 (API-41 : the smallest free from 2) ; the shoulder goes on
+            // with « twist ».
             const Animation on = s.playOn(arm, "bend");
             REQUIRE(on);
             CHECK(p->layers() == std::vector<int>{2});
@@ -706,7 +732,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(s.playOver(arm, "twist", 0.5f));
             CHECK(p->layers() == std::vector<int>{2, 3});
             d.frames(12);
-            CHECK(angleOf(p->pose().nodes[1].rotation) == doctest::Approx(kTwistAngle * (p->currentTime() + 0.5f * p->layerTime(3))).epsilon(0.01));
+            CHECK(angleOf(p->pose().nodes[1].rotation) ==
+                  doctest::Approx(kTwistAngle * (p->currentTime() + 0.5f * p->layerTime(3))).epsilon(0.01));
 
             // By name, on whatever layer : « bend » (layer 2), then « twist » (the whole body and layer 3).
             CHECK(s.stopAnimation(arm, "bend"));
@@ -743,7 +770,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-39 layers: play stops every layer but .keep, .layer(n) replaces that layer only, Stopped said ; the chain in any order ; a bone it has not")
+    TEST_CASE("API-39 layers: play stops every layer but .keep, .layer(n) replaces that layer only, Stopped said ; the chain in any order "
+              "; a bone it has not")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -751,7 +779,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven39 d(backend);
             Entity arm{}, a{}, b{};
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 arm = s.model(makeArm39());
                 a = s.model(makeArm39());
@@ -837,7 +866,8 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-39 layers: a layer played once fades out at its end (onEnd Finished) ; stopAnimations stops every layer ; pause holds them")
+    TEST_CASE(
+        "API-39 layers: a layer played once fades out at its end (onEnd Finished) ; stopAnimations stops every layer ; pause holds them")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -846,7 +876,8 @@ TEST_SUITE("app/simple/gpu")
             Driven39 d(backend);
             Entity arm{};
             int ended = 0;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 arm = s.model(makeArm39());
                 s.play(arm, "twist").loop();
@@ -906,14 +937,16 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(orosmo::assets::saveGltf(makeArm39(), file).has_value());
             Entity tree{}, late{};
             std::string asked;
-            d.steps().start = [&](Scene &scene) {
+            d.steps().start = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
                 tree = s.model(makeArm39(), {.position = {0.0f, 0.0f, -5.0f}});
                 CHECK(s.setLod(tree, {{mesh(makeArm39()), 2.0f}}));
                 CHECK(s.play(tree, "twist").loop());
             };
-            d.steps().desync = [&](Scene &scene) {
+            d.steps().desync = [&](Scene &scene)
+            {
                 Probe39 &s = static_cast<Probe39 &>(scene);
                 late = s.model(file);
                 CHECK(static_cast<bool>(s.playOn(late, "bend").layer(2).loop()));

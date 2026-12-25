@@ -17,8 +17,8 @@ namespace orosmo::anim
 
 struct PoseBoundsPart
 {
-    int node = -1;       // nœud dont la matrice monde pose la boîte (os, ou nœud non skinné)
-    renderer::Aabb box;  // repère de ce nœud au repos
+    int node = -1;      // nœud dont la matrice monde pose la boîte (os, ou nœud non skinné)
+    renderer::Aabb box; // repère de ce nœud au repos
     // Somme des poids des sommets de la partie (os seulement), bornée : le skinning ne divise pas par elle (un import qui ne garde
     // que quatre influences sans renormaliser donne une somme < 1) : le sommet déformé est la somme × le mélange, dans le repère
     // du nœud du maillage `meshNode` (palette `jointPalette(…, meshNode)` d'AnimatedModel). 1 et 1 : poids normalisés.

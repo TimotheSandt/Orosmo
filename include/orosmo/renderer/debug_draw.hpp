@@ -28,9 +28,9 @@ class DebugDraw
     bool depthTest() const noexcept { return depthTest_; }
 
     void line(const glm::vec3 &a, const glm::vec3 &b, const glm::vec4 &color);
-    void box(const glm::vec3 &min, const glm::vec3 &max, const glm::vec4 &color);   // 12 arêtes
+    void box(const glm::vec3 &min, const glm::vec3 &max, const glm::vec4 &color);                  // 12 arêtes
     void sphere(const glm::vec3 &center, float radius, const glm::vec4 &color, int segments = 24); // trois grands cercles
-    void axes(const glm::mat4 &transform, float size);                                // X rouge, Y vert, Z bleu
+    void axes(const glm::mat4 &transform, float size);                                             // X rouge, Y vert, Z bleu
     void clear() noexcept { vertices_.clear(); }
 
     // 7 flottants par sommet (position x, y, z, couleur r, g, b, a), 2 sommets par segment.

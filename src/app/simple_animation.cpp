@@ -52,9 +52,12 @@ const char *callOf(detail::PlayKind kind)
 {
     switch (kind)
     {
-        case detail::PlayKind::Body: return "play";
-        case detail::PlayKind::On: return "playOn";
-        case detail::PlayKind::Over: return "playOver";
+        case detail::PlayKind::Body:
+            return "play";
+        case detail::PlayKind::On:
+            return "playOn";
+        case detail::PlayKind::Over:
+            return "playOver";
     }
     return "play";
 }
@@ -177,10 +180,12 @@ Animation Animation::onEnd(std::function<void()> code) const
 {
     if (!code)
         return onEnd(std::function<void(AnimationEnd)>{});
-    return onEnd([code = std::move(code)](AnimationEnd why) {
-        if (why == AnimationEnd::Finished)
-            code();
-    });
+    return onEnd(
+        [code = std::move(code)](AnimationEnd why)
+        {
+            if (why == AnimationEnd::Finished)
+                code();
+        });
 }
 
 Animation Animation::onEnd(std::function<void(AnimationEnd why)> code) const
@@ -266,8 +271,8 @@ Animation Animation::bones(std::vector<std::string> bones) const
         // A bone the model has not : the play is undone (as a clip it has not), false.
         const detail::Players models = s->players(play->model);
         for (const std::string &bone : bones)
-            if (models.own != nullptr &&
-                std::ranges::none_of(models.own->model().nodes, [&bone](const orosmo::assets::NodeData &node) { return node.name == bone; }))
+            if (models.own != nullptr && std::ranges::none_of(models.own->model().nodes,
+                                                              [&bone](const orosmo::assets::NodeData &node) { return node.name == bone; }))
             {
                 LOG_WARNING(callOf(play->kind), " ", play->clip, ": Animation::bones: no bone named '", bone, "' (the play is undone)");
                 s->redo(*play, true, "Animation::bones");
@@ -352,7 +357,7 @@ Animation Scene::startPlay(Entity entity, const std::string &clip, float fadeSec
     next.weight = weight;
     next.waiting = waiting;
     const std::uint64_t id = next.id;
-    detail::Play &slot = all.byId[id] = std::move(next);
+    detail::Play &slot = all.add(id, std::move(next));
     if (waiting)
     {
         // API-32 : made when the model arrives, with what the chain set meanwhile.
@@ -392,7 +397,8 @@ void Scene::arrive(Entity entity, std::uint64_t id)
     if (models.own == nullptr || models.own->clipIndex(play.clip) < 0)
     {
         LOG_WARNING(std::string(callOf(play.kind)) + " " + play.clip + ": " +
-                    (models.own == nullptr ? std::string("this object is not a model of this scene") : "AnimatedModel::play: no clip named '" + play.clip + "'"));
+                    (models.own == nullptr ? std::string("this object is not a model of this scene")
+                                           : "AnimatedModel::play: no clip named '" + play.clip + "'"));
         all.stopped(play);
         all.byId.erase(found);
         return;
@@ -419,7 +425,8 @@ bool Scene::makePlay(detail::Play &play)
     const int layer = body ? (play.layer < 0 ? 1 : play.layer) : (play.layer >= 2 ? play.layer : lead->freeLayer(2));
     const int engine = engineOf(layer);
     if (layer == 1)
-        if (const auto found = all.defaults.find(keyOf(play.model)); found != all.defaults.end() && all.body(keyOf(play.model), play.id) == nullptr)
+        if (const auto found = all.defaults.find(keyOf(play.model));
+            found != all.defaults.end() && all.body(keyOf(play.model), play.id) == nullptr)
             if (lead->current() == found->second.clip) // API-41 : the default animation showed : paused where it is
                 found->second.time = lead->currentTime();
     an::LayerOptions options;
@@ -451,16 +458,17 @@ bool Scene::makePlay(detail::Play &play)
     follow(models, *lead);
     play.placed = layer;
     // The earlier plays of the model it takes the place of : said `Stopped` at the next delivery (unless its chain changes it).
-    for (auto &[id, other] : all.byId)
-    {
-        if (id >= play.id || other.replacedBy != 0 || other.waiting || keyOf(other.model) != keyOf(play.model))
-            continue;
-        if (other.placed == layer || (whole && other.placed >= 2 && !contains(play.keep, other.clip)))
-        {
-            other.replacedBy = play.id;
-            other.order = ++all.order;
-        }
-    }
+    all.each(keyOf(play.model),
+             [&](std::uint64_t id, detail::Play &other)
+             {
+                 if (id >= play.id || other.replacedBy != 0 || other.waiting)
+                     return;
+                 if (other.placed == layer || (whole && other.placed >= 2 && !contains(play.keep, other.clip)))
+                 {
+                     other.replacedBy = play.id;
+                     other.order = ++all.order;
+                 }
+             });
     return true;
 }
 
@@ -492,12 +500,15 @@ void Scene::redo(detail::Play &play, bool drop, const char *call)
     const std::uint64_t model = keyOf(play.model);
     const std::uint64_t from = play.id;
     // What this play and the later ones of its picture did to the others is undone ; the model shows what it showed before it.
-    for (auto &[id, other] : all.byId)
-        if (keyOf(other.model) == model && other.replacedBy >= from)
-        {
-            other.replacedBy = 0;
-            other.order = 0;
-        }
+    all.each(model,
+             [from](std::uint64_t, detail::Play &other)
+             {
+                 if (other.replacedBy >= from)
+                 {
+                     other.replacedBy = 0;
+                     other.order = 0;
+                 }
+             });
     const detail::Players models = players(play.model);
     an::AnimatedModel *lead = pick(models, play.clip);
     if (lead == nullptr)
@@ -506,9 +517,12 @@ void Scene::redo(detail::Play &play, bool drop, const char *call)
         LOG_WARNING(call, ": ", back.error().message);
     follow(models, *lead);
     std::vector<std::uint64_t> again;
-    for (const auto &[id, other] : all.byId)
-        if (id >= from && keyOf(other.model) == model && !other.waiting && freshPlay(other) && !(drop && id == from))
-            again.push_back(id);
+    all.each(model,
+             [&](std::uint64_t id, const detail::Play &other)
+             {
+                 if (id >= from && !other.waiting && freshPlay(other) && !(drop && id == from))
+                     again.push_back(id);
+             });
     if (drop)
     {
         all.stopped(play);
@@ -536,10 +550,11 @@ bool Scene::stopAnimation(Entity entity, const std::string &clip, float fadeSeco
     }
     detail::Plays &all = plays();
     const std::uint64_t key = keyOf(entity);
-    const auto notPlaying = [&] {
+    const auto notPlaying = [&]
+    {
         if (game_->build() == GameBuild::Debug)
-            LOG_INFO("stopAnimation: the model does not play \"", clip, "\" (", animation(entity).empty() ? std::string("nothing") : "\"" + animation(entity) + "\"",
-                     ") : nothing done");
+            LOG_INFO("stopAnimation: the model does not play \"", clip, "\" (",
+                     animation(entity).empty() ? std::string("nothing") : "\"" + animation(entity) + "\"", ") : nothing done");
         return false;
     };
     const auto named = all.defaults.find(key);
@@ -548,7 +563,8 @@ bool Scene::stopAnimation(Entity entity, const std::string &clip, float fadeSeco
     {
         if (defaultNamed)
             all.defaults.erase(named);
-        if (all.stopIf(key, [&clip](const detail::Play &p) { return p.waiting && p.replacedBy == 0 && p.clip == clip; }) == 0 && !defaultNamed)
+        if (all.stopIf(key, [&clip](const detail::Play &p) { return p.waiting && p.replacedBy == 0 && p.clip == clip; }) == 0 &&
+            !defaultNamed)
             return notPlaying();
         return true;
     }
@@ -760,13 +776,13 @@ void Scene::collectAnimationEnds(std::vector<std::pair<std::function<void(Animat
         ends.emplace_back(std::move(code), why);
     // Those played to their end, in the order of their play. Lot 2 : a layer from 2 then fades out over the fade of its play
     // and is free again. API-41 : the whole body (layer 1) is settled after the rules of `playWhile` (`settleEnded`).
-    const auto settled = [&all](std::uint64_t model) {
-        return all.defaults.contains(model) || all.endPose(model) == AnimationEndPose::RestPose || all.hasRules(model);
-    };
+    const auto settled = [&all](std::uint64_t model)
+    { return all.defaults.contains(model) || all.endPose(model) == AnimationEndPose::RestPose || all.hasRules(model); };
     std::vector<std::uint64_t> finished;
     for (auto &[id, play] : all.byId)
     {
-        if (play.ended || play.waiting || play.options.loop != an::LoopMode::kOnce || (play.placed == 1 && !play.onEnd && !settled(keyOf(play.model))))
+        if (play.ended || play.waiting || play.options.loop != an::LoopMode::kOnce ||
+            (play.placed == 1 && !play.onEnd && !settled(keyOf(play.model))))
             continue;
         const an::AnimatedModel *lead = playingOn(players(play.model), engineOf(play.placed), play.clip);
         if (lead != nullptr && lead->layerFinished(engineOf(play.placed)))
@@ -874,23 +890,26 @@ bool Scene::setDefaultAnimation(Entity entity, const std::string &clip, float fa
             return had;
         }
         all.defaults[key] = detail::Default{.clip = clip, .fade = fadeSeconds, .time = 0.0f, .arrived = false};
-        (void)later(entity, [entity, clip](Scene &s) {
-            detail::Plays &plays = s.plays();
-            const auto asked = plays.defaults.find(keyOf(entity));
-            if (asked == plays.defaults.end() || asked->second.arrived || asked->second.clip != clip)
-                return; // removed or changed meanwhile
-            const detail::Players models = s.players(entity);
-            if (models.own == nullptr || models.own->clipIndex(clip) < 0)
-            {
-                LOG_WARNING("setDefaultAnimation " + clip + ": " +
-                            (models.own == nullptr ? std::string("this object is not a model of this scene") : "no clip named '" + clip + "'"));
-                plays.defaults.erase(asked);
-                return;
-            }
-            asked->second.arrived = true;
-            if (plays.body(keyOf(entity)) == nullptr)
-                s.showDefault(entity);
-        });
+        (void)later(entity,
+                    [entity, clip](Scene &s)
+                    {
+                        detail::Plays &plays = s.plays();
+                        const auto asked = plays.defaults.find(keyOf(entity));
+                        if (asked == plays.defaults.end() || asked->second.arrived || asked->second.clip != clip)
+                            return; // removed or changed meanwhile
+                        const detail::Players models = s.players(entity);
+                        if (models.own == nullptr || models.own->clipIndex(clip) < 0)
+                        {
+                            LOG_WARNING("setDefaultAnimation " + clip + ": " +
+                                        (models.own == nullptr ? std::string("this object is not a model of this scene")
+                                                               : "no clip named '" + clip + "'"));
+                            plays.defaults.erase(asked);
+                            return;
+                        }
+                        asked->second.arrived = true;
+                        if (plays.body(keyOf(entity)) == nullptr)
+                            s.showDefault(entity);
+                    });
         return true;
     }
     const detail::Players models = players(entity);
@@ -923,12 +942,14 @@ bool Scene::setDefaultAnimation(Entity entity, const std::string &clip, float fa
     if (found != all.defaults.end() && found->second.clip == clip && found->second.arrived)
         return true; // the same : nothing changes
     all.defaults[key] = detail::Default{.clip = clip, .fade = fadeSeconds, .time = 0.0f, .arrived = true};
-    const auto heldEnd = [&models](const detail::Play &play) {
+    const auto heldEnd = [&models](const detail::Play &play)
+    {
         // Ended, its last pose held : said (`ended`), or not looked at (no `onEnd`, nothing to settle at its end).
         if (play.ended)
             return true;
         const an::AnimatedModel *lead = leading(models);
-        return !play.onEnd && play.options.loop == an::LoopMode::kOnce && lead != nullptr && lead->current() == play.clip && lead->finished();
+        return !play.onEnd && play.options.loop == an::LoopMode::kOnce && lead != nullptr && lead->current() == play.clip &&
+               lead->finished();
     };
     if (cover != nullptr && heldEnd(*cover))
     {
@@ -1111,7 +1132,8 @@ bool Scene::askRules(const std::function<bool()> &attached)
     detail::Plays &all = plays();
     // The models to look at : those with rules, and those that play the clip of a rule gone (stopped, or a reload).
     std::vector<Entity> models;
-    const auto add = [&models](Entity model) {
+    const auto add = [&models](Entity model)
+    {
         if (std::ranges::none_of(models, [model](Entity m) { return keyOf(m) == keyOf(model); }))
             models.push_back(model);
     };
@@ -1125,7 +1147,8 @@ bool Scene::askRules(const std::function<bool()> &attached)
         const std::uint64_t key = keyOf(model);
         if (waitingFor(model) != nullptr || !activeOf(model) || animationPaused(model))
             continue; // waiting for its file, inactive (`setActive(false)`), paused, or gone : not asked
-        const auto explicitPlay = [&all, key] {
+        const auto explicitPlay = [&all, key]
+        {
             const detail::Play *body = all.body(key);
             return body != nullptr && !body->fromRule && !body->ended;
         };
@@ -1142,7 +1165,7 @@ bool Scene::askRules(const std::function<bool()> &attached)
         {
             const detail::Rule *rule = all.rule(id);
             if (rule == nullptr)
-                continue; // removed by a condition asked before
+                continue;                                            // removed by a condition asked before
             const std::function<bool()> condition = rule->condition; // a copy : the code may add or remove rules
             const bool yes = condition();
             if (!attached())
@@ -1206,7 +1229,7 @@ bool Scene::askRules(const std::function<bool()> &attached)
         next.rule = winner;
         next.fromRule = true;
         const std::uint64_t id = next.id;
-        detail::Play &slot = all.byId[id] = std::move(next);
+        detail::Play &slot = all.add(id, std::move(next));
         if (!makePlay(slot))
         {
             all.byId.erase(id);

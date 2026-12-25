@@ -33,7 +33,8 @@ bool close(const glm::vec3 &a, const glm::vec3 &b, float tolerance)
 }
 
 // Hémisphère `bright` (direction de `axis` positive) à `value`, le reste à `other`.
-rd::EquirectImage halfSphere(const glm::vec3 &axis, const glm::vec3 &value, const glm::vec3 &other, std::uint32_t w = 64, std::uint32_t h = 32)
+rd::EquirectImage halfSphere(const glm::vec3 &axis, const glm::vec3 &value, const glm::vec3 &other, std::uint32_t w = 64,
+                             std::uint32_t h = 32)
 {
     rd::EquirectImage image;
     image.width = w;
@@ -296,7 +297,7 @@ TEST_SUITE("renderer/ibl")
             CHECK(ibl.gpuBlock().probePositions[0] == glm::vec4(16777216.0f, 2.0f, -1.5f, 0.25f)); // avant la première image
             rd::FrameData frame;
             frame.cameraWorldHigh = {16777216.0f, 0.0f, 0.0f, 0.0f}; // rendu relatif : origine = caméra
-            frame.cameraWorldLow = {0.5f, 0.0f, 0.0f, 0.0f};           // partie basse perdue par une somme en float
+            frame.cameraWorldLow = {0.5f, 0.0f, 0.0f, 0.0f};         // partie basse perdue par une somme en float
             REQUIRE(ibl.prepare(frame).has_value());
             CHECK(ibl.gpuBlock().probePositions[0] == glm::vec4(-0.5f, 2.0f, -1.5f, 0.25f));
             frame.cameraWorldLow = glm::vec4(0.0f);
@@ -415,7 +416,8 @@ TEST_SUITE("renderer/ibl")
             {
                 REQUIRE(scene.ibl->setEnvironment(rd::uniformEquirect(glm::vec3(0.0f))).has_value());
                 rd::ProbeSet probes;
-                REQUIRE(probes.add({.position = {0, 0, -1}, .radius = 20.0f, .irradiance = rd::ShIrradiance::uniform({1, 0, 0})}).has_value());
+                REQUIRE(
+                    probes.add({.position = {0, 0, -1}, .radius = 20.0f, .irradiance = rd::ShIrradiance::uniform({1, 0, 0})}).has_value());
                 scene.ibl->setProbes(probes);
                 const auto px = scene.render(0.0f, 1.0f, "probe");
                 INFO("pixel ", int(px[0]), " ", int(px[1]));
@@ -431,8 +433,9 @@ TEST_SUITE("renderer/ibl")
                 REQUIRE(scene.ibl->setEnvironment(rd::uniformEquirect(glm::vec3(0.0f))).has_value());
                 const glm::vec3 far(16777216.0f, 0.0f, 0.0f);
                 rd::ProbeSet probes;
-                REQUIRE(probes.add({.position = far + glm::vec3(0, 0, -1), .radius = 0.25f, .irradiance = rd::ShIrradiance::uniform({1, 0, 0})})
-                            .has_value());
+                REQUIRE(
+                    probes.add({.position = far + glm::vec3(0, 0, -1), .radius = 0.25f, .irradiance = rd::ShIrradiance::uniform({1, 0, 0})})
+                        .has_value());
                 scene.ibl->setProbes(probes);
                 const auto px = scene.render(0.0f, 1.0f, "far", far, {{4, 4}, {7, 4}});
                 INFO("centre ", int(px[0][0]), " edge ", int(px[1][0]));

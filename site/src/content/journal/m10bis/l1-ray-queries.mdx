@@ -1,0 +1,51 @@
+---
+title: "M10 bis · L1 : ray tracing matériel (ray queries)"
+description: "Lot L1 du jalon M10 bis : le moteur donne accès au ray tracing matériel sous Vulkan via les ray queries, avec structures d'accélération BLAS et TLAS gérées par le RHI."
+jalon: M10 bis
+lot: L1
+libelle: "L1 · Ray tracing matériel"
+ordre: 1
+etat: fusionné
+maj: 2026-12-11
+---
+
+Lot fusionné dans `milestone/M10bis` (PR #96). Ce lot ne modifie pas encore l'image affichée : il ajoute la brique matérielle dans la couche graphique (RHI).
+
+## Ce qui change
+
+Orosmo donne maintenant accès au **ray tracing matériel** (*hardware ray tracing*). Depuis un shader de calcul (*compute shader*) ou un shader de fragment (*fragment shader*), le GPU peut lancer un rayon directement dans la scène grâce aux *ray queries* (`GL_EXT_ray_query`, comme dans les moteurs modernes tels qu'Unreal ou Unity).
+
+Pour que ces rayons soient lancés rapidement sans tester chaque triangle un par un, la scène est décrite sur deux niveaux, les structures d'accélération (*acceleration structures*) :
+
+- les **BLAS** (*bottom-level acceleration structures*) contiennent les triangles d'un maillage ;
+- la **TLAS** (*top-level acceleration structure*) place des copies de ces BLAS dans le monde, chacune avec sa matrice de transformation, un identifiant sur 24 bits et un masque sur 8 bits.
+
+La couche graphique (RHI) se charge de construire et mettre à jour ces structures, de poser les barrières de synchronisation et de gérer la mémoire de travail temporaire (*scratch buffer*).
+
+## Comment s'en servir
+
+L'application les demande à la création du périphérique (`DeviceDesc::enableRayQuery = true`), puis lit `Capabilities::rayQuery` (et `Capabilities::accelerationStructure`) pour savoir si elles sont là. Côté shader, l'extension GLSL est activée pour interroger la TLAS :
+
+```glsl
+#extension GL_EXT_ray_query : require
+```
+
+Si la carte graphique le permet sous Vulkan, les capacités sont vraies ; sinon, et sous OpenGL et Metal, elles restent fausses et les fonctions rendent une erreur `kUnsupported`, sans plantage. Sur le pilote logiciel lavapipe en vecteurs de 128 bits (Mesa avant 26.3), la construction des structures plante dans le pilote : les tests correspondants y sont sautés (G1095).
+
+## Avant et après
+
+Tant qu'aucune passe n'utilise le ray tracing, rien ne change à l'écran ni dans les performances.
+
+Un test dédié vérifie l'exactitude du tracé en tirant **3 200 rayons** sur des cubes, des sphères et des copies tournées et mises à l'échelle :
+
+- chaque impact (distance, instance touchée, triangle et coordonnées barycentriques) est comparé à un calcul de référence fait sur le processeur (CPU) ;
+- le même contrôle est rejoué après avoir déplacé des objets dans la TLAS ;
+- des rayons d'ombre sont ensuite lancés depuis un shader de fragment.
+
+L'ensemble passe sur l'Intel Arc comme sur *lavapipe* (implémentation logicielle de Vulkan sur CPU) en vecteurs de 256 bits, sans aucun message de la couche de validation Vulkan. Sur lavapipe en vecteurs de 128 bits (Mesa avant 26.3), ces tests sont sautés (G1095, voir plus haut).
+
+## Limites et suite
+
+- Disponible uniquement sous **Vulkan** lorsque le matériel et le pilote le supportent ; **OpenGL** et **Metal** refusent proprement la fonctionnalité.
+- Aucun effet visible dans le moteur n'exploite encore ces rayons à ce stade.
+- **Prochaine étape (lot L7)** : un tracé logiciel sur GPU (*software ray tracing*) pour offrir la même capacité sur les machines dépourvues de ray tracing matériel.

@@ -188,7 +188,8 @@ bool LightmapData::consistent() const noexcept
     {
         return false;
     }
-    return std::ranges::all_of(objects, [this](const LightmapObject &object) { return object.page < pageCount && finite(object.scaleOffset); });
+    return std::ranges::all_of(objects,
+                               [this](const LightmapObject &object) { return object.page < pageCount && finite(object.scaleOffset); });
 }
 
 std::span<const std::uint16_t> LightmapData::page(std::uint32_t page) const noexcept
@@ -248,7 +249,8 @@ void appendLightmapTriangles(LightmapScene &scene, const LightmapAtlasInstance &
     }
 }
 
-core::Result<LightmapData> bakeLightmaps(LightmapBakeInput input, LightmapTracer &tracer, core::TaskSystem *tasks, LightmapBakeReport *report)
+core::Result<LightmapData> bakeLightmaps(LightmapBakeInput input, LightmapTracer &tracer, core::TaskSystem *tasks,
+                                         LightmapBakeReport *report)
 {
     if (input.instances.empty())
     {
@@ -271,8 +273,8 @@ core::Result<LightmapData> bakeLightmaps(LightmapBakeInput input, LightmapTracer
     if (atlas->pageCount > kMaxLightmapPages)
     {
         return makeError(ErrorCode::kOutOfRange, "bakeLightmaps: " + std::to_string(atlas->pageCount) + " lightmap pages of " +
-                                                     std::to_string(atlas->pageSize) + " texels, more than " + std::to_string(kMaxLightmapPages) +
-                                                     " (lower texelsPerUnit or raise maxAtlasSize)");
+                                                     std::to_string(atlas->pageSize) + " texels, more than " +
+                                                     std::to_string(kMaxLightmapPages) + " (lower texelsPerUnit or raise maxAtlasSize)");
     }
     auto gbuffer = rasterizeLightmapGBuffer(input.instances, *atlas, input.gbuffer, tasks);
     if (!gbuffer)
@@ -281,7 +283,7 @@ core::Result<LightmapData> bakeLightmaps(LightmapBakeInput input, LightmapTracer
     }
 
     // Lumières cuites (Baked et Mixed), dans leur ordre ; les Realtime sont retirées.
-    std::vector<LightmapLight> baked; // direct et rebonds
+    std::vector<LightmapLight> baked;  // direct et rebonds
     std::vector<LightmapLight> cooked; // toutes celles qui rebondissent (Baked puis Mixed gardent leur ordre d'origine)
     bool mixed = false;
     for (std::size_t i = 0; i < input.scene.lights.size(); ++i)
@@ -308,8 +310,9 @@ core::Result<LightmapData> bakeLightmaps(LightmapBakeInput input, LightmapTracer
     std::vector<float> variance(count);
     std::vector<std::uint8_t> validity(count);
     input.scene.lights = std::move(cooked);
-    if (auto traced = tracer.bake(input.scene, gbuffer->points, input.settings,
-                                  LightmapBakeTargets{.radiance = radiance, .validity = validity, .indirect = indirect, .indirectVariance = variance});
+    if (auto traced = tracer.bake(
+            input.scene, gbuffer->points, input.settings,
+            LightmapBakeTargets{.radiance = radiance, .validity = validity, .indirect = indirect, .indirectVariance = variance});
         !traced)
     {
         return std::unexpected(traced.error());

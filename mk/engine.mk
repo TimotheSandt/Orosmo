@@ -24,6 +24,7 @@
 #       tools/      — CUI precompiler
 #       VERSION     — engine version (x.y.z)
 #       LICENSE     — Apache-2.0 (the engine's licence; third-party licences are in deps/licenses/)
+#       THIRD_PARTY_NOTICES.md — notices of third-party code ported into the engine (AMD FSR1, MIT)
 #
 # ── orosmo tool (make engine-tool) ───────────────────────────────────────────
 #   dist/orosmo-<platform>[.exe]  — scaffolding tool (orosmo init/update)
@@ -180,7 +181,7 @@ Scene_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/scene      -type f \( -name
 Sim_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/sim        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 App_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/app        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 Audio_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/audio      -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
-ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/ThirdParty -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
+ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/third_party -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 
 obj_from_src = \
     $(patsubst $(LIBRARIES_SRC_DIR)/%.cpp,$(OBJ_DIR_TYPE)/Libraries/%.o,$(filter %.cpp,$(1))) \
@@ -374,10 +375,12 @@ $(LIB_AUDIO): $(Audio_OBJS) mk/engine.mk
 	$(ORS_Q)$(AR) rcs $@ $(Audio_OBJS)
 	$(ors_end)
 
-$(LIB_THIRDPARTY): $(ThirdParty_OBJS)
+# Archive recréée (rm) : `ar rcs` garderait les objets renommés (Cgltf.o, StbImage.o avant src/third_party/).
+$(LIB_THIRDPARTY): $(ThirdParty_OBJS) mk/engine.mk
 	@mkdir -p "$(dir $@)"
+	$(ORS_Q)rm -f $@
 	$(call ors_link,AR [$(BUILD_TYPE)])
-	$(ORS_Q)$(AR) rcs $@ $^
+	$(ORS_Q)$(AR) rcs $@ $(ThirdParty_OBJS)
 	$(ors_end)
 
 # ── Compilation rules ─────────────────────────────────────────────────────────
@@ -397,9 +400,10 @@ $(OBJ_DIR_TYPE)/Libraries/%.o: $(LIBRARIES_SRC_DIR)/%.c
 # cui is built as part of the normal engine build (engine-tool is separate to
 # avoid circular deps: engine-tool embeds the dist zip which requires dist).
 
-$(CUI_EXE): $(TOOLS_WORKSPACE) $(TOOLS_RS_SRCS)
+$(CUI_EXE): $(TOOLS_WORKSPACE) $(TOOLS_MANIFESTS) $(TOOLS_RS_SRCS)
 	CARGO_TARGET_DIR="$(abspath $(CARGO_TARGET_DIR))" \
 	    $(CARGO) build --release --manifest-path $(TOOLS_WORKSPACE) --bin cui
+	@touch -c "$@"
 
 $(_CUI_INSTALLED): $(CUI_EXE)
 ifeq ($(DETECTED_OS),Windows)
@@ -474,6 +478,7 @@ endif
 	@sh tools/package-deps.sh "$(VCPKG_INSTALLED_DIR)" "$(DIST_PKG_DIR)/deps"
 	@printf '%s\n' "$(ENGINE_VERSION)" > "$(DIST_PKG_DIR)/VERSION"
 	@cp LICENSE "$(DIST_PKG_DIR)/LICENSE"   # Apache-2.0 du moteur, à la racine du paquet
+	@cp THIRD_PARTY_NOTICES.md "$(DIST_PKG_DIR)/THIRD_PARTY_NOTICES.md"   # code tiers porté dans le moteur (FSR1, MIT)
 	@echo "Engine package ready: $(DIST_PKG_DIR)/"
 
 # ── zip helper ────────────────────────────────────────────────────────────────
@@ -528,7 +533,7 @@ $(ENGINE_INIT_EXE): $(TOOLS_WORKSPACE) $(TOOLS_MANIFESTS) $(TOOLS_RS_SRCS) $(TOO
 	ENGINE_HOMEPAGE="$(ENGINE_HOMEPAGE)" \
 	CARGO_TARGET_DIR="$(abspath $(CARGO_TARGET_DIR))" \
 	    $(CARGO) build --release --manifest-path $(TOOLS_WORKSPACE) --bin orosmo
-	@touch "$@"
+	@touch -c "$@"
 	@echo "Built: $(ENGINE_INIT_EXE)"
 
 $(ENGINE_TOOL_EXE): $(ENGINE_INIT_EXE)
@@ -636,13 +641,20 @@ endif
 
 .PHONY: install install-deps search
 
+# An install made before 2026-12-11 has include/glm as a link to apt's glm: vcpkg would write through it (a folder of root), fail,
+# and still record glm as installed. The link goes first (G892).
 install install-deps:
+	@if [ -L "$(VCPKG_INSTALLED_ROOT)/$(VCPKG_TRIPLET)/include/glm" ]; then rm -f "$(VCPKG_INSTALLED_ROOT)/$(VCPKG_TRIPLET)/include/glm"; fi
 	@if [ -z "$(_INSTALL_ARGS)" ]; then \
 	    $(VCPKG) install \
 	        --triplet=$(VCPKG_TRIPLET) \
 	        --x-manifest-root=. \
 	        --x-install-root=$(VCPKG_INSTALLED_ROOT) \
-	        --no-print-usage; \
+	        --no-print-usage || exit 1; \
+	    if [ ! -f "$(VCPKG_INSTALLED_ROOT)/$(VCPKG_TRIPLET)/include/glm/glm.hpp" ]; then \
+	        echo "glm is recorded as installed but its files are missing: remove $(VCPKG_INSTALLED_ROOT) (generated) and run this again" >&2; \
+	        exit 1; \
+	    fi; \
 	else \
 	    [ -f vcpkg.json ] || printf '{\n  "name": "engine",\n  "version": "0.1.0",\n  "dependencies": []\n}\n' > vcpkg.json; \
 	    LIBDIR="$(VCPKG_INSTALLED_DIR)/lib"; \

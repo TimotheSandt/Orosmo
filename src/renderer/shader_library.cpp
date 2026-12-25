@@ -33,7 +33,8 @@ void ShaderProgram::mergeReflection()
     {
         for (const rhi::ReflectedBinding &b : stage.bindings)
         {
-            const bool known = std::ranges::any_of(merged.bindings, [&](const rhi::ReflectedBinding &m) { return m.set == b.set && m.binding == b.binding; });
+            const bool known = std::ranges::any_of(merged.bindings, [&](const rhi::ReflectedBinding &m)
+                                                   { return m.set == b.set && m.binding == b.binding; });
             if (!known)
             {
                 merged.bindings.push_back(b);
@@ -84,9 +85,9 @@ core::Result<> ShaderProgram::setStages(std::vector<StageUpdate> updates)
                     if (a.set == b.set && a.binding == b.binding && a.type != b.type)
                     {
                         destroyCandidates();
-                        return makeError(ErrorCode::kInvalidArgument, name_ + ": (set " + std::to_string(a.set) + ", binding " +
-                                                                          std::to_string(a.binding) + ") has a different type in two stages ('" +
-                                                                          a.name + "' and '" + b.name + "')");
+                        return makeError(ErrorCode::kInvalidArgument,
+                                         name_ + ": (set " + std::to_string(a.set) + ", binding " + std::to_string(a.binding) +
+                                             ") has a different type in two stages ('" + a.name + "' and '" + b.name + "')");
                     }
                 }
             }
@@ -96,7 +97,7 @@ core::Result<> ShaderProgram::setStages(std::vector<StageUpdate> updates)
     {
         rhi::ShaderHandle *slot = u.compiled.stage == rhi::ShaderStage::kVertex     ? &vertex_
                                   : u.compiled.stage == rhi::ShaderStage::kFragment ? &fragment_
-                                                                                   : &compute_;
+                                                                                    : &compute_;
         device_.destroy(*slot);
         *slot = u.handle;
     }
@@ -195,7 +196,8 @@ core::Result<rhi::CompiledShader> ShaderLibrary::watch(const std::shared_ptr<Sha
             {
                 reportFailure(result.error());
                 failedThisPoll_.push_back(id);
-                LOG_ERROR(1, "Shader reload failed (", changed.generic_string(), "), keeping the previous version: ", result.error().message);
+                LOG_ERROR(1, "Shader reload failed (", changed.generic_string(),
+                          "), keeping the previous version: ", result.error().message);
                 return;
             }
             auto handle = rhi::createShaderFromCompiled(device_, *result, changed.generic_string());
@@ -246,7 +248,8 @@ core::Result<ShaderProgram::StageUpdate> ShaderLibrary::compileStage(const Stage
     return ShaderProgram::StageUpdate{std::move(*compiled), *handle};
 }
 
-core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadGraphics(const std::filesystem::path &vertexFile, const std::filesystem::path &fragmentFile,
+core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadGraphics(const std::filesystem::path &vertexFile,
+                                                                         const std::filesystem::path &fragmentFile,
                                                                          const std::vector<Define> &defines)
 {
     auto program = newProgram(vertexFile.filename().generic_string() + "+" + fragmentFile.filename().generic_string());
@@ -254,6 +257,7 @@ core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadGraphics(const s
     {
         return program;
     }
+    (*program)->vertexFile_ = vertexFile;
     struct Stage
     {
         const std::filesystem::path &file;
@@ -278,7 +282,8 @@ core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadGraphics(const s
     return program;
 }
 
-core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadCompute(const std::filesystem::path &computeFile, const std::vector<Define> &defines)
+core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadCompute(const std::filesystem::path &computeFile,
+                                                                        const std::vector<Define> &defines)
 {
     auto program = newProgram(computeFile.filename().generic_string());
     if (!program)
@@ -300,8 +305,57 @@ core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::loadCompute(const st
     return program;
 }
 
+core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::sharedCompute(const std::filesystem::path &computeFile,
+                                                                          const std::vector<Define> &defines)
+{
+    auto key = std::make_pair(computeFile, defines);
+    if (const auto found = sharedCompute_.find(key); found != sharedCompute_.end())
+    {
+        return found->second;
+    }
+    auto program = loadCompute(computeFile, defines);
+    if (program)
+    {
+        sharedCompute_.emplace(std::move(key), *program);
+    }
+    return program;
+}
+
+core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::variant(const std::shared_ptr<ShaderProgram> &program, const Define &define)
+{
+    if (program == nullptr)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "ShaderLibrary::variant: no program");
+    }
+    for (const auto &[made, variant] : program->variants_)
+    {
+        if (made == define)
+        {
+            return variant;
+        }
+    }
+    const auto tracked = std::ranges::find_if(programs_, [&](const Tracked &t) { return t.id == program->id(); });
+    if (tracked == programs_.end() || tracked->sources.size() != 2 || tracked->sources[0].stage != rhi::ShaderStage::kVertex)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "ShaderLibrary::variant: '" + program->name() + "' was not loaded from a vertex and a fragment file");
+    }
+    // Copiés : `loadGraphics` ajoute à `programs_`.
+    const std::filesystem::path vertex = tracked->sources[0].file;
+    const std::filesystem::path fragment = tracked->sources[1].file;
+    std::vector<Define> defines = tracked->sources[0].defines;
+    defines.push_back(define);
+    auto made = loadGraphics(vertex, fragment, defines);
+    if (made)
+    {
+        program->variants_.emplace_back(define, *made);
+    }
+    return made;
+}
+
 core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::graphicsFromSource(const std::string &name, std::string_view vertexSource,
-                                                                               std::string_view fragmentSource, const std::vector<Define> &defines)
+                                                                               std::string_view fragmentSource,
+                                                                               const std::vector<Define> &defines)
 {
     auto program = newProgram(name);
     if (!program)
@@ -314,7 +368,8 @@ core::Result<std::shared_ptr<ShaderProgram>> ShaderLibrary::graphicsFromSource(c
         rhi::ShaderStage stage;
         const char *suffix;
     };
-    for (const Stage s : {Stage{vertexSource, rhi::ShaderStage::kVertex, ".vert"}, Stage{fragmentSource, rhi::ShaderStage::kFragment, ".frag"}})
+    for (const Stage s :
+         {Stage{vertexSource, rhi::ShaderStage::kVertex, ".vert"}, Stage{fragmentSource, rhi::ShaderStage::kFragment, ".frag"}})
     {
         const std::string stageName = name + s.suffix;
         auto compiled = cache_.compile(s.stage, s.source, options(stageName, defines));
@@ -387,7 +442,8 @@ std::size_t ShaderLibrary::pollHotReload()
             bool complete = true;
             for (const StageSource &source : tracked->sources)
             {
-                const bool present = std::ranges::any_of(pending.updates, [&](const ShaderProgram::StageUpdate &u) { return u.compiled.stage == source.stage; });
+                const bool present = std::ranges::any_of(pending.updates, [&](const ShaderProgram::StageUpdate &u)
+                                                         { return u.compiled.stage == source.stage; });
                 if (present)
                 {
                     continue;
@@ -396,7 +452,8 @@ std::size_t ShaderLibrary::pollHotReload()
                 if (!update)
                 {
                     reportFailure(update.error());
-                    LOG_ERROR(1, "Shader reload of '", program->name(), "' failed (", source.file.generic_string(), "): ", update.error().message);
+                    LOG_ERROR(1, "Shader reload of '", program->name(), "' failed (", source.file.generic_string(),
+                              "): ", update.error().message);
                     complete = false;
                     break;
                 }

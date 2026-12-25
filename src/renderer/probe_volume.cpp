@@ -243,6 +243,65 @@ glm::mat4 captureProjection(float nearPlane) noexcept
     return p;
 }
 
+std::uint32_t captureFaceMask(const Aabb &box, const glm::vec3 &position, std::uint32_t size, float nearPlane) noexcept
+{
+    // Marges : arrondi des positions calculées par le GPU (une trentaine d'unités du dernier chiffre), et accroche des sommets à la grille
+    // sous-pixel du rastériseur (1/256 de texel).
+    constexpr float kTexelSlack = 1.0f / 32.0f;
+    const glm::vec3 reach = glm::max(glm::abs(box.min), glm::abs(box.max)) + glm::abs(position);
+    const glm::vec3 slack(4e-6f * std::max({reach.x, reach.y, reach.z}));
+    const glm::vec3 lo = box.min - position - slack;
+    const glm::vec3 hi = box.max - position + slack;
+    const float half = 0.5f * static_cast<float>(size);
+    // Tranche [a, b] d'un axe de l'image, vue entre les profondeurs `from` et `to` : contient-elle le centre d'un texel ?
+    const auto coversCenter = [&](float a, float b, float from, float to)
+    {
+        // Centres en k + 0,5 : le dernier avant la fin de la tranche doit être après son début.
+        const float low = (a >= 0.0f ? a / to : a / from) * half + half - kTexelSlack - 0.5f;
+        const float high = std::min((b >= 0.0f ? b / from : b / to) * half + half + kTexelSlack, static_cast<float>(size)) - 0.5f;
+        return high >= 0.0f && static_cast<float>(static_cast<int>(high)) >= low;
+    };
+    // Cas courant, un objet petit devant sa distance : toute la boîte est dans la pyramide de la face vers laquelle est son centre.
+    {
+        const glm::vec3 center = lo + hi;
+        const glm::vec3 size3 = glm::abs(center);
+        const int axis = size3.x >= size3.y ? (size3.x >= size3.z ? 0 : 2) : (size3.y >= size3.z ? 1 : 2);
+        const bool negative = center[axis] < 0.0f;
+        const int u = (axis + 1) % 3;
+        const int v = (axis + 2) % 3;
+        const float from = negative ? -hi[axis] : lo[axis];
+        if (from >= nearPlane && std::max(-lo[u], hi[u]) <= from && std::max(-lo[v], hi[v]) <= from)
+        {
+            const float to = negative ? -lo[axis] : hi[axis];
+            return coversCenter(lo[u], hi[u], from, to) && coversCenter(lo[v], hi[v], from, to)
+                       ? 1u << (2u * static_cast<std::uint32_t>(axis) + (negative ? 1u : 0u))
+                       : 0u;
+        }
+    }
+    std::uint32_t mask = 0;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const int u = (axis + 1) % 3;
+        const int v = (axis + 2) % 3;
+        for (std::uint32_t side = 0; side < 2; ++side) // faces +axe puis -axe (captureFaceForward)
+        {
+            const float to = side == 0 ? hi[axis] : -lo[axis];
+            // Derrière la face, ou hors de sa pyramide à 90 degrés ; comptés sans branche : imprévisible.
+            const int outside = int{to < nearPlane} + int{lo[u] > to} + int{hi[u] < -to} + int{lo[v] > to} + int{hi[v] < -to};
+            if (outside != 0)
+            {
+                continue;
+            }
+            const float from = std::max(side == 0 ? lo[axis] : -hi[axis], nearPlane);
+            if (coversCenter(lo[u], hi[u], from, to) && coversCenter(lo[v], hi[v], from, to))
+            {
+                mask |= 1u << (2u * static_cast<std::uint32_t>(axis) + side);
+            }
+        }
+    }
+    return mask;
+}
+
 // ── Grille ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 core::Result<IrradianceVolumeLayout> IrradianceVolumeLayout::create(const IrradianceVolumeDesc &desc)
@@ -461,6 +520,66 @@ VolumeSample sampleIrradianceVolume(const IrradianceVolumeData &data, const glm:
     out.irradiance = sum / total;
     out.weight = volumeWeight;
     return out;
+}
+
+// ── M10 bis L12 : plusieurs grilles ─────────────────────────────────────────────────────────────────────────────────
+
+std::vector<std::uint32_t> giGridPriority(std::span<const float> minCellSizes)
+{
+    std::vector<std::uint32_t> order(minCellSizes.size());
+    for (std::uint32_t i = 0; i < order.size(); ++i)
+    {
+        order[i] = i;
+    }
+    std::ranges::stable_sort(order, [&](std::uint32_t a, std::uint32_t b) { return minCellSizes[a] < minCellSizes[b]; });
+    return order;
+}
+
+void accumulateGridSample(VolumeSample &accumulated, const VolumeSample &next) noexcept
+{
+    if (next.weight <= 0.0f)
+    {
+        return;
+    }
+    if (accumulated.weight <= 0.0f)
+    {
+        accumulated = next; // première grille : telle quelle (une seule grille = L6, octet pour octet)
+        return;
+    }
+    const float add = next.weight * (1.0f - accumulated.weight);
+    const float t = add / (accumulated.weight + add);
+    accumulated.irradiance = accumulated.irradiance + (next.irradiance - accumulated.irradiance) * t; // mix() de GLSL
+    accumulated.weight += add;
+}
+
+VolumeSample sampleIrradianceVolumes(std::span<const IrradianceVolumeData> volumes, const glm::vec3 &position, const glm::vec3 &normal,
+                                     const glm::vec3 &toEye, float normalBias, float viewBias)
+{
+    std::vector<float> cells;
+    cells.reserve(volumes.size());
+    for (const IrradianceVolumeData &v : volumes)
+    {
+        cells.push_back(v.layout.minCellSize());
+    }
+    VolumeSample out;
+    for (const std::uint32_t i : giGridPriority(cells))
+    {
+        if (out.weight >= 1.0f)
+        {
+            break;
+        }
+        const float cell = cells[i];
+        accumulateGridSample(out, sampleIrradianceVolume(volumes[i], position, normal, toEye, normalBias * cell, viewBias * cell));
+    }
+    return out;
+}
+
+glm::uvec2 giVisibilityAtlasSize(std::uint32_t probeCount) noexcept
+{
+    const std::uint32_t columns = std::min(probeCount, kGiVisibilityTilesPerRow);
+    // Quotient et reste : (probeCount + 63) / 64 déborderait près de UINT32_MAX.
+    const std::uint32_t rows = probeCount / kGiVisibilityTilesPerRow + (probeCount % kGiVisibilityTilesPerRow != 0 ? 1u : 0u);
+    return {std::max(columns, 1u) * kGiVisibilityTile, std::max(rows, 1u) * kGiVisibilityTile};
 }
 
 ProbeProjection projectProbeCapture(const ProbeCapture &capture, const SkyRadiance &sky, float maxDistance, float sharpness)

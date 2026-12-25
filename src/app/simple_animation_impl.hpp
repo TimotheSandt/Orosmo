@@ -13,6 +13,7 @@
 #include <map>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -93,17 +94,43 @@ struct Rule
 struct Plays
 {
     std::map<std::uint64_t, Play> byId; // live plays, and those replaced whose end is not said yet
+    // The plays of each model, oldest first (G1467) : a scene of a thousand characters does not look at all of them for each play.
+    // Ids of plays already erased from `byId` are dropped the next time the model is looked at.
+    std::unordered_map<std::uint64_t, std::vector<std::uint64_t>> idsOf;
+    Play &add(std::uint64_t id, Play play)
+    {
+        idsOf[keyOf(play.model)].push_back(id);
+        return byId[id] = std::move(play);
+    }
+    // `visit(id, play)` for each play of `model`, oldest first ; it must not add nor erase plays.
+    template <typename Visit> void each(std::uint64_t model, Visit visit)
+    {
+        const auto found = idsOf.find(model);
+        if (found == idsOf.end())
+            return;
+        std::erase_if(found->second,
+                      [&](std::uint64_t id)
+                      {
+                          const auto play = byId.find(id);
+                          if (play == byId.end())
+                              return true;
+                          visit(id, play->second);
+                          return false;
+                      });
+        if (found->second.empty())
+            idsOf.erase(found);
+    }
     std::uint64_t next = 0;
     std::uint64_t window = 1;
     std::uint64_t order = 0;
     // Ends that are not natural (`Stopped`) of plays already gone, said at the next delivery, by `order`.
     std::vector<std::tuple<std::uint64_t, std::function<void(AnimationEnd)>, AnimationEnd>> stoppedEnds;
     // API-41
-    std::map<std::uint64_t, Default> defaults;            // by model
-    std::map<std::uint64_t, AnimationEndPose> endPoses;   // by model ; absent : `HoldLastPose`
-    std::vector<Rule> rules;                              // in the order of declaration
+    std::map<std::uint64_t, Default> defaults;          // by model
+    std::map<std::uint64_t, AnimationEndPose> endPoses; // by model ; absent : `HoldLastPose`
+    std::vector<Rule> rules;                            // in the order of declaration
     std::uint64_t nextRule = 0;
-    std::vector<std::uint64_t> ended;                     // plays of layer 1 that ended in this picture, settled after the rules
+    std::vector<std::uint64_t> ended; // plays of layer 1 that ended in this picture, settled after the rules
 
     Rule *rule(std::uint64_t id)
     {
@@ -122,10 +149,14 @@ struct Plays
     // The live play of layer 1 of `model` (not waiting, not replaced) ; null : none (its default animation shows, if any).
     Play *body(std::uint64_t model, std::uint64_t except = 0)
     {
-        for (auto &[id, play] : byId)
-            if (id != except && keyOf(play.model) == model && play.placed == 1 && play.replacedBy == 0 && !play.waiting)
-                return &play;
-        return nullptr;
+        Play *first = nullptr;
+        each(model,
+             [&](std::uint64_t id, Play &play)
+             {
+                 if (first == nullptr && id != except && play.placed == 1 && play.replacedBy == 0 && !play.waiting)
+                     first = &play;
+             });
+        return first;
     }
     AnimationEndPose endPose(std::uint64_t model) const
     {
@@ -170,6 +201,7 @@ struct Plays
     void forget(std::uint64_t model)
     {
         (void)stopIf(model, [](const Play &) { return true; });
+        idsOf.erase(model);
         defaults.erase(model);
         endPoses.erase(model);
         std::erase_if(rules, [model](const Rule &r) { return keyOf(r.model) == model; });
@@ -177,9 +209,7 @@ struct Plays
     // A stop on the model : the chains of its plays no longer make them again (settings change them in place).
     void settle(std::uint64_t model)
     {
-        for (auto &[id, play] : byId)
-            if (keyOf(play.model) == model)
-                play.window = 0;
+        each(model, [](std::uint64_t, Play &play) { play.window = 0; });
     }
     // Reload of the scenes : no code of the old library is kept. API-41 : the rules go (their conditions are code) ; the plays
     // they made stay, without a rule : the rules set again in `reloaded()` take them over (or the next picture stops them).

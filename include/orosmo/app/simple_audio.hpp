@@ -30,13 +30,13 @@ struct AfterDestroy
 // `playSound("step.wav", {.category = "steps", .volume = 0.5f})`. The category name is read during the call.
 struct SoundOptions
 {
-    std::string_view category{};        // one made by `createSoundCategory` : it then decides the mix
-    std::optional<Mix> mix{};           // default : Effects (`playMusic` : Music)
-    float volume = 1.0f;                // 1 : as recorded
-    std::optional<bool> loop{};         // default : once (`playMusic` : again and again)
-    float fadeIn = 0.0f;                // seconds
-    float distance = 2.0f;              // placed sounds : full volume up to there (metres), half each time it doubles
-    float range = 0.0f;                 // placed sounds : silent beyond (0 : no limit)
+    std::string_view category{};                // one made by `createSoundCategory` : it then decides the mix
+    std::optional<Mix> mix{};                   // default : Effects (`playMusic` : Music)
+    float volume = 1.0f;                        // 1 : as recorded
+    std::optional<bool> loop{};                 // default : once (`playMusic` : again and again)
+    float fadeIn = 0.0f;                        // seconds
+    float distance = 2.0f;                      // placed sounds : full volume up to there (metres), half each time it doubles
+    float range = 0.0f;                         // placed sounds : silent beyond (0 : no limit)
     std::optional<AfterDestroy> afterDestroy{}; // of `playSoundOn`
 };
 // `playSoundOn("engine.wav", car, Loop)`.

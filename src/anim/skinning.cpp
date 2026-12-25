@@ -17,13 +17,6 @@ using core::makeError;
 
 namespace
 {
-struct GpuInfluence
-{
-    std::uint32_t joints[4];
-    float weights[4];
-};
-static_assert(sizeof(GpuInfluence) == 32);
-
 core::Vec3 safeNormalize(const core::Vec3 &v)
 {
     const float l = glm::length(v);
@@ -31,23 +24,31 @@ core::Vec3 safeNormalize(const core::Vec3 &v)
 }
 } // namespace
 
-std::vector<core::Mat4> jointPalette(const assets::SkinData &skin, std::span<const core::Mat4> world, int meshNode)
+void jointPalette(const assets::SkinData &skin, std::span<const core::Mat4> world, int meshNode, std::span<core::Mat4> palette)
 {
-    const core::Mat4 toMesh = meshNode >= 0 && static_cast<std::size_t>(meshNode) < world.size() ? glm::inverse(world[static_cast<std::size_t>(meshNode)])
-                                                                                                 : core::Mat4(1.0f);
-    std::vector<core::Mat4> palette(skin.joints.size(), core::Mat4(1.0f));
-    for (std::size_t j = 0; j < skin.joints.size(); ++j)
+    // Le nœud d'un maillage à peau est le plus souvent à l'origine du modèle : rien à inverser, et un produit de moins par os.
+    const bool placed =
+        meshNode >= 0 && static_cast<std::size_t>(meshNode) < world.size() && world[static_cast<std::size_t>(meshNode)] != core::Mat4(1.0f);
+    const core::Mat4 toMesh = placed ? glm::inverse(world[static_cast<std::size_t>(meshNode)]) : core::Mat4(1.0f);
+    for (std::size_t j = 0; j < skin.joints.size() && j < palette.size(); ++j)
     {
         const int node = skin.joints[j];
-        const core::Mat4 jointWorld = node >= 0 && static_cast<std::size_t>(node) < world.size() ? world[static_cast<std::size_t>(node)] : core::Mat4(1.0f);
+        const core::Mat4 jointWorld =
+            node >= 0 && static_cast<std::size_t>(node) < world.size() ? world[static_cast<std::size_t>(node)] : core::Mat4(1.0f);
         const core::Mat4 inverseBind = j < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[j] : core::Mat4(1.0f);
-        palette[j] = toMesh * jointWorld * inverseBind;
+        palette[j] = placed ? toMesh * jointWorld * inverseBind : jointWorld * inverseBind;
     }
+}
+
+std::vector<core::Mat4> jointPalette(const assets::SkinData &skin, std::span<const core::Mat4> world, int meshNode)
+{
+    std::vector<core::Mat4> palette(skin.joints.size(), core::Mat4(1.0f));
+    jointPalette(skin, world, meshNode, palette);
     return palette;
 }
 
-core::Result<std::vector<float>> skinVertices(std::span<const float> rest, std::span<const glm::u16vec4> joints, std::span<const core::Vec4> weights,
-                                              std::span<const core::Mat4> palette)
+core::Result<std::vector<float>> skinVertices(std::span<const float> rest, std::span<const glm::u16vec4> joints,
+                                              std::span<const core::Vec4> weights, std::span<const core::Mat4> palette)
 {
     constexpr std::size_t kStride = renderer::kPbrVertexFloats;
     const std::size_t count = joints.size();
@@ -91,26 +92,15 @@ bool SkinnedModel::supportedBy(const rhi::Capabilities &capabilities) noexcept
     return capabilities.compute && capabilities.maxStorageBufferBindings >= 4;
 }
 
-SkinnedModel::~SkinnedModel()
-{
-    if (device_ != nullptr)
-    {
-        for (Entry &e : entries_)
-        {
-            device_->destroy(e.group);
-        }
-    }
-}
-
 core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::ShaderLibrary &library, renderer::PipelineCache &pipelines,
-                                                const std::filesystem::path &shaderDirectory, const assets::Model &model, assets::RenderModel &render)
+                                                const std::filesystem::path &shaderDirectory, const assets::Model &model,
+                                                assets::RenderModel &render)
 {
     if (!supportedBy(device.capabilities()))
     {
         return makeError(ErrorCode::kUnsupported, "SkinnedModel: compute shaders and 4 storage buffer bindings are required");
     }
     SkinnedModel out;
-    out.device_ = &device;
     out.pipelines_ = &pipelines;
     out.render_ = &render;
     out.parents_ = nodeParents(model);
@@ -125,8 +115,7 @@ core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::S
             continue;
         }
         const assets::RenderModel::MeshSource &src = render.meshSource(item.mesh);
-        const std::optional<assets::MeshPrimitive> flat = assets::flatShaded(model.meshes[src.mesh].primitives[src.primitive]);
-        const assets::MeshPrimitive &prim = flat ? *flat : model.meshes[src.mesh].primitives[src.primitive]; // comme RenderModel
+        const assets::MeshPrimitive &prim = model.meshes[src.mesh].primitives[src.primitive];
         if (prim.joints.empty())
         {
             continue;
@@ -137,67 +126,36 @@ core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::S
         e.mesh = item.mesh;
         e.node = item.node;
         e.skin = skin;
-        e.vertexCount = static_cast<std::uint32_t>(prim.positions.size());
+        e.output = render.skinOutput(item.mesh);
         const std::string name = "skin." + model.meshes[src.mesh].name + "." + std::to_string(src.primitive);
-
-        const std::vector<float> rest = assets::pbrVertices(prim);
-        std::vector<GpuInfluence> influences(prim.joints.size());
-        for (std::size_t v = 0; v < prim.joints.size(); ++v)
+        if (e.output == nullptr || e.output->palette().size() != skinData.joints.size())
         {
-            for (int k = 0; k < 4; ++k)
+            return makeError(ErrorCode::kInvalidArgument, "SkinnedModel: " + name +
+                                                              " vertex buffer does not match its primitive (the "
+                                                              "render model was not created with `skinnable`)");
+        }
+        if (e.output->geometry().maxJoint() >= skinData.joints.size())
+        {
+            for (std::size_t v = 0; v < prim.joints.size(); ++v)
             {
-                if (prim.joints[v][k] >= skinData.joints.size())
+                for (int k = 0; k < 4; ++k)
                 {
-                    return makeError(ErrorCode::kInvalidArgument, "SkinnedModel: " + name + " vertex " + std::to_string(v) + " uses joint " +
-                                                                      std::to_string(prim.joints[v][k]) + " beyond its skin");
+                    if (prim.joints[v][k] >= skinData.joints.size())
+                    {
+                        return makeError(ErrorCode::kInvalidArgument, "SkinnedModel: " + name + " vertex " + std::to_string(v) +
+                                                                          " uses joint " + std::to_string(prim.joints[v][k]) +
+                                                                          " beyond its skin");
+                    }
                 }
-                influences[v].joints[k] = prim.joints[v][k];
-                influences[v].weights[k] = prim.weights[v][k];
             }
         }
-        const renderer::Mesh &mesh = render.mesh(item.mesh);
-        if (mesh.vertexBufferSize() != rest.size() * sizeof(float))
-        {
-            return makeError(ErrorCode::kInvalidArgument, "SkinnedModel: " + name + " vertex buffer does not match its primitive");
-        }
-        auto makeBuffer = [&](std::span<const std::byte> bytes, rhi::BufferUsage usage, const char *suffix) -> core::Result<renderer::GpuBuffer>
-        {
-            rhi::BufferDesc d;
-            d.size = bytes.size();
-            d.usage = rhi::BufferUsage::kStorage | usage;
-            d.debugName = name + suffix;
-            return renderer::GpuBuffer::create(device, d, bytes);
-        };
-        const std::vector<core::Mat4> identity(skinData.joints.size(), core::Mat4(1.0f));
-        auto restBuffer = makeBuffer(std::as_bytes(std::span(rest)), rhi::BufferUsage::kNone, ".rest");
-        auto influenceBuffer = makeBuffer(std::as_bytes(std::span(influences)), rhi::BufferUsage::kNone, ".influences");
-        auto paletteBuffer = makeBuffer(std::as_bytes(std::span(identity)), rhi::BufferUsage::kCopyDst, ".palette");
-        if (!restBuffer || !influenceBuffer || !paletteBuffer)
-        {
-            return std::unexpected(!restBuffer ? restBuffer.error() : !influenceBuffer ? influenceBuffer.error() : paletteBuffer.error());
-        }
-        e.rest = std::move(*restBuffer);
-        e.influences = std::move(*influenceBuffer);
-        e.palette = std::move(*paletteBuffer);
-        rhi::BindGroupDesc gd;
-        gd.debugName = name;
-        gd.entries.push_back({.binding = 0, .type = rhi::BindingType::kStorageBuffer, .buffer = e.rest.handle()});
-        gd.entries.push_back({.binding = 1, .type = rhi::BindingType::kStorageBuffer, .buffer = e.influences.handle()});
-        gd.entries.push_back({.binding = 2, .type = rhi::BindingType::kStorageBuffer, .buffer = e.palette.handle()});
-        gd.entries.push_back({.binding = 3, .type = rhi::BindingType::kStorageBuffer, .buffer = mesh.vertexBuffer()});
-        auto group = device.createBindGroup(gd);
-        if (!group)
-        {
-            return std::unexpected(group.error());
-        }
-        e.group = *group;
         out.entries_.push_back(std::move(e));
     }
-    // API-27 : le programme de calcul seulement s'il sert. Le charger pour un modèle sans peau (un rocher, un arbre) coûtait
-    // environ 90 ms par modèle (`loadCompute` crée un programme à chaque appel) : c'était l'essentiel du gel au début d'une scène.
+    // API-27 : le programme de calcul seulement s'il sert (pas pour un rocher, un arbre). G1460 : le même pour tous les modèles ; un
+    // programme par modèle coûtait environ 90 ms par copie d'un personnage.
     if (!out.entries_.empty())
     {
-        auto program = library.loadCompute(shaderDirectory / "skin.comp");
+        auto program = library.sharedCompute(shaderDirectory / "skin.comp");
         if (!program)
         {
             return std::unexpected(program.error());
@@ -212,48 +170,92 @@ std::size_t SkinnedModel::skinnedVertexCount() const noexcept
     std::size_t n = 0;
     for (const Entry &e : entries_)
     {
-        n += e.vertexCount;
+        n += e.output->geometry().vertexCount();
     }
     return n;
 }
 
 core::Result<> SkinnedModel::setPose(const Pose &pose)
 {
-    auto world = worldMatrices(parents_, pose);
-    if (!world)
+    if (auto r = worldMatrices(parents_, pose, world_); !r)
     {
-        return std::unexpected(world.error());
+        return r;
     }
     for (Entry &e : entries_)
     {
-        const std::vector<core::Mat4> palette = jointPalette(skins_[static_cast<std::size_t>(e.skin)], *world, e.node);
-        if (auto r = e.palette.update(0, std::as_bytes(std::span(palette))); !r)
+        const std::span<core::Mat4> palette = e.output->palette();
+        const Entry &first = entries_.front();
+        if (&e != &first && e.skin == first.skin && e.node == first.node) // même peau, même nœud (primitives d'un maillage)
         {
-            return r;
+            std::ranges::copy(first.output->palette(), palette.begin());
+        }
+        else
+        {
+            jointPalette(skins_[static_cast<std::size_t>(e.skin)], world_, e.node, palette);
+        }
+        e.output->palettePosed();
+    }
+    followBounds(false);
+    return render_->exchangeNodeMatrices(world_);
+}
+
+void SkinnedModel::followBounds(bool dispatched) const noexcept
+{
+    for (const Entry &e : entries_)
+    {
+        // Sommets remplacés par l'application (`Mesh::updateVertices`) : boîte inconnue, jusqu'au prochain calcul s'ils sont à la place de
+        // ce personnage, pour toujours si le maillage a depuis ses propres sommets.
+        renderer::Mesh &mesh = render_->mesh(e.mesh);
+        const bool own = mesh.vertexBuffer() == e.output->vertices()->handle() &&
+                         mesh.vertexOffset() == static_cast<std::int32_t>(e.output->firstVertex());
+        if (own && (dispatched || mesh.vertexBounds().valid()))
+        {
+            mesh.setDeformedBounds(e.output->bounds());
         }
     }
-    return render_->setNodeMatrices(std::move(*world));
 }
 
 core::Result<> SkinnedModel::dispatch(rhi::CommandEncoder &encoder)
 {
-    if (entries_.empty())
+    const SkinnedModel *self = this;
+    return dispatchAll(encoder, std::span(&self, 1));
+}
+
+core::Result<> SkinnedModel::dispatchAll(rhi::CommandEncoder &encoder, std::span<const SkinnedModel *const> models)
+{
+    // Un seul programme en pratique (celui de la bibliothèque du contexte) : les modèles d'une autre partent dans leur propre envoi.
+    std::vector<const renderer::SkinnedGeometry::Output *> outputs;
+    std::vector<char> done(models.size(), 0);
+    for (std::size_t first = 0; first < models.size(); ++first)
     {
-        return {};
+        if (done[first] != 0 || models[first]->entries_.empty())
+        {
+            continue;
+        }
+        const SkinnedModel &lead = *models[first];
+        outputs.clear();
+        for (std::size_t i = first; i < models.size(); ++i)
+        {
+            const SkinnedModel &model = *models[i];
+            if (done[i] != 0 || model.program_ != lead.program_ || model.pipelines_ != lead.pipelines_)
+            {
+                continue;
+            }
+            done[i] = 1;
+            for (const Entry &e : model.entries_)
+            {
+                outputs.push_back(e.output.get());
+            }
+        }
+        if (auto r = renderer::SkinnedGeometry::dispatch(encoder, *lead.pipelines_, *lead.program_, outputs); !r)
+        {
+            return r;
+        }
     }
-    auto pipeline = pipelines_->compute(*program_);
-    if (!pipeline)
+    for (const SkinnedModel *model : models)
     {
-        return std::unexpected(pipeline.error());
+        model->followBounds(true);
     }
-    encoder.beginDebugGroup("anim.skin");
-    encoder.bindComputePipeline(*pipeline);
-    for (const Entry &e : entries_)
-    {
-        encoder.setBindGroup(0, e.group);
-        encoder.dispatch((e.vertexCount + kSkinWorkgroupSize - 1) / kSkinWorkgroupSize, 1, 1);
-    }
-    encoder.endDebugGroup();
     return {};
 }
 

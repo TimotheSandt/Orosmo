@@ -12,12 +12,14 @@ std::vector<std::pair<fs::path, FileWatcher::Stamp>> FileWatcher::scan(const Wat
     complete = true;
     std::vector<std::pair<fs::path, Stamp>> out;
     std::error_code ec;
-    auto accept = [&](const fs::path &p) {
+    auto accept = [&](const fs::path &p)
+    {
         if (w.extensions.empty())
             return true;
         return std::find(w.extensions.begin(), w.extensions.end(), p.extension().string()) != w.extensions.end();
     };
-    auto add = [&](const fs::path &p) {
+    auto add = [&](const fs::path &p)
+    {
         std::error_code e1, e2;
         const auto time = fs::last_write_time(p, e1);
         const auto size = fs::file_size(p, e2);
@@ -97,7 +99,8 @@ std::size_t FileWatcher::poll()
         // Parcours complet : fichier racine (un seul stat), état connu vide (fichier ou dossier qui n'existait pas), ou un poll() sur
         // mFullScanEvery ; sinon seuls les fichiers déjà suivis sont vérifiés.
         std::error_code rootEc;
-        const bool full = mFullScanEvery <= 1 || it->known.empty() || ++it->sinceFullScan >= mFullScanEvery || fs::is_regular_file(it->root, rootEc);
+        const bool full =
+            mFullScanEvery <= 1 || it->known.empty() || ++it->sinceFullScan >= mFullScanEvery || fs::is_regular_file(it->root, rootEc);
         std::vector<std::pair<fs::path, Stamp>> now;
         if (full)
         {

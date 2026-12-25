@@ -31,26 +31,6 @@ namespace
 constexpr float kShadowRayEnd = 0.9999f;
 constexpr std::size_t kMaxPolygon = kAreaLightMaxVertices + 4;
 constexpr float kInfinity = std::numeric_limits<float>::infinity();
-// Polygone régulier à kDiskLightSides côtés (cos, sin de k π / 8), comme `areaLightPolygon` : constantes écrites ici (pas de cos
-// de la libm).
-constexpr std::array<glm::vec2, kDiskLightSides> kUnitPolygon = {{
-    {1.0f, 0.0f},
-    {0.92387953f, 0.38268343f},
-    {0.70710678f, 0.70710678f},
-    {0.38268343f, 0.92387953f},
-    {0.0f, 1.0f},
-    {-0.38268343f, 0.92387953f},
-    {-0.70710678f, 0.70710678f},
-    {-0.92387953f, 0.38268343f},
-    {-1.0f, 0.0f},
-    {-0.92387953f, -0.38268343f},
-    {-0.70710678f, -0.70710678f},
-    {-0.38268343f, -0.92387953f},
-    {0.0f, -1.0f},
-    {0.38268343f, -0.92387953f},
-    {0.70710678f, -0.70710678f},
-    {0.92387953f, -0.38268343f},
-}};
 // Convolution par le cosinus / π des bandes SH (1, 2/3, 1/4) : radiance = coefficient d'irradiance / bande.
 constexpr std::array<float, 9> kInverseBands = {1.0f, 1.5f, 1.5f, 1.5f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f};
 
@@ -76,8 +56,8 @@ float spotCone(const Light &light, const glm::vec3 &toLight) noexcept
     return angle >= light.outerCone ? 1.0f : 0.0f;
 }
 
-glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples,
-                      const Sampler &sampler, std::uint32_t dimension) noexcept
+glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples, const Sampler &sampler,
+                      std::uint32_t dimension) noexcept
 {
     const Light &light = source.light;
     const glm::vec3 offset = light.position - r.position;
@@ -133,8 +113,8 @@ glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const
     return total > 0.0f ? unshadowed * (seen / total) : glm::vec3(0.0f);
 }
 
-glm::vec3 directional(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples,
-                      const Sampler &sampler, std::uint32_t dimension) noexcept
+glm::vec3 directional(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples, const Sampler &sampler,
+                      std::uint32_t dimension) noexcept
 {
     const Light &light = source.light;
     const glm::vec3 propagation = lightDirection(light);
@@ -231,8 +211,8 @@ float polygonFormFactor(std::span<const glm::vec3> polygon, const glm::vec3 &nor
     return std::abs(sum) * (0.5f * kInvPi);
 }
 
-glm::vec3 areaLight(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples,
-                    const Sampler &sampler, std::uint32_t dimension) noexcept
+glm::vec3 areaLight(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples, const Sampler &sampler,
+                    std::uint32_t dimension) noexcept
 {
     const Light &light = source.light;
     const glm::vec3 facing = light.direction;
@@ -417,12 +397,19 @@ glm::vec3 lightsAt(const LightmapScene &scene, const TriangleBvh &bvh, const Rec
         switch (source.light.type)
         {
             case LightType::kPoint:
-            case LightType::kSpot: sum += pointOrSpot(source, bvh, r, samples, sampler, dimension); break;
-            case LightType::kDirectional: sum += directional(source, bvh, r, samples, sampler, dimension); break;
+            case LightType::kSpot:
+                sum += pointOrSpot(source, bvh, r, samples, sampler, dimension);
+                break;
+            case LightType::kDirectional:
+                sum += directional(source, bvh, r, samples, sampler, dimension);
+                break;
             case LightType::kRect:
-            case LightType::kDisk: sum += areaLight(source, bvh, r, samples, sampler, dimension); break;
+            case LightType::kDisk:
+                sum += areaLight(source, bvh, r, samples, sampler, dimension);
+                break;
             case LightType::kAmbient: // ajoutée au ciel
-            case LightType::kNone: break;
+            case LightType::kNone:
+                break;
         }
         dimension += 2;
     }
@@ -458,6 +445,10 @@ core::Result<> LightmapSettings::validate() const
     if (!sigmaOk(denoisePositionSigma) || !sigmaOk(denoiseLuminanceSigma))
     {
         return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: denoise sigmas must be finite and > 0");
+    }
+    if (lightmapper != Lightmapper::kCpu && lightmapper != Lightmapper::kGpu && lightmapper != Lightmapper::kAuto)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: lightmapper must be kCpu, kGpu or kAuto");
     }
     return {};
 }
@@ -526,9 +517,9 @@ core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
     // Chaque point écrit ses deux cases. `bounces` = 0 : le direct seul, octet pour octet celui de L7c-3 (pas d'ajout de 0).
     // L'indirect (et ses premiers segments, qui donnent le masque de validité) n'est tracé que si quelqu'un le lit : avec
     // `bounces` = 0 et aucune sortie de plus, le direct seul ne paie pas `indirectSamples` rayons par point (revue revuo de #93).
-    const bool needIndirect = settings.bounces > 0 || !validity.empty() || !targets.indirect.empty() ||
-                              !targets.indirectVariance.empty();
-    const auto one = [&](std::size_t i) {
+    const bool needIndirect = settings.bounces > 0 || !validity.empty() || !targets.indirect.empty() || !targets.indirectVariance.empty();
+    const auto one = [&](std::size_t i)
+    {
         const auto index = static_cast<std::uint32_t>(i);
         const glm::vec3 direct = lightmapDirect(scene, *bvh, points[i], index, settings);
         if (!needIndirect)

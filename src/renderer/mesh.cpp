@@ -11,6 +11,8 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <numeric>
 #include <string>
 
@@ -43,7 +45,6 @@ static_assert(sizeof(ModelBlock) == 224 && sizeof(ModelBlock) == Mesh::kModelBlo
 static_assert(Mesh::kMaxLightmapPages == 255, "page + 1 tient sur 8 bits");
 } // namespace
 
-
 using core::ErrorCode;
 using core::makeError;
 
@@ -53,12 +54,17 @@ core::Result<rhi::VertexFormat> formatFor(std::uint32_t floats)
 {
     switch (floats)
     {
-        case 1: return rhi::VertexFormat::kFloat1;
-        case 2: return rhi::VertexFormat::kFloat2;
-        case 3: return rhi::VertexFormat::kFloat3;
-        case 4: return rhi::VertexFormat::kFloat4;
+        case 1:
+            return rhi::VertexFormat::kFloat1;
+        case 2:
+            return rhi::VertexFormat::kFloat2;
+        case 3:
+            return rhi::VertexFormat::kFloat3;
+        case 4:
+            return rhi::VertexFormat::kFloat4;
     }
-    return makeError(ErrorCode::kInvalidArgument, "Mesh: an attribute has " + std::to_string(floats) + " floats; only 1 to 4 are supported");
+    return makeError(ErrorCode::kInvalidArgument,
+                     "Mesh: an attribute has " + std::to_string(floats) + " floats; only 1 to 4 are supported");
 }
 
 core::Result<> addAttributes(const std::vector<std::uint32_t> &sizes, std::uint32_t binding, std::uint32_t firstLocation,
@@ -72,8 +78,8 @@ core::Result<> addAttributes(const std::vector<std::uint32_t> &sizes, std::uint3
         {
             return std::unexpected(format.error());
         }
-        attributes.push_back({.location = firstLocation + static_cast<std::uint32_t>(i), .binding = binding, .format = *format,
-                              .offset = offsetFloats * 4});
+        attributes.push_back(
+            {.location = firstLocation + static_cast<std::uint32_t>(i), .binding = binding, .format = *format, .offset = offsetFloats * 4});
         offsetFloats += sizes[i];
     }
     strideBytes = offsetFloats * 4;
@@ -81,43 +87,51 @@ core::Result<> addAttributes(const std::vector<std::uint32_t> &sizes, std::uint3
 }
 } // namespace
 
-core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
+core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data, const MeshPlacement *placement)
 {
     if (data.vertices.empty() || data.indices.empty() || data.attributeSizes.empty())
     {
-        return makeError(ErrorCode::kInvalidArgument, "Mesh::create: vertices, indices and attribute sizes are required (" + data.name + ")");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "Mesh::create: vertices, indices and attribute sizes are required (" + data.name + ")");
     }
     Mesh mesh;
+    std::vector<rhi::VertexBufferLayout> layouts;
+    std::vector<rhi::VertexAttribute> attributes;
     std::uint32_t vertexStride = 0;
-    if (auto r = addAttributes(data.attributeSizes, 0, 0, mesh.attributes_, vertexStride); !r)
+    if (auto r = addAttributes(data.attributeSizes, 0, 0, attributes, vertexStride); !r)
     {
         return std::unexpected(r.error());
     }
     if (data.vertices.size() % (vertexStride / 4) != 0)
     {
-        return makeError(ErrorCode::kInvalidArgument, "Mesh::create: the vertex array is not a whole number of vertices (" + data.name + ")");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "Mesh::create: the vertex array is not a whole number of vertices (" + data.name + ")");
     }
-    mesh.layouts_.push_back({.binding = 0, .stride = vertexStride, .stepRate = rhi::VertexStepRate::kVertex});
+    layouts.push_back({.binding = 0, .stride = vertexStride, .stepRate = rhi::VertexStepRate::kVertex});
     // Chaque index doit désigner un sommet existant : sinon le dessin lirait hors du tampon de sommets.
     const std::size_t vertexCount = data.vertices.size() / (vertexStride / 4);
     if (auto bad = std::ranges::find_if(data.indices, [&](std::uint32_t i) { return i >= vertexCount; }); bad != data.indices.end())
     {
-        return makeError(ErrorCode::kOutOfRange, "Mesh::create: index " + std::to_string(*bad) + " refers to vertex " + std::to_string(*bad) +
-                                                     " but there are only " + std::to_string(vertexCount) + " vertices (" + data.name + ")");
+        return makeError(ErrorCode::kOutOfRange, "Mesh::create: index " + std::to_string(*bad) + " refers to vertex " +
+                                                     std::to_string(*bad) + " but there are only " + std::to_string(vertexCount) +
+                                                     " vertices (" + data.name + ")");
     }
 
     std::uint32_t instanceStride = 0;
     if (!data.instanceAttributeSizes.empty())
     {
-        if (auto r = addAttributes(data.instanceAttributeSizes, 1, static_cast<std::uint32_t>(data.attributeSizes.size()), mesh.attributes_, instanceStride); !r)
+        if (auto r = addAttributes(data.instanceAttributeSizes, 1, static_cast<std::uint32_t>(data.attributeSizes.size()), attributes,
+                                   instanceStride);
+            !r)
         {
             return std::unexpected(r.error());
         }
         if (data.instances.empty() || data.instances.size() % (instanceStride / 4) != 0)
         {
-            return makeError(ErrorCode::kInvalidArgument, "Mesh::create: instance data is empty or not a whole number of instances (" + data.name + ")");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "Mesh::create: instance data is empty or not a whole number of instances (" + data.name + ")");
         }
-        mesh.layouts_.push_back({.binding = 1, .stride = instanceStride, .stepRate = rhi::VertexStepRate::kInstance});
+        layouts.push_back({.binding = 1, .stride = instanceStride, .stepRate = rhi::VertexStepRate::kInstance});
         mesh.instanceSizes_ = data.instanceAttributeSizes;
         mesh.instanceCount_ = static_cast<std::uint32_t>(data.instances.size() / (instanceStride / 4));
     }
@@ -130,14 +144,25 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         d.debugName = data.name + suffix;
         return GpuBuffer::create(device, d, bytes);
     };
-    auto vb = makeBuffer(rhi::BufferUsage::kVertex | data.extraVertexUsage, std::as_bytes(std::span(data.vertices)), ".vertices");
-    auto ib = makeBuffer(rhi::BufferUsage::kIndex, std::as_bytes(std::span(data.indices)), ".indices");
-    if (!vb || !ib)
+    if (placement != nullptr)
     {
-        return std::unexpected(!vb ? vb.error() : ib.error());
+        mesh.vertexBuffer_ = placement->vertices;
+        mesh.vertexOwner_ = placement->owner;
+        mesh.firstVertex_ = placement->firstVertex;
+        mesh.indexBuffer_ = placement->indices;
     }
-    mesh.vertexBuffer_ = std::move(*vb);
-    mesh.indexBuffer_ = std::move(*ib);
+    else
+    {
+        auto vb = makeBuffer(rhi::BufferUsage::kVertex | data.extraVertexUsage, std::as_bytes(std::span(data.vertices)), ".vertices");
+        auto ib = makeBuffer(rhi::BufferUsage::kIndex, std::as_bytes(std::span(data.indices)), ".indices");
+        if (!vb || !ib)
+        {
+            return std::unexpected(!vb ? vb.error() : ib.error());
+        }
+        mesh.vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*vb));
+        mesh.indexBuffer_ = std::make_shared<GpuBuffer>(std::move(*ib));
+    }
+    mesh.vertexBytes_ = data.vertices.size() * sizeof(float);
     if (!data.instanceAttributeSizes.empty())
     {
         auto inst = makeBuffer(rhi::BufferUsage::kVertex, std::as_bytes(std::span(data.instances)), ".instances");
@@ -152,10 +177,11 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         // M10 L7c-1 : second flux (UV2), une paire par sommet ; l'emplacement 11 ne doit pas être pris par un autre attribut.
         if (data.lightmapUvs.size() != vertexCount * 2)
         {
-            return makeError(ErrorCode::kInvalidArgument, "Mesh::create: lightmapUvs needs 2 floats per vertex (" + std::to_string(data.lightmapUvs.size()) +
-                                                              " for " + std::to_string(vertexCount) + " vertices, " + data.name + ")");
+            return makeError(ErrorCode::kInvalidArgument, "Mesh::create: lightmapUvs needs 2 floats per vertex (" +
+                                                              std::to_string(data.lightmapUvs.size()) + " for " +
+                                                              std::to_string(vertexCount) + " vertices, " + data.name + ")");
         }
-        if (std::ranges::any_of(mesh.attributes_, [](const rhi::VertexAttribute &a) { return a.location == kLightmapUvLocation; }))
+        if (std::ranges::any_of(attributes, [](const rhi::VertexAttribute &a) { return a.location == kLightmapUvLocation; }))
         {
             return makeError(ErrorCode::kInvalidArgument, "Mesh::create: location " + std::to_string(kLightmapUvLocation) +
                                                               " is used by an attribute and by lightmapUvs (" + data.name + ")");
@@ -165,29 +191,10 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         {
             return std::unexpected(uv2.error());
         }
-        mesh.lightmapUvBuffer_ = std::move(*uv2);
+        mesh.lightmapUvBuffer_ = std::make_shared<GpuBuffer>(std::move(*uv2));
     }
-    // Bloc ModelBlock de mesh.vert (std140) : matrice du modèle puis matrice des normales (inverse transposée, en mat4).
-    rhi::BufferDesc md;
-    md.size = sizeof(ModelBlock);
-    md.usage = rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst;
-    md.debugName = data.name + ".model";
-    auto model = GpuBuffer::create(device, md);
-    if (!model)
-    {
-        return std::unexpected(model.error());
-    }
-    mesh.modelBuffer_ = std::move(*model);
-    rhi::BindGroupDesc bg;
-    bg.entries.push_back({.binding = 0, .type = rhi::BindingType::kUniformBuffer, .buffer = mesh.modelBuffer_.handle(), .size = sizeof(ModelBlock)});
-    bg.debugName = data.name + ".modelGroup";
-    auto group = device.createBindGroup(bg);
-    if (!group)
-    {
-        return std::unexpected(group.error());
-    }
-    mesh.modelGroup_ = *group;
     mesh.indexCount_ = static_cast<std::uint32_t>(data.indices.size());
+    mesh.staticVertices_ = !rhi::hasFlag(data.extraVertexUsage, rhi::BufferUsage::kStorage);
     if (data.attributeSizes.front() >= 3) // position : attribut 0, au début de chaque sommet
     {
         const std::size_t floats = vertexStride / 4;
@@ -216,12 +223,128 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         }
         mesh.localArea_ = static_cast<float>(area);
     }
+    mesh.layouts_ = commonLayouts({std::move(layouts), std::move(attributes)});
     mesh.device_ = &device;
-    if (auto r = mesh.uploadTransform(); !r)
+    if (auto r = mesh.createModelBlock(data.name); !r)
     {
         return std::unexpected(r.error());
     }
     return mesh;
+}
+
+// Bloc ModelBlock de mesh.vert (std140) : matrice du modèle puis matrice des normales (inverse transposée, en mat4).
+core::Result<> Mesh::createModelBlock(const std::string &name)
+{
+    rhi::BufferDesc md;
+    md.size = sizeof(ModelBlock);
+    md.usage = rhi::BufferUsage::kUniform | rhi::BufferUsage::kCopyDst;
+    md.debugName = name + ".model";
+    auto model = GpuBuffer::create(*device_, md);
+    if (!model)
+    {
+        return std::unexpected(model.error());
+    }
+    modelBuffer_ = std::move(*model);
+    rhi::BindGroupDesc bg;
+    bg.entries.push_back(
+        {.binding = 0, .type = rhi::BindingType::kUniformBuffer, .buffer = modelBuffer_.handle(), .size = sizeof(ModelBlock)});
+    bg.debugName = name + ".modelGroup";
+    auto group = device_->createBindGroup(bg);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    modelGroup_ = *group;
+    return uploadTransform();
+}
+
+// Le même objet pour toutes les dispositions égales : les comparer d'un dessin à l'autre revient à comparer deux adresses.
+std::shared_ptr<const VertexLayouts> Mesh::commonLayouts(VertexLayouts &&layouts)
+{
+    static std::mutex mutex; // maillages créés par plusieurs fils (chargement)
+    static std::vector<std::weak_ptr<const VertexLayouts>> known;
+    const std::lock_guard lock(mutex);
+    std::shared_ptr<const VertexLayouts> found;
+    std::erase_if(known,
+                  [&](const std::weak_ptr<const VertexLayouts> &held)
+                  {
+                      auto live = held.lock();
+                      if (live != nullptr && found == nullptr && equalLayouts(*live, layouts))
+                      {
+                          found = std::move(live);
+                          return false;
+                      }
+                      return live == nullptr;
+                  });
+    if (found == nullptr)
+    {
+        found = std::make_shared<const VertexLayouts>(std::move(layouts));
+        known.push_back(found);
+    }
+    return found;
+}
+
+core::Result<Mesh> Mesh::share(const std::string &name) const
+{
+    if (!valid() || instanced())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "Mesh::share: the mesh is empty or has instances (" + name + ")");
+    }
+    Mesh out;
+    out.device_ = device_;
+    out.vertexBuffer_ = vertexBuffer_;
+    out.indexBuffer_ = indexBuffer_;
+    out.lightmapUvBuffer_ = lightmapUvBuffer_;
+    out.vertexOwner_ = vertexOwner_;
+    out.firstVertex_ = firstVertex_;
+    out.vertexBytes_ = vertexBytes_;
+    out.layouts_ = layouts_;
+    out.indexCount_ = indexCount_;
+    out.vertexRevision_ = vertexRevision_;
+    out.localBounds_ = localBounds_;
+    // `deformedBounds_` reste inconnue : la suite d'un calcul des sommets n'est dite qu'à l'original.
+    out.staticVertices_ = staticVertices_;
+    out.localArea_ = localArea_;
+    if (auto r = out.createModelBlock(name); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    return out;
+}
+
+void Mesh::setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t firstVertex, std::shared_ptr<const void> owner) noexcept
+{
+    vertexBuffer_ = std::move(vertices);
+    firstVertex_ = firstVertex;
+    // Tenue par une poignée à ce maillage et à ses copies (`share`) : son nombre dit si la place est partagée entre maillages.
+    vertexOwner_ = owner != nullptr ? std::make_shared<const std::shared_ptr<const void>>(std::move(owner)) : nullptr;
+    staticVertices_ = false;
+    deformedBounds_ = Aabb::empty();
+    ++vertexRevision_;
+}
+
+const std::shared_ptr<const VertexLayouts> &Mesh::noLayouts()
+{
+    static const std::shared_ptr<const VertexLayouts> kNone = std::make_shared<const VertexLayouts>();
+    return kNone;
+}
+
+bool sameVertexLayouts(const std::shared_ptr<const VertexLayouts> &layouts, const Mesh &mesh) noexcept
+{
+    if (layouts == mesh.layouts())
+    {
+        return true;
+    }
+    return layouts != nullptr && equalLayouts(*layouts, *mesh.layouts());
+}
+
+bool equalLayouts(const VertexLayouts &x, const VertexLayouts &y) noexcept
+{
+    return std::ranges::equal(x.buffers, y.buffers, [](const rhi::VertexBufferLayout &a, const rhi::VertexBufferLayout &b)
+                              { return a.binding == b.binding && a.stride == b.stride && a.stepRate == b.stepRate; }) &&
+           std::ranges::equal(
+               x.attributes, y.attributes, [](const rhi::VertexAttribute &a, const rhi::VertexAttribute &b)
+               { return a.location == b.location && a.binding == b.binding && a.format == b.format && a.offset == b.offset; });
 }
 
 rhi::VertexBufferLayout Mesh::lightmapUvLayout() noexcept
@@ -281,19 +404,13 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     bool tracked = false;
     glm::mat4 world = modelMatrix();
     mirrored_ = glm::determinant(glm::mat3(world)) < 0.0f;
-    MotionHistory &slot = history_[historySlot_];
+    TransformTrack &slot = history_[historySlot_];
     if (history.frame != 0)
     {
-        if (history.frame != slot.lastFrame)
-        {
-            // Le modèle suivi n'est « précédent » que pour l'image qui suit directement : après une interruption du suivi (maillage
-            // non dessiné, AOV de mouvement retiré), le dernier vu est périmé et le modèle courant sert de repli (aucun mouvement).
-            slot.previousWorld = slot.hasLastWorld && history.frame == slot.lastFrame + 1 ? slot.lastWorld : world;
-            slot.lastFrame = history.frame;
-            tracked = true; // nouvelle image : le « précédent » change même si l'objet est immobile
-        }
-        slot.lastWorld = world;
-        slot.hasLastWorld = true;
+        // Le modèle suivi n'est « précédent » que pour l'image qui suit directement : après une interruption du suivi (maillage
+        // non dessiné, AOV de mouvement retiré), le dernier vu est périmé et le modèle courant sert de repli (aucun mouvement).
+        // Nouvelle image : le « précédent » change même si l'objet est immobile.
+        tracked = slot.advance(world, history.frame);
         tracked = tracked || slot.previousWorld != uploadedPreviousWorld_ || history.previousOrigin != uploadedPreviousOrigin_;
     }
     const bool withHistory = history.frame != 0; // le bloc écrit avec historique a un prevModel distinct : à réécrire sans
@@ -303,7 +420,8 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     }
     // Les normales se transforment par l'inverse transposée de la partie 3x3 (juste aussi avec une échelle non uniforme) ; calculée
     // une fois par objet ici plutôt qu'à chaque sommet. Matrice non inversible (échelle nulle) : identité, la normale est inutile.
-    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, (receivesShadows_ ? 0u : kNoReceiveBit) | surfaceBits_ | (lightmapPage_ << kLightmapPageShift),
+    ModelBlock block{world, glm::mat4(1.0f), world,
+                     glm::uvec4(objectId_, (receivesShadows_ ? 0u : kNoReceiveBit) | surfaceBits_ | (lightmapPage_ << kLightmapPageShift),
                                 glowPacked_[0], glowPacked_[1]),
                      lightmapScaleOffset_};
     block.model[3] -= glm::vec4(origin, 0.0f); // translation relative à `origin` (0 : repère monde)
@@ -330,7 +448,8 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
 
 void Mesh::setLightmap(std::uint32_t page, const glm::vec4 &scaleOffset) noexcept
 {
-    const bool finite = std::isfinite(scaleOffset.x) && std::isfinite(scaleOffset.y) && std::isfinite(scaleOffset.z) && std::isfinite(scaleOffset.w);
+    const bool finite =
+        std::isfinite(scaleOffset.x) && std::isfinite(scaleOffset.y) && std::isfinite(scaleOffset.z) && std::isfinite(scaleOffset.w);
     if (page >= kMaxLightmapPages || !finite)
     {
         clearLightmap();
@@ -375,7 +494,9 @@ core::Result<> Mesh::setTextures(std::span<const TextureBinding> textures)
         rhi::BindGroupDesc bg;
         for (std::size_t i = 0; i < textures.size(); ++i)
         {
-            bg.entries.push_back({.binding = static_cast<std::uint32_t>(i), .type = rhi::BindingType::kSampledTexture, .texture = textures[i].texture,
+            bg.entries.push_back({.binding = static_cast<std::uint32_t>(i),
+                                  .type = rhi::BindingType::kSampledTexture,
+                                  .texture = textures[i].texture,
                                   .sampler = textures[i].sampler});
         }
         bg.debugName = "mesh.textures";
@@ -412,11 +533,38 @@ core::Result<> Mesh::updateVertices(std::span<const float> data, std::size_t off
         return makeError(ErrorCode::kInvalidArgument, "Mesh::updateVertices: empty mesh");
     }
     // Décalage vérifié AVANT la conversion en octets (une multiplication qui déborde reviendrait au début du tampon).
-    if (offsetFloats > vertexBuffer_.size() / sizeof(float))
+    const std::uint64_t floats = vertexBytes_ / sizeof(float);
+    if (offsetFloats > floats || data.size() > floats - offsetFloats)
     {
         return makeError(ErrorCode::kOutOfRange, "Mesh::updateVertices: offset beyond the vertex buffer");
     }
-    return vertexBuffer_.update(offsetFloats * sizeof(float), std::as_bytes(data));
+    const std::uint64_t stride = layouts_->buffers.front().stride;
+    if (vertexOwner_ != nullptr ? vertexOwner_.use_count() > 1 : vertexBuffer_.use_count() > 1)
+    {
+        // Sommets partagés (`share`), tampon entier ou place dans un tampon commun : ce maillage reçoit d'abord les siens, les autres
+        // gardent les leurs.
+        auto bytes = vertexBuffer_->read(std::uint64_t{firstVertex_} * stride, vertexBytes_);
+        if (!bytes)
+        {
+            return std::unexpected(bytes.error());
+        }
+        rhi::BufferDesc desc = vertexBuffer_->desc();
+        desc.size = vertexBytes_;
+        auto own = GpuBuffer::create(*device_, desc, *bytes);
+        if (!own)
+        {
+            return std::unexpected(own.error());
+        }
+        vertexBuffer_ = std::make_shared<GpuBuffer>(std::move(*own));
+        firstVertex_ = 0;
+        vertexOwner_.reset(); // la place reste à l'autre maillage
+    }
+    staticVertices_ = false;
+    deformedBounds_ = Aabb::empty();
+    const std::uint64_t first = std::uint64_t{firstVertex_} * stride;
+    auto written = vertexBuffer_->update(first + offsetFloats * sizeof(float), std::as_bytes(data));
+    vertexRevision_ += written ? 1u : 0u;
+    return written;
 }
 
 core::Result<> Mesh::updateInstances(std::span<const float> data, std::size_t offsetFloats)
@@ -445,7 +593,8 @@ void Mesh::setGlow(const glm::vec4 &glow) noexcept
 
 void Mesh::setSurface(float roughness, float metallic) noexcept
 {
-    const auto quantize = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255.0f)); };
+    const auto quantize = [](float v)
+    { return static_cast<std::uint32_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255.0f)); };
     const std::uint32_t bits = kSurfaceBit | (quantize(roughness) << 8) | (quantize(metallic) << 16);
     if (bits != surfaceBits_)
     {
@@ -483,6 +632,9 @@ void Mesh::reset() noexcept
         }
     }
     vertexBuffer_.reset();
+    vertexOwner_.reset();
+    firstVertex_ = 0;
+    vertexBytes_ = 0;
     indexBuffer_.reset();
     instanceBuffer_.reset();
     lightmapUvBuffer_.reset();
@@ -490,8 +642,7 @@ void Mesh::reset() noexcept
     modelGroup_ = {};
     textureGroup_ = {};
     ownsTextureGroup_ = true;
-    layouts_.clear();
-    attributes_.clear();
+    layouts_ = noLayouts();
     instanceSizes_.clear();
     indexCount_ = 0;
     instanceCount_ = 1;
@@ -499,6 +650,8 @@ void Mesh::reset() noexcept
     instancedProgram_.reset();
     lightmapProgram_.reset();
     localBounds_ = Aabb::empty();
+    deformedBounds_ = Aabb::empty();
+    staticVertices_ = true;
     localArea_ = 0.0f;
     material_.reset();
     pushConstants_.clear();
@@ -521,6 +674,10 @@ void Mesh::swap(Mesh &other) noexcept
 {
     std::swap(device_, other.device_);
     std::swap(vertexBuffer_, other.vertexBuffer_);
+    std::swap(vertexOwner_, other.vertexOwner_);
+    std::swap(firstVertex_, other.firstVertex_);
+    std::swap(vertexBytes_, other.vertexBytes_);
+    std::swap(vertexRevision_, other.vertexRevision_);
     std::swap(indexBuffer_, other.indexBuffer_);
     std::swap(instanceBuffer_, other.instanceBuffer_);
     std::swap(lightmapUvBuffer_, other.lightmapUvBuffer_);
@@ -529,7 +686,6 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(textureGroup_, other.textureGroup_);
     std::swap(ownsTextureGroup_, other.ownsTextureGroup_);
     std::swap(layouts_, other.layouts_);
-    std::swap(attributes_, other.attributes_);
     std::swap(instanceSizes_, other.instanceSizes_);
     std::swap(indexCount_, other.indexCount_);
     std::swap(instanceCount_, other.instanceCount_);
@@ -537,6 +693,8 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(instancedProgram_, other.instancedProgram_);
     std::swap(lightmapProgram_, other.lightmapProgram_);
     std::swap(localBounds_, other.localBounds_);
+    std::swap(deformedBounds_, other.deformedBounds_);
+    std::swap(staticVertices_, other.staticVertices_);
     std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);
     std::swap(pushConstants_, other.pushConstants_);

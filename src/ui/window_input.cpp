@@ -15,7 +15,8 @@ InputFrame readWindowInput(platform::Window &window, float deltaTime)
     platform::InputManager &input = platform::InputManager::getInstance(window.getWindow());
     in.mouse = glm::vec2(window.getCursorPosition());
     in.mouseDown = input.isMouseButtonPressed(platform::MouseButton::kLeft) || input.isMouseButtonJustPressed(platform::MouseButton::kLeft);
-    in.secondaryDown = input.isMouseButtonPressed(platform::MouseButton::kRight) || input.isMouseButtonJustPressed(platform::MouseButton::kRight);
+    in.secondaryDown =
+        input.isMouseButtonPressed(platform::MouseButton::kRight) || input.isMouseButtonJustPressed(platform::MouseButton::kRight);
     in.wheel = input.getMouseScroll();
     in.text = input.getTextInput();
     in.shift = input.isKeyPressed(platform::KeyButton::kLeftShift) || input.isKeyPressed(platform::KeyButton::kRightShift) ||
@@ -37,22 +38,51 @@ InputFrame readWindowInput(platform::Window &window, float deltaTime)
         int key = kKeyNone;
         switch (press.key)
         {
-        case platform::KeyButton::kBackspace: key = kKeyBackspace; break;
-        case platform::KeyButton::kDelete: key = kKeyDelete; break;
-        case platform::KeyButton::kEnter:
-        case platform::KeyButton::kNumpadEnter: key = kKeyEnter; break;
-        case platform::KeyButton::kEscape: key = kKeyEscape; break;
-        case platform::KeyButton::kTab: key = kKeyTab; break;
-        case platform::KeyButton::kLeft: key = kKeyLeft; break;
-        case platform::KeyButton::kRight: key = kKeyRight; break;
-        case platform::KeyButton::kUp: key = kKeyUp; break;
-        case platform::KeyButton::kDown: key = kKeyDown; break;
-        case platform::KeyButton::kHome: key = kKeyHome; break;
-        case platform::KeyButton::kEnd: key = kKeyEnd; break;
-        case platform::KeyButton::kSpace: key = kKeySpace; break;
-        case platform::KeyButton::kPageUp: key = kKeyPageUp; break;
-        case platform::KeyButton::kPageDown: key = kKeyPageDown; break;
-        default: break;
+            case platform::KeyButton::kBackspace:
+                key = kKeyBackspace;
+                break;
+            case platform::KeyButton::kDelete:
+                key = kKeyDelete;
+                break;
+            case platform::KeyButton::kEnter:
+            case platform::KeyButton::kNumpadEnter:
+                key = kKeyEnter;
+                break;
+            case platform::KeyButton::kEscape:
+                key = kKeyEscape;
+                break;
+            case platform::KeyButton::kTab:
+                key = kKeyTab;
+                break;
+            case platform::KeyButton::kLeft:
+                key = kKeyLeft;
+                break;
+            case platform::KeyButton::kRight:
+                key = kKeyRight;
+                break;
+            case platform::KeyButton::kUp:
+                key = kKeyUp;
+                break;
+            case platform::KeyButton::kDown:
+                key = kKeyDown;
+                break;
+            case platform::KeyButton::kHome:
+                key = kKeyHome;
+                break;
+            case platform::KeyButton::kEnd:
+                key = kKeyEnd;
+                break;
+            case platform::KeyButton::kSpace:
+                key = kKeySpace;
+                break;
+            case platform::KeyButton::kPageUp:
+                key = kKeyPageUp;
+                break;
+            case platform::KeyButton::kPageDown:
+                key = kKeyPageDown;
+                break;
+            default:
+                break;
         }
         if (key != kKeyNone)
         {

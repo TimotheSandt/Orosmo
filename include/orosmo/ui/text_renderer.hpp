@@ -120,7 +120,8 @@ class TextRenderer
     // Couleur RGB : opaque (alpha 1). Couleur RGBA : l'alpha multiplie la couverture des glyphes (DrawGlyphs::alpha).
     void renderText(const std::string &text, float x, float y, float scale = 1.0f, const glm::vec3 &color = glm::vec3(1.0f),
                     TextAnchor anchor = TextAnchor::TopLeft);
-    void renderText(const std::string &text, float x, float y, float scale, const glm::vec4 &color, TextAnchor anchor = TextAnchor::TopLeft);
+    void renderText(const std::string &text, float x, float y, float scale, const glm::vec4 &color,
+                    TextAnchor anchor = TextAnchor::TopLeft);
 
     // === RENDU AVANCÉ AVEC LAYOUT ===
     // Liste de dessin (UI-02) : `renderText` et `renderTextAdvanced` y ajoutent des séries de glyphes (le dessin est fait par
@@ -153,8 +154,8 @@ class TextRenderer
     struct FontData
     {
         FT_Face face = nullptr;
-        std::unordered_map<char32_t, Character> characters; // point de code Unicode -> glyphe
-        bool extended = false; // glyphes au-delà de l'ASCII chargés (au premier texte qui en contient)
+        std::unordered_map<char32_t, Character> characters;  // point de code Unicode -> glyphe
+        bool extended = false;                               // glyphes au-delà de l'ASCII chargés (au premier texte qui en contient)
         std::shared_ptr<orosmo::renderer::AtlasImage> atlas; // pixels de l'atlas, partagés avec le dessinateur (CanvasRenderer)
         unsigned int fontSize = 0;
         int atlasWidth = 0;
@@ -162,7 +163,16 @@ class TextRenderer
         float visibleAscender = 0.0f;
         float visibleDescender = 0.0f;
         float visibleLineHeight = 0.0f;
+        // Mesures déjà faites (largeur de la plus longue ligne à la taille de l'atlas, nombre de lignes) : une interface mesure les
+        // mêmes textes à chaque image. Vidé avec l'atlas, et au-delà de kMaxMeasuredTexts.
+        struct Measured
+        {
+            float width = 0.0f;
+            int lines = 0;
+        };
+        std::unordered_map<std::string, Measured> measured;
     };
+    static constexpr std::size_t kMaxMeasuredTexts = 1024;
 
     struct FontRegistration
     {

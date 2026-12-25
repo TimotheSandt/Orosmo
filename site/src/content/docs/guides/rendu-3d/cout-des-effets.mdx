@@ -1,0 +1,199 @@
+---
+title: "Coût des effets"
+description: "Combien de temps prend chaque effet du rendu, seul, en plusieurs exemplaires et avec les autres, avant et après l'optimisation du moteur."
+sidebar:
+  order: 20
+  label: Coût des effets
+---
+
+import Mesures from '../../../../components/journal/Mesures.astro';
+
+À 60 images par seconde, une image dispose de 16,7 ms. Cette page dit ce que chaque effet y prend, mesuré sur un ordinateur portable à carte
+graphique intégrée, avant et après l'optimisation du moteur. « 1,9 → 0,9 » veut dire 1,9 ms avant, 0,9 ms aujourd'hui.
+
+## Lire les tableaux
+
+- Une valeur est le **temps ajouté à l'image** par l'effet, en millisecondes (ms) de carte graphique, dans une pièce fixe. Un tableau qui donne
+  l'image entière le dit.
+- « < 0,05 » : trop petit pour être mesuré.
+- Pour ces mesures, les ombres, l'éclairage global et les lumières sans ombre sont calculés à **demi-résolution** (*half resolution*). Par défaut, seules les
+  lumières sans ombre le sont : voir [plus bas](#la-demi-résolution).
+- Vos temps dépendront de la carte graphique et de la taille de l'image. Une carte dédiée est plus rapide.
+- Tous les tableaux viennent de la même machine et de la même taille d'image, dites sous le premier.
+
+La pièce de départ, image entière :
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre" source="docs/PERF_BUDGETS.md, « Coût des effets », 2026-12-23">
+
+| La pièce | ms par image |
+| --- | ---: |
+| Neuf blocs, le soleil, un bloom | 1,88 → 0,90 |
+| La même sans bloom | 0,63 → 0,36 |
+
+</Mesures>
+
+Une partie de l'optimisation est là : la même pièce coûte moitié moins, quels que soient les effets ajoutés ensuite.
+
+## Effets qui s'allument une fois
+
+| Effet | Temps ajouté, ms |
+| --- | ---: |
+| Ombres du soleil, douces | 1,50 → 1,29 |
+| Ombres du soleil, bords nets | 1,41 → 1,23 |
+| Ombres de contact, en plus des ombres | 1,39 → 0,51 |
+| Éclairage global, 300 sondes | 1,81 → 1,34 |
+| Éclairage global, cascades de sondes | 1,71 → 1,40 |
+| Réflexions écran (SSR), sans miroir | 1,14 → 0,48 |
+| Bloom | 1,25 → 0,54 |
+| Profondeur de champ (*depth of field*) | 1,87 → 0,87 |
+| Flou de mouvement (*motion blur*) | 0,85 → 0,28 |
+| Exposition automatique | 1,22 → 0,12 |
+| Étalonnage des couleurs (LUT) | 0,42 → 0,08 |
+| Vignettage | 0,14 → < 0,05 |
+| FXAA | 0,43 → 0,25 |
+| SMAA | 0,82 → 0,46 |
+| TAA | 1,89 → 0,98 |
+| FSR 1, scène rendue à 67 % | < 0,05 → 0,11 |
+| TAAU, scène rendue à 67 % | 1,26 → 0,68 |
+
+FSR 1 et le TAAU agrandissent une image rendue plus petite. Leur ligne compte le prix de l'agrandissement, moins ce que la petite image fait gagner. Pour
+FSR 1, l'agrandissement coûte deux fois moins qu'avant, mais la pièce aussi : il y a moins à gagner. Ces deux effets servent quand la scène elle-même est
+chère.
+
+## Effets en plusieurs exemplaires
+
+Chaque colonne est un nombre d'exemplaires dans l'image.
+
+### Lumières sans ombre
+
+| Effet | 1 | 10 | 100 | 1000 |
+| --- | ---: | ---: | ---: | ---: |
+| Lumières ponctuelles | 0,20 → 0,09 | 1,92 → 0,30 | 19,56 → 1,61 | 183,39 → 12,81 |
+| Lumières ponctuelles, forward+ | 0,15 → 0,14 | 0,64 → 0,28 | 6,91 → 1,49 | 24,19 → 4,28 |
+| Lumières de surface | 0,25 → 0,35 | 2,60 → 1,32 | 27,18 → 4,43 | 268,12 → 39,78 |
+| Lumières de surface, forward+ | 0,23 → 0,44 | 1,17 → 0,97 | 14,20 → 4,81 | 39,11 → 14,00 |
+
+Le [forward+](/guides/rendu-3d/lumieres/) range les lumières par zones de l'écran. Il compte surtout à partir de plusieurs centaines de lumières.
+
+### Matières
+
+| Effet | 1 | 10 | 100 | 1000 |
+| --- | ---: | ---: | ---: | ---: |
+| Miroirs (SSR) | 1,12 → 0,60 | 1,34 → 0,94 | 2,18 → 1,60 | 3,53 → 2,24 |
+| Verres (réfraction) | 0,48 → 0,06 | 0,57 → 0,17 | 0,74 → 0,40 | 2,25 → 0,96 |
+| Transparents triés | < 0,05 | 0,06 → 0,07 | 0,21 → 0,23 | 0,98 → 0,28 |
+| Transparents sans tri (OIT) | 0,15 → 0,17 | 0,18 → 0,23 | 0,40 → 0,45 | 1,28 → 0,52 |
+| Objets lumineux sans éclairer | < 0,05 | < 0,05 | 0,09 → 0,05 | 1,25 → 0,12 |
+| Vernis (clearcoat) | < 0,05 | 0,06 → < 0,05 | 0,24 → 0,19 | 2,42 → 1,06 |
+| Tissu (sheen) | < 0,05 | < 0,05 | 0,22 → 0,21 | 2,51 → 1,10 |
+| Relief (parallax) | < 0,05 | 0,07 | 0,36 → 0,22 | 2,00 → 0,29 |
+
+### Objets et personnages
+
+| Effet | 1 | 10 | 100 | 1000 |
+| --- | ---: | ---: | ---: | ---: |
+| Cubes (un seul appel de dessin) | < 0,05 | < 0,05 | 0,06 → < 0,05 | 0,17 → 0,10 |
+| Cubes séparés (un appel chacun) | < 0,05 | < 0,05 | < 0,05 → 0,05 | 1,16 → 0,11 |
+| Cubes qui projettent l'ombre du soleil | 1,67 → 1,28 | 1,56 → 1,32 | 1,87 → 1,55 | 5,03 → 1,95 |
+| Modèles PBR | < 0,05 | < 0,05 | 0,26 → 0,17 | 4,71 → 0,51 |
+| Modèles PBR éclairés par un ciel (IBL) | < 0,05 | < 0,05 | 0,30 → 0,19 | 5,06 → 0,56 |
+| Personnages animés | 0,05 → < 0,05 | < 0,05 | 0,32 → 0,18 | 3,20 → 0,75 |
+| Personnages animés avec ombre | 1,58 → 1,39 | 1,66 → 1,45 | 2,41 → 1,91 | 6,85 → 3,08 |
+| Sprites dans le monde | < 0,05 | < 0,05 | 0,09 → 0,06 | 0,12 → 0,08 |
+| Sprites à l'écran | < 0,05 | < 0,05 | 0,06 → 0,09 | 0,09 |
+
+### Effets dont le nombre est limité
+
+Le moteur plafonne ces effets. Le nombre d'exemplaires est en gras, son coût suit.
+
+| Effet | Temps ajouté, ms, selon le nombre |
+| --- | ---: |
+| Objets lumineux, jusqu'au budget de 32 lumières | **1** : 1,64 → 0,40 ; **5** : 7,96 → 0,94 ; **16** : 8,05 → 2,03 ; **32** : 7,11 → 1,46 |
+| Lumières ponctuelles avec ombre | **1** : 2,19 → 1,41 ; **2** : 2,74 → 1,51 ; **3** : 3,42 → 1,68 ; **4** : 3,91 → 1,96 |
+| Projecteurs avec ombre | **1** : 2,06 → 1,42 ; **2** : 2,50 → 1,52 ; **4** : 3,76 → 2,01 ; **8** : 5,85 → 3,06 |
+| Lumières de surface avec ombre | **1** : 2,14 → 1,43 ; **2** : 2,76 → 1,57 ; **4** : 4,27 → 2,62 ; **8** : 6,95 → 3,60 |
+| Ombres dédiées | **1** : 1,60 → 1,37 ; **4** : 1,75 → 1,38 ; **8** : 1,88 → 1,52 ; **12** : 2,02 → 1,63 |
+| Sondes de réflexion | **1** : 2,38 → 1,71 ; **2** : 2,43 → 1,76 ; **4** : 2,70 → 1,93 ; **8** : 3,13 → 2,23 |
+
+### Plans à relief
+
+Le moteur ne les limite pas, mais le banc s'arrête à 64 :
+
+| Effet | Temps ajouté, ms, selon le nombre |
+| --- | ---: |
+| Plans à relief (*height plane*) | **1** : 0,26 → 0,23 ; **4** : 0,74 → 0,60 ; **16** : 2,22 → 1,14 ; **64** : 8,42 → 3,08 |
+
+## Effets combinés
+
+Des effets allumés ensemble peuvent partager du travail, ou se gêner. La dernière colonne additionne leurs coûts mesurés un par un : en dessous, ils
+s'entraident ; au-dessus, ils se gênent.
+
+| Ensemble | Temps ajouté, ms | Somme de chaque effet seul, aujourd'hui |
+| --- | ---: | ---: |
+| 10 objets lumineux, éclairage global | 9,46 → 2,18 | 2,68 |
+| 10 lampes de surface, 10 cubes et leur ombre du soleil | 4,29 → 2,00 | 2,64 |
+| 100 lampes de surface, 100 miroirs | 39,46 → 6,91 | 6,03 |
+| 100 lampes de surface, 100 objets lumineux | 35,96 → 6,60 | 6,09 |
+| 100 verres, 100 lumières ponctuelles | 32,21 → 4,31 | 2,01 |
+| 100 lumières ponctuelles, éclairage global, ombres | 27,98 → 3,39 | 4,24 |
+| 100 personnages, éclairage global, ombres | 9,55 → 2,83 | 3,25 |
+| 1000 personnages, éclairage global, ombres | 36,25 → 4,41 | 4,42 |
+| 100 objets lumineux, 100 miroirs, éclairage global | 15,34 → 5,98 | 4,60 |
+| Ombres, ombres de contact, réflexions, éclairage global | 5,58 → 2,83 | 3,61 |
+| TAA, ombres de contact | 4,71 → 2,62 | 2,78 |
+| TAAU à 67 %, profondeur de champ | 2,20 → 1,19 | 1,55 |
+| TAA, profondeur de champ, flou de mouvement, exposition, étalonnage, vignettage | 6,49 → 2,32 | 2,34 |
+
+## Tout à la fois
+
+Une image avec presque tout ce que sait faire le moteur : éclairage global, réflexions, ombres et ombres de contact, TAA, profondeur de champ, flou de
+mouvement, exposition automatique, étalonnage, vignettage et bloom, avec trois objets lumineux, trois lampes de surface, deux lumières ponctuelles à
+ombre, cinq miroirs et trois verres. Image entière : **23,0 → 7,9 ms**.
+
+La scène `lighting` de la démo, en fenêtre à la même taille, passe **de 63 à 160 images par seconde**.
+
+Et chaque effet en plusieurs exemplaires, tous ensemble, image entière :
+
+| Exemplaires de chaque effet | GPU, ms par image | Processeur, ms par image |
+| --- | ---: | ---: |
+| 1 | 9,61 → 4,21 | 5,6 → 1,6 |
+| 10 | 25,90 → 7,73 | 13,3 → 1,3 |
+| 100 | 113,09 → 42,91 | 81,4 → 3,6 |
+| 1000 (image 16 fois plus petite) | 347,47 → 96,94 | 747,4 → 20,4 |
+
+## La demi-résolution
+
+Le moteur peut calculer une lumière pour un pixel sur quatre, puis l'agrandir en suivant les surfaces. Les bords des objets restent calculés en entier.
+Trois réglages : `setAreaLightHalfResolution`, allumé par défaut, puis `setShadowHalfResolution` et `setGlobalIlluminationHalfResolution`, à allumer
+vous-même ([lumières](/guides/rendu-3d/lumieres/), [ombres](/guides/rendu-3d/ombres/), [éclairage global](/guides/rendu-3d/eclairage-global/)).
+
+| Effet, aujourd'hui | Demi-résolution, ms | Chaque pixel, ms |
+| --- | ---: | ---: |
+| Ombres du soleil, douces | 1,29 | 1,22 |
+| Éclairage global, 300 sondes | 1,34 | 1,46 |
+| 10 lampes de surface | 1,32 | 1,20 |
+| 100 lampes de surface | 4,43 | 11,64 |
+| 10 objets lumineux | 1,33 | 1,48 |
+| 100 objets lumineux | 1,66 | 2,09 |
+| 100 lumières ponctuelles, éclairage global, ombres | 3,39 | 12,30 |
+
+Pour une seule ombre ou une dizaine de lampes, elle ne rapporte presque rien ici, ou coûte un peu. Le gain est net à partir de cent lumières, et quand les
+effets s'ajoutent. La dernière ligne cumule les trois réglages, dont deux sont à allumer vous-même.
+
+## Choisir pour votre jeu
+
+- **Moins de 0,15 ms chacun** : exposition automatique, étalonnage, vignettage, et cent objets qui brillent sans éclairer.
+- **De 0,2 à 1 ms chacun** : FXAA, flou de mouvement, SMAA, bloom, TAAU, profondeur de champ, TAA.
+- **Un prix fixe, puis peu par objet** : ombres du soleil, éclairage global, réflexions. Une fois allumés, servez-vous-en partout.
+- **À compter un par un** : lumières et projecteurs à ombre, 0,1 à 0,3 ms de plus chacun.
+- **Beaucoup de lumières sans ombre** : gardez leur demi-résolution. Au-delà de quelques centaines, passez en forward+.
+
+## Comment c'est mesuré
+
+- La même scène est lancée avec les deux versions du moteur, l'une après l'autre, sans fenêtre. Chaque temps vient de 150 images, de quelques-unes seulement pour
+  les scènes les plus lentes. Le dixième le plus rapide est écarté, et la valeur suivante retenue (10e centile). Une
+  scène mesurée plusieurs fois garde son meilleur lancement : ces temps sont ceux d'une carte au repos, pas une moyenne.
+- Un témoin (une passe du bloom, toujours la même) dit si la carte graphique tournait au ralenti. Dans ce cas, la mesure est refaite.
+- D'un lancement à l'autre, sur une carte au repos, l'écart reste sous 0,05 ms pour une scène légère. Il atteint 10 % pour les plus lourdes.
+- Avec mille objets, l'ancienne version faisait attendre la carte, qui baissait alors sa fréquence. Une partie du gain vient de là.
+- « Avant » : la version du 22 décembre 2026, qui avait déjà la demi-résolution des ombres et de l'éclairage global. « Après » : celle du 23 décembre 2026.

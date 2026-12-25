@@ -177,9 +177,9 @@ TEST_SUITE("app/simple/gpu")
             CHECK(first.playing());
             CHECK(first.volume() == doctest::Approx(0.8f));
             CHECK_FALSE(room.playSoundAt("tick", {0.5, 0, -8}).playing()); // same picture, 0.5 m away : too near
-            CHECK(room.playSoundAt("tick", {3, 0, -8}).playing());          // 3 m away : heard
-            CHECK_FALSE(room.playSound("tick").playing());                  // not placed : near every other
-            CHECK_FALSE(room.playSoundOn("tick", room.car).playing());      // the car is at (0, 0, -8)
+            CHECK(room.playSoundAt("tick", {3, 0, -8}).playing());         // 3 m away : heard
+            CHECK_FALSE(room.playSound("tick").playing());                 // not placed : near every other
+            CHECK_FALSE(room.playSoundOn("tick", room.car).playing());     // the car is at (0, 0, -8)
             SoundStats stats = room.soundStats("tick");
             CHECK(stats.played == 2);
             CHECK(stats.tooSoon == 3);
@@ -254,7 +254,7 @@ TEST_SUITE("app/simple/gpu")
             Room &plain = h.room();
             CHECK(plain.playSound("shared").volume() == doctest::Approx(0.5f)); // the common one now
             CHECK_FALSE(plain.playSound("tick").playing());                     // of the other scene
-            CHECK(plain.soundStats("common").played == 1);                 // the game's count goes on
+            CHECK(plain.soundStats("common").played == 1);                      // the game's count goes on
             CHECK(plain.soundStats("shared").played == 1);
 
             plain.changeScene("declared");
@@ -460,7 +460,8 @@ TEST_SUITE("app/simple/gpu")
             h.game.enableShadows();
             h.open("shadowed");
             auto &scene = *static_cast<Shadowed *>(h.game.scene());
-            const auto redraws = [&](int frames) {
+            const auto redraws = [&](int frames)
+            {
                 std::uint32_t fixed = 0;
                 std::uint32_t moving = 0;
                 for (int i = 0; i < frames; ++i)

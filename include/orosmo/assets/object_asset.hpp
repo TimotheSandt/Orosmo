@@ -51,24 +51,29 @@ struct LoadedLevel
 struct LoadedObject
 {
     std::string name;
-    std::optional<ShapeKind> shape;       // forme primitive : pas de `model`
-    std::vector<std::byte> shapeTexture;  // image encodée (KTX2 compilé, ou fichier source en développement) ; vide : aucune
-    core::Vec4 tint{1.0f};                // formes seulement (pour un maillage, déjà dans les matériaux)
+    std::optional<ShapeKind> shape;      // forme primitive : pas de `model`
+    std::vector<std::byte> shapeTexture; // image encodée (KTX2 compilé, ou fichier source en développement) ; vide : aucune
+    core::Vec4 tint{1.0f};               // formes seulement (pour un maillage, déjà dans les matériaux)
     core::Vec3 scale{1.0f};
-    std::shared_ptr<const Model> model;   // maillage de base
-    std::vector<LoadedLevel> lod;         // triés par distance croissante
+    std::shared_ptr<const Model> model; // maillage de base
+    std::vector<LoadedLevel> lod;       // triés par distance croissante
     std::vector<LoadedLevel> shadowLod;
-    bool animated = false;                // peaux ou animations : le glTF d'origine
+    bool animated = false; // peaux ou animations : le glTF d'origine
     std::optional<bool> cast;
     std::optional<ShadowMode> mode;
     std::optional<ShadowImportance> importance;
     std::optional<float> maxDistance;
     std::optional<bool> isStatic;
-    std::optional<bool> receive; // API-24 : reçoit les ombres ; absent : oui (anciens fichiers)
+    std::optional<bool> receive;  // API-24 : reçoit les ombres ; absent : oui (anciens fichiers)
     std::string defaultAnimation; // API-41 : animation par défaut (vide : aucune ; absent des fichiers plus anciens)
     float defaultAnimationFade = 0.0f;
     std::optional<EndPose> endPose;
     std::optional<core::Vec4> glow; // API-40 : lueur, couleur (x, y, z) et force (w) ; absente : aucune à soi (anciens fichiers)
+    bool emissiveLighting = false;  // A133 (M10 bis L3) : `material.glow.emissiveLighting` ; absent des anciens fichiers : non
+    // M10 bis L3 : réglages d'extensions de matériau et parallaxe. Formes seulement (pour un maillage, déjà dans les matériaux du
+    // modèle, comme `tint`) ; `heightMap` : image encodée (KTX2 compilé, ou fichier source en développement), vide : aucune.
+    MaterialExtras materialExtras;
+    std::vector<std::byte> heightMap;
 };
 
 // Chemin du `.asset` d'un fichier source : `props/tree.object.json` -> `props/tree.asset` (même dossier, sortie en miroir).
@@ -77,6 +82,10 @@ std::string assetPathFor(const std::string &sourcePath);
 // Matériaux d'un modèle : applique `tint` et la texture de couleur de base (`image` : une image ajoutée au modèle). `mode` :
 // override remplace la couleur de base de tous les matériaux, fallback seulement de ceux qui n'en ont pas.
 void applyMaterialOverride(Model &model, const ImageData *image, TextureMode mode, const core::Vec4 &tint);
+
+// M10 bis L3 : applique à chaque matériau les champs donnés de `extras` (une extension absente du matériau est ajoutée avec les
+// défauts de Khronos) et, si `heightMap` est donnée avec `extras.parallax`, la parallaxe (image ajoutée au modèle). Données seulement.
+void applyMaterialExtras(Model &model, const MaterialExtras &extras, const ImageData *heightMap);
 
 struct CompileOptions
 {
@@ -87,7 +96,8 @@ struct CompileOptions
 
 // Compile un objet : sources lues sous `root` (dossier d'assets). kNotFound / kIo / kParse selon la source ; kInvalidArgument si un
 // maillage est inutilisable ; kUnsupported : `autoLod` sur un objet animé.
-core::Result<std::vector<std::byte>> compileObject(const ResolvedObject &object, const std::filesystem::path &root, const CompileOptions &options = {});
+core::Result<std::vector<std::byte>> compileObject(const ResolvedObject &object, const std::filesystem::path &root,
+                                                   const CompileOptions &options = {});
 
 // Lit un objet compilé. kParse (magie, CRC, troncature, JSON, indices hors bornes), kVersionMismatch (fichier plus récent),
 // kInvalidArgument si c'est un groupe. `name` sert aux messages.
@@ -140,8 +150,8 @@ struct EntryParams
 
 struct GroupIndexEntry
 {
-    std::string asset;         // chemin du `.asset` de l'objet
-    std::uint64_t hash = 0;    // FNV-1a 64 bits de ce fichier
+    std::string asset;      // chemin du `.asset` de l'objet
+    std::uint64_t hash = 0; // FNV-1a 64 bits de ce fichier
     std::uint64_t size = 0;
     std::string name;
     Transform local;
@@ -154,7 +164,7 @@ struct GroupIndexEntry
 struct GroupIndex
 {
     std::string name;
-    Placement placement; // celui du JSON du groupe (le code du jeu l'emporte, `entryWorldTransform` côté desc)
+    Placement placement;   // celui du JSON du groupe (le code du jeu l'emporte, `entryWorldTransform` côté desc)
     ShadowParams defaults; // API-22 : réglages d'ombre des `defaults` du groupe racine (clé `defaults`, facultative)
     std::vector<GroupIndexEntry> entries;
 };

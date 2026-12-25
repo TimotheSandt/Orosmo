@@ -33,7 +33,9 @@ assets/
   "name": "quad",
   "mesh": "quad.glb",
   "material": { "texture": "tex.png", "textureMode": "override", "tint": [1, 1, 1, 1],
-                "glow": { "color": [1, 0.6, 0.2], "strength": 3 } },
+                "glow": { "color": [1, 0.6, 0.2], "strength": 3, "emissiveLighting": false },
+                "clearcoat": { "factor": 1, "roughnessFactor": 0.05 },
+                "parallax": { "heightMap": "quad_height.png", "heightScale": 0.02 } },
   "scale": [1, 1, 1],
   "lod": [ { "mesh": "quad_lod.glb", "distance": 20 } ],
   "autoLod": { "ratios": [0.25], "distances": [60] },
@@ -58,6 +60,13 @@ assets/
 | `material.textureMode` | `override` (défaut) : la texture de l'objet remplace celle de chaque matériau du glTF. `fallback` : texture de secours, utilisée seulement par les matériaux qui n'en ont pas. | |
 | `material.tint` | Couleur multipliée à celle de chaque matériau. | `Shape::color` |
 | `material.glow` | API-40, facultatif. L'objet luit : `color` (trois nombres ≥ 0, blanc si absent) fois `strength` (≥ 0, 1 si absent), deux champs fusionnés chacun avec le groupe. Une forme luit par-dessus sa couleur ; un modèle : remplace l'émission de ses matériaux (sans `glow`, l'émission du glTF luit telle quelle). N'éclaire pas les autres objets. | `Shape::glow`, `Entity::setGlow` |
+| `material.glow.emissiveLighting` | M10 bis, facultatif (défaut `false`). `true` : la lueur (ou l'émission des matériaux d'un modèle) éclaire aussi les autres objets. Seul, il ne donne pas de lueur à l'objet. | `Entity::setEmissiveLighting`, `Glow::emissiveLighting` |
+| `material.clearcoat` | M10 bis, facultatif. Vernis (`KHR_materials_clearcoat`) : `factor` (0 à 1), `roughnessFactor` (0 à 1). Dessiné depuis M10 bis L8 (formes et modèles), voir [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#vernis-clearcoat). | |
+| `material.sheen` | M10 bis, facultatif. Reflet de tissu (`KHR_materials_sheen`) : `colorFactor` (trois nombres de 0 à 1), `roughnessFactor` (0 à 1). Dessiné depuis M10 bis L8, voir [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#tissu-sheen). | |
+| `material.transmission` | M10 bis, facultatif. Lumière qui traverse (`KHR_materials_transmission`) : `factor` (0 à 1). Dessiné depuis M10 bis L9 (formes et modèles ; 0 = forme ordinaire), voir [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre). | |
+| `material.volume` | M10 bis, facultatif. Épaisseur et absorption (`KHR_materials_volume`) : `thicknessFactor` (≥ 0), `attenuationDistance` (> 0, infinie si absente), `attenuationColor` (trois nombres de 0 à 1). Dessiné depuis M10 bis L9 avec `transmission` (sans transmission, sans effet). | |
+| `material.ior` | M10 bis, facultatif. Indice de réfraction (`KHR_materials_ior`), ≥ 1 (1,5 par défaut). Dévie l'image vue à travers un objet transmissif (M10 bis L9). | |
+| `material.parallax` | M10 bis, facultatif, **fichiers d'objet seulement** (aucune extension glTF ne porte de carte de hauteur). Relief simulé (parallax occlusion mapping) : `heightMap` (image de hauteur, obligatoire dès qu'un champ est donné), `heightScale` (≥ 0, 0,02 par défaut), `parallaxMinSteps` et `parallaxMaxSteps` (1 à 256, 8 et 32 par défaut, min ≤ max). `heightScale` est une profondeur en unités de texture (0,02 : 2 % de la largeur de l'image) ; blanc = surface, noir = fond. Dessiné depuis M10 bis L8, voir [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#parallaxe-parallax-occlusion-mapping). | |
 | `scale` | Taille de l'objet. | `ModelDesc::scale` |
 | `lod[]` | Autres maillages à partir d'une distance (strictement croissante). | `setLod` |
 | `autoLod` | Niveaux fabriqués par simplification du maillage de base : `ratios` (part des triangles gardée, décroissante), `distances` (même nombre), `error` (facultatif). | `setLod` |
@@ -73,6 +82,8 @@ assets/
 | `generateLightmapUvs` | `true` : les maillages du modèle sans second jeu d'UV (`TEXCOORD_1`) en reçoivent un, déplié pour les *lightmaps* (M10 L7c-8 ; facultatif, `false` par défaut ; aussi dans les `defaults` d'un groupe). Fait une fois par `orosmo build-assets` et gardé dans le `.asset` ; en développement, à la lecture du fichier. Sans effet sur une forme (elle a ses UV2) et sur un modèle animé. | `ModelDesc::generateLightmapUvs` (pour `model`) |
 
 Un champ **absent** n'est pas défini : le moteur choisit (un plan, par exemple, ne projette pas d'ombre). `null` est refusé. Un champ inconnu est ignoré avec un avertissement.
+
+Les réglages `clearcoat`, `sheen`, `transmission`, `volume` et `ior` portent les noms des extensions glTF de Khronos, sans le préfixe de l'extension (`clearcoatRoughnessFactor` devient `clearcoat.roughnessFactor`). Chacun **remplace** la valeur de chaque matériau du modèle (comme `tint`) ; un matériau qui n'a pas l'extension la reçoit avec les valeurs par défaut de Khronos pour le reste. Les cartes de ces extensions viennent du glTF. Ces réglages sont lus, vérifiés, compilés et chargés. Depuis M10 bis L8, `clearcoat`, `sheen` et `parallax` sont dessinés (formes et modèles) ; `transmission`, `volume` et `ior` ne le sont pas encore (lot L9) : l'image est la même avec ou sans eux.
 
 ### Texture d'un glTF : remplacer ou compléter
 
@@ -113,7 +124,7 @@ make release                 # le programme, puis les assets
 make assets                  # même chose que orosmo build-assets, depuis make
 ```
 
-Un objet compilé contient ses maillages cuits (`.omesh`, quantifiés, avec leurs niveaux), ses textures en KTX2 (UASTC et zstd) et ses réglages. Un objet **animé** (peaux ou animations) embarque le glTF d'origine, car le format de maillage cuit ne conserve pas les animations. Un **groupe** compilé est un index : chaque objet reste un fichier séparé (l'empreinte et la taille de chacun sont notées, un objet recompilé sans son groupe est détecté). Un objet que le groupe change dans sa géométrie ou ses textures (par exemple une teinte commune) est compilé en variante `objet.<empreinte>.asset`.
+Un objet compilé contient ses maillages cuits (`.omesh`, quantifiés, avec leurs niveaux), ses textures en KTX2 (UASTC et zstd) et ses réglages (depuis M10 bis, aussi les extensions de matériau : un moteur plus ancien refuse un tel fichier et demande de recompiler ; un fichier plus ancien reste lu). Un objet **animé** (peaux ou animations) embarque le glTF d'origine, car le format de maillage cuit ne conserve pas les animations. Un **groupe** compilé est un index : chaque objet reste un fichier séparé (l'empreinte et la taille de chacun sont notées, un objet recompilé sans son groupe est détecté). Un objet que le groupe change dans sa géométrie ou ses textures (par exemple une teinte commune) est compilé en variante `objet.<empreinte>.asset`.
 
 La compilation donne **les mêmes octets** pour les mêmes sources, sur la même plateforme : pas de date, pas de chemin, tout est écrit en petit-boutiste. Un fichier est signé par des sommes de contrôle (CRC-32) : un fichier tronqué ou abîmé est refusé (`kParse`), un fichier écrit par un moteur plus récent aussi (`kVersionMismatch`, avec la consigne de recompiler).
 

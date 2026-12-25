@@ -23,8 +23,8 @@ Seul endroit (avec `src/rhi/opengl/`) où existent `Vk*`, `vk*`, volk et VMA. M�
 - **Vulkan 1.3** exigé : rendu dynamique (`VK_KHR_dynamic_rendering`, noyau 1.3), `synchronization2`, sémaphore à chronologie,
   `hostQueryReset`. Un GPU qui ne les a pas est écarté avec la raison (liste dans le message d'erreur). Choix du GPU : discret,
   puis intégré, puis processeur (lavapipe) ; `ENGINE_VULKAN_DEVICE=<indice ou fragment du nom>` force un GPU.
-- **Couches de validation** (`DeviceDesc::validation`) : `VK_LAYER_KHRONOS_validation` + validation de synchronisation
-  (`ENGINE_VULKAN_SYNC_VALIDATION=0` la coupe). Chaque message d'erreur ou d'avertissement est compté
+- **Couches de validation** (`DeviceDesc::validation`) : `VK_LAYER_KHRONOS_validation`, plus la validation de synchronisation si
+  `DeviceDesc::syncValidation` (vrai par défaut, chère : G1307) ; `ENGINE_VULKAN_SYNC_VALIDATION=0` ou `1` l'emporte. `DeviceDesc::threadValidation` (vrai par défaut ; `app::Application` et la démo la coupent en fenêtre : G1374) : de même avec `ENGINE_VULKAN_THREAD_VALIDATION`. Chaque message d'erreur ou d'avertissement est compté
   (`Device::validationErrorCount`) ; les tests exigent 0.
 
 ## Séries et libération différée
@@ -33,7 +33,10 @@ Un seul sémaphore à chronologie ; chaque soumission le fait croître de 1 (`Se
 suite (il devient périmé) et met la libération en file avec la série courante : elle s'exécute quand le GPU a atteint cette
 série (`collectReleases`) **et** que `framesInFlight()` images (A61 G, `DeviceDesc::framesInFlight`) ont été présentées depuis (même compteur que le backend OpenGL :
 `DeviceStats::pendingDestruction` évolue pareil) ; `waitIdle` libère sans attendre d'image, les tampons de transfert internes
-n'attendent que le GPU. `beginFrame` attend la série de l'image N - 2 (2 images d'avance au plus).
+n'attendent que le GPU. `beginFrame` (et `present` sans `beginFrame`) attend la série de l'image N - 2 (2 images d'avance au plus).
+
+Une ressource détruite **pendant** une image, avant la soumission de l'encodeur qui la lit, attend la dernière soumission de cette
+image : `finishFrame`, appelée par `present`, relève sa série (G1390).
 
 ## Tampons de commandes
 
@@ -46,17 +49,30 @@ en vol, aucune allocation ni remise à zéro par tampon.
 ## Dispositions « de repos » et barrières déduites
 
 Chaque texture a une **disposition de repos** (`TextureRes::restLayout`), fixée à la création selon ses usages :
-`kStorage` -> `GENERAL` ; sinon `kSampled` -> `SHADER_READ_ONLY` (`DEPTH_STENCIL_READ_ONLY` pour la profondeur) ; sinon
+`kStorage` -> `GENERAL` ; sinon `kSampled` -> `SHADER_READ_ONLY` (`DEPTH_STENCIL_READ_ONLY` pour la profondeur **aussi
+cible de rendu** : cette disposition exige l'usage `DEPTH_STENCIL_ATTACHMENT`, reçu seulement avec `kRenderTarget` —
+VUID-VkImageMemoryBarrier2-oldLayout-01210 ; une profondeur seulement échantillonnée reste en `SHADER_READ_ONLY`) ; sinon
 `kRenderTarget` -> `COLOR_ATTACHMENT` / `DEPTH_STENCIL_ATTACHMENT` ; sinon `GENERAL`. **Entre deux commandes, toute texture est
 à son repos.** Une commande qui exige une autre disposition (cible de rendu, copie, mips) y fait passer l'image (transition
 précise), puis la **ramène au repos avant de finir**. Conséquences : un encodeur n'a jamais à connaître l'état laissé par un
 autre (pas d'état partagé entre encodeurs, un encodeur jamais soumis ne casse rien) ; l'échantillonnage dans une passe ne
 demande aucune barrière ; une texture neuve (UNDEFINED) est mise au repos par le lot de transferts, en tête de la prochaine soumission.
 
-Les barrières mémoire sont **conservatrices** : une dépendance « tout contre tout » (`memoryBarrierAll`) avant et après chaque
-commande hors passe (copie, dispatch, mips) et autour de chaque passe. C'est correct (la validation de synchronisation ne dit
-rien) mais pas optimal ; l'affinement par ressource est suivi dans `docs/GAPS.md`. Pas de barrière DANS une passe : une
-écriture de stockage lue par un dessin suivant de la même passe n'est pas prise en charge (le RHI l'interdit hors compute).
+Les barrières mémoire suivent chaque commande, jamais avant, selon ce qu'elle a pu écrire (G1342, `vk_sync.hpp`) :
+
+- **images seules** (passe de rendu, copie vers une texture, `generateMips`, dispatch dont le shader ne déclare aucun tampon de
+  stockage inscriptible) : `imageBarrier`, visible des seuls accès possibles à une image (cible, échantillonnage, stockage, copie) ;
+- **tampon** (dispatch ou passe dont un shader déclare un tampon sans `readonly`, copie vers un tampon, lots de transferts, structures
+  d'accélération) : `memoryBarrierAll`, tout contre tout.
+
+Les deux attendent toutes les commandes d'avant : une commande peut écrire ce que la précédente lisait sans autre barrière. Les transitions
+ne portent que les accès des deux dispositions (`accessesOf`). La différence se mesure sur un GPU Intel intégré (Mesa) : rendre chaque
+passe visible aussi aux lectures de sommets, d'indices, de commandes indirectes ou du processeur coûtait environ 2 % de l'image (cause
+probable : le cache de niveau 3 vidé vers la mémoire), alors qu'une image n'est jamais lue ainsi. Un tampon de stockage seulement lu se
+déclare donc `readonly` dans le shader.
+
+Pas de barrière DANS une passe : une écriture de stockage lue par un dessin suivant de la même passe n'est pas prise en charge (le RHI
+l'interdit hors compute).
 
 ## Transferts
 
@@ -106,6 +122,23 @@ Trois groupes (`kGroupCount`), liaisons < `kBindingsPerGroup` (docs/03 §4) ; gr
   `kInvalidArgument` (OpenGL lirait la liaison laissée par un dessin précédent ; Vulkan n'a pas de liaison par défaut).
 - Réserves de descripteurs (`FREE_DESCRIPTOR_SET_BIT`, 256 jeux) créées à la demande quand la dernière est pleine.
 
+## Liaisons déjà enregistrées
+
+L'état d'un `VkCommandBuffer` dure d'un dessin à l'autre et d'une passe à l'autre : l'encodeur garde ce qu'il a déjà enregistré
+(`recordedBindings_`, `recordedPipeline_`, `recordedVertex_`, `recordedIndex_`, `recordedPush_`, `recordedViewport_`,
+`recordedScissor_`) et n'enregistre une liaison que si elle change. Chaque appel compte double en debug, où les couches de validation le vérifient.
+
+- **Jeux de descripteurs** : un jeu N reste lié d'un pipeline à l'autre si les dispositions des groupes 0 à N et la plage de push
+  constants sont les mêmes (« pipeline layout compatibility ») ; sinon les jeux à partir du premier groupe différent sont liés de
+  nouveau. Les dispositions sont dédupliquées, la comparaison se fait donc par adresse. État séparé pour le graphique et le calcul.
+- **Push constants** : poussées si les valeurs, la taille ou les étages changent. **Viewport et ciseau** : enregistrés au dessin.
+- **Vérification d'un groupe** (`setBindGroup`, `descriptorSetFor`) : faite une fois par `resourceEpoch()`, un compteur du périphérique
+  qui avance à chaque destruction (tampon, texture, échantillonneur, groupe, structure d'accélération), à `setTopLevelInstances` et
+  quand l'image de fond change d'image. Une ressource détruite entre deux liaisons identiques est donc toujours relevée. **Toute
+  nouvelle façon de rendre un groupe périmé doit avancer `resourceEpoch_`.**
+- **Messages d'erreur** : `check(condition, code, message)` reçoit un texte littéral ou une fonction, appelée seulement en cas d'échec
+  (`../lazy_message.hpp`, aussi pour OpenGL). Une commande correcte n'alloue rien.
+
 ## Shaders, pipelines et groupes de liaison (vk_pipelines.cpp)
 
 - `createShader` n'accepte que `ShaderLanguage::kSpirv` (`createShaderFromGlsl` livre déjà du SPIR-V aux backends qui l'annoncent
@@ -140,7 +173,28 @@ Trois groupes (`kGroupCount`), liaisons < `kBindingsPerGroup` (docs/03 §4) ; gr
 - Requêtes de temps : une requête Vulkan doit être remise à zéro avant d'être réécrite. Hors passe, `vkCmdResetQueryPool` juste
   avant l'écriture ; dans une passe (interdit), la remise à zéro va dans un **prologue** soumis juste avant l'encodeur, et la même
   requête ne peut pas y être écrite deux fois par le même encodeur (`kUnsupported`).
-- Une ressource utilisée par un encodeur doit vivre jusqu'à son `submit` (la libération différée compte depuis la destruction).
+- Une ressource utilisée par un encodeur peut être détruite avant son `submit` si l'encodeur est soumis avant le `present` de la même
+  image (G1390). `waitIdle` entre les deux la libère quand même : elle doit alors vivre jusqu'au `submit`.
+
+## Structures d'accélération (vk_acceleration.cpp, EXT-03, M10 bis L1)
+
+- **Activation** : seulement avec `DeviceDesc::enableRayQuery`, et seulement si `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
+  `VK_KHR_deferred_host_operations` et les fonctions `accelerationStructure`, `rayQuery`, `bufferDeviceAddress` (Vulkan 1.2) sont
+  tous là ; VMA reçoit alors `VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT`. Sinon : mêmes extensions et même allocateur qu'avant
+  (un message d'information dit ce qui manque) et `Capabilities::rayQuery` reste faux.
+- **Mémoire par structure** (créée à `createAccelerationStructure`, tailles de `vkGetAccelerationStructureBuildSizesKHR`) : un tampon
+  de stockage (`ACCELERATION_STRUCTURE_STORAGE`), un **scratch buffer** propre aligné sur
+  `minAccelerationStructureScratchOffsetAlignment` (taille de construction, ou max(construction, mise à jour) avec `kAllowUpdate`)
+  et, pour une TLAS, un tampon d'instances (`VkAccelerationStructureInstanceKHR` × `maxInstances`, aligné sur 16). Tout est libéré
+  ensemble, en différé.
+- **Instances** : `setTopLevelInstances` convertit les instances (adresse de la BLAS, transform, id 24 bits, mask) et les copie par
+  le lot de transferts, comme `updateBuffer` (ordonné avec les soumissions).
+- **Construction** : `vkCmdBuildAccelerationStructuresKHR`, entouré de deux `memoryBarrierAll` (comme dispatch et copies) : couvre
+  écriture des entrées -> build, build BLAS -> build TLAS, build -> ray query d'un shader (compute ou fragment). Mise à jour en place
+  (`src = dst`). L'état « construit » est posé à l'ENREGISTREMENT (un encodeur jamais soumis le fausse, G1017).
+- **Descripteurs** : `VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR` (écriture par `VkWriteDescriptorSetAccelerationStructureKHR`) ;
+  les réserves de descripteurs n'en prévoient que si l'extension est active. Un shader qui déclare `RayQueryKHR` est refusé
+  (`kUnsupported`) sans la capacité.
 
 ## Repère (A26)
 
@@ -170,8 +224,10 @@ on revient à la copie.
 
 ## Limites connues (voir `docs/GAPS.md`)
 
-Barrières conservatrices ; une seule file ; états de dispositions par texture entière (pas par niveau) ; couleurs de bord des
+Barrières par nature de ressource (images ou tampons), pas par ressource ; une seule file ; états de dispositions par texture
+entière (pas par niveau) ; couleurs de bord des
 échantillonneurs : noir transparent, noir opaque ou blanc opaque ; D24S8 remplacé par D32S8 quand le pilote n'a pas D24S8 ;
 écritures de stockage dans une passe de rendu non prises en charge ; une ressource détruite entre l'enregistrement et le `submit`
 d'un encodeur qui l'utilise n'est pas protégée ; pas de cache mémoire « même description -> même pipeline » ; `drawIndexedIndirect`
-refuse un décalage d'indices non nul (contrat d'OpenGL).
+refuse un décalage d'indices non nul (contrat d'OpenGL) ; structures d'accélération : un scratch buffer par structure, pas de
+compaction, état « construit » posé à l'enregistrement (G1015 à G1019).

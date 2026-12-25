@@ -4,14 +4,37 @@
 
 #include "lightmap_sampling.hpp"
 
+#include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/lightmap_tracer.hpp"
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 
 namespace orosmo::renderer::lightmap_detail
 {
+
+// Polygone régulier à kDiskLightSides côtés (cos, sin de k π / 8), comme `areaLightPolygon` : constantes écrites ici (pas de cos
+// de la libm). M10 bis L14 : partagé avec le traceur GPU (lightmap_gpu_tracer.cpp).
+inline constexpr std::array<glm::vec2, kDiskLightSides> kUnitPolygon = {{
+    {1.0f, 0.0f},
+    {0.92387953f, 0.38268343f},
+    {0.70710678f, 0.70710678f},
+    {0.38268343f, 0.92387953f},
+    {0.0f, 1.0f},
+    {-0.38268343f, 0.92387953f},
+    {-0.70710678f, 0.70710678f},
+    {-0.92387953f, 0.38268343f},
+    {-1.0f, 0.0f},
+    {-0.92387953f, -0.38268343f},
+    {-0.70710678f, -0.70710678f},
+    {-0.38268343f, -0.92387953f},
+    {0.0f, -1.0f},
+    {0.38268343f, -0.92387953f},
+    {0.70710678f, -0.70710678f},
+    {0.92387953f, -0.38268343f},
+}};
 
 // Point qui reçoit la lumière : position, normale unitaire, origine décalée des rayons (offsetOrigin).
 struct Receiver

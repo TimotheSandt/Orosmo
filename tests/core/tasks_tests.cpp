@@ -19,10 +19,12 @@ TEST_SUITE("core/tasks")
         std::atomic<int> counter{0};
         std::atomic<long> sum{0};
         for (int i = 0; i < 10000; ++i)
-            sys.submit([&, i] {
-                counter.fetch_add(1);
-                sum.fetch_add(i);
-            });
+            sys.submit(
+                [&, i]
+                {
+                    counter.fetch_add(1);
+                    sum.fetch_add(i);
+                });
         sys.waitIdle();
         CHECK(counter.load() == 10000);
         CHECK(sum.load() == 10000L * 9999 / 2);
@@ -35,14 +37,22 @@ TEST_SUITE("core/tasks")
         std::atomic<int> stage{0};
         std::atomic<bool> orderOk{true};
         std::atomic<bool> release{false}; // `a` reste active tant que `c` n'est pas enregistrée (pas de délai)
-        TaskHandle a = sys.submit([&] {
-            while (!release.load())
-                std::this_thread::yield();
-            stage.fetch_add(1);
-        });
+        TaskHandle a = sys.submit(
+            [&]
+            {
+                while (!release.load())
+                    std::this_thread::yield();
+                stage.fetch_add(1);
+            });
         TaskHandle b = sys.submit([&] { stage.fetch_add(1); });
         const TaskHandle deps[] = {a, b};
-        TaskHandle c = sys.submit([&] { orderOk = (stage.load() == 2); stage.fetch_add(1); }, deps);
+        TaskHandle c = sys.submit(
+            [&]
+            {
+                orderOk = (stage.load() == 2);
+                stage.fetch_add(1);
+            },
+            deps);
         CHECK_FALSE(c.done());
         release = true;
         sys.wait(c);
@@ -79,10 +89,12 @@ TEST_SUITE("core/tasks")
     {
         TaskSystem sys(1);
         std::atomic<int> result{0};
-        TaskHandle outer = sys.submit([&] {
-            TaskHandle inner = sys.submit([&] { result = 42; });
-            sys.wait(inner);
-        });
+        TaskHandle outer = sys.submit(
+            [&]
+            {
+                TaskHandle inner = sys.submit([&] { result = 42; });
+                sys.wait(inner);
+            });
         sys.wait(outer);
         CHECK(result.load() == 42);
     }
@@ -105,10 +117,12 @@ TEST_SUITE("core/tasks")
         {
             TaskSystem sys(2);
             for (int i = 0; i < 500; ++i)
-                sys.submit([&] {
-                    std::this_thread::yield();
-                    n.fetch_add(1);
-                });
+                sys.submit(
+                    [&]
+                    {
+                        std::this_thread::yield();
+                        n.fetch_add(1);
+                    });
         }
         CHECK(n.load() == 500);
     }
@@ -128,17 +142,21 @@ TEST_SUITE("core/tasks")
         TaskSystem sys(1);
         std::atomic<bool> bQueued{false}, aFinished{false}, bFinished{false}, cRan{false};
         TaskHandle hA;
-        hA = sys.submit([&] {
-            while (!bQueued.load())
-                std::this_thread::yield();
-            TaskHandle c = sys.submit([&] { cRan = true; });
-            sys.wait(c); // la file contient [B, C] : prendre B ici l'empilerait au-dessus de A, et B attend A
-            aFinished = true;
-        });
-        TaskHandle hB = sys.submit([&] {
-            sys.wait(hA);
-            bFinished = true;
-        });
+        hA = sys.submit(
+            [&]
+            {
+                while (!bQueued.load())
+                    std::this_thread::yield();
+                TaskHandle c = sys.submit([&] { cRan = true; });
+                sys.wait(c); // la file contient [B, C] : prendre B ici l'empilerait au-dessus de A, et B attend A
+                aFinished = true;
+            });
+        TaskHandle hB = sys.submit(
+            [&]
+            {
+                sys.wait(hA);
+                bFinished = true;
+            });
         bQueued = true;
         // Le thread de test n'aide pas (pas de wait/waitIdle) : seul l'unique worker travaille.
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
@@ -154,10 +172,12 @@ TEST_SUITE("core/tasks")
         TaskSystem a(1), b(1);
         std::atomic<bool> release{false};
         std::atomic<int> ran{0};
-        TaskHandle ta = a.submit([&] {
-            while (!release.load())
-                std::this_thread::yield();
-        });
+        TaskHandle ta = a.submit(
+            [&]
+            {
+                while (!release.load())
+                    std::this_thread::yield();
+            });
         const TaskHandle deps[] = {ta};
         TaskHandle tb = b.submit([&] { ran.fetch_add(1); }, deps);
         release = true;

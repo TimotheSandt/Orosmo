@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "verre",
+  "shape": "sphere",
+  "material": {
+    "tint": [0.92, 0.97, 0.95, 1],
+    "transmission": { "factor": 1 },
+    "volume": { "thicknessFactor": 0.6, "attenuationDistance": 1.5, "attenuationColor": [0.85, 0.96, 0.92] },
+    "ior": 1.5
+  },
+  "scale": [0.7, 0.7, 0.7]
+}

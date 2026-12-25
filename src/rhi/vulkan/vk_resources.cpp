@@ -47,7 +47,11 @@ VkImageLayout restLayoutFor(TextureUsage usage, bool depth) noexcept
     if (hasFlag(usage, TextureUsage::kStorage))
         return VK_IMAGE_LAYOUT_GENERAL;
     if (hasFlag(usage, TextureUsage::kSampled))
-        return depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        // SHADER_READ_ONLY_OPTIMAL demande l'usage SAMPLED ; DEPTH_STENCIL_READ_ONLY_OPTIMAL demande en plus l'usage
+        // DEPTH_STENCIL_ATTACHMENT (VUID-VkImageMemoryBarrier2-oldLayout-01210), reçu seulement par une profondeur qui est
+        // aussi cible de rendu (kRenderTarget) : une profondeur seulement échantillonnée reste donc en SHADER_READ_ONLY_OPTIMAL.
+        return depth && hasFlag(usage, TextureUsage::kRenderTarget) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                                    : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     if (hasFlag(usage, TextureUsage::kRenderTarget))
         return depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     return VK_IMAGE_LAYOUT_GENERAL; // copies seulement
@@ -94,10 +98,12 @@ Result<ResolvedRegion> resolveRegion(const TextureRes &texture, const TextureCop
                 is3D ? ld - static_cast<std::uint32_t>(std::max(copy.offset.z, 0)) : (layered ? texture.layers - copy.layer : 1)};
     }
     if (!is3D && copy.offset.z != 0)
-        return makeError(ErrorCode::kInvalidArgument, "texture region: a non-zero z offset is only valid for 3D textures (" + texture.desc.debugName + ")");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "texture region: a non-zero z offset is only valid for 3D textures (" + texture.desc.debugName + ")");
     if (size.width == 0 || size.height == 0 || size.depth == 0 || copy.offset.x < 0 || copy.offset.y < 0 || copy.offset.z < 0)
         return makeError(ErrorCode::kInvalidArgument, "texture region: empty or negative region (" + texture.desc.debugName + ")");
-    const bool fits = static_cast<std::uint64_t>(copy.offset.x) + size.width <= lw && static_cast<std::uint64_t>(copy.offset.y) + size.height <= lh &&
+    const bool fits = static_cast<std::uint64_t>(copy.offset.x) + size.width <= lw &&
+                      static_cast<std::uint64_t>(copy.offset.y) + size.height <= lh &&
                       (is3D ? static_cast<std::uint64_t>(copy.offset.z) + size.depth <= ld
                             : (layered ? static_cast<std::uint64_t>(copy.layer) + size.depth <= texture.layers : size.depth == 1));
     if (!fits)
@@ -118,19 +124,22 @@ Result<> VulkanDevice::checkDepthCopy(const TextureRes &texture, const char *wha
 {
     // Repli D24S8 -> D32S8 : les octets D24 (4 octets par texel) seraient lus comme D32F, donc faux sans erreur. Refusé.
     if (texture.desc.format == Format::kD24UnormS8Uint && texture.format != VK_FORMAT_D24_UNORM_S8_UINT)
-        return makeError(ErrorCode::kUnsupported,
-                         std::string(what) + ": D24S8 copies are not supported when the device replaces it with D32S8 (" + texture.desc.debugName + ")");
+        return makeError(ErrorCode::kUnsupported, std::string(what) +
+                                                      ": D24S8 copies are not supported when the device replaces it with D32S8 (" +
+                                                      texture.desc.debugName + ")");
     return {};
 }
 
-VkBufferImageCopy bufferImageCopy(const TextureRes &texture, const ResolvedRegion &region, std::uint64_t bufferOffset, std::uint32_t bufferRowLength)
+VkBufferImageCopy bufferImageCopy(const TextureRes &texture, const ResolvedRegion &region, std::uint64_t bufferOffset,
+                                  std::uint32_t bufferRowLength)
 {
     VkBufferImageCopy copy{};
     copy.bufferOffset = bufferOffset;
     copy.bufferRowLength = bufferRowLength;
     copy.bufferImageHeight = 0;
     // Profondeur seule pour D/S (le RHI ne copie pas le pochoir).
-    copy.imageSubresource.aspectMask = (texture.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT) : texture.aspect;
+    copy.imageSubresource.aspectMask =
+        (texture.aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0 ? static_cast<VkImageAspectFlags>(VK_IMAGE_ASPECT_DEPTH_BIT) : texture.aspect;
     copy.imageSubresource.mipLevel = region.mip;
     copy.imageSubresource.baseArrayLayer = region.layer;
     copy.imageSubresource.layerCount = region.layerCount;
@@ -149,16 +158,24 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc &desc, std::spa
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: no usage flag (" + desc.debugName + ")");
     if (initial.size() > desc.size)
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: initial data larger than the buffer (" + desc.debugName + ")");
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput) && !rayQueryEnabled_)
+        return makeError(ErrorCode::kUnsupported,
+                         "createBuffer: kAccelerationStructureInput needs Capabilities::accelerationStructure (" + desc.debugName + ")");
     collectReleases();
 
     auto info = makeStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     info.size = desc.size;
     info.usage = bufferUsageFlags(desc.usage);
+    // EXT-03 : entrée de construction d'une BLAS, lue par son adresse de tampon.
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput))
+        info.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo alloc{};
     switch (desc.memory)
     {
-        case MemoryKind::kGpuOnly: alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE; break;
+        case MemoryKind::kGpuOnly:
+            alloc.usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE;
+            break;
         case MemoryKind::kUpload:
             alloc.usage = VMA_MEMORY_USAGE_AUTO;
             alloc.flags = VMA_ALLOCATION_CREATE_HOST_ACCESS_SEQUENTIAL_WRITE_BIT | VMA_ALLOCATION_CREATE_MAPPED_BIT;
@@ -176,6 +193,7 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc &desc, std::spa
         !r)
         return std::unexpected(r.error());
     res.mapped = allocInfo.pMappedData;
+    trackAllocation(MemoryCategory::kBuffer, res.allocation); // M10 bis L15
     setObjectName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<std::uint64_t>(res.buffer), desc.debugName);
 
     const BufferHandle handle = buffers_.add(res);
@@ -206,7 +224,7 @@ Result<> VulkanDevice::updateBuffer(BufferHandle handle, std::uint64_t offset, s
     if (data.empty())
         return {};
     const bool upload = buffer->desc.memory == MemoryKind::kUpload && buffer->mapped != nullptr;
-    if (upload && buffer->gpuUse <= completedSerial())
+    if (upload && serialDone(buffer->gpuUse))
     {
         // Tampon « écrit par le CPU, lu par le GPU » que plus aucun travail du GPU n'utilise (soumission finie, aucune copie en
         // attente) : écriture directe dans sa mémoire mappée, sans transfert ni barrière (les écritures de l'hôte faites avant une
@@ -309,25 +327,33 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc &requested)
     {
         const bool astc = desc.format == Format::kASTC4x4Unorm || desc.format == Format::kASTC4x4Srgb;
         if (!(astc ? caps_.astcTextures : caps_.bc7Textures))
-            return makeError(ErrorCode::kUnsupported, std::string("createTexture: compressed format ") + toString(desc.format) + " is not supported by this device (" + name + ")");
-        if (hasFlag(desc.usage, TextureUsage::kRenderTarget) || hasFlag(desc.usage, TextureUsage::kStorage) || desc.dimension == TextureDimension::k3D)
-            return makeError(ErrorCode::kInvalidArgument, std::string("createTexture: compressed format ") + toString(desc.format) + " is sampled only, 2D, array or cube (" + name + ")");
+            return makeError(ErrorCode::kUnsupported, std::string("createTexture: compressed format ") + toString(desc.format) +
+                                                          " is not supported by this device (" + name + ")");
+        if (hasFlag(desc.usage, TextureUsage::kRenderTarget) || hasFlag(desc.usage, TextureUsage::kStorage) ||
+            desc.dimension == TextureDimension::k3D)
+            return makeError(ErrorCode::kInvalidArgument, std::string("createTexture: compressed format ") + toString(desc.format) +
+                                                              " is sampled only, 2D, array or cube (" + name + ")");
     }
     if (hasFlag(desc.usage, TextureUsage::kStorage) && depth)
-        return makeError(ErrorCode::kUnsupported, std::string("createTexture: format ") + toString(desc.format) + " cannot be a storage image (" + name + ")");
+        return makeError(ErrorCode::kUnsupported,
+                         std::string("createTexture: format ") + toString(desc.format) + " cannot be a storage image (" + name + ")");
     // Les copies de service (envois, lectures) exigent source et destination de transfert : un format qui ne les offre pas est refusé.
     const TextureUsage wanted = desc.usage | TextureUsage::kCopySrc | TextureUsage::kCopyDst;
     if (!formatSupports(desc.format, wanted))
     {
         if (hasFlag(desc.usage, TextureUsage::kStorage) && !formatSupports(desc.format, TextureUsage::kStorage))
-            return makeError(ErrorCode::kUnsupported, std::string("createTexture: format ") + toString(desc.format) + " cannot be a storage image (" + name + ")");
-        return makeError(ErrorCode::kUnsupported, std::string("createTexture: format ") + toString(desc.format) + " is not supported with these usages (" + name + ")");
+            return makeError(ErrorCode::kUnsupported,
+                             std::string("createTexture: format ") + toString(desc.format) + " cannot be a storage image (" + name + ")");
+        return makeError(ErrorCode::kUnsupported, std::string("createTexture: format ") + toString(desc.format) +
+                                                      " is not supported with these usages (" + name + ")");
     }
 
     std::uint32_t layers = 1;
     switch (desc.dimension)
     {
-        case TextureDimension::k2D: desc.size.depth = 1; break;
+        case TextureDimension::k2D:
+            desc.size.depth = 1;
+            break;
         case TextureDimension::k2DArray:
             layers = std::max(desc.layers, 1u);
             desc.size.depth = 1;
@@ -338,7 +364,8 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc &requested)
             if (desc.size.width != desc.size.height)
                 return makeError(ErrorCode::kInvalidArgument, "createTexture: cube faces must be square (" + name + ")");
             break;
-        case TextureDimension::k3D: break;
+        case TextureDimension::k3D:
+            break;
     }
     desc.layers = layers;
     const std::uint32_t maxDim = desc.dimension == TextureDimension::k3D ? caps_.max3DTextureSize : caps_.maxTextureSize;
@@ -346,7 +373,8 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc &requested)
         return makeError(ErrorCode::kOutOfRange, "createTexture: extent exceeds the device limit (" + name + ")");
     if (layers > properties_.limits.maxImageArrayLayers)
         return makeError(ErrorCode::kOutOfRange, "createTexture: more array layers than the device allows (" + name + ")");
-    const std::uint32_t full = fullMipCount(desc.size.width, desc.size.height, desc.dimension == TextureDimension::k3D ? desc.size.depth : 1);
+    const std::uint32_t full =
+        fullMipCount(desc.size.width, desc.size.height, desc.dimension == TextureDimension::k3D ? desc.size.depth : 1);
     const std::uint32_t levels = desc.mipLevels == 0 ? full : desc.mipLevels;
     if (levels > full)
         return makeError(ErrorCode::kInvalidArgument, "createTexture: more mip levels than the extent allows (" + name + ")");
@@ -384,6 +412,7 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc &requested)
                         ("createTexture: cannot allocate the image (" + name + ")").c_str());
         !r)
         return std::unexpected(r.error());
+    trackAllocation(detail::textureCategory(desc.usage), res.allocation); // M10 bis L15
     setObjectName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<std::uint64_t>(res.image), name);
     const TextureHandle handle = textures_.add(std::move(res));
     markPendingInitialization(handle);
@@ -452,13 +481,15 @@ Result<> VulkanDevice::updateTexture(TextureHandle handle, const TextureCopy &co
     // Depuis la mémoire du processeur, les lignes sont serrées : `bufferRowLength` et `bufferOffset` ne concernent que les copies
     // tampon <-> texture (contrat de TextureCopy).
     const std::uint32_t bpt = formatInfo(texture->desc.format).bytesPerTexel;
-    const std::uint64_t needed = imageBytes(texture->desc.format, region->extent.width, region->extent.height, region->extent.depth * region->layerCount);
+    const std::uint64_t needed =
+        imageBytes(texture->desc.format, region->extent.width, region->extent.height, region->extent.depth * region->layerCount);
     if (!blockAligned(texture->desc.format, region->offset.x, region->offset.y, region->extent.width, region->extent.height,
                       mipDim(texture->desc.size.width, region->mip), mipDim(texture->desc.size.height, region->mip)))
-        return makeError(ErrorCode::kInvalidArgument, "updateTexture: region is not aligned on 4x4 blocks (" + texture->desc.debugName + ")");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "updateTexture: region is not aligned on 4x4 blocks (" + texture->desc.debugName + ")");
     if (data.size() < needed)
-        return makeError(ErrorCode::kInvalidArgument, "updateTexture: " + std::to_string(data.size()) + " bytes given, " + std::to_string(needed) +
-                                                          " needed (" + texture->desc.debugName + ")");
+        return makeError(ErrorCode::kInvalidArgument, "updateTexture: " + std::to_string(data.size()) + " bytes given, " +
+                                                          std::to_string(needed) + " needed (" + texture->desc.debugName + ")");
     // Décalage dans le tampon de transfert : multiple de la taille d'un texel et de 4 (vkCmdCopyBufferToImage).
     UploadSpace space;
     auto commandBuffer = stageUpload(data.first(needed), std::lcm<std::uint64_t>(std::max(bpt, 1u), 16), space);
@@ -520,7 +551,8 @@ Result<std::vector<std::byte>> VulkanDevice::readTexture(TextureHandle handle, c
 Result<SamplerHandle> VulkanDevice::createSampler(const SamplerDesc &desc)
 {
     if (desc.maxAnisotropy > 1.0f && !caps_.anisotropy)
-        return makeError(ErrorCode::kUnsupported, "createSampler: anisotropic filtering needs Capabilities::anisotropy (" + desc.debugName + ")");
+        return makeError(ErrorCode::kUnsupported,
+                         "createSampler: anisotropic filtering needs Capabilities::anisotropy (" + desc.debugName + ")");
     auto info = makeStruct<VkSamplerCreateInfo>(VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO);
     info.magFilter = toVk(desc.magFilter);
     info.minFilter = toVk(desc.minFilter);
@@ -584,7 +616,7 @@ Result<bool> VulkanDevice::timestampsReady(QueryPoolHandle handle, std::uint32_t
         return true;
     // Écriture enregistrée pas encore soumise, ou soumise pas encore terminée : la disponibilité lue serait celle de la mesure
     // précédente (G192).
-    if (pool->unsubmitted || pool->lastWrite > completedSerial())
+    if (pool->unsubmitted || !serialDone(pool->lastWrite))
         return false;
     // (valeur, disponibilité) par requête ; quelques requêtes (cas courant : début et fin d'une passe) sans allocation.
     std::array<std::uint64_t, 16> small{};
@@ -595,8 +627,9 @@ Result<bool> VulkanDevice::timestampsReady(QueryPoolHandle handle, std::uint32_t
         large.resize(static_cast<std::size_t>(count) * 2);
         data = large;
     }
-    const VkResult result = vkGetQueryPoolResults(device_, pool->pool, first, count, data.size_bytes(), data.data(), 2 * sizeof(std::uint64_t),
-                                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+    const VkResult result =
+        vkGetQueryPoolResults(device_, pool->pool, first, count, data.size_bytes(), data.data(), 2 * sizeof(std::uint64_t),
+                              VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
     if (result != VK_SUCCESS && result != VK_NOT_READY)
         return std::unexpected(fromVk(result, "vkGetQueryPoolResults").error());
     for (std::uint32_t i = 0; i < count; ++i)
@@ -619,23 +652,34 @@ Result<std::vector<std::uint64_t>> VulkanDevice::readTimestamps(QueryPoolHandle 
         return values;
     // Attend les horodatages écrits : un horodatage jamais écrit ne se résoudra pas (kBusy, pas de blocage éternel). Seuls des
     // encodeurs soumis écrivent des horodatages (jamais le lot de transferts) : déjà prêts, ils se lisent sans soumission ni attente.
-    auto ready = timestampsReady(handle, first, count);
-    if (!ready)
-        return std::unexpected(ready.error());
-    if (!*ready)
+    // Un seul appel au pilote dans le cas courant : la lecture dit elle-même si chaque horodatage existe.
+    const auto read = [&]() -> Result<bool>
+    {
+        std::vector<std::uint64_t> pairs(static_cast<std::size_t>(count) * 2);
+        const VkResult result =
+            vkGetQueryPoolResults(device_, pool->pool, first, count, pairs.size() * sizeof(std::uint64_t), pairs.data(),
+                                  2 * sizeof(std::uint64_t), VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+        if (result != VK_SUCCESS && result != VK_NOT_READY)
+            return std::unexpected(fromVk(result, "vkGetQueryPoolResults").error());
+        bool all = true;
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            values[i] = pairs[static_cast<std::size_t>(i) * 2];
+            all = all && pairs[static_cast<std::size_t>(i) * 2 + 1] != 0;
+        }
+        return all;
+    };
+    auto ready = pool->unsubmitted || !serialDone(pool->lastWrite) ? Result<bool>(false) : read();
+    if (ready && !*ready)
     {
         if (auto r = waitSerial(lastSubmitted_); !r)
             return std::unexpected(r.error());
-        ready = timestampsReady(handle, first, count);
-        if (!ready)
-            return std::unexpected(ready.error());
-        if (!*ready)
-            return makeError(ErrorCode::kBusy, "readTimestamps: a timestamp was never written");
+        ready = pool->unsubmitted ? Result<bool>(false) : read(); // écriture enregistrée, jamais soumise : l'ancienne mesure
     }
-    const VkResult result = vkGetQueryPoolResults(device_, pool->pool, first, count, values.size() * sizeof(std::uint64_t), values.data(), sizeof(std::uint64_t),
-                                                  VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT);
-    if (result != VK_SUCCESS)
-        return std::unexpected(fromVk(result, "vkGetQueryPoolResults").error());
+    if (!ready)
+        return std::unexpected(ready.error());
+    if (!*ready)
+        return makeError(ErrorCode::kBusy, "readTimestamps: a timestamp was never written");
     const double period = properties_.limits.timestampPeriod; // nanosecondes par tic
     for (std::uint64_t &v : values)
         v = static_cast<std::uint64_t>(static_cast<double>(v) * period);

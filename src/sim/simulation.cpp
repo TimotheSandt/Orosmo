@@ -30,10 +30,7 @@ Json inputToJson(const Input &input) { return Json{{"step", input.step}, {"name"
 
 // Entier positif ou nul, quelle que soit sa représentation : un document construit en C++ (`{"step", 0}`) stocke un entier
 // signé, le même document relu depuis le texte un entier non signé. Fractions et négatifs refusés.
-bool isNonNegativeInteger(const Json &j)
-{
-    return j.is_number_unsigned() || (j.is_number_integer() && j.get<std::int64_t>() >= 0);
-}
+bool isNonNegativeInteger(const Json &j) { return j.is_number_unsigned() || (j.is_number_integer() && j.get<std::int64_t>() >= 0); }
 
 // Suite d'octets UTF-8 bien formée (pas de surrogates, forme la plus courte) : `dump()` lève sur une chaîne invalide.
 bool isValidUtf8(std::string_view text)
@@ -116,11 +113,11 @@ const char *payloadProblem(const Json &j)
 Result<> checkPayload(const Input &input, const char *where)
 {
     if (!isValidUtf8(input.name))
-        return core::makeError(ErrorCode::kInvalidArgument, std::string(where) + ": input name at step " + std::to_string(input.step) +
-                                                                " is not valid UTF-8");
+        return core::makeError(ErrorCode::kInvalidArgument,
+                               std::string(where) + ": input name at step " + std::to_string(input.step) + " is not valid UTF-8");
     if (const char *problem = payloadProblem(input.data))
-        return core::makeError(ErrorCode::kInvalidArgument, std::string(where) + ": input " + input.name + " at step " +
-                                                                std::to_string(input.step) + " has " + problem);
+        return core::makeError(ErrorCode::kInvalidArgument,
+                               std::string(where) + ": input " + input.name + " at step " + std::to_string(input.step) + " has " + problem);
     return {};
 }
 
@@ -179,9 +176,12 @@ std::string_view phaseName(Phase phase) noexcept
 {
     switch (phase)
     {
-    case Phase::kInput: return "input";
-    case Phase::kUpdate: return "update";
-    case Phase::kPostUpdate: return "postUpdate";
+        case Phase::kInput:
+            return "input";
+        case Phase::kUpdate:
+            return "update";
+        case Phase::kPostUpdate:
+            return "postUpdate";
     }
     return "update";
 }
@@ -399,7 +399,8 @@ void Simulation::step()
     std::size_t due = 0;
     while (due < pending_.size() && pending_[due].step == step_)
         ++due;
-    current_.assign(std::make_move_iterator(pending_.begin()), std::make_move_iterator(pending_.begin() + static_cast<std::ptrdiff_t>(due)));
+    current_.assign(std::make_move_iterator(pending_.begin()),
+                    std::make_move_iterator(pending_.begin() + static_cast<std::ptrdiff_t>(due)));
     pending_.erase(pending_.begin(), pending_.begin() + static_cast<std::ptrdiff_t>(due));
 
     queued_.clear();
@@ -578,8 +579,8 @@ Result<scene::SceneLoadReport> Simulation::loadState(const Json &state, const sc
 Result<Replay> Simulation::recording(std::uint64_t firstStep) const
 {
     if (firstStep < logStart_ || firstStep > step_)
-        return core::makeError(ErrorCode::kInvalidArgument, "recording: the input log covers steps " + std::to_string(logStart_) +
-                                                                " to " + std::to_string(step_) + ", not step " + std::to_string(firstStep));
+        return core::makeError(ErrorCode::kInvalidArgument, "recording: the input log covers steps " + std::to_string(logStart_) + " to " +
+                                                                std::to_string(step_) + ", not step " + std::to_string(firstStep));
     Replay replay{settings_.seed, firstStep, step_, {}, settings_.step.count(), settings_.stream};
     for (const Input &input : log_)
         if (input.step >= firstStep)
@@ -597,11 +598,11 @@ Result<> Simulation::play(const Replay &replay)
         return core::makeError(ErrorCode::kInvalidArgument, "play: the replay was recorded with another random stream");
     if (replay.stepNanoseconds != 0 && replay.stepNanoseconds != settings_.step.count())
         return core::makeError(ErrorCode::kInvalidArgument, "play: the replay was recorded with another step duration (" +
-                                                                 std::to_string(replay.stepNanoseconds) + " ns, now " +
-                                                                 std::to_string(settings_.step.count()) + " ns)");
+                                                                std::to_string(replay.stepNanoseconds) + " ns, now " +
+                                                                std::to_string(settings_.step.count()) + " ns)");
     if (replay.firstStep != step_)
         return core::makeError(ErrorCode::kInvalidArgument, "play: the simulation is at step " + std::to_string(step_) +
-                                                                 ", the replay starts at step " + std::to_string(replay.firstStep));
+                                                                ", the replay starts at step " + std::to_string(replay.firstStep));
     if (replay.lastStep < replay.firstStep)
         return core::makeError(ErrorCode::kInvalidArgument, "play: lastStep is before firstStep");
     // Tout le lot est validé avant la première insertion : un rejeu refusé laisse la file intacte.
@@ -609,8 +610,8 @@ Result<> Simulation::play(const Replay &replay)
     {
         if (input.step < replay.firstStep || input.step >= replay.lastStep)
             return core::makeError(ErrorCode::kInvalidArgument, "play: input " + input.name + " at step " + std::to_string(input.step) +
-                                                                    " is outside the replay [" + std::to_string(replay.firstStep) +
-                                                                    ", " + std::to_string(replay.lastStep) + ")");
+                                                                    " is outside the replay [" + std::to_string(replay.firstStep) + ", " +
+                                                                    std::to_string(replay.lastStep) + ")");
         if (auto r = checkPayload(input, "play"); !r)
             return r;
     }

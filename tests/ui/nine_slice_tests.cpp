@@ -42,9 +42,9 @@ TEST_SUITE("ui/nineslice")
         const auto s = image12(ui::SliceFill::kStretch, ui::SliceFill::kStretch, 2.0f);
         const auto v = ui::nineSliceVertices(s, {{10, 20}, {100, 40}});
         REQUIRE(quads(v) == 9);
-        CHECK(tests::sameRect(quadRect(v, 0), {10, 20}, {8, 8}));  // coin haut gauche : 4 texels × 2
-        CHECK(tests::sameRect(quadRect(v, 3), {102, 52}, {8, 8})); // coin bas droit
-        CHECK(tests::sameRect(quadRect(v, 4), {18, 20}, {84, 8})); // bord haut étiré
+        CHECK(tests::sameRect(quadRect(v, 0), {10, 20}, {8, 8}));   // coin haut gauche : 4 texels × 2
+        CHECK(tests::sameRect(quadRect(v, 3), {102, 52}, {8, 8}));  // coin bas droit
+        CHECK(tests::sameRect(quadRect(v, 4), {18, 20}, {84, 8}));  // bord haut étiré
         CHECK(tests::sameRect(quadRect(v, 8), {18, 28}, {84, 24})); // centre
         // UV du coin haut gauche : texels [0, 4] rentrés d'un demi-texel.
         CHECK(v[2] == doctest::Approx(0.5f / 12.0f));
@@ -143,9 +143,11 @@ TEST_SUITE("ui/nineslice")
         };
         expectError(R"({"images": {"w": {"file": "missing.png"}}})", "images.w.file: cannot read");
         expectError(R"({"images": {"w": {"file": "img/wood.png", "slice": [8, 0, 8, 0]}}})", "images.w.slice: the corners do not fit");
-        expectError(R"({"images": {"w": {"file": "img/wood.png", "edges": "tile"}}})", "images.w.edges: expected \"stretch\", \"repeat\" or \"none\"");
+        expectError(R"({"images": {"w": {"file": "img/wood.png", "edges": "tile"}}})",
+                    "images.w.edges: expected \"stretch\", \"repeat\" or \"none\"");
         expectError(R"({"widgets": {"button": {"image": "nope"}}})", "widgets.button.image: unknown image 'nope'");
-        expectError(R"({"images": {"w": {"file": "img/wood.png"}}, "widgets": {"button": {"radius": "w"}}})", "widgets.button.radius: expects a number");
+        expectError(R"({"images": {"w": {"file": "img/wood.png"}}, "widgets": {"button": {"radius": "w"}}})",
+                    "widgets.button.radius: expects a number");
     }
 
     TEST_CASE("a local override can name an image of the theme")

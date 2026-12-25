@@ -96,8 +96,8 @@ class TextureCache
 
     rhi::Device *device_;
     std::map<Key, Entry> entries_;
-    std::map<std::string, std::shared_ptr<const DecodedTexture>> providedFiles_;     // par chemin normalisé
-    std::map<std::string, std::shared_ptr<const DecodedTexture>> providedEncoded_;   // par taille et empreinte
+    std::map<std::string, std::shared_ptr<const DecodedTexture>> providedFiles_;   // par chemin normalisé
+    std::map<std::string, std::shared_ptr<const DecodedTexture>> providedEncoded_; // par taille et empreinte
     std::size_t providedUsed_ = 0;
 };
 

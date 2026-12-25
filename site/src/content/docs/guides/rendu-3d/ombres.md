@@ -55,8 +55,9 @@ for (std::size_t i = 0; i < levelRender->meshCount(); ++i) {
 ```
 
 À chaque image, rien de plus : `levelRender->draw(renderer, camera)` entre `setCamera` et `endFrame`, comme sans ombres.
-`rd::Aabb::empty()` est une boîte invalide : le maillage est dessiné dans toutes les vues d'ombre, sans culling. Pour un
-grand niveau, passez la boîte locale du maillage (le culling par vue d'ombre en profite).
+`rd::Aabb::empty()` laisse le moteur prendre la boîte que le maillage connaît (`Mesh::vertexBounds`), suivie à chaque image : elle vaut aussi
+pour un personnage animé. Le maillage n'est dessiné que dans les vues d'ombre qu'il touche. Si ses sommets sont réécrits par votre code, sa
+boîte est inconnue et il est dessiné dans toutes les vues.
 
 Recevoir et projeter sont indépendants : un sol peut recevoir sans être caster, un objet peut projeter sans recevoir. Les
 casters ne sont pas possédés : appelez `shadows->removeCaster(id)` avant de détruire le modèle.
@@ -83,7 +84,8 @@ maillage, celui que le compute de skinning réécrit au début de l'image : l'om
 :::caution
 En mode `kCached`, une ombre mobile n'est redessinée que si la matrice d'un caster change. Un personnage qui s'anime sur
 place (bras qui bougent, même position) garde alors l'ombre d'une ancienne pose. Pour un personnage animé, donnez au soleil
-`sun.shadowMode = rd::ShadowMode::kDynamic` : chaque vue due est redessinée à chaque image. Vérifié à la main avec le
+`sun.shadowMode = rd::ShadowMode::kDynamic` : chaque vue due est redessinée à chaque image (sauf avec `keepUnchangedViews`, éteint par
+défaut ici). Vérifié à la main avec le
 programme du [tutoriel](/demarrer/tutoriel-jeu-3d/) (en `kCached`, l'ombre ne bouge plus ; en `kDynamic`, elle suit la
 pose) ; aucun test automatique ni la démo ne couvrent encore ce cas.
 :::
@@ -141,7 +143,7 @@ auto id = shadows->addMeshCaster(structure, bounds, rd::CasterMobility::kStatic)
 ```
 
 Adapté de `DemoScene::init` et `registerCaster`
-([`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp)).
+([`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp)).
 Un maillage qui avait déjà un programme le remplace simplement par `setProgram(*receiver)`.
 
 Pour un `PbrMaterial` créé à la main, passez le plugin à la création :
@@ -229,8 +231,8 @@ projecteurs, lumières ponctuelles et lumières de surface. Éteint par défaut 
 ```cpp
 rd::ShadowSettings settings;
 settings.softShadows = true;      // pénombre variable
-settings.softSamples = 16;        // échantillons du filtre (4 à 64)
-settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32), une lecture de profondeur chacun
+settings.softSamples = 16;        // échantillons du filtre (4 à 64, arrondi au pair au-dessus)
+settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32, pair), une lecture de profondeur chacun
 settings.softMaxRadius = 8.0f;    // rayon maximal du flou, en texels de l'atlas (1 à 32)
 shadows->setSettings(settings);
 
@@ -264,6 +266,60 @@ ponctuelle ombrés ; GPU partagé, valeurs indicatives) : par rapport au PCF, la
 qualité basse (8 échantillons de filtre, 4 de recherche) et +20 à +70 % en qualité haute (16 et 8). La recherche lit une
 profondeur par échantillon (cinq comparaisons avant M10 L4b), sans écart mesurable au-delà du bruit de la mesure. La pénombre se
 règle donc par jeu ; elle est éteinte par défaut. Détail : `docs/STATUS.md` (« M10 lot L4b »).
+
+## Fondu entre cascades, ombres de contact et cache qui suit la caméra
+
+Trois réglages de M10 bis (lot L11) finissent les ombres du soleil. Le fondu et les ombres de contact sont éteints par défaut :
+sans eux, l'image est exactement celle d'avant.
+
+```cpp
+rd::ShadowSettings settings;
+settings.cascadeBlend = 0.1f;      // fondu entre cascades (cascade blend) : 10 % du demi-côté de la tuile, 0 à 0,5
+settings.contactShadows = true;    // ombres de contact (contact shadows)
+settings.contactLength = 0.25f;    // longueur de la marche vers la lumière (m)
+settings.contactSteps = 12;        // pas de la marche (2 à 64)
+settings.contactThickness = 0.15f; // épaisseur supposée d'un objet vu à l'écran (m)
+shadows->setSettings(settings);
+renderer.setDepthAsTextureEnabled(true); // les ombres de contact relisent la profondeur de la scène
+```
+
+**Fondu entre cascades.** Une cascade proche est plus fine que la suivante : à la frontière, l'ombre change brusquement de netteté
+et une couture peut se voir sur un grand sol. Avec `cascadeBlend`, au bord de sa tuile, une cascade se mélange progressivement à la
+suivante. Sur un sol plat, le plus grand saut d'une rangée de pixels à l'autre à la frontière passe de 127 à 29 (sur 255) avec
+`0.2`, en PCF comme en PCSS. Coût : deux cascades lues dans la zone de fondu seulement.
+
+**Ombres de contact.** Une carte d'ombre a des texels de quelques centimètres et un biais : un petit objet posé au sol (un caillou,
+le pied d'une chaise) peut sembler flotter. Les ombres de contact complètent l'ombre du soleil par une courte marche **à
+l'écran** vers la lumière : si un pas passe derrière un objet dessiné, le point est à l'ombre. Elles ne demandent pas de caster : tout
+ce qui est dans la profondeur de la scène compte. Le moteur relit la profondeur de l'image précédente (une image de retard pour un
+objet rapide) ; il faut `setDepthAsTextureEnabled(true)`, sinon le journal reçoit un avertissement et rien ne change. Seuls les
+programmes compilés avec les définitions de la scène (`renderer.shaderDefines()`, ce que fait `drawMesh` sans programme ou
+`shadows->receiverProgramWith(renderer.shaderDefines())`) les reçoivent. `stats().contactShadows` dit si elles étaient actives.
+
+Avec les ombres à demi-résolution (`halfResolution`), le moteur fait cette marche avant de dessiner la scène, dans la profondeur de l'image
+en cours : plus de retard, et `setDepthAsTextureEnabled` n'est plus nécessaire. Il saute aussi les carrés de l'image où aucun objet ne
+dépasse sur le chemin de la lumière : un sol nu ne coûte presque rien. Une foule ou des objets pilotés par le GPU, absents de la pré-passe
+de profondeur, ramènent l'ancienne méthode ; pour une foule, [`setDepthPrepass`](/guides/animation/foules/#foule-et-ombres-de-contact) l'évite.
+
+**Définitions qui changent pendant le jeu.** `renderer.shaderDefines()` change quand la scène reçoit sa première lumière de surface, ou quand un plugin s'allume ou s'éteint (éclairage
+global, ombres de contact, sorties auxiliaires). Un programme imposé par `setProgram` garde les définitions de sa compilation :
+compilé avec `OROSMO_GI`, il lit la liaison 8 du groupe 0, que l'éclairage global éteint ne fournit plus, et le dessin est refusé.
+Avec l'`Application`, `app.followSceneDefines(maillage)` s'en charge : avant chaque image dont les définitions ont changé, le
+maillage reçoit les variantes réceptrices des définitions courantes (les formes de l'API simple y sont inscrites d'office).
+L'inscription suit les programmes **en place au moment de l'appel** : posez d'abord les variantes réceptrices
+(`shadows->receiverProgramWith(renderer.shaderDefines())`), puis inscrivez le maillage. Un programme à vous posé *avant*
+l'inscription est donc suivi, et remplacé au prochain changement ; pour le garder, ne l'inscrivez pas, ou posez-le *après*. Ensuite,
+seul le programme que l'application a posé (le même objet) est remplacé : un programme que vous posez vous-même (`setProgram`) est
+gardé, même s'il est la variante des définitions courantes. Un maillage retiré des ressources est oublié à l'image suivante.
+
+**Cache qui suit la caméra.** Avant, le cache d'une cascade était redessiné dès que la caméra bougeait d'un texel. Maintenant, pour une
+lumière en mode `kCached`, le cache est recopié avec un décalage entier tant que la caméra reste dans une cellule de
+`cascadeCacheTexels` texels (32 par défaut ; `0` : comportement d'avant) ; seules les bandes qui entrent dans l'image sont dessinées.
+L'image est la même, octet pour octet, qu'un dessin complet ; sur dix images de glissement, la géométrie fixe n'est plus redessinée
+du tout (`staticRedraws` à 0, `cacheShifts` et `stripRedraws` comptent les recopies et les bandes).
+
+Démo : `--shadows on --contact-shadows on --cascade-blend 0.1`. Coût mesuré (indicatif, GPU partagé) : `docs/STATUS.md`,
+« M10 bis lot L11 ».
 
 ## Ombres des composants de la façade
 
@@ -301,6 +357,11 @@ identiques, le mode `kInstanced` les réunit en un appel instancié par vue
 | `softSamples`, `softSearchSamples` | `uint32_t` | `16`, `8` | Échantillons du filtre et de la recherche des bloqueurs. |
 | `softMaxRadius` | `float` | `8` | Rayon maximal du flou (texels de l'atlas). |
 | `softRotate` | `bool` | `true` | Motif tourné par pixel (bruit) ; `false` : le même partout. |
+| `cascadeBlend` | `float` | `0` | Fondu entre cascades : fraction du demi-côté de la tuile (0 à 0,5). |
+| `cascadeCacheTexels` | `uint32_t` | `32` | Cellule du cache des cascades (texels) ; `0` : redessiné à chaque texel. |
+| `contactShadows` | `bool` | `false` | Ombres de contact du soleil (demande la profondeur en texture). |
+| `keepUnchangedViews` | `bool` | `false` | Une lumière `Dynamic` dont rien n'a changé (place, casters, sommets) garde son image d'ombre au lieu de la redessiner. `true` dans l'API simple. À laisser à `false` si un shader écrit les sommets d'un caster sans `setCasterRevision`. |
+| `contactLength`, `contactSteps`, `contactThickness` | `float`, `uint32_t`, `float` | `0.25`, `12`, `0.15` | Longueur (m), pas et épaisseur (m) de la marche. |
 
 Les réglages se passent à `ShadowFeature::create(..., settings)` ou à `setSettings`. Un changement de `atlasSize` recrée
 l'atlas : `receiverGroup()` change, et chaque maillage ou matériau doit être remis à jour (`PbrMaterial::rebuild`,
@@ -314,7 +375,8 @@ Par lumière, `setLightParams(index, params)` règle `LightShadowParams` : `prio
 
 `shadows->stats()` rend un `ShadowStats` de la dernière image : `views`, `viewsUpdated`, `staticRedraws`,
 `movableRedraws`, `cacheCopies`, `cacheHits`, `deferred`, `dropped`, `renderPasses`, `drawCalls`, `dedicatedViews`,
-`dedicatedUpdated` (images dédiées redessinées), `shrunkViews` (vues plus petites que demandé)… Sur une image où rien ne
+`dedicatedUpdated` (images dédiées redessinées), `shrunkViews` (vues plus petites que demandé), `cacheShifts` et `stripRedraws`
+(cache des cascades recopié avec décalage, bandes dessinées), `contactShadows` (ombres de contact actives)… Sur une image où rien ne
 bouge en mode `kCached`, `viewsUpdated`, `renderPasses` et `drawCalls` valent 0. La démo les journalise.
 
 Quand l'atlas est trop petit pour les tailles demandées, les vues ordinaires sont réduites et le journal reçoit **un**
@@ -340,8 +402,10 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 
 ## Limites
 
-- Pas d'ombres de contact ni de fondu entre cascades ; le cache d'une cascade est redessiné dès que la caméra bouge d'un
-  texel.
+- Ombres de contact : profondeur de l'image précédente (une image de retard, rien dans une zone qui vient d'apparaître), sauf avec
+  `halfResolution` (profondeur de l'image en cours) ;
+  soleil seulement, rien pour un objet hors de l'écran ou transparent ; fondu entre cascades : deux lectures dans la zone ; cache
+  des cascades : redessiné quand la caméra sort de sa cellule (G1145 à G1148).
 - Une seule lumière directionnelle ombrée ; pas d'ombres d'horizon (aucun terrain du moteur ne les utilise).
 - Pénombre variable : flou borné à `softMaxRadius` texels ; toute source est vue comme un disque ; comme tout PCSS, des
   bloqueurs à des hauteurs différentes sous le même point donnent une seule pénombre, celle de leur profondeur moyenne.
@@ -361,6 +425,7 @@ Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Coût des effets](/guides/rendu-3d/cout-des-effets/)
 - [Lumières](/guides/rendu-3d/lumieres/)
 - [Objets transparents](/guides/rendu-3d/transparence/)
 - [Instancing et culling](/guides/rendu-3d/instancing-culling/) (`addObjectCasters`)

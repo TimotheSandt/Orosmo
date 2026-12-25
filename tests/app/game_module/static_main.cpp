@@ -36,10 +36,12 @@ int main()
     std::int64_t value = -1;
     std::int64_t frames = -1;
     if (type)
-        simulation.world().view(*type).each([&](scene::Entity, test_game::Counter &c) {
-            value = c.value;
-            frames = c.frames;
-        });
+        simulation.world().view(*type).each(
+            [&](scene::Entity, test_game::Counter &c)
+            {
+                value = c.value;
+                frames = c.frames;
+            });
 
     ui::FixedFont font;
     ui::Ui interface(font);
@@ -57,10 +59,11 @@ int main()
 
     if (value != 3 || frames != 1 || !reloadRefused || !actionsRegistered || !unregistered || !viewLinked)
     {
-        std::fprintf(stderr, "test_game_static: unexpected state (value %lld, frames %lld, reload refused %d, actions %d, "
-                             "unregistered %d, linked view %d)\n",
-                     static_cast<long long>(value), static_cast<long long>(frames), reloadRefused, actionsRegistered,
-                     unregistered, viewLinked);
+        std::fprintf(stderr,
+                     "test_game_static: unexpected state (value %lld, frames %lld, reload refused %d, actions %d, "
+                     "unregistered %d, linked view %d)\n",
+                     static_cast<long long>(value), static_cast<long long>(frames), reloadRefused, actionsRegistered, unregistered,
+                     viewLinked);
         return 1;
     }
     std::printf("test_game_static: OK (static game and linked view, no hot reload code linked)\n");

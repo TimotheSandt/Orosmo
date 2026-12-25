@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <utility>
 #include <vector>
 
 using namespace orosmo::rhi;
@@ -55,6 +56,39 @@ TEST_SUITE("rhi/vulkan/device")
         CHECK(caps.maxTextureSize >= 4096);
         CHECK(caps.maxPushConstantSize >= 128);
         CHECK(device->validationErrorCount() == 0);
+    }
+
+    TEST_CASE("G1374 synchronization and thread validation are chosen apart: a frame runs with each, without a message")
+    {
+        if (!isBackendCompiled(Backend::kVulkan))
+        {
+            MESSAGE("no Vulkan backend: skipped");
+            return;
+        }
+        CHECK(DeviceDesc{}.threadValidation);
+        for (const auto &[sync, threads] : {std::pair{true, false}, std::pair{false, true}, std::pair{false, false}})
+        {
+            CAPTURE(sync);
+            CAPTURE(threads);
+            DeviceDesc desc;
+            desc.backend = Backend::kVulkan;
+            desc.surface.size = {8, 8};
+            desc.syncValidation = sync;
+            desc.threadValidation = threads;
+            auto created = createDevice(desc);
+            if (!created)
+            {
+                MESSAGE("no Vulkan 1.3 device: ", created.error().message);
+            }
+            SKIP_TEST_IF_NULL(created ? created->get() : nullptr, "Vulkan 1.3 device");
+            Device &device = **created;
+            auto frame = device.beginFrame();
+            REQUIRE(frame.has_value());
+            CHECK(device.readTexture(*frame).has_value());
+            REQUIRE(device.present().has_value());
+            device.waitIdle();
+            CHECK(device.validationErrorCount() == 0);
+        }
     }
 
     TEST_CASE("buffers: GPU-only and upload buffers round-trip, ranges are checked, stale handles are refused")
@@ -312,8 +346,8 @@ TEST_SUITE("rhi/vulkan/device")
 layout(location = 0) out vec4 a;
 layout(location = 1) out vec4 b;
 void main() { a = vec4(1.0, 0.0, 0.0, 1.0); b = vec4(0.0, 1.0, 0.0, 1.0); })";
-        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs),
-                                                 {ColorTargetState{}, ColorTargetState{}});
+        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450),
+                                                 gpu.shader(ShaderStage::kFragment, fs), {ColorTargetState{}, ColorTargetState{}});
         RenderPassDesc pass;
         pass.colors.push_back({.texture = *volume, .layer = 0});
         pass.colors.push_back({.texture = *volume, .layer = 1});
@@ -353,7 +387,8 @@ void main() { a = vec4(1.0, 0.0, 0.0, 1.0); b = vec4(0.0, 1.0, 0.0, 1.0); })";
 layout(std140, set = 0, binding = 0) uniform U { vec4 color; } u;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = u.color; })";
-        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+        const PipelineHandle pipe =
+            gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
         BindGroupDesc gd;
         gd.entries = {{.binding = 0, .type = BindingType::kUniformBuffer, .buffer = ubuf, .size = 0, .dynamicOffset = true}};
         auto group = gpu->createBindGroup(gd);
@@ -383,7 +418,8 @@ void main() { outColor = u.color; })";
 layout(set = 0, binding = 0) uniform sampler2D tex;
 layout(location = 0) out vec4 outColor;
 void main() { outColor = texture(tex, vec2(0.5)); })";
-        const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+        const PipelineHandle pipe =
+            gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
         BindGroupDesc gd;
         gd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = *tex, .sampler = *sampler}};
         auto group = gpu->createBindGroup(gd);

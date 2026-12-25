@@ -33,6 +33,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <span>
 #include <vector>
@@ -68,7 +69,8 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     // `render` donne les maillages (sommets au repos : ne pas le skinner en même temps par `SkinnedModel`) et les matériaux ; il
     // doit avoir été créé depuis `model` et survivre à l'objet, comme `library` et `pipelines`. Charge mesh_pbr_crowd.vert et
     // mesh_pbr.frag depuis `shaderDirectory`. kInvalidArgument si le modèle n'a aucune primitive skinnée dessinée.
-    static core::Result<std::unique_ptr<CrowdRenderer>> create(rhi::Device &device, renderer::ShaderLibrary &library, renderer::PipelineCache &pipelines,
+    static core::Result<std::unique_ptr<CrowdRenderer>> create(rhi::Device &device, renderer::ShaderLibrary &library,
+                                                               renderer::PipelineCache &pipelines,
                                                                const std::filesystem::path &shaderDirectory, const assets::Model &model,
                                                                const assets::RenderModel &render, const CrowdOptions &options = {});
     // A75.4 : même fabrique depuis un `renderer::RenderContext`.
@@ -109,13 +111,21 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     // tampons sont réécrits par le `setAgents` suivant.
     core::Result<CrowdDrawStats> draw(renderer::SceneRenderer &scene, bool wireframe = false);
 
+    // G1484 : la foule entre aussi dans la pré-passe de profondeur de l'image, s'il y en a une (défaut : non). Les ombres de contact sont
+    // alors calculées avant la scène (G1450) même avec une foule. À n'allumer que pour elles : dessiner la foule une fois de plus coûte
+    // sinon plus que ce qu'elle évite. L'image change près de la foule (ombres de contact sans l'image de retard, bords de la
+    // demi-résolution). Avant la première image de la foule ; plus tard, redonner leurs réglages aux ombres (`ShadowFeature::setSettings`,
+    // les mêmes suffisent) : elles gardent sinon l'ancienne méthode.
+    void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
+    bool depthPrepass() const noexcept { return depthPrepass_; }
+
     // M10 L8c : boîte MONDE de l'agent `agent` du dernier `setAgents` (vide hors limites) : chaque os pose la boîte, au repos, des
     // sommets qu'il influence dans les lots dessinés, par sa matrice de palette, puis la matrice de l'agent ; des poids dont la somme
     // n'est pas 1 sont suivis comme `poseBounds`. Contient tout sommet dessiné : rejet par vue d'ombre et cadre d'une ombre dédiée.
     renderer::Aabb agentBounds(std::size_t agent) const;
     // M10 L8c : empreinte de l'agent `agent` du dernier `setAgents` (matrice et clip ramené dans sa durée, ou pose, ou palette) : même
     // valeur tant qu'il ne bouge pas. 0 hors limites.
-    std::uint64_t agentRevision(std::size_t agent) const noexcept { return agent < revisions_.size() ? revisions_[agent] : 0; }
+    std::uint64_t agentRevision(std::size_t agent) const noexcept;
 
     // renderer::ShadowCasterSource (M10 L8c) : appelés par ShadowFeature. `items` : numéros d'agents du dernier `setAgents`
     // (kOutOfRange au-delà) ; instances en monde dans un tampon propre aux ombres ; la variante profondeur seule est compilée au
@@ -126,27 +136,40 @@ class CrowdRenderer : public renderer::ShadowCasterSource
 
   private:
     CrowdRenderer(rhi::Device &device, renderer::PipelineCache &pipelines) : device_(device), pipelines_(pipelines) {}
+    core::Result<> agentPalette(const Pose &pose, std::span<core::Mat4> out, std::vector<core::Mat4> &nodes) const;
     core::Result<> setPoses(std::span<const core::Mat4> worlds, std::span<const Pose> poses);
     core::Result<> upload(std::span<const core::Mat4> worlds);
-    core::Result<> ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name, bool &recreated);
+    core::Result<> ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name,
+                                bool &recreated);
 
     struct Batch
     {
         const renderer::Mesh *mesh = nullptr;
         std::shared_ptr<renderer::ShaderProgram> program;
-        rhi::BindGroupHandle material;
+        // G1420 : le même sans le calcul des lumières de surface, compilé au premier dessin dans une scène qui n'en a pas.
+        std::shared_ptr<renderer::ShaderProgram> programWithoutAreaLights;
+        // G1484 : ceux de la pré-passe (et de la scène qui la suit), par sortie des normales et par présence de lampes de surface.
+        std::map<std::vector<renderer::Define>, std::shared_ptr<renderer::ShaderProgram>> prepassPrograms;
+        std::vector<renderer::Define> defines; // ceux de `program`
+        std::shared_ptr<renderer::PbrMaterial>
+            material; // son groupe, lu à chaque dessin (il change si les paramètres d'une copie changent)
         rhi::CullMode cull = rhi::CullMode::kNone;
         renderer::GpuBuffer influences; // uvec4 os (relatifs à la peau + début de la peau) + vec4 poids par sommet
     };
+    core::Result<std::shared_ptr<renderer::ShaderProgram>> batchProgram(Batch &batch, bool areaLights);
+    core::Result<std::shared_ptr<renderer::ShaderProgram>> prepassProgram(Batch &batch, const renderer::SceneDrawInfo &info);
+
     rhi::Device &device_;
     renderer::PipelineCache &pipelines_;
+    bool depthPrepass_ = false;
     renderer::ShaderLibrary *library_ = nullptr; // M10 L8c : variante d'ombre, compilée au premier besoin
     std::filesystem::path shaderDirectory_;
     std::shared_ptr<renderer::ShaderProgram> shadowProgram_;
     std::unique_ptr<assets::RenderModel> ownedRender_; // A75.11 : modèle au repos propre à la foule (détruit après les lots)
     std::vector<Clip> clips_;                          // A75.11 : clips du modèle animé
     Pose rest_;
-    std::vector<Pose> poses_; // travail de setAgents(worlds, clips, times)
+    Pose pose_;                     // travail de setAgents(worlds, clips, times)
+    std::vector<core::Mat4> nodes_; // travail de setAgents, d'un agent au suivant
     std::vector<int> parents_;
     std::vector<assets::SkinData> skins_;
     std::vector<std::uint32_t> skinOffsets_; // premier os de chaque peau dans la palette d'un agent
@@ -163,6 +186,13 @@ class CrowdRenderer : public renderer::ShadowCasterSource
     float minWeightSum_ = 1.0f;
     float maxWeightSum_ = 1.0f;
     std::vector<std::uint64_t> revisions_;
+    // Agents donnés par clips et temps : ce qui fixe leur pose. Leur empreinte n'est calculée que si on la demande (ombres).
+    struct ClipAgent
+    {
+        std::uint32_t clip = 0;
+        float time = 0.0f; // ramené dans le clip
+    };
+    std::vector<ClipAgent> clipAgents_;
     std::vector<CrowdGpuInstance> shadowScratch_;
     renderer::GpuBuffer shadowInstanceBuffer_;
     rhi::BindGroupHandle paletteGroup_;

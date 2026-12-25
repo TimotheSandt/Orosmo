@@ -73,7 +73,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`) ; éclairage précalculé (`Game::enableBakedLighting`, `bakedLighting`, `Entity::setLightMode`, option `--bake-lighting`).
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`) ; éclairage précalculé (`Game::enableBakedLighting`, `bakedLighting`, `Entity::setLightMode`, option `--bake-lighting`) ; effets de caméra et échelle de rendu (`Game::setDepthOfField`, `setMotionBlur`, `setDynamicResolution`, `setUpscaler`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -544,6 +544,9 @@ lampe.setSourceRadius(0.3f);                 // grosse ampoule...
 veilleuse.setSourceRadius(0.02f);            // ...et petite ampoule à côté : chacune sa pénombre
 ```
 
+Si les ombres douces coûtent trop cher, `game.setShadowHalfResolution(true)` les calcule pour un pixel sur quatre, puis les agrandit
+en suivant les surfaces (*half resolution*) : le bord flou est un peu plus granuleux, les bords nets ne changent pas.
+
 ### Drapeaux d'ombre
 
 `setShadow` prend des drapeaux que l'on combine avec `|`. **Seul ce qui est nommé change** : une sphère projette déjà son
@@ -578,8 +581,8 @@ Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne conv
 
 - `Cached` (sur une lumière) : ses images d'ombre gardent la géométrie fixe dans une image à part ; à chaque mise à jour, cette
   image est recopiée et seuls les objets mobiles sont redessinés par-dessus. Rien ne bouge : rien n'est redessiné. La lumière
-  ou la caméra bouge assez pour changer le cadrage : tout est redessiné, puis gardé de nouveau. Sans `Cached` (défaut), tout
-  est redessiné à chaque mise à jour, et `Static` ne change rien.
+  ou la caméra bouge assez pour changer le cadrage : tout est redessiné, puis gardé de nouveau. Sans `Cached` (défaut), une image
+  où quelque chose a changé est redessinée en entier (sinon elle est gardée), et `Static` ne change rien.
 - `Static` (sur une forme) : l'objet compte dans la géométrie fixe des lumières `Cached`. **S'il bouge quand même**, son ombre
   reste juste : le moteur garde une empreinte des objets fixes (identifiant et matrice de chacun), la voit changer, et
   **redessine toute la géométrie fixe** des images d'ombre concernées (chaque cascade du soleil qui le voit), à chaque image où
@@ -1013,6 +1016,11 @@ void start() override
 - Avec `game.enableShadows()`, elle projette l'ombre d'un projecteur placé en son centre (75° autour de l'axe) : un bord net,
   rien derrière une lumière double face. `setShadow`, `setShadowResolution`, `setShadowPriority` et `setActive` marchent
   comme pour les autres lumières.
+- Beaucoup de lumières coûtent cher au GPU : le moteur calcule celles **sans ombre** (lampes de surface, objets
+  lumineux qui éclairent, ponctuelles et projecteurs) pour un pixel sur quatre, puis agrandit le résultat en suivant les surfaces
+  (*half resolution*), sans différence visible. `game.setAreaLightHalfResolution(false)` l'éteint. Le moteur ne s'en sert qu'à partir de 10 lampes de surface ou de 32
+  ponctuelles et projecteurs (3 ou 6 si l'éclairage global ou les ombres sont déjà à demi-résolution ; le double en forward+) : en dessous, calculer chaque pixel coûte moins cher. Une fois en service, elle le reste tant que
+  leur nombre ne descend pas d'un quart sous ce seuil. Une lampe a une ombre d'office avec `enableShadows()` : `lampe.setShadow(Shadow::NoCast)` si elle n'en a pas besoin.
 
 ## Réflexions (M10 L3)
 
@@ -1038,7 +1046,39 @@ void start() override
   couleur (un non-métal reflète surtout en rasant). Seuls les cubes, sphères et plans sans texture le prennent ; un modèle glTF
   reflète selon son matériau.
 - Ce sont des réflexions **écran** : seul ce qui est à l'image est reflété. Ce qui est hors du cadre, derrière la caméra ou caché
-  derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image.
+  derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image. Le dessous d'une boule posée sur un sol
+  brillant, par exemple, n'est pas vu par la caméra : son reflet montre ce qu'une sonde de reflet (`reflectionProbe`) voit à sa
+  place. Un sol un peu rugueux (`roughness` 0,1 à 0,3) a un reflet un peu flou. Détail :
+  [Éclairage avancé](/guides/rendu-3d/eclairage-avance/#ce-que-les-réflexions-écran-reflètent).
+
+## Verre : transmission et volume (M10 bis L20)
+
+```cpp
+void start() override
+{
+    plane({.size = {6, 1, 6}, .texture = "carrelage.png"});
+    sphere({.position = {0, 0.5f, 0}, .color = Color::white}).setTransmission(1.0f);   // une bille de verre clair
+    sphere({.position = {1.5f, 0.5f, 0}, .color = Color::white})
+        .setTransmission(1.0f, 1.33f)                       // de l'eau : indice de réfraction 1,33
+        .setVolume(0.8f, {0.2f, 0.9f, 0.3f}, 0.3f);         // épaisse, et verte après 30 cm de traversée
+    model("bouteille.glb").setTransmission(0.9f).setTransmissionTexture("etiquette_masque.png");
+}
+```
+
+- `setTransmission(facteur, ior = 1.5)` (*transmission*, *IOR* : les mots de glTF et de Blender) : la part de lumière qui
+  **traverse** l'objet, de 0 (opaque) à 1 (verre clair), et son **indice de réfraction** (1,5 le verre, 1,33 l'eau, 1 : rien ne
+  se tord). Ce qui est derrière se voit à travers, décalé et teinté par la couleur de l'objet ; plus la surface est rugueuse,
+  plus c'est flou (verre dépoli : `setRoughness` avant).
+- `setVolume(épaisseur, couleur, distance)` (*thickness*, *attenuation color*, *attenuation distance*) : un verre **épais**
+  décale davantage l'image ; la lumière garde `couleur` après `distance` mètres de traversée (0 : elle ne perd rien).
+- `setTransmissionTexture("masque.png")` pose un **masque** par-dessus (*transmissionTexture* de glTF, son canal rouge) : noir,
+  opaque ; blanc, transmissif. Sans `setTransmission` avant, un facteur nul devient 1 (après `setTransmission`, même 0, il reste) ;
+  `setTransmissionTexture("")` retire le masque sans toucher au facteur ni au volume. Une image illisible est refusée et ne change
+  rien.
+- Valable pour les cubes, sphères, plans et modèles (tous leurs matériaux). Une forme sans texture devient une forme PBR dessinée
+  seule (un appel de dessin de plus), lisse sauf `setRoughness` donné avant, et le reste. Le verre est dessiné après les objets
+  opaques : un verre derrière un autre verre ne se voit pas à travers lui. Détail :
+  [Transmission et volume](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre).
 
 ## Éclairage global (M10 L6)
 
@@ -1065,6 +1105,8 @@ void start() override
 - Les murs épais (au moins un cinquième de l'écart des sondes) gardent la lumière de leur côté.
 - `reflectionProbe` : les formes brillantes (`roughness` bas) de sa boîte reflètent la pièce vue depuis la sonde, même ce qui est hors
   de l'écran.
+- `game.setGlobalIlluminationHalfResolution(true)` calcule cette lumière pour un pixel sur quatre, puis l'agrandit en suivant les
+  surfaces (*half resolution*) : plus rapide, sans différence visible. Éteint par défaut.
 - `game.setGlobalIllumination(bool)` à tout moment. Comme pour les réflexions, chaque forme est ensuite dessinée seule. Sans
   `enableGlobalIllumination`, `irradianceVolume` et `reflectionProbe` ne changent rien. Détail :
   [Éclairage global](/guides/rendu-3d/eclairage-global/).
@@ -1095,8 +1137,42 @@ void start() override
 - Une lumière `Baked` ou `Mixed` qui suit toujours le même chemin (M10 L7d) : `lampe.setBakedPath({p0, p1, p2}, 5)` la cuit
   à 5 endroits (un fichier par keyframe), puis `lampe.setPathPosition(t)` (t de 0 à 1, aller et retour) la pose et mélange
   les deux cuissons voisines.
+- Qui cuit les lightmaps (M10 bis L20) : `game.setLightmapper(Lightmapper::Gpu)` (*Lightmapper* d'Unity) cuit sur la carte
+  graphique, plus vite, `Lightmapper::Auto` prend le GPU s'il peut ; `Lightmapper::Cpu` (le défaut) sur le processeur. Sans ce
+  qu'il faut sur le GPU, la cuisson se fait sur le CPU avec un message. `--lightmapper cpu|gpu|auto` l'emporte.
 - Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :
   [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/).
+
+## Effets de caméra et échelle de rendu (REN-20)
+
+Des effets plus coûteux, éteints par défaut : rien ne change dans l'image sans appel. Ils se règlent dans `main`, avant `run`,
+ou plus tard depuis le fil principal ; une valeur hors bornes est refusée avec un message et rien ne change.
+
+```cpp
+Game game("Balle", argc, argv);
+game.setDepthOfField(4.0f, 1.8f);              // net à 4 m, f/1.8, focale du champ de vision de la caméra
+game.setMotionBlur(0.5f);                      // avant run : obturateur à 180°
+game.setUpscaler(Upscaler::Fsr1, 0.75f);       // scène aux trois quarts, agrandie par FSR1
+game.setDynamicResolution(16.6f);              // l'échelle descend (jusqu'à 0,5) si une image dépasse 16,6 ms au GPU
+game.addScene<Level>("level");
+return game.run("level");
+```
+
+- **Profondeur de champ** : `setDepthOfField(distance, ouverture = 2.8, focale = 0)`, comme un appareil photo : net à la
+  distance de mise au point (mètres), flou devant et derrière, plus avec une petite ouverture (*f-stop*, 0,7 à 32) et une
+  longue focale (mm, 1 à 1000 ; 0 : celle du champ de vision). `disableDepthOfField()` l'éteint. Un grand angle floute peu,
+  même à f/1.4 : pour un flou marqué, donner une focale (85 mm).
+- **Flou de mouvement** : `setMotionBlur(intensité)` de 0 à 1 (part de l'image où l'obturateur reste ouvert). À appeler
+  avant `run` : les formes écrivent alors leur mouvement et sont dessinées une par une. `disableMotionBlur()` l'éteint.
+- **Échelle de rendu** : `setUpscaler(Upscaler::Bilinear | Fsr1 | Taau, échelle)` ; `Taau` avant `run`.
+- **Résolution dynamique** : `setDynamicResolution(budgetMs, échelleMin = 0.5)` ; `disableDynamicResolution()` rend
+  l'échelle de `setUpscaler`.
+
+Chaque réglage a son lecteur (`depthOfField()`, `focusDistance()`, `motionBlurIntensity()`, `upscaler()`, `renderScale()`…).
+Les options `--dof D,N[,F]`, `--motion-blur S`, `--dynamic-resolution MS`, `--upscale` et `--render-scale` données au jeu
+l'emportent sur ces réglages (utile pour comparer des captures). Une seule caméra par scène : la profondeur de champ est
+celle du jeu. Détail : [Post-traitement](/guides/rendu-3d/post-traitement/#profondeur-de-champ-et-flou-de-mouvement),
+[Anticrénelage](/guides/rendu-3d/anticrenelage/#dans-lapi-simple-et-la-démo).
 
 ## Textures et modèles 3D
 
@@ -1275,8 +1351,11 @@ heros.setLod({});                                                               
   sont indépendants. `Scene::setLod` et `Scene::setShadowLod` rendent `false` (avec un message) si la demande est refusée ; chaînés sur l'objet, ils l'écrivent seulement.
 - Le niveau est posé à la place, à la rotation et à l'échelle de l'objet. Pour une forme, il doit donc avoir la taille de
   `Shape::size`.
-- Un niveau joue les animations qui portent le même nom que celles de l'objet ; sans l'animation demandée, il reste au
-  repos.
+- Un modèle animé garde son animation sur ses niveaux : le niveau montré joue le même clip, au même temps (`play`, l'animation
+  par défaut, `playWhile`, `onEnd` compris). Un niveau a soit ses propres clips aux mêmes noms (d'une autre durée, ils sont
+  étirés à celle du modèle et finissent en même temps), soit aucun clip et les mêmes noms d'os que le modèle (il peut en avoir
+  moins) : il joue alors ceux du modèle. Sinon `setLod` le refuse, et le message dit quels clips ou quels os ne vont pas (voir
+  [LOD](/guides/rendu-3d/lod/#modèles-animés)).
 - `mesh(...)` prend un fichier glTF ou un modèle construit par le programme (`orosmo::assets::Model`).
 - Une forme (`cube`, `sphere`, `plane`) n'a pas de niveaux pour l'image (`setLod` refuse) : pour avoir un maillage plus simple au
   loin, créez-la en `model(...)`. Son ombre, elle, peut avoir ses niveaux (`setShadowLod`).

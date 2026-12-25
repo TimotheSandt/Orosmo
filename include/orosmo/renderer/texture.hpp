@@ -60,7 +60,8 @@ class Texture
     // Texture dont chaque niveau de mip est fourni (`levels[0]` = niveau 0, lignes serrées, première ligne = haut) : seul moyen de
     // créer une texture compressée (BC7, ASTC), dont les mips ne peuvent pas être générés. `info.filter` kLinear active le filtrage
     // trilinéaire dès qu'il y a plus d'un niveau.
-    static core::Result<Texture> createWithLevels(rhi::Device &device, const TextureInfo &info, std::span<const std::span<const std::byte>> levels);
+    static core::Result<Texture> createWithLevels(rhi::Device &device, const TextureInfo &info,
+                                                  std::span<const std::span<const std::byte>> levels);
     // Fichier image décodé par stb en RGBA8, retourné verticalement pour suivre le repère du RHI (comme l'ancien chargeur).
     static core::Result<Texture> fromFile(rhi::Device &device, const std::filesystem::path &file, FilterMode filter = FilterMode::kLinear,
                                           rhi::AddressMode address = rhi::AddressMode::kRepeat);

@@ -65,7 +65,7 @@ class TaskSystem
   private:
     friend struct detail::TaskNode;
     void enqueue(std::shared_ptr<detail::TaskNode> node);
-    bool runOne();                                             // exécute une tâche prête si elle existe
+    bool runOne();                                               // exécute une tâche prête si elle existe
     bool runSpecific(const std::shared_ptr<detail::TaskNode> &); // exécute CETTE tâche si elle est dans la file
     void execute(const std::shared_ptr<detail::TaskNode> &node);
     void workerLoop();

@@ -43,12 +43,24 @@ glm::vec3 hsvToRgb(glm::vec3 hsv) noexcept
     glm::vec3 rgb;
     switch (static_cast<int>(h) % 6)
     {
-    case 0: rgb = {c, x, 0}; break;
-    case 1: rgb = {x, c, 0}; break;
-    case 2: rgb = {0, c, x}; break;
-    case 3: rgb = {0, x, c}; break;
-    case 4: rgb = {x, 0, c}; break;
-    default: rgb = {c, 0, x}; break;
+        case 0:
+            rgb = {c, x, 0};
+            break;
+        case 1:
+            rgb = {x, c, 0};
+            break;
+        case 2:
+            rgb = {0, c, x};
+            break;
+        case 3:
+            rgb = {0, x, c};
+            break;
+        case 4:
+            rgb = {x, 0, c};
+            break;
+        default:
+            rgb = {c, 0, x};
+            break;
     }
     return rgb + glm::vec3(v - c);
 }
@@ -191,8 +203,12 @@ void quad(std::vector<float> &v, glm::vec2 p0, glm::vec2 p1, glm::vec2 uv0 = {0,
 // Pastille ronde avec un contour (repère sur une roue, point d'une courbe, arrêt d'un dégradé).
 void marker(renderer::DrawList &list, glm::vec2 center, float size, const Color &fill, const Color &ring)
 {
-    list.rect(renderer::DrawRect{.position = center - glm::vec2(size * 0.5f), .size = glm::vec2(size), .color = fill, .radius = size * 0.5f,
-                                 .borderWidth = std::max(1.5f, size * 0.18f), .borderColor = ring});
+    list.rect(renderer::DrawRect{.position = center - glm::vec2(size * 0.5f),
+                                 .size = glm::vec2(size),
+                                 .color = fill,
+                                 .radius = size * 0.5f,
+                                 .borderWidth = std::max(1.5f, size * 0.18f),
+                                 .borderColor = ring});
 }
 
 // Petit carré de couleur (aperçu) : sans entrée, juste dessiné.
@@ -267,7 +283,8 @@ void ColorWheel::refreshImages(int size) const
                 if (h < 0.0f)
                     h += 1.0f;
                 const glm::vec3 rgb = hsvToRgb({h, 1.0f, 1.0f});
-                std::uint8_t *p = &ring_->rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4];
+                std::uint8_t *p =
+                    &ring_->rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(size) + static_cast<std::size_t>(x)) * 4];
                 p[0] = static_cast<std::uint8_t>(rgb.r * 255.0f);
                 p[1] = static_cast<std::uint8_t>(rgb.g * 255.0f);
                 p[2] = static_cast<std::uint8_t>(rgb.b * 255.0f);
@@ -317,7 +334,8 @@ void ColorWheel::drawContent(const Ui &, renderer::DrawList &list, const Style &
     const float mid = (g.outer + g.inner) * 0.5f;
     const float size = std::max(8.0f, (g.outer - g.inner) * 0.9f);
     marker(list, g.center + glm::vec2(std::cos(angle), std::sin(angle)) * mid, size, Color(hsvToRgb({hue_, 1, 1}), 1.0f), style.foreground);
-    marker(list, g.square.position + glm::vec2(hsv.y, 1.0f - hsv.z) * g.square.size, size, Color(glm::vec3(current), 1.0f), style.foreground);
+    marker(list, g.square.position + glm::vec2(hsv.y, 1.0f - hsv.z) * g.square.size, size, Color(glm::vec3(current), 1.0f),
+           style.foreground);
 }
 
 void ColorWheel::pick(Ui &ui, glm::vec2 mouse)
@@ -348,14 +366,16 @@ void ColorWheel::pick(Ui &ui, glm::vec2 mouse)
     pending_ = next;
     // Un gestionnaire exécuté avant l'écriture (onHover de la même image) a pu détruire la roue : jeton vérifié avant et après
     // le setter (qui peut lui aussi la retirer). L'écriture précède onChange.
-    ui.defer([this, alive = lifetimeToken(), next] {
-        if (alive.expired())
-            return;
-        const auto set = value_.set; // copie : le setter peut détruire la roue, et donc value_
-        set(next);
-        if (!alive.expired())
-            pending_.reset();
-    });
+    ui.defer(
+        [this, alive = lifetimeToken(), next]
+        {
+            if (alive.expired())
+                return;
+            const auto set = value_.set; // copie : le setter peut détruire la roue, et donc value_
+            set(next);
+            if (!alive.expired())
+                pending_.reset();
+        });
     emit(ui, EventKind::kChange);
 }
 
@@ -403,26 +423,30 @@ ColorEditor::ColorEditor(Binding<Color> value, bool alpha) : VBox("box"), value_
     fmt.setWidth(SizeSpec::fill());
     side.emplace<Label>("Hex", "caption");
     Binding<std::string> hex{[this] { return toHex(value_.value(), alpha_); },
-                             value_.writable() ? std::function<void(const std::string &)>([this](const std::string &t) {
-                                 if (auto c = fromHex(t))
-                                 {
-                                     Color next = *c;
-                                     if (!alpha_)
-                                         next.a = value_.value().a;
-                                     if (next != value_.value()) // saisie invalide ou couleur identique : aucun événement
-                                     {
-                                         value_.set(next);
-                                         fire(EventKind::kChange);
-                                     }
-                                 }
-                             })
-                                               : std::function<void(const std::string &)>()};
+                             value_.writable()
+                                 ? std::function<void(const std::string &)>(
+                                       [this](const std::string &t)
+                                       {
+                                           if (auto c = fromHex(t))
+                                           {
+                                               Color next = *c;
+                                               if (!alpha_)
+                                                   next.a = value_.value().a;
+                                               if (next != value_.value()) // saisie invalide ou couleur identique : aucun événement
+                                               {
+                                                   value_.set(next);
+                                                   fire(EventKind::kChange);
+                                               }
+                                           }
+                                       })
+                                 : std::function<void(const std::string &)>()};
     side.emplace<TextField>(std::move(hex)).setId("hex").setWidth(SizeSpec::fill());
     auto &previews = side.emplace<HBox>();
     previews.emplace<Swatch>([this] { return original_; }).setTooltip("original colour");
     previews.emplace<Swatch>([this] { return value_.value(); }).setTooltip("new colour");
     auto channels = std::make_unique<FormatChannels>();
-    channels->beforeMeasure = [this] {
+    channels->beforeMeasure = [this]
+    {
         if (static_cast<int>(format_) != formatIndex_)
         {
             format_ = static_cast<ColorFormat>(formatIndex_);
@@ -446,13 +470,13 @@ void ColorEditor::rebuildChannels()
     const Spec hsl[] = {{"H ", 360}, {"S ", 100}, {"L ", 100}};
     const Spec *specs = format_ == ColorFormat::kRgb ? rgb : (format_ == ColorFormat::kHsv ? hsv : hsl);
     const ColorFormat format = format_;
-    auto toSpace = [format](const Color &c) {
+    auto toSpace = [format](const Color &c)
+    {
         const glm::vec3 v(c);
         return format == ColorFormat::kRgb ? v : (format == ColorFormat::kHsv ? rgbToHsv(v) : rgbToHsl(v));
     };
-    auto fromSpace = [format](glm::vec3 v) {
-        return format == ColorFormat::kRgb ? v : (format == ColorFormat::kHsv ? hsvToRgb(v) : hslToRgb(v));
-    };
+    auto fromSpace = [format](glm::vec3 v)
+    { return format == ColorFormat::kRgb ? v : (format == ColorFormat::kHsv ? hsvToRgb(v) : hslToRgb(v)); };
     for (int i = 0; i < 3; ++i)
     {
         const double max = specs[i].max;
@@ -460,7 +484,8 @@ void ColorEditor::rebuildChannels()
         // Teinte d'un gris (saturation nulle) : le RGB ne la contient pas ; celle choisie (à la roue ou au curseur H) est gardée
         // par la roue, pour que la saturation, ajoutée ensuite, parte de cette teinte et non du rouge ni d'une autre teinte.
         const bool hueSpace = format != ColorFormat::kRgb;
-        b.get = [this, toSpace, i, max, hueSpace] {
+        b.get = [this, toSpace, i, max, hueSpace]
+        {
             const glm::vec3 s = toSpace(value_.value());
             if (hueSpace && i == 0)
             {
@@ -471,7 +496,8 @@ void ColorEditor::rebuildChannels()
             return static_cast<double>(s[i]) * max;
         };
         if (value_.writable())
-            b.set = [this, toSpace, fromSpace, i, max, hueSpace](const double &v) {
+            b.set = [this, toSpace, fromSpace, i, max, hueSpace](const double &v)
+            {
                 const Color c = value_.value();
                 glm::vec3 s = toSpace(c);
                 if (hueSpace && s[1] <= 0.0f)
@@ -486,11 +512,13 @@ void ColorEditor::rebuildChannels()
     if (alpha_)
     {
         Binding<double> a{[this] { return static_cast<double>(value_.value().a) * 255.0; },
-                          value_.writable() ? std::function<void(const double &)>([this](const double &v) {
-                              Color c = value_.value();
-                              c.a = static_cast<float>(v / 255.0);
-                              value_.set(c);
-                          })
+                          value_.writable() ? std::function<void(const double &)>(
+                                                  [this](const double &v)
+                                                  {
+                                                      Color c = value_.value();
+                                                      c.a = static_cast<float>(v / 255.0);
+                                                      value_.set(c);
+                                                  })
                                             : std::function<void(const double &)>()};
         channels_->emplace<Slider>(std::move(a), 0.0, 255.0, 1.0).setPrefix("A ").setWidth(SizeSpec::fill());
     }
@@ -610,14 +638,16 @@ class GradientBar final : public Widget
             return;
         pending_ = g;
         // La barre appartient à l'éditeur : son jeton couvre aussi la destruction de l'éditeur (voir ColorWheel::pick).
-        ui.defer([this, alive = lifetimeToken(), g] {
-            if (alive.expired())
-                return;
-            const auto set = owner_->value_.set;
-            set(g);
-            if (!alive.expired())
-                pending_.reset();
-        });
+        ui.defer(
+            [this, alive = lifetimeToken(), g]
+            {
+                if (alive.expired())
+                    return;
+                const auto set = owner_->value_.set;
+                set(g);
+                if (!alive.expired())
+                    pending_.reset();
+            });
         owner_->emit(ui, EventKind::kChange);
     }
 
@@ -630,18 +660,25 @@ GradientEditor::GradientEditor(Binding<Gradient> value) : VBox("box"), value_(st
 {
     emplace<GradientBar>(*this).setWidth(SizeSpec::fill());
     // Couleur de l'arrêt choisi : même éditeur que les couleurs (roue, formats, alpha).
-    Binding<Color> stop{[this] {
-                            const Gradient g = value_.value();
-                            return g.stops.empty() ? Color(0.0f) : g.stops[static_cast<std::size_t>(std::clamp(selected_, 0, static_cast<int>(g.stops.size()) - 1))].color;
-                        },
-                        value_.writable() ? std::function<void(const Color &)>([this](const Color &c) {
-                            Gradient g = value_.value();
-                            if (g.stops.empty())
-                                return;
-                            g.stops[static_cast<std::size_t>(std::clamp(selected_, 0, static_cast<int>(g.stops.size()) - 1))].color = c;
-                            value_.set(g);
-                        })
-                                          : std::function<void(const Color &)>()};
+    Binding<Color> stop{
+        [this]
+        {
+            const Gradient g = value_.value();
+            return g.stops.empty()
+                       ? Color(0.0f)
+                       : g.stops[static_cast<std::size_t>(std::clamp(selected_, 0, static_cast<int>(g.stops.size()) - 1))].color;
+        },
+        value_.writable()
+            ? std::function<void(const Color &)>(
+                  [this](const Color &c)
+                  {
+                      Gradient g = value_.value();
+                      if (g.stops.empty())
+                          return;
+                      g.stops[static_cast<std::size_t>(std::clamp(selected_, 0, static_cast<int>(g.stops.size()) - 1))].color = c;
+                      value_.set(g);
+                  })
+            : std::function<void(const Color &)>()};
     auto &editor = emplace<ColorEditor>(std::move(stop), true);
     editor.onChange([this](const Event &) { fire(EventKind::kChange); });
 }
@@ -662,8 +699,8 @@ glm::vec2 CurveEditor::toScreen(const Rect &a, glm::vec2 p) const { return {a.po
 
 glm::vec2 CurveEditor::toCurve(const Rect &a, glm::vec2 s) const
 {
-    return glm::clamp(glm::vec2((s.x - a.position.x) / std::max(a.size.x, 1.0f), (a.end().y - s.y) / std::max(a.size.y, 1.0f)), glm::vec2(0.0f),
-                      glm::vec2(1.0f));
+    return glm::clamp(glm::vec2((s.x - a.position.x) / std::max(a.size.x, 1.0f), (a.end().y - s.y) / std::max(a.size.y, 1.0f)),
+                      glm::vec2(0.0f), glm::vec2(1.0f));
 }
 
 int CurveEditor::pointAt(const Ui &ui, glm::vec2 mouse) const
@@ -683,14 +720,16 @@ void CurveEditor::write(Ui &ui, Curve c)
         return;
     pending_ = c;
     // Voir ColorWheel::pick : jeton de durée de vie vérifié avant et après le setter ; l'écriture précède onChange.
-    ui.defer([this, alive = lifetimeToken(), c] {
-        if (alive.expired())
-            return;
-        const auto set = value_.set;
-        set(c);
-        if (!alive.expired())
-            pending_.reset();
-    });
+    ui.defer(
+        [this, alive = lifetimeToken(), c]
+        {
+            if (alive.expired())
+                return;
+            const auto set = value_.set;
+            set(c);
+            if (!alive.expired())
+                pending_.reset();
+        });
     emit(ui, EventKind::kChange);
 }
 
@@ -766,7 +805,8 @@ void CurveEditor::drawContent(const Ui &ui, renderer::DrawList &list, const Styl
     }
     const float size = std::max(8.0f, style.width * 0.6f);
     for (std::size_t i = 0; i < c.points.size(); ++i)
-        marker(list, toScreen(a, c.points[i]), static_cast<int>(i) == dragging_ ? size * 1.3f : size, Color(glm::vec3(style.background), 1.0f),
+        marker(list, toScreen(a, c.points[i]), static_cast<int>(i) == dragging_ ? size * 1.3f : size,
+               Color(glm::vec3(style.background), 1.0f),
                style.accent); // fond du thème, rendu opaque (le marqueur doit cacher la courbe)
     (void)ui;
 }

@@ -10,21 +10,29 @@
 #include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/forward_plus.hpp>
+#include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace rd = orosmo::renderer;
@@ -194,10 +202,393 @@ rd::Light ceilingPanel()
         {.position = {0.0f, 1.5f, 0.0f}, .direction = {0, -1, 0}, .width = 2.0f, .height = 1.0f, .intensity = 1.0f, .range = 100.0f});
 }
 
+// ltcIntegrate (area_lights.glsl) sur le GPU. Trois vec4 par surface : centre (w : 1 rectangle, 0 disque), T (w : deux faces), B, dans le
+// repère où l'horizon est z = 0.
+std::vector<float> gpuIntegrals(Gpu &gpu, std::span<const glm::vec4> frames)
+{
+    const char *cs = R"(#version 450
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "light_block.glsl"
+#include "area_lights.glsl"
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { float o[]; };
+layout(set = 0, binding = 2, std430) readonly buffer In { vec4 f[]; };
+void main()
+{
+    for (int k = 0; k < f.length() / 3; ++k)
+    {
+    AreaLightFrame frame = AreaLightFrame(f[3 * k].xyz, f[3 * k + 1].xyz, f[3 * k + 2].xyz);
+    o[k] = ltcIntegrate(frame, f[3 * k].w > 0.5, f[3 * k + 1].w > 0.5);
+    }
+}
+)";
+    const std::size_t count = frames.size() / 3;
+    CompileOptions options;
+    options.name = "area-lights-far";
+    options.includeResolver = fileIncludeResolver({shaderDir()});
+    auto shader = createShaderFromGlsl(*gpu.device, ShaderStage::kCompute, cs, options);
+    INFO((shader ? std::string() : shader.error().message));
+    REQUIRE(shader.has_value());
+    auto pipe = gpu->createComputePipeline({.compute = *shader});
+    REQUIRE(pipe.has_value());
+    const BufferHandle in = gpu.buffer(BufferUsage::kStorage, std::as_bytes(frames), frames.size_bytes());
+    const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, count * 4);
+    auto lights = rd::LightManager::create(*gpu.device, 1); // le bloc des lumières reste déclaré par area_lights.glsl
+    REQUIRE(lights.has_value());
+    REQUIRE(lights->upload().has_value());
+    BindGroupDesc g;
+    g.entries = {{.binding = 0, .type = BindingType::kStorageBuffer, .buffer = out},
+                 {.binding = 1, .type = BindingType::kStorageBuffer, .buffer = lights->buffer().handle()},
+                 {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = in}};
+    auto group = gpu->createBindGroup(g);
+    REQUIRE(group.has_value());
+    gpu.run(
+        [&](CommandEncoder &e)
+        {
+            e.bindComputePipeline(*pipe);
+            e.setBindGroup(0, *group);
+            e.dispatch(1, 1, 1);
+        });
+    auto data = gpu->readBuffer(out, 0, count * 4);
+    REQUIRE(data.has_value());
+    std::vector<float> values(count);
+    std::memcpy(values.data(), data->data(), count * 4);
+    return values;
+}
+
+// La même surface intégrée sur le CPU : arêtes du polygone, exactes.
+float cpuIntegral(std::span<const glm::vec4, 3> frame)
+{
+    const glm::vec3 c(frame[0]);
+    const glm::vec3 t(frame[1]);
+    const glm::vec3 b(frame[2]);
+    std::vector<glm::vec3> polygon;
+    if (frame[0].w > 0.5f)
+        polygon = {c - t - b, c + t - b, c + t + b, c - t + b};
+    else
+        for (int i = 0; i < 16; ++i)
+        {
+            const float angle = 6.28318531f * static_cast<float>(i) / 16.0f;
+            polygon.push_back(c + std::cos(angle) * t + std::sin(angle) * b);
+        }
+    return rd::ltcIntegrate(polygon, frame[1].w > 0.5f);
+}
+
+// Intégrale normalisée du cosinus sur la lumière, en double et sans borne sur l'angle des arêtes (rd::ltcIntegrate borne leur cosinus :
+// faux tout près d'un bord). `lobe` : matrice LTC inverse, repère local x vers la vue, z normale.
+double exactIntegral(const rd::Light &light, const glm::dvec3 &p, const glm::dvec3 &n, const glm::dvec3 &toEye, const glm::dmat3 &lobe)
+{
+    const glm::dvec3 t1 = glm::normalize(toEye - n * glm::dot(toEye, n));
+    const glm::dmat3 toCosine = lobe * glm::transpose(glm::dmat3(t1, glm::cross(n, t1), n));
+    std::vector<glm::dvec3> kept;
+    const std::vector<glm::vec3> polygon = rd::areaLightPolygon(light);
+    for (std::size_t i = 0; i < polygon.size(); ++i)
+    {
+        const glm::dvec3 a = toCosine * (glm::dvec3(polygon[i]) - p);
+        const glm::dvec3 b = toCosine * (glm::dvec3(polygon[(i + 1) % polygon.size()]) - p);
+        if (a.z >= 0.0)
+        {
+            kept.push_back(glm::normalize(a));
+        }
+        if ((a.z >= 0.0) != (b.z >= 0.0))
+        {
+            kept.push_back(glm::normalize(a + (b - a) * (a.z / (a.z - b.z))));
+        }
+    }
+    double sum = 0.0;
+    for (std::size_t i = 0; i < kept.size(); ++i)
+    {
+        const glm::dvec3 &a = kept[i];
+        const glm::dvec3 &b = kept[(i + 1) % kept.size()];
+        const glm::dvec3 c = glm::cross(a, b);
+        const double sine = glm::length(c);
+        sum += sine > 1e-12 ? c.z * std::atan2(sine, glm::dot(a, b)) / sine : 0.0;
+    }
+    return light.twoSided ? std::abs(sum) / (2.0 * kPi) : std::max(sum, 0.0) / (2.0 * kPi);
+}
+
+// Lumières d'un pavé qui luit (REN-43) : six rectangles à une face.
+std::vector<rd::Light> glowingBox(const glm::mat4 &transform, const glm::vec3 &half, const glm::vec3 &emission)
+{
+    std::vector<rd::Light> lights;
+    rd::appendGlowLights({.shape = rd::GlowShape::kBox, .transform = transform, .bounds = {-half, half}, .emission = emission}, true,
+                         lights);
+    return lights;
+}
+
+glm::mat4 placedBox()
+{
+    return glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(0.4f, 1.2f, -0.3f)), 0.7f, glm::normalize(glm::vec3(0.2f, 1.0f, 0.3f)));
+}
+
 } // namespace
 
 TEST_SUITE("renderer/area-light")
 {
+    TEST_CASE("G1361 the six faces of a glowing box are packed as one box light; the lights that shine are chained, area lights last")
+    {
+        const glm::vec3 half(0.5f, 0.2f, 0.3f);
+        const std::vector<rd::Light> box = glowingBox(placedBox(), half, {1.6f, 0.8f, 0.2f});
+        REQUIRE(box.size() == 6u);
+        rd::GpuLight g{};
+        REQUIRE(rd::boxLightFromFaces(box, g));
+        CHECK(g.type == rd::kGpuBoxLight);
+        CHECK(glm::length(glm::vec3(g.position[0], g.position[1], g.position[2]) - glm::vec3(0.4f, 1.2f, -0.3f)) < 1e-5f);
+        CHECK(g.halfDepth == doctest::Approx(half.x));
+        CHECK(g.halfWidth == doctest::Approx(half.y));
+        CHECK(g.halfHeight == doctest::Approx(half.z));
+        CHECK(g.strength == doctest::Approx(1.6f));
+        float range = 0.0f;
+        for (const rd::Light &face : box)
+        {
+            range = std::max(range, rd::areaLightRange(face));
+        }
+        CHECK(g.range == doctest::Approx(range));
+        CHECK(g.reach == doctest::Approx(g.range + glm::length(half))); // G1421
+
+        // Le rang des lumières ne change pas ; les cinq autres faces sont vides ; la chaîne saute ce qui n'éclaire pas.
+        std::vector<rd::Light> lights = {ceilingPanel(), rd::pointLight({0, 1, 0}, glm::vec3(1.0f), 1.0f, 1.0f, 0.0f)};
+        lights.insert(lights.end(), box.begin(), box.end());
+        lights.push_back(rd::pointLight({0, 1, 0}, glm::vec3(1.0f), 0.0f, 1.0f, 0.0f)); // portée nulle
+        lights.push_back(rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f));
+        lights.push_back(rd::diskLight({.position = {0, 2, 0}}));
+        rd::GpuLightHeader header{};
+        std::vector<rd::GpuLight> packed;
+        const auto chain = [&]
+        {
+            std::vector<int> out;
+            for (std::int32_t i = header.first; i != header.size; i = packed[static_cast<std::size_t>(i)].next)
+            {
+                REQUIRE(out.size() < packed.size());
+                out.push_back(i);
+            }
+            return out;
+        };
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        REQUIRE(packed.size() == lights.size());
+        CHECK(header.size == static_cast<std::int32_t>(lights.size()));
+        CHECK(packed[2].type == rd::kGpuBoxLight);
+        for (std::size_t i = 3; i < 8; ++i)
+        {
+            CHECK(packed[i].type == 0);
+        }
+        CHECK(chain() == std::vector<int>{9, 1, 0, 2, 10}); // la directionnelle, la ponctuelle sans ombre (G1470), les surfaces
+        CHECK(header.firstLocal == 1);
+        CHECK(header.firstArea == 0);
+        // G1421 : distance au centre au-delà de laquelle une lumière est écartée : portée, plus sa demi-diagonale ; partout pour un soleil.
+        CHECK(packed[0].reach == doctest::Approx(rd::lightRange(lights[0]) + rd::areaLightBoundingRadius(lights[0])));
+        CHECK(packed[1].reach == doctest::Approx(rd::lightRange(lights[1])));
+        CHECK(packed[9].reach == rd::kGpuEndlessReach);
+
+        // Lumières cuites (Baked, données chargées) : vides et hors de la chaîne.
+        lights[1].mobility = rd::LightMobility::kStatic;
+        lights[1].shadowMode = rd::ShadowMode::kBaked;
+        rd::packLights(lights, rd::BakedLightingState::kLoaded, true, header, packed);
+        CHECK(packed[1].type == 0);
+        CHECK(chain() == std::vector<int>{9, 0, 2, 10});
+        rd::packLights({}, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(chain().empty());
+        CHECK(header.firstArea == 0);
+
+        // Pas un pavé entier, ou des faces qui ne se valent pas : six rectangles, comme avant.
+        const auto merges = [&g](std::vector<rd::Light> faces) { return rd::boxLightFromFaces(faces, g); };
+        CHECK(merges(box));
+        CHECK_FALSE(merges({box.begin(), box.begin() + 5}));
+        const auto changed = [&box](auto &&change)
+        {
+            std::vector<rd::Light> faces = box;
+            change(faces);
+            return faces;
+        };
+        CHECK_FALSE(merges(changed([](auto &f) { f[3].shadowMode = rd::ShadowMode::kDynamic; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[4].strength *= 1.1f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[5].color.y += 0.01f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[0].twoSided = true; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[2].position.x += 0.05f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[1].halfWidth *= 1.2f; })));
+        CHECK_FALSE(merges(changed([](auto &f) { f[1].a *= 4.0f; }))); // portées différentes de part et d'autre (revue de #194)
+        CHECK_FALSE(merges(changed([](auto &f) { std::swap(f[1], f[2]); })));
+        glm::mat4 sheared(1.0f);
+        sheared[1][0] = 0.4f; // parallélépipède penché : ses faces ne sont pas des rectangles
+        CHECK_FALSE(merges(glowingBox(sheared, half, glm::vec3(1.0f))));
+    }
+
+    TEST_CASE("G1422 LightManager: the area lights without a shadow are counted as the GPU walks them; hadAreaLight never goes back")
+    {
+        rd::LightManager lights;
+        CHECK_FALSE(lights.hadAreaLight());
+        lights.addLight(rd::pointLight({0, 1, 0}, glm::vec3(1.0f), 1.0f, 1.0f, 0.0f));
+        CHECK(lights.unshadowedAreaLightCount() == 0u);
+        CHECK_FALSE(lights.hadAreaLight());
+        lights.addLights(glowingBox(placedBox(), {0.5f, 0.2f, 0.3f}, {1.6f, 0.8f, 0.2f}));
+        CHECK(lights.unshadowedAreaLightCount() == 1u); // six rectangles, une lumière pour le GPU
+        CHECK(lights.hadAreaLight());
+        lights.addLight(ceilingPanel());
+        rd::Light shadowed = ceilingPanel();
+        shadowed.shadowMode = rd::ShadowMode::kDynamic;
+        lights.addLight(shadowed);
+        CHECK(lights.unshadowedAreaLightCount() == 2u);
+        lights.setRealtimeShadows(false); // aucun plugin d'ombres : la lampe ombrée compte aussi
+        CHECK(lights.unshadowedAreaLightCount() == 3u);
+        lights.setRealtimeShadows(true);
+        rd::Light off = ceilingPanel();
+        off.strength = 0.0f;
+        REQUIRE(lights.setLight(7, off).has_value());
+        CHECK(lights.unshadowedAreaLightCount() == 1u);
+        while (!lights.lights().empty())
+        {
+            lights.removeLight(0);
+        }
+        CHECK(lights.unshadowedAreaLightCount() == 0u);
+        CHECK(lights.hadAreaLight());
+
+        // Une lumière du gestionnaire lui-même, ajoutée pendant que son tableau grandit (ASan).
+        rd::LightManager copies;
+        copies.addLight(rd::pointLight({0, 1, 0}, glm::vec3(1.0f), 1.0f, 1.0f, 0.0f));
+        for (int i = 0; i < 20; ++i)
+        {
+            copies.addLight(copies.lights().front());
+        }
+        CHECK(copies.lights().size() == 21u);
+        CHECK_FALSE(copies.hadAreaLight());
+    }
+
+    TEST_CASE("G1400 packLights: the area lights with a real-time shadow come before those without one, at the end of the chain")
+    {
+        const auto disk = [](rd::ShadowMode mode)
+        {
+            rd::Light l = rd::diskLight({.position = {0, 2, 0}});
+            l.shadowMode = mode;
+            return l;
+        };
+        std::vector<rd::Light> lights = {disk(rd::ShadowMode::kNone), disk(rd::ShadowMode::kDynamic),
+                                         rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f), disk(rd::ShadowMode::kNone),
+                                         disk(rd::ShadowMode::kDynamic)};
+        rd::GpuLightHeader header{};
+        std::vector<rd::GpuLight> packed;
+        const auto chain = [&]
+        {
+            std::vector<int> out;
+            for (std::int32_t i = header.first; i != header.size; i = packed[static_cast<std::size_t>(i)].next)
+            {
+                REQUIRE(out.size() < packed.size());
+                out.push_back(i);
+            }
+            return out;
+        };
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(chain() == std::vector<int>{2, 1, 4, 0, 3});
+        CHECK(header.firstArea == 1);
+        CHECK(header.firstUnshadowedArea == 0);
+
+        // Aucun plugin d'ombres : aucune n'en a, dans l'ordre des rangs.
+        rd::packLights(lights, rd::BakedLightingState::kNone, false, header, packed);
+        CHECK(chain() == std::vector<int>{2, 0, 1, 3, 4});
+        CHECK(header.firstArea == 0);
+        CHECK(header.firstUnshadowedArea == 0);
+
+        // Toutes ombrées : la dernière partie est vide ; une cuite chargée n'éclaire plus, ni ici ni là.
+        lights[0] = lights[3] = lights[1];
+        lights[4].mobility = rd::LightMobility::kStatic;
+        lights[4].shadowMode = rd::ShadowMode::kBaked;
+        rd::packLights(lights, rd::BakedLightingState::kLoaded, true, header, packed);
+        CHECK(chain() == std::vector<int>{2, 0, 1, 3});
+        CHECK(header.firstArea == 0);
+        CHECK(header.firstUnshadowedArea == header.size);
+    }
+
+    TEST_CASE("G1470 packLights: the point and spot lights without a real-time shadow follow each other, just before the area lights; "
+              "LightManager counts them")
+    {
+        const auto local = [](bool spot, rd::ShadowMode mode)
+        {
+            rd::Light l = spot ? rd::spotLight(rd::SpotLightDesc{.position = {0, 2, 0}}) : rd::pointLight(rd::PointLightDesc{});
+            l.shadowMode = mode;
+            return l;
+        };
+        std::vector<rd::Light> lights = {local(false, rd::ShadowMode::kNone),
+                                         rd::rectLight({.position = {0, 2, 0}}),
+                                         local(true, rd::ShadowMode::kDynamic),
+                                         local(true, rd::ShadowMode::kNone),
+                                         rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f),
+                                         local(false, rd::ShadowMode::kDynamic)};
+        rd::GpuLightHeader header{};
+        std::vector<rd::GpuLight> packed;
+        const auto chain = [&]
+        {
+            std::vector<int> out;
+            for (std::int32_t i = header.first; i != header.size; i = packed[static_cast<std::size_t>(i)].next)
+            {
+                REQUIRE(out.size() < packed.size());
+                out.push_back(i);
+            }
+            return out;
+        };
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(chain() == std::vector<int>{2, 4, 5, 0, 3, 1});
+        CHECK(header.firstLocal == 0);
+        CHECK(header.firstArea == 1);
+        // Aucun plugin d'ombres : toutes sont sans ombre.
+        rd::packLights(lights, rd::BakedLightingState::kNone, false, header, packed);
+        CHECK(chain() == std::vector<int>{4, 0, 2, 3, 5, 1});
+        CHECK(header.firstLocal == 0);
+        // Aucune sans ombre : la partie est vide, son rang est celui de la suivante.
+        lights[0] = lights[3] = lights[2];
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(chain() == std::vector<int>{0, 2, 3, 4, 5, 1});
+        CHECK(header.firstLocal == header.firstArea);
+        rd::packLights({}, rd::BakedLightingState::kNone, true, header, packed);
+        CHECK(header.firstLocal == 0);
+
+        // G1473 : les mêmes par groupes de quatre, à la suite des lumières : position, carré de la portée, rang ; places vides à zéro.
+        lights.clear();
+        for (int i = 0; i < 6; ++i)
+        {
+            lights.push_back(local(i % 2 == 1, i == 2 ? rd::ShadowMode::kDynamic : rd::ShadowMode::kNone));
+            lights.back().position = {static_cast<float>(i), 1.0f, 2.0f};
+        }
+        rd::packLights(lights, rd::BakedLightingState::kNone, true, header, packed);
+        rd::appendLightGroups(header, packed);
+        REQUIRE(header.localGroups == 2);
+        REQUIRE(packed.size() == lights.size() + 2);
+        const auto group = std::bit_cast<rd::GpuLightGroup>(packed[6]);
+        const std::array ranks{0, 1, 3, 4};
+        const std::array bounds{group.bounds0, group.bounds1, group.bounds2, group.bounds3};
+        for (std::size_t k = 0; k < 4; ++k)
+        {
+            const auto rank = static_cast<std::size_t>(ranks[k]);
+            CHECK(group.ranks[k] == static_cast<float>(ranks[k]));
+            CHECK(bounds[k][0] == lights[rank].position.x);
+            CHECK(bounds[k][2] == 2.0f);
+            CHECK(bounds[k][3] == doctest::Approx(packed[rank].reach * packed[rank].reach));
+        }
+        const auto last = std::bit_cast<rd::GpuLightGroup>(packed[7]);
+        CHECK(last.ranks[0] == 5.0f);
+        CHECK(last.bounds0[3] > 0.0f);
+        CHECK(last.bounds1[3] == 0.0f);
+        CHECK(last.bounds3[3] == 0.0f);
+        rd::packLights({}, rd::BakedLightingState::kNone, true, header, packed);
+        rd::appendLightGroups(header, packed);
+        CHECK(header.localGroups == 0);
+        CHECK(packed.empty());
+
+        rd::LightManager counted;
+        counted.addLight(local(false, rd::ShadowMode::kNone));
+        counted.addLight(local(true, rd::ShadowMode::kNone));
+        counted.addLight(local(true, rd::ShadowMode::kDynamic));
+        counted.addLight(rd::directionalLight(glm::vec3(0, 1, 0), glm::vec3(1.0f), 0.5f));
+        counted.addLight(rd::rectLight({.position = {0, 2, 0}}));
+        CHECK(counted.unshadowedLocalLightCount() == 2u);
+        CHECK(counted.unshadowedAreaLightCount() == 1u);
+        counted.setRealtimeShadows(false);
+        CHECK(counted.unshadowedLocalLightCount() == 3u);
+        rd::Light off = local(false, rd::ShadowMode::kNone);
+        off.strength = 0.0f; // portée nulle : elle n'éclaire rien
+        REQUIRE(counted.setLight(0, off).has_value());
+        CHECK(counted.unshadowedLocalLightCount() == 2u);
+    }
+
     TEST_CASE("REN-42 rectLight / diskLight descriptors: readable units, orthonormal frame, range as for a point light")
     {
         const rd::Light rect = rd::rectLight({.position = {1, 2, 3},
@@ -517,6 +908,230 @@ void main()
             gpu.expectNoValidationErrors();
         }
     }
+
+    TEST_CASE(
+        "G1363 area lights seen from afar (second order) and close (polygon) match the CPU integrals: rectangle, long rectangle, disk; "
+        "G1361 a box light gives the sum of its six faces, none on itself; G1362 the polynomial matrix of mesh.frag follows the table")
+    {
+        const char *cs = R"(#version 450
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/lights.glsl"
+#include "light_block.glsl"
+#include "area_lights.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) buffer Out { float o[]; };
+layout(set = 0, binding = 2, std430) readonly buffer In { vec4 f[]; };
+void main()
+{
+    const int k = int(gl_GlobalInvocationID.x);
+    const LightStruct l = lights.lights[int(f[3 * k].w)];
+    const vec3 p = f[3 * k].xyz;
+    const vec3 n = f[3 * k + 1].xyz;
+    const vec3 v = f[3 * k + 2].xyz;
+    const mat3 wide = ltcInversePhong16(dot(n, v));
+    float formFactor;
+    float specular;
+    vec2 magnitude;
+    areaLightIntegrals(l, l.position, p, n, v, 0.45, formFactor, specular, magnitude);
+    o[10 * k] = formFactor;
+    o[10 * k + 1] = specular;
+    o[10 * k + 2] = areaLightFormFactor(l, l.position, p, n);
+    o[10 * k + 3] = areaLightWindow(l, l.position, p);
+    areaLightLobes(l, l.position, p, areaView(n, v, wide), OROSMO_LOBE_POINT, formFactor, specular);
+    o[10 * k + 4] = areaLightFacesAway(l, l.position, p) ? 0.0 : specular;
+    vec2 unused;
+    o[10 * k + 5] = areaLightFar(l, l.position - p, areaView(n, v, wide), OROSMO_LOBE_POINT, unused) ? 1.0 : 0.0;
+    o[10 * k + 6] = wide[0][0];
+    o[10 * k + 7] = wide[0][2];
+    o[10 * k + 8] = wide[2][0];
+    o[10 * k + 9] = wide[2][2];
+}
+)";
+        const glm::vec3 half(0.5f, 0.2f, 0.3f);
+        const std::vector<rd::Light> box = glowingBox(placedBox(), half, glm::vec3(1.0f));
+        const glm::vec3 at(placedBox()[3]);
+        // Rangs dans le tampon : 0 carré, 1 néon (plus haut que large : retourné à l'envoi), 2 disque à deux faces, 3 à 8 le pavé.
+        std::vector<rd::Light> lights = {
+            rd::rectLight({.position = at, .direction = {0.3f, -1.0f, 0.2f}, .width = 0.8f, .height = 0.7f}),
+            rd::rectLight({.position = at, .direction = {0.0f, -0.4f, 1.0f}, .width = 0.1f, .height = 1.4f}),
+            rd::diskLight({.position = at, .direction = {-0.2f, 0.1f, 1.0f}, .radius = 0.4f, .twoSided = true})};
+        lights.insert(lights.end(), box.begin(), box.end());
+        constexpr std::size_t kPoints = 4096;
+        std::vector<glm::vec4> in;
+        std::uint32_t seed = 7;
+        const auto random = [&seed] { return static_cast<float>((seed = seed * 1664525u + 1013904223u) >> 8) / 16777216.0f * 2.0f - 1.0f; };
+        const auto direction = [&random] { return glm::normalize(glm::vec3(random(), random(), random()) + glm::vec3(1e-3f)); };
+        for (std::size_t k = 0; k < kPoints; ++k)
+        {
+            // Un quart des points par lumière, de 0,05 à 6 m ; les premiers du pavé sont sur le pavé lui-même : rien.
+            const std::size_t light = k % 4;
+            glm::vec3 p = at + direction() * (0.05f * std::exp2(7.0f * (0.5f + 0.5f * random())));
+            if (light == 3)
+            {
+                glm::vec3 local = direction();
+                local /= std::max({std::abs(local.x) / half.x, std::abs(local.y) / half.y, std::abs(local.z) / half.z}); // sur le pavé
+                local *= k < 128 ? 1.0f : 1.0f + 0.05f * std::exp2(8.0f * (0.5f + 0.5f * random()));
+                p = glm::vec3(placedBox() * glm::vec4(local, 1.0f));
+            }
+            else if (const float height = glm::dot(p - at, lights[light].direction); std::abs(height) < 0.01f)
+            {
+                // Dans le plan de la lampe, presque sur elle : l'arête qui ferme le polygone sur l'horizon vaut un demi-tour, que ltcEdge
+                // ne sait pas mesurer en simple précision (G1365).
+                p += lights[light].direction * 0.02f;
+            }
+            glm::vec3 n = direction();
+            const glm::vec3 v = direction();
+            if (light != 3 && k < 256)
+            {
+                // Devant la lampe, à peine assez loin pour le calcul de loin, horizon au travers de son centre : la moitié éclaire (revue
+                // de #194).
+                const rd::Light &l = lights[light];
+                const float across = std::sqrt(20.0f * (l.halfWidth * l.halfWidth + l.halfHeight * l.halfHeight));
+                p = at + l.direction * across * (1.01f + 0.2f * static_cast<float>(k) / 256.0f);
+                n = glm::normalize(glm::cross(l.direction, n));
+            }
+            in.emplace_back(p, static_cast<float>(light));
+            in.emplace_back(n, 0.0f);
+            in.emplace_back(glm::dot(n, v) < 0.0f ? -v : v, 0.0f);
+        }
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            CompileOptions options;
+            options.name = "area-lights-shapes";
+            options.includeResolver = fileIncludeResolver({shaderDir()});
+            auto shader = createShaderFromGlsl(*gpu.device, ShaderStage::kCompute, cs, options);
+            INFO((shader ? std::string() : shader.error().message));
+            REQUIRE(shader.has_value());
+            auto pipe = gpu->createComputePipeline({.compute = *shader});
+            REQUIRE(pipe.has_value());
+            auto manager = rd::LightManager::create(*gpu.device);
+            REQUIRE(manager.has_value());
+            manager->addLights(lights);
+            REQUIRE(manager->upload().has_value());
+            constexpr std::size_t kValues = 10;
+            const BufferHandle input = gpu.buffer(BufferUsage::kStorage, std::as_bytes(std::span(in)), in.size() * sizeof(glm::vec4));
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, kPoints * kValues * 4);
+            BindGroupDesc g;
+            g.entries = {{.binding = 0, .type = BindingType::kStorageBuffer, .buffer = out},
+                         {.binding = 1, .type = BindingType::kStorageBuffer, .buffer = manager->buffer().handle()},
+                         {.binding = 2, .type = BindingType::kStorageBuffer, .buffer = input}};
+            auto group = gpu->createBindGroup(g);
+            REQUIRE(group.has_value());
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, *group);
+                    e.dispatch(static_cast<std::uint32_t>(kPoints / 64), 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, kPoints * kValues * 4);
+            REQUIRE(data.has_value());
+            std::vector<float> values(kPoints * kValues);
+            std::memcpy(values.data(), data->data(), values.size() * 4);
+            // Écarts les plus grands : facteur de forme, lobe PBR (rugosité 0,45), facteur de forme seul, fenêtre, lobe large, matrice.
+            float worst[4][6] = {};
+            int far[4] = {};
+            int lit[4] = {};
+            for (std::size_t k = 0; k < kPoints; ++k)
+            {
+                const float *value = values.data() + k * kValues;
+                const std::size_t light = k % 4;
+                const glm::vec3 p(in[3 * k]);
+                const glm::vec3 n(in[3 * k + 1]);
+                const glm::vec3 v(in[3 * k + 2]);
+                double formFactor = 0.0;
+                double specular = 0.0;
+                double wide = 0.0;
+                float window = 0.0f;
+                const glm::mat3 wideMatrix = rd::ltcCoefficients(0.58f, glm::dot(n, v)).inverse;
+                const glm::dmat3 lobe(rd::ltcCoefficients(0.45f, glm::dot(n, v)).inverse);
+                for (std::size_t face = light; face < (light == 3 ? 9u : light + 1u); ++face)
+                {
+                    formFactor += exactIntegral(lights[face], p, n, v, glm::dmat3(1.0));
+                    specular += exactIntegral(lights[face], p, n, v, lobe);
+                    wide += exactIntegral(lights[face], p, n, v, glm::dmat3(wideMatrix));
+                    window = std::max(window, rd::areaLightWindow(lights[face], p));
+                }
+                const float errors[6] = {static_cast<float>(std::abs(value[0] - formFactor)),
+                                         static_cast<float>(std::abs(value[1] - specular)),
+                                         static_cast<float>(std::abs(value[2] - formFactor)),
+                                         std::abs(value[3] - window),
+                                         static_cast<float>(std::abs(value[4] - wide)),
+                                         std::max({std::abs(value[6] - wideMatrix[0][0]), std::abs(value[7] - wideMatrix[0][2]),
+                                                   std::abs(value[8] - wideMatrix[2][0]), std::abs(value[9] - wideMatrix[2][2])})};
+                for (int e = 0; e < 6; ++e)
+                {
+                    CHECK(std::isfinite(errors[e]));
+                    worst[light][e] = std::max(worst[light][e], errors[e]);
+                }
+                far[light] += value[5] > 0.5f ? 1 : 0;
+                lit[light] += formFactor > 0.01 ? 1 : 0;
+                if (light == 3 && k < 128)
+                {
+                    CHECK(value[0] == 0.0f);
+                }
+            }
+            const std::string names[4] = {"square", "neon", "disk", "box"};
+            for (int light = 0; light < 4; ++light)
+            {
+                const float *w = worst[light];
+                MESSAGE(names[light], ": form factor ", w[0], ", lobe ", w[1], ", form factor alone ", w[2], ", window ", w[3],
+                        ", wide lobe ", w[4], ", matrix ", w[5], ", far ", far[light], ", lit ", lit[light]);
+                CHECK(w[0] < 2e-4f);
+                CHECK(w[1] < 6e-4f);
+                CHECK(w[2] < 2e-4f);
+                CHECK(w[3] < (light == 3 ? 0.03f : 1e-4f)); // pavé : distance prise à sa sphère, plus à celle de chaque face
+                CHECK(w[4] < 1e-2f);                        // compte pour 1/17 dans mesh.frag
+                CHECK(w[5] < 6.5e-3f);
+                CHECK(far[light] > 150); // les deux calculs sont essayés
+                CHECK(far[light] < 900);
+                CHECK(lit[light] > 100);
+            }
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1308 ltcIntegrate on the GPU: the polygon of a distant light, clipped or not, stays within 3e-5 of the "
+              "CPU integral, above the horizon, on it and across it")
+    {
+        // Centre (w : 1 rectangle, 0 disque), T (w : deux faces), B, dans le repère où l'horizon est z = 0.
+        const glm::vec4 frames[8 * 3] = {
+            {3.07f, 0.0f, 0.7601f, 1.0f}, {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // traverse l'horizon : découpé (revue de #189)
+            {3.07f, 0.0f, 0.7995f, 1.0f}, {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // dépasse à peine : polygone
+            {3.10f, 0.0f, 0.8f, 1.0f},    {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // posé sur l'horizon : polygone
+            {1.0f, 2.0f, 3.0f, 1.0f},     {0.5f, 0.0f, 0.1f, 0.0f},
+            {0.0f, 0.4f, 0.2f, 0.0f}, // au-dessus
+            {0.3f, 0.2f, 1.2f, 1.0f},     {0.5f, 0.0f, 0.1f, 0.0f},
+            {0.0f, 0.4f, 0.2f, 0.0f}, // proche : polygone
+            {4.1f, 0.0f, 0.7995f, 0.0f},  {0.6f, 0.0f, 0.8f, 0.0f},
+            {0.0f, -1.0f, 0.0f, 0.0f}, // disque qui dépasse à peine
+            {1.0f, 1.0f, 3.0f, 0.0f},     {0.5f, 0.0f, 0.0f, 1.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // disque vu de dos, deux faces
+            {1.0f, 1.0f, 3.0f, 0.0f},     {0.5f, 0.0f, 0.0f, 0.0f},
+            {0.0f, -0.5f, 0.0f, 0.0f}, // le même, une seule face : 0
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const std::vector<float> v = gpuIntegrals(gpu, frames);
+            for (std::size_t k = 0; k < 8; ++k)
+            {
+                INFO("frame ", k);
+                const float reference = cpuIntegral(std::span<const glm::vec4, 3>(frames + 3 * k, 3));
+                CHECK(std::abs(v[k] - reference) < 3e-5f);
+                if (k != 7)
+                    CHECK(reference > 1e-3f);
+            }
+            CHECK(v[7] == 0.0f);
+            gpu.expectNoValidationErrors();
+        }
+    }
 }
 
 namespace
@@ -549,6 +1164,7 @@ struct Plane
     std::shared_ptr<rd::ShaderProgram> forward;
     std::shared_ptr<rd::ShaderProgram> forwardPlus;
     std::optional<rd::Mesh> ground;
+    std::optional<rd::Mesh> object; // dessiné après le sol, avec le programme du renderer
     std::optional<rd::LightManager> lights;
     TextureHandle output;
     rd::Camera camera;
@@ -587,7 +1203,8 @@ struct Plane
     }
     ~Plane() { renderer.reset(); }
 
-    rd::Image render(const std::shared_ptr<rd::ShaderProgram> &program)
+    // `program` nul : celui que le renderer choisit (définitions de la scène). `midFrame` : appelé entre setCamera et le dessin.
+    rd::Image render(const std::shared_ptr<rd::ShaderProgram> &program, const std::function<void()> &midFrame = {})
     {
         ground->setProgram(program);
         REQUIRE(lights->upload().has_value());
@@ -597,9 +1214,17 @@ struct Plane
             {
                 REQUIRE(renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
                 REQUIRE(renderer->setCamera(camera).has_value());
-                auto drawn = renderer->drawMesh(*ground, camera);
+                if (midFrame)
+                {
+                    midFrame();
+                }
+                auto drawn = program != nullptr ? renderer->drawMesh(*ground, camera) : renderer->drawMesh(*ground);
                 INFO((drawn ? std::string() : drawn.error().message));
                 REQUIRE(drawn.has_value());
+                if (object)
+                {
+                    REQUIRE(renderer->drawMesh(*object).has_value());
+                }
                 auto ended = renderer->endFrame({output, Format::kRGBA8Unorm, {kWidth, kHeight}});
                 INFO((ended ? std::string() : ended.error().message));
                 REQUIRE(ended.has_value());
@@ -682,6 +1307,380 @@ TEST_SUITE("renderer/area-light")
                     .has_value());
             const double diskFactor = 0.64 / (0.64 + 1.0);
             CHECK(std::abs(centerValue(f.render(f.forward)) - kGround * diskFactor) <= 0.05 * kGround * diskFactor);
+
+            // G1361, G1364 : un pavé lumineux, un néon et une ponctuelle ; le forward calcule les surfaces dans leur boucle, le forward+
+            // avec les autres lumières.
+            for (const rd::Light &face : glowingBox(placedBox(), {0.5f, 0.2f, 0.3f}, {1.6f, 0.8f, 0.2f}))
+            {
+                f.lights->addLight(face);
+            }
+            f.lights->addLight(rd::rectLight({.position = {-2, 1, 0}, .direction = {0.5f, -1, 0}, .width = 2.0f, .height = 0.1f}));
+            f.lights->addLight(rd::pointLight({.position = {2, 1, 1}, .intensity = 0.3f, .range = 6.0f}));
+            const rd::Image mixed = f.render(f.forward);
+            CHECK(maxRed(mixed) > 60);
+            fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
+            REQUIRE(fp.has_value());
+            diff = rd::compareImages(mixed, f.render(f.forwardPlus), 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            rd::disableForwardPlus(*f.renderer);
+            f.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1420 without an area light the mesh programs do not hold their computation; the first one brings it back, in its own frame")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Plane f(backend);
+            REQUIRE(f.gpu.device);
+            const auto bare = [](const rd::SceneRenderer &r)
+            { return std::ranges::any_of(r.shaderDefines(), [](const auto &d) { return d.first == "OROSMO_NO_AREA_LIGHTS"; }); };
+            f.lights->setAmbientLight({1, 1, 1}, 0.05f);
+            f.lights->addLight(rd::pointLight({.position = {1, 1, 1}, .intensity = 0.5f, .range = 6.0f}));
+            // Programme résolu au dessin (définitions de la scène) contre programme complet, imposé.
+            const rd::Image points = f.render(nullptr);
+            CHECK(bare(*f.renderer));
+            auto diff = rd::compareImages(points, f.render(f.forward), 0);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+
+            // Une lumière de surface ajoutée entre beginFrame et le dessin : déjà vue par cette image.
+            const std::uint64_t before = f.renderer->revision();
+            const rd::Image lit = f.render(nullptr,
+                                           [&]
+                                           {
+                                               f.lights->addLight(ceilingPanel());
+                                               REQUIRE(f.lights->upload().has_value());
+                                           });
+            CHECK(maxRed(lit) > maxRed(points));
+            CHECK_FALSE(bare(*f.renderer));
+            CHECK(f.renderer->revision() != before);
+            diff = rd::compareImages(lit, f.render(f.forward), 0);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+
+            // Retirée : les programmes gardent le calcul (pas de recompilation à chaque aller-retour).
+            f.lights->removeLight(1);
+            const std::uint64_t kept = f.renderer->revision();
+            diff = rd::compareImages(points, f.render(nullptr), 0);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            CHECK(f.renderer->revision() == kept);
+
+            // D'autres lumières choisies pendant l'image, et keepAreaLights d'avance.
+            auto other = rd::LightManager::create(*f.gpu.device);
+            REQUIRE(other.has_value());
+            other->addLight(ceilingPanel());
+            REQUIRE(other->upload().has_value());
+            auto fresh = rd::SceneRenderer::create(*f.gpu.device, *f.library, *f.pipelines, {.shaderDirectory = shaderDir()});
+            REQUIRE(fresh.has_value());
+            CHECK(bare(**fresh));
+            (*fresh)->setLights(&*other);
+            CHECK_FALSE(bare(**fresh));
+            fresh = rd::SceneRenderer::create(*f.gpu.device, *f.library, *f.pipelines, {.shaderDirectory = shaderDir()});
+            REQUIRE(fresh.has_value());
+            (*fresh)->keepAreaLights();
+            CHECK_FALSE(bare(**fresh));
+            f.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE(
+        "G1423 forward+: the area lights end the list of a cluster, and their half-resolution tile follows it; G1422 the tile is made "
+        "from a number of lights on")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Plane f(backend);
+            REQUIRE(f.gpu.device);
+            f.lights->setAmbientLight({1, 1, 1}, 0.05f);
+            for (int i = 0; i < 6; ++i) // rangs 0, 2, 4... : surfaces ; 1, 3, 5... : ponctuelles
+            {
+                const float x = -2.5f + static_cast<float>(i);
+                f.lights->addLight(rd::rectLight({.position = {x, 1.2f, 0.5f * static_cast<float>(i % 2)},
+                                                  .direction = {0.2f, -1, 0},
+                                                  .width = 0.8f,
+                                                  .height = 0.2f,
+                                                  .intensity = 5.0f,
+                                                  .range = 3.0f}));
+                f.lights->addLight(rd::pointLight({.position = {x, 0.8f, 1.5f}, .intensity = 0.1f, .range = 1.5f}));
+            }
+            const rd::Image forward = f.render(nullptr);
+            const auto passes = [&](const char *name) { return std::ranges::count(f.renderer->renderGraph().executionOrder(), name); };
+            CHECK(maxRed(forward) > 60);
+            CHECK(passes(rd::kHalfAreaPass) == 0); // éteinte par défaut
+
+            auto fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
+            REQUIRE(fp.has_value());
+            const rd::Image clustered = f.render(nullptr);
+            auto diff = rd::compareImages(forward, clustered, 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            std::size_t mixed = 0;
+            for (std::uint32_t c = 0; c < (*fp)->settings().clusterCount(); c += 7)
+            {
+                auto list = (*fp)->readClusterLights(c);
+                REQUIRE(list.has_value());
+                CHECK(std::ranges::is_partitioned(*list, [](std::uint32_t i) { return i % 2 == 1; }));
+                mixed += std::ranges::any_of(*list, [](std::uint32_t i) { return i % 2 == 0; }) &&
+                                 std::ranges::any_of(*list, [](std::uint32_t i) { return i % 2 == 1; })
+                             ? 1u
+                             : 0u;
+            }
+            CHECK(mixed > 0u);
+
+            // La tuile, en forward+ puis en forward : la même image, à peu de chose près.
+            constexpr std::uint32_t kNever = 0x80000000u; // les six ponctuelles ne comptent pas ici : voir G1470
+            f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1, .localsAlone = kNever, .localsShared = kNever});
+            f.renderer->setHalfAreaLights(true);
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 0); // six lampes, en forward+ il en faut le double
+            f.renderer->setHalfAreaMinimum({.alone = kNever, .shared = kNever, .localsAlone = kNever, .localsShared = kNever});
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 0);
+            f.renderer->setHalfAreaMinimum({.alone = 3, .shared = 1, .localsAlone = kNever, .localsShared = kNever});
+            const rd::Image tile = f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 1);
+            diff = rd::compareImages(clustered, tile, 2);
+            REQUIRE(diff.has_value());
+            INFO("forward+ tile: max delta ", int(diff->maxDelta), ", more than 2/255 apart: ", diff->outOfTolerance);
+            CHECK(int(diff->maxDelta) <= 8);
+            CHECK(diff->outOfTolerance < static_cast<std::uint64_t>(kWidth) * kHeight / 100);
+            diff = rd::compareImages(clustered, tile, 0);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance > 0); // elle est bien lue
+            rd::disableForwardPlus(*f.renderer);
+            f.renderer->setHalfAreaMinimum({.alone = 6, .shared = 1, .localsAlone = kNever, .localsShared = kNever});
+            const rd::Image tileForward = f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 1);
+            diff = rd::compareImages(tile, tileForward, 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+
+            // Une de moins : au-dessus du quart de marge, elle reste. Deux de moins : elle part, un moment après.
+            f.lights->removeLight(0);
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 1);
+            for (std::uint32_t i = 0; i < rd::SceneRenderer::kHalfAreaKeptFrames + 2; ++i)
+            {
+                (void)f.render(nullptr);
+            }
+            CHECK(passes(rd::kHalfAreaPass) == 1);
+            f.lights->removeLight(1);
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 1);
+            for (std::uint32_t i = 0; i < rd::SceneRenderer::kHalfAreaKeptFrames; ++i)
+            {
+                (void)f.render(nullptr);
+            }
+            CHECK(passes(rd::kHalfAreaPass) == 0);
+            // Cinq ne suffisent pas à la rallumer ; six, tout de suite.
+            f.lights->addLight(ceilingPanel());
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 0);
+            f.lights->addLight(ceilingPanel());
+            (void)f.render(nullptr);
+            CHECK(passes(rd::kHalfAreaPass) == 1);
+            f.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1380 a frame whose draws use two LightManagers: no refusal, the picture of every pixel computed, no tile afterwards")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            for (const bool edges : {false, true}) // les bords à part écrivent aussi dans la texture des tuiles
+            {
+                CAPTURE(edges);
+                Plane f(backend);
+                REQUIRE(f.gpu.device);
+                auto other = rd::LightManager::create(*f.gpu.device);
+                REQUIRE(other.has_value());
+                for (int i = 0; i < 4; ++i)
+                {
+                    const float x = -2.0f + 1.3f * static_cast<float>(i);
+                    f.lights->addLight(
+                        rd::rectLight({.position = {x, 1.2f, 0.5f}, .direction = {0.2f, -1, 0}, .width = 0.8f, .intensity = 3.0f}));
+                    other->addLight(rd::pointLight({.position = {x, 1.5f, 1.0f}, .color = {0, 1, 0}, .intensity = 1.0f, .range = 8.0f}));
+                }
+                REQUIRE(f.lights->upload().has_value());
+                REQUIRE(other->upload().has_value());
+                rd::MeshBuilder ball(rd::MeshLayout::kColored);
+                ball.addSphere(glm::vec3(0.5f), glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), {0.3f, 0.5f, 0.6f});
+                auto mesh = ball.create(*f.gpu.device);
+                REQUIRE(mesh.has_value());
+                f.renderer->setHalfAreaMinimum({.alone = 2, .edges = edges ? 2u : 100u});
+                const auto picture = [&](bool two)
+                {
+                    f.gpu.run(
+                        [&](CommandEncoder &e)
+                        {
+                            f.renderer->setLights(&*f.lights);
+                            REQUIRE(f.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                            REQUIRE(f.renderer->setCamera(f.camera).has_value());
+                            REQUIRE(f.renderer->drawMesh(*f.ground).has_value());
+                            if (two)
+                            {
+                                f.renderer->setLights(&*other);
+                            }
+                            REQUIRE(f.renderer->drawMesh(*mesh).has_value());
+                            f.renderer->setLights(&*f.lights);
+                            auto ended = f.renderer->endFrame({f.output, Format::kRGBA8Unorm, {kWidth, kHeight}});
+                            INFO((ended ? std::string() : ended.error().message));
+                            REQUIRE(ended.has_value());
+                        });
+                    auto image = rd::readImage(*f.gpu.device, f.renderer->sceneTarget().color(0));
+                    REQUIRE(image.has_value());
+                    return std::move(*image);
+                };
+                const rd::Image whole = picture(true);
+                f.renderer->setHalfAreaLights(true);
+                (void)picture(false);
+                CHECK(f.renderer->halfLightingTiles() != 0); // un seul : la tuile
+                for (int i = 0; i < 2; ++i)                  // l'image où on le découvre, puis une image sans tuile
+                {
+                    const auto diff = rd::compareImages(whole, picture(true), 1);
+                    REQUIRE(diff.has_value());
+                    CHECK(diff->outOfTolerance == 0);
+                }
+                CHECK(f.renderer->halfLightingTiles() == 0);
+                (void)picture(false);
+                CHECK(f.renderer->halfLightingTiles() == 0); // elle ne revient pas d'elle-même
+                f.renderer->setHalfAreaLights(true);
+                (void)picture(false);
+                CHECK(f.renderer->halfLightingTiles() != 0);
+                f.gpu.expectNoValidationErrors();
+            }
+        }
+    }
+
+    TEST_CASE("G1470 half resolution also holds the point and spot lights without a shadow: almost the same picture, forward and forward+, "
+              "with and without area lights; both kinds add up towards the number of lights the tile is made from")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Plane f(backend);
+            REQUIRE(f.gpu.device);
+            f.lights->setAmbientLight({1, 1, 1}, 0.05f);
+            f.lights->addLight(rd::directionalLight(glm::normalize(glm::vec3(0.3f, 1, 0.2f)), glm::vec3(1.0f), 0.1f));
+            for (int i = 0; i < 8; ++i)
+            {
+                const float x = -2.8f + 0.8f * static_cast<float>(i);
+                if (i % 2 == 0)
+                {
+                    f.lights->addLight(rd::pointLight({.position = {x, 1.0f, 0.4f}, .intensity = 1.6f, .range = 12.0f}));
+                }
+                else
+                {
+                    f.lights->addLight(
+                        rd::spotLight({.position = {x, 1.6f, 0.0f}, .direction = {0.1f, -1, 0.2f}, .intensity = 1.8f, .range = 14.0f}));
+                }
+            }
+            // Une boule posée sur le sol : un contour rond, des triangles de quelques pixels, une ombre propre (G1471).
+            rd::MeshBuilder ball(rd::MeshLayout::kColored);
+            ball.addSphere(glm::vec3(0.5f), glm::vec4(0.8f, 0.8f, 0.8f, 1.0f), {0.3f, 0.5f, 0.6f});
+            auto mesh = ball.create(*f.gpu.device);
+            REQUIRE(mesh.has_value());
+            f.object.emplace(std::move(*mesh));
+            bool edges = false; // les bords de la tuile sont calculés à part
+            const auto passes = [&]
+            {
+                const std::vector<std::string> order = f.renderer->renderGraph().executionOrder();
+                const auto rank = [&order](const char *name) { return std::ranges::find(order, name) - order.begin(); };
+                const auto count = std::ranges::count(order, rd::kHalfAreaPass);
+                CHECK(std::ranges::count(order, rd::kHalfEdgesPass) == (edges ? count : 0));
+                CHECK((!edges || (rank(rd::kHalfAreaPass) < rank(rd::kHalfEdgesPass) && rank(rd::kHalfEdgesPass) < rank("scene"))));
+                return count;
+            };
+            const auto close = [&](const rd::Image &whole, const rd::Image &tile)
+            {
+                auto diff = rd::compareImages(whole, tile, 2);
+                REQUIRE(diff.has_value());
+                INFO("max delta ", int(diff->maxDelta), ", more than 2/255 apart: ", diff->outOfTolerance);
+                CHECK(int(diff->maxDelta) <= 8);
+                CHECK(diff->outOfTolerance < static_cast<std::uint64_t>(kWidth) * kHeight / 100);
+                diff = rd::compareImages(whole, tile, 0);
+                REQUIRE(diff.has_value());
+                CHECK(diff->outOfTolerance > 0); // elle est bien lue
+            };
+            // Huit lumières locales : la tuile à partir de huit, pas de neuf ; le double en forward+.
+            const rd::Image whole = f.render(nullptr);
+            CHECK(maxRed(whole) > 60);
+            CHECK(passes() == 0);
+            f.renderer->setHalfAreaLights(true);
+            f.renderer->setHalfAreaMinimum({.localsAlone = 9});
+            (void)f.render(nullptr);
+            CHECK(passes() == 0);
+            f.renderer->setHalfAreaMinimum({.localsAlone = 8});
+            const rd::Image tile = f.render(nullptr);
+            CHECK(passes() == 1);
+            close(whole, tile);
+            auto fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
+            REQUIRE(fp.has_value());
+            f.renderer->setHalfAreaMinimum({.localsAlone = 4});
+            const rd::Image clustered = f.render(nullptr);
+            CHECK(passes() == 1);
+            auto diff = rd::compareImages(tile, clustered, 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            // Liste d'un cluster : la directionnelle, puis les locales sans ombre ; les bits ne sortent pas de `readClusterLights`.
+            for (std::uint32_t c = 0; c < (*fp)->settings().clusterCount(); c += 11)
+            {
+                auto list = (*fp)->readClusterLights(c);
+                REQUIRE(list.has_value());
+                REQUIRE_FALSE(list->empty());
+                CHECK(list->front() == 0u);
+                CHECK(std::ranges::is_sorted(*list));
+                CHECK(list->back() < f.lights->lights().size());
+            }
+            rd::disableForwardPlus(*f.renderer);
+            f.renderer->setHalfAreaLights(false);
+            (void)f.render(nullptr);
+            CHECK(passes() == 0);
+
+            // Avec deux lumières de surface : 2 sur 4 et 8 sur 16 font le compte, 8 sur 17 non.
+            f.lights->addLight(ceilingPanel());
+            f.lights->addLight(rd::diskLight({.position = {-1.5f, 1.2f, -0.5f}, .radius = 0.4f, .intensity = 2.0f}));
+            const rd::Image mixed = f.render(nullptr);
+            f.renderer->setHalfAreaLights(true);
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 17});
+            (void)f.render(nullptr);
+            CHECK(passes() == 0);
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 16});
+            const rd::Image inScene = f.render(nullptr);
+            CHECK(passes() == 1);
+            close(mixed, inScene);
+            // G1471 : les bords à part, à partir de deux lumières de surface : la même image que calculés dans la scène, en forward+ aussi.
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 16, .edges = 3});
+            (void)f.render(nullptr);
+            CHECK(passes() == 1);
+            CHECK(f.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
+            f.renderer->setHalfAreaMinimum({.alone = 4, .localsAlone = 16, .edges = 2});
+            edges = true;
+            const rd::Image apart = f.render(nullptr);
+            CHECK(passes() == 1);
+            CHECK(f.renderer->halfLightingTiles() == (rd::halfTileBit(rd::kHalfAreaTile) | rd::halfTileBit(rd::kHalfEdgeTiles)));
+            close(mixed, apart);
+            diff = rd::compareImages(inScene, apart, 1);
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            fp = rd::enableForwardPlus(*f.renderer, *f.gpu.device, *f.library, *f.pipelines, shaderDir());
+            REQUIRE(fp.has_value());
+            f.renderer->setHalfAreaMinimum({.alone = 2, .localsAlone = 8, .edgesClustered = 2});
+            diff = rd::compareImages(apart, f.render(nullptr), 1);
+            CHECK(f.renderer->halfLightingTiles() == (rd::halfTileBit(rd::kHalfAreaTile) | rd::halfTileBit(rd::kHalfEdgeTiles)));
+            REQUIRE(diff.has_value());
+            CHECK(diff->outOfTolerance == 0);
+            CHECK(passes() == 1);
+            // Jamais à part en forward+, par défaut (tuile éteinte puis rallumée : sinon la passe reste encore un moment).
+            f.renderer->setHalfAreaLights(false);
+            (void)f.render(nullptr);
+            f.renderer->setHalfAreaLights(true);
+            f.renderer->setHalfAreaMinimum({.alone = 2, .localsAlone = 8, .edges = 2});
+            (void)f.render(nullptr);
+            CHECK(f.renderer->halfLightingTiles() == rd::halfTileBit(rd::kHalfAreaTile));
+            rd::disableForwardPlus(*f.renderer);
             f.gpu.expectNoValidationErrors();
         }
     }

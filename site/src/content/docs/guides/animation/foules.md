@@ -11,7 +11,7 @@ Les noms des variables (`device`, `renderer`…) et les chemins de ressources de
 
 ## Exemple minimal
 
-Adapté de `apps/demo/src/Scene/anim_scene.cpp` (`buildModels`, `updateCrowd`, `render`). Il suppose un `model` (glTF avec une peau et des clips, voir [Importer un modèle glTF](/guides/contenus/gltf/)) et les objets décrits dans les commentaires de l'extrait, avec les noms de [Lire la boucle d'une application](/demarrer/premiere-application/) (`device`, `shaders`, `pipelines`, `renderer`, `shaderDir`).
+Adapté de `apps/demo/src/scene/anim_scene.cpp` (`buildModels`, `updateCrowd`, `render`). Il suppose un `model` (glTF avec une peau et des clips, voir [Importer un modèle glTF](/guides/contenus/gltf/)) et les objets décrits dans les commentaires de l'extrait, avec les noms de [Lire la boucle d'une application](/demarrer/premiere-application/) (`device`, `shaders`, `pipelines`, `renderer`, `shaderDir`).
 
 ```cpp
 #include <orosmo/anim/clip.hpp>
@@ -141,6 +141,41 @@ projet](/projet/etat/).
 
 La démo `--scene anim` dessine 1000 agents avec 2 primitives skinnées : 2 draw calls, 2000 instances. Pour la voir : `make all-debug` puis `apps/demo/bin/debug/main --scene anim`.
 
+### Foule et ombres de contact
+
+Une foule n'est pas dans la pré-passe de profondeur (*depth pre-pass*), ce qui ramène les [ombres de contact](/guides/rendu-3d/ombres/) à leur
+ancienne méthode, plus chère. Vous pouvez l'y mettre :
+
+```cpp
+crowd->setDepthPrepass(true);          // une foule à vous
+system.setCrowdDepthPrepass(true);     // toutes celles de SceneRenderSystem
+```
+
+Appelez l'une ou l'autre avant la première image où la foule est dessinée. Plus tard, redonnez aussi leurs réglages aux ombres, même identiques
+(`shadows.setSettings(shadows.settings())`) : sinon, elles gardent l'ancienne méthode.
+
+C'est éteint par défaut, parce que la foule est alors dessinée une fois de plus. Mesuré sur un Intel Arc intégré, en 1430 × 1683 : avec les
+ombres de contact, l'image passe de 4,75 à 4,05 ms pour 100 membres et de 5,71 à 5,53 ms pour 1000. **Sans ombres de contact, vous y perdez**
+environ 0,4 ms. L'image change un peu autour des membres.
+
+## Niveaux de détail
+
+Avec la scène à entités, les membres d'une foule (`DrawMode::kCrowd`) loin de la caméra peuvent être dessinés par un modèle plus
+léger (ANIM-07) :
+
+```cpp
+auto modele = app.addAnimatedModel(std::move(personnage));      // clips « marche », « court »
+auto loin = app.addAnimatedModel(std::move(personnageReduit));  // mêmes noms d'os sans clip, ou ses propres « marche », « court »
+if (auto ok = app.sceneSystem().setCrowdLod(*modele, {{*loin, 30.0f}}); !ok) {
+    LOG_WARNING(ok.error().message);   // distances, poignée périmée, ou niveau qui ne peut pas jouer les clips
+}
+```
+
+Au `draw`, un membre à 30 m ou plus est dessiné par la foule du niveau (son `CrowdRenderer`, son ombre), avec le clip de même nom
+et le même temps (les clips du niveau ont la durée de ceux du modèle : `AnimatedModel::useClipsOf`). Un membre revient au modèle
+5 % en deçà de la distance. `SceneRenderStats::crowdLodAgents` compte les membres dessinés par un niveau réduit. `{}` retire les
+niveaux.
+
 ## Coût
 
 Mesuré sur un GPU intégré Intel Arc, pour un personnage de 10 147 sommets et 1000 agents (10,1 millions de sommets skinnés) : environ 15 ms par image sur OpenGL et sur Vulkan (`docs/PERF_OPENGL_VS_VULKAN.md`, section « M6 : skinning et foules »). Le coût est dominé par les sommets : pour 60 images par seconde sur ce GPU, viser environ un million de sommets skinnés par image. Le coût CPU des palettes n'a pas été mesuré.
@@ -150,7 +185,6 @@ Mesuré sur un GPU intégré Intel Arc, pour un personnage de 10 147 sommets et 
 - Limites :
   - pas de culling par agent : tout le lot est dessiné ;
   - pas d'AOV ni de vecteurs de mouvement, donc pas de TAA ni de flou de mouvement sur la foule ;
-  - la foule ne projette pas d'ombres ;
   - les palettes sont calculées sur le CPU à chaque `setAgents` (pas d'évaluation des clips sur le GPU).
 - Une normale est déformée par `mat3(modèle × palette)` : exact sans échelle non uniforme.
 - Le pipeline instancié ne suit pas la face avant d'une transformation miroir.

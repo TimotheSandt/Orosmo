@@ -6,8 +6,8 @@
 //   - Journal : `pollLog` recopie les nouveaux messages du `core::Logger` (avertissements et erreurs marqués).
 //   - Lignes gardées : les kMaxLines dernières ; `revision` change à chaque modification (la vue ne se refait qu'alors).
 //
-//   console.add("hud", "hud <off|fps|full|graph> : niveau du panneau", [&](std::span<const std::string> args) -> core::Result<std::string> {...});
-//   console.execute("hud full");
+//   console.add("hud", "hud <off|fps|full|graph> : niveau du panneau", [&](std::span<const std::string> args) -> core::Result<std::string>
+//   {...}); console.execute("hud full");
 #pragma once
 
 #include "orosmo/core/error.hpp"

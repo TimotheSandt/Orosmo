@@ -96,7 +96,8 @@ TEST_SUITE("renderer/glow-light")
         CHECK(near(lights[0].direction, {0.0f, 1.0f, 0.0f}));
 
         // Turned (90° about x : +y goes to +z) and stretched (x × 3, z × 2) : the light follows.
-        plane.transform = glm::scale(glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f)), glm::vec3(3.0f, 1.0f, 2.0f));
+        plane.transform =
+            glm::scale(glm::rotate(glm::mat4(1.0f), glm::half_pi<float>(), glm::vec3(1.0f, 0.0f, 0.0f)), glm::vec3(3.0f, 1.0f, 2.0f));
         lights.clear();
         REQUIRE(rd::appendGlowLights(plane, true, lights) == 1);
         CHECK(near(lights[0].direction, {0.0f, 0.0f, 1.0f}));
@@ -114,8 +115,12 @@ TEST_SUITE("renderer/glow-light")
         std::vector<rd::Light> lights;
         REQUIRE(rd::appendGlowLights(plane, true, lights) == 2);
         // Reference : a one-sided rectangle exactly in the plane, of the same size, facing down.
-        const rd::Light reference = rd::rectLight(
-            {.position = {0.0f, 2.0f, 0.0f}, .direction = {0.0f, -1.0f, 0.0f}, .width = 2.0f, .height = 1.0f, .intensity = 3.0f, .range = 1e5f});
+        const rd::Light reference = rd::rectLight({.position = {0.0f, 2.0f, 0.0f},
+                                                   .direction = {0.0f, -1.0f, 0.0f},
+                                                   .width = 2.0f,
+                                                   .height = 1.0f,
+                                                   .intensity = 3.0f,
+                                                   .range = 1e5f});
         for (const glm::vec3 &p : {glm::vec3(0.0f), glm::vec3(1.5f, 0.0f, 0.3f), glm::vec3(-0.4f, 1.0f, 0.0f)})
         {
             const float want = 3.0f * rd::areaLightFormFactor(reference, p, {0.0f, 1.0f, 0.0f});
@@ -126,9 +131,11 @@ TEST_SUITE("renderer/glow-light")
             CHECK(got == doctest::Approx(want).epsilon(0.03)); // window and the 2 mm offset
         }
         // Above it : the same, from the other face.
-        CHECK(receivedAll(lights, {0.0f, 4.0f, 0.0f}, {0.0f, -1.0f, 0.0f}).x == doctest::Approx(receivedAll(lights, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).x));
+        CHECK(receivedAll(lights, {0.0f, 4.0f, 0.0f}, {0.0f, -1.0f, 0.0f}).x ==
+              doctest::Approx(receivedAll(lights, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}).x));
         // On the plane itself (inside, on an edge, at a corner), either face : nothing.
-        for (const glm::vec3 &p : {glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.7f, 2.0f, -0.2f), glm::vec3(1.0f, 2.0f, 0.0f), glm::vec3(-1.0f, 2.0f, 0.5f)})
+        for (const glm::vec3 &p :
+             {glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.7f, 2.0f, -0.2f), glm::vec3(1.0f, 2.0f, 0.0f), glm::vec3(-1.0f, 2.0f, 0.5f)})
         {
             CHECK(glm::length(receivedAll(lights, p, {0.0f, 1.0f, 0.0f})) <= 1e-6f);
             CHECK(glm::length(receivedAll(lights, p, {0.0f, -1.0f, 0.0f})) <= 1e-6f);
@@ -137,9 +144,9 @@ TEST_SUITE("renderer/glow-light")
 
     TEST_CASE("REN-43 a glowing cube : one outward rect light per face ; it does not light itself ; beside it, its face lights")
     {
-        const glm::mat4 placed = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.5f, -2.0f)), glm::radians(30.0f),
-                                                        glm::vec3(0.0f, 1.0f, 0.0f)),
-                                            glm::vec3(2.0f, 1.0f, 1.0f));
+        const glm::mat4 placed = glm::scale(
+            glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 0.5f, -2.0f)), glm::radians(30.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+            glm::vec3(2.0f, 1.0f, 1.0f));
         const rd::GlowSource cube{.shape = rd::GlowShape::kBox,
                                   .transform = placed,
                                   .bounds = box(glm::vec3(-0.5f), glm::vec3(0.5f)),
@@ -284,14 +291,14 @@ TEST_SUITE("renderer/glow-light")
     {
         const rd::Aabb unit = box(glm::vec3(-0.5f), glm::vec3(0.5f));
         const std::vector<rd::GlowSource> sources{
-            {.shape = rd::GlowShape::kBox, .bounds = unit, .emission = {0.5f, 0.5f, 0.5f}},       // power 3
+            {.shape = rd::GlowShape::kBox, .bounds = unit, .emission = {0.5f, 0.5f, 0.5f}}, // power 3
             {.shape = rd::GlowShape::kPlane,
              .bounds = box({-1.0f, 0.0f, -1.0f}, {1.0f, 0.0f, 1.0f}),
              .emission = {1.0f, 1.0f, 1.0f},
-             .twoSided = true},                                                                      // power 8
-            {.shape = rd::GlowShape::kSphere, .bounds = unit, .emission = {3.0f, 3.0f, 3.0f}},    // power 3π
-            {.shape = rd::GlowShape::kBox, .bounds = unit, .emission = {4.0f, 0.0f, 0.0f}},       // power 24
-            {.shape = rd::GlowShape::kBox, .bounds = unit, .emission = {0.0f, 0.0f, 0.0f}},       // nothing
+             .twoSided = true},                                                                // power 8
+            {.shape = rd::GlowShape::kSphere, .bounds = unit, .emission = {3.0f, 3.0f, 3.0f}}, // power 3π
+            {.shape = rd::GlowShape::kBox, .bounds = unit, .emission = {4.0f, 0.0f, 0.0f}},    // power 24
+            {.shape = rd::GlowShape::kBox, .bounds = unit, .emission = {0.0f, 0.0f, 0.0f}},    // nothing
         };
         std::vector<rd::Light> lights;
         rd::GlowLightStats all = rd::glowLights(sources, 100, lights);
@@ -354,15 +361,18 @@ TEST_SUITE("renderer/glow-light")
             CHECK(mesh->localArea() == doctest::Approx(6.0 + 6.0).epsilon(1e-5));
 
             // 2 × 2 RGBA8 sRGB : white, black, two mid greys (188 : about 0.5 linear) ; RGBA8 unorm : as read ; float : none.
-            const std::vector<std::byte> texels{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255}, std::byte{0},   std::byte{0},
-                                                std::byte{0},   std::byte{255}, std::byte{188}, std::byte{188}, std::byte{188}, std::byte{255},
+            const std::vector<std::byte> texels{std::byte{255}, std::byte{255}, std::byte{255}, std::byte{255},
+                                                std::byte{0},   std::byte{0},   std::byte{0},   std::byte{255},
+                                                std::byte{188}, std::byte{188}, std::byte{188}, std::byte{255},
                                                 std::byte{188}, std::byte{188}, std::byte{188}, std::byte{255}};
-            auto srgb = rd::Texture::create(*gpu.device, {.format = Format::kRGBA8Srgb, .width = 2, .height = 2, .debugName = "srgb"}, texels);
+            auto srgb =
+                rd::Texture::create(*gpu.device, {.format = Format::kRGBA8Srgb, .width = 2, .height = 2, .debugName = "srgb"}, texels);
             REQUIRE(srgb.has_value());
             REQUIRE(srgb->average().has_value());
             CHECK(srgb->average()->r == doctest::Approx((1.0 + 0.0 + 2.0 * 0.5029) / 4.0).epsilon(0.01));
             CHECK(srgb->average()->a == doctest::Approx(1.0));
-            auto linear = rd::Texture::create(*gpu.device, {.format = Format::kRGBA8Unorm, .width = 2, .height = 2, .debugName = "unorm"}, texels);
+            auto linear =
+                rd::Texture::create(*gpu.device, {.format = Format::kRGBA8Unorm, .width = 2, .height = 2, .debugName = "unorm"}, texels);
             REQUIRE(linear.has_value());
             CHECK(linear->average()->g == doctest::Approx((255.0 + 0.0 + 2.0 * 188.0) / (4.0 * 255.0)).epsilon(1e-4));
             auto empty = rd::Texture::create(*gpu.device, {.format = Format::kRGBA16Float, .width = 2, .height = 2, .debugName = "float"});

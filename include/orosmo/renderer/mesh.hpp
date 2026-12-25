@@ -7,6 +7,7 @@
 #include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/shader_library.hpp"
+#include "orosmo/renderer/transform_history.hpp"
 #include "orosmo/rhi/device.hpp"
 
 #include <glm/glm.hpp>
@@ -49,12 +50,22 @@ struct TextureBinding
     rhi::SamplerHandle sampler;
 };
 
-// Historique pour les vecteurs de mouvement (REN-21) : `frame` = numéro de l'image (0 : pas d'historique, le modèle précédent
-// est le courant), `previousOrigin` = origine du rendu relatif à la caméra de l'image précédente.
-struct TransformHistory
+// Historique pour les vecteurs de mouvement (REN-21) : `TransformHistory`, `TransformTrack` (transform_history.hpp).
+
+// Disposition des sommets d'un maillage : commune à ses copies (`Mesh::share`).
+struct VertexLayouts
 {
-    std::uint64_t frame = 0;
-    glm::vec3 previousOrigin{0.0f};
+    std::vector<rhi::VertexBufferLayout> buffers;
+    std::vector<rhi::VertexAttribute> attributes;
+};
+
+// Place d'un maillage dans des tampons communs, déjà écrits ; `owner` la garde tant que le maillage vit.
+struct MeshPlacement
+{
+    std::shared_ptr<GpuBuffer> vertices;
+    std::uint32_t firstVertex = 0;
+    std::shared_ptr<GpuBuffer> indices;
+    std::shared_ptr<const void> owner;
 };
 
 class Mesh
@@ -75,7 +86,18 @@ class Mesh
         return *this;
     }
 
-    static core::Result<Mesh> create(rhi::Device &device, const MeshData &data);
+    static core::Result<Mesh> create(rhi::Device &device, const MeshData &data) { return create(device, data, nullptr); }
+    // G1464 : `placement` non nul : les sommets et les index sont déjà dans des tampons communs à d'autres maillages (`MeshPool`).
+    static core::Result<Mesh> create(rhi::Device &device, const MeshData &data, const MeshPlacement *placement);
+    // G1461 : un autre objet de la même géométrie : les mêmes tampons (sommets, index, instances exclues), sans copie ni envoi ; sa
+    // transformation, son programme, son matériau et ses réglages sont à lui (ceux d'un maillage neuf). Les tampons vivent tant qu'un
+    // des maillages les garde ; `updateVertices` sur l'un d'eux lui donne d'abord ses propres sommets. kInvalidArgument : maillage
+    // vide ou à instances.
+    core::Result<Mesh> share(const std::string &name) const;
+    // G1461 : sommets lus dans `vertices` à partir du sommet `firstVertex` (même disposition, même nombre) : la place d'un personnage
+    // dans la sortie de skinning commune à ses copies. `owner` est gardé tant que le maillage lit cette place. La boîte et les sommets
+    // de `create` ne valent plus (`staticVertices` faux).
+    void setVertexSource(std::shared_ptr<GpuBuffer> vertices, std::uint32_t firstVertex, std::shared_ptr<const void> owner) noexcept;
 
     // Programme imposé (ancien chemin, gardé). Sans programme, `SceneRenderer::drawMesh(Mesh &)` le choisit au dessin (A75.3) : celui du
     // matériau (`setMaterial`), sinon le programme par défaut de la scène pour la disposition kColored (`MeshBuilder`), compilés
@@ -107,11 +129,31 @@ class Mesh
     void setPushConstants(std::span<const std::byte> bytes) { pushConstants_.assign(bytes.begin(), bytes.end()); }
 
     // Position, rotation (degrés, X puis Y puis Z) et échelle ; chacune retire une matrice donnée par `setModelMatrix`.
-    void setPosition(const glm::vec3 &position) { position_ = position; hasMatrix_ = false; transformDirty_ = true; }
-    void setRotation(const glm::vec3 &degrees) { rotation_ = degrees; hasMatrix_ = false; transformDirty_ = true; }
-    void setScale(const glm::vec3 &scale) { scale_ = scale; hasMatrix_ = false; transformDirty_ = true; }
+    void setPosition(const glm::vec3 &position)
+    {
+        position_ = position;
+        hasMatrix_ = false;
+        transformDirty_ = true;
+    }
+    void setRotation(const glm::vec3 &degrees)
+    {
+        rotation_ = degrees;
+        hasMatrix_ = false;
+        transformDirty_ = true;
+    }
+    void setScale(const glm::vec3 &scale)
+    {
+        scale_ = scale;
+        hasMatrix_ = false;
+        transformDirty_ = true;
+    }
     // Matrice du modèle donnée telle quelle (nœud glTF, os, quaternion…), à la place de position, rotation et échelle.
-    void setModelMatrix(const glm::mat4 &matrix) { matrix_ = matrix; hasMatrix_ = true; transformDirty_ = true; }
+    void setModelMatrix(const glm::mat4 &matrix)
+    {
+        matrix_ = matrix;
+        hasMatrix_ = true;
+        transformDirty_ = true;
+    }
     // Faces éliminées (défaut kNone : les deux faces sont dessinées, comme avant M6). Le sens direct est anti-horaire (glTF).
     void setCullMode(rhi::CullMode cull) noexcept { cull_ = cull; }
     rhi::CullMode cullMode() const noexcept { return cull_; }
@@ -193,13 +235,24 @@ class Mesh
 
     // Écrit `data` à partir du flottant `offsetFloats` ; ne change ni la taille ni les index.
     core::Result<> updateVertices(std::span<const float> data, std::size_t offsetFloats = 0);
+    // Nombre d'écritures réussies par `updateVertices` : change quand la forme change (vues d'ombre gardées, G1317).
+    std::uint64_t vertexRevision() const noexcept { return vertexRevision_; }
     core::Result<> updateInstances(std::span<const float> data, std::size_t offsetFloats = 0);
 
     void reset() noexcept;
-    bool valid() const noexcept { return device_ != nullptr && vertexBuffer_.valid(); }
+    bool valid() const noexcept { return device_ != nullptr && vertexBuffer_ != nullptr && vertexBuffer_->valid(); }
     // API-26 : boîte des positions des sommets (attribut 0, dans le repère du maillage), calculée par `create` ; vide (non `valid`)
     // quand l'attribut 0 a moins de trois composantes. Sert au rejet des casters instanciés par vue d'ombre.
     const Aabb &localBounds() const noexcept { return localBounds_; }
+    // G1340 : faux si les sommets du GPU ont pu quitter ceux de `create` (`updateVertices`, tampon écrit par un compute : usage
+    // kStorage, skinning) : `localBounds` ne les borne alors plus.
+    bool staticVertices() const noexcept { return staticVertices_; }
+    // G1480 : boîte (repère du maillage) des sommets tels qu'ils sont dessinés : `localBounds`, ou, pour des sommets déformés, celle que
+    // donne qui les écrit (`setDeformedBounds`) ; vide (non `valid`) : inconnue, le dessin n'est jamais écarté. Lue par le rejet hors champ
+    // de la scène, des captures de sondes et des vues d'ombre.
+    const Aabb &vertexBounds() const noexcept { return staticVertices_ ? localBounds_ : deformedBounds_; }
+    // Sans effet sur un maillage aux sommets de `create`. Vaut jusqu'au prochain appel, `updateVertices` ou `setVertexSource`.
+    void setDeformedBounds(const Aabb &box) noexcept { deformedBounds_ = box; }
     // M10 L5 (REN-43) : aire des triangles (attribut 0, repère du maillage), calculée par `create` (liste de triangles, indexée ou
     // non) ; 0 quand l'attribut 0 a moins de trois composantes. Donne l'intensité de la lumière d'un objet lumineux (glow_light.hpp).
     float localArea() const noexcept { return localArea_; }
@@ -207,10 +260,16 @@ class Mesh
     std::uint32_t indexCount() const noexcept { return indexCount_; }
     std::uint32_t instanceCount() const noexcept { return instanceCount_; }
     bool instanced() const noexcept { return instanceCount_ > 1 || !instanceSizes_.empty(); }
-    const std::vector<rhi::VertexBufferLayout> &vertexBuffers() const noexcept { return layouts_; }
-    const std::vector<rhi::VertexAttribute> &vertexAttributes() const noexcept { return attributes_; }
-    rhi::BufferHandle vertexBuffer() const noexcept { return vertexBuffer_.handle(); }
-    std::uint64_t vertexBufferSize() const noexcept { return vertexBuffer_.size(); } // octets (copie dans un pool, REN-29)
+    const std::vector<rhi::VertexBufferLayout> &vertexBuffers() const noexcept { return layouts_->buffers; }
+    const std::vector<rhi::VertexAttribute> &vertexAttributes() const noexcept { return layouts_->attributes; }
+    const std::shared_ptr<const VertexLayouts> &layouts() const noexcept { return layouts_; }
+    // Tampon des sommets et premier sommet de CE maillage dedans : 0 pour `create`, sa place dans un tampon commun pour un personnage
+    // animé (`setVertexSource`) ou un maillage d'une réserve (`MeshPool`). Tout dessin donne `vertexOffset()` à `drawIndexed` (décalage de
+    // sommet) ; toute lecture part de `vertexOffset() × stride`.
+    rhi::BufferHandle vertexBuffer() const noexcept { return vertexBuffer_ ? vertexBuffer_->handle() : rhi::BufferHandle{}; }
+    std::int32_t vertexOffset() const noexcept { return static_cast<std::int32_t>(firstVertex_); }
+    std::uint64_t vertexBufferSize() const noexcept { return vertexBytes_; } // octets de ses sommets (copie dans un pool, REN-29)
+    const std::shared_ptr<GpuBuffer> &vertexStorage() const noexcept { return vertexBuffer_; }
     rhi::BufferHandle instanceBuffer() const noexcept { return instanceBuffer_.handle(); }
     // M10 L7c-1 : second flux de sommets des UV2 (`MeshData::lightmapUvs`), à part de `vertexBuffers()` / `vertexAttributes()`
     // (qui ne le décrivent pas : les dessins qui ne lisent pas l'UV2 ne changent pas). Un programme compilé avec `OROSMO_LIGHTMAP`
@@ -220,12 +279,12 @@ class Mesh
     static constexpr std::uint32_t kLightmapUvLocation = 11;
     static rhi::VertexBufferLayout lightmapUvLayout() noexcept;
     static rhi::VertexAttribute lightmapUvAttribute() noexcept;
-    bool hasLightmapUvs() const noexcept { return lightmapUvBuffer_.valid(); }
-    rhi::BufferHandle lightmapUvBuffer() const noexcept { return lightmapUvBuffer_.handle(); }
-    rhi::BufferHandle indexBuffer() const noexcept { return indexBuffer_.handle(); }
+    bool hasLightmapUvs() const noexcept { return lightmapUvBuffer_ != nullptr; }
+    rhi::BufferHandle lightmapUvBuffer() const noexcept { return lightmapUvBuffer_ ? lightmapUvBuffer_->handle() : rhi::BufferHandle{}; }
+    rhi::BufferHandle indexBuffer() const noexcept { return indexBuffer_ ? indexBuffer_->handle() : rhi::BufferHandle{}; }
     rhi::BindGroupHandle modelGroup() const noexcept { return modelGroup_; }
-    // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans sa
-    // propre tranche (`SceneRenderer::recordModelSlice`), pour qu'un maillage dessiné deux fois dans l'image garde les deux poses.
+    // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans
+    // sa propre tranche (`SceneRenderer::recordModelSlice`), pour qu'un maillage dessiné deux fois dans l'image garde les deux poses.
     static constexpr std::size_t kModelBlockSize = 224; // 208 avant M10 L7c-6 (`lightmapScaleOffset`)
     // Mot d'information du bloc (`uvec4 info` : objet, réception des ombres, surface, lueur), après les trois mat4 (M10 L6b).
     static constexpr std::size_t kModelBlockInfoOffset = 192;
@@ -238,24 +297,34 @@ class Mesh
     void swap(Mesh &other) noexcept;
 
     rhi::Device *device_ = nullptr;
-    GpuBuffer vertexBuffer_;
-    GpuBuffer indexBuffer_;
+    core::Result<> createModelBlock(const std::string &name);
+
+    // Partagés par les maillages de `share` (G1461).
+    std::shared_ptr<GpuBuffer> vertexBuffer_;
+    std::shared_ptr<GpuBuffer> indexBuffer_;
+    std::shared_ptr<GpuBuffer> lightmapUvBuffer_; // M10 L7c-1
+    std::shared_ptr<const void> vertexOwner_;     // place dans un tampon commun (`setVertexSource`) ; nul : sommets de `create`
+    std::uint32_t firstVertex_ = 0;
+    std::uint64_t vertexBytes_ = 0;
     GpuBuffer instanceBuffer_;
-    GpuBuffer lightmapUvBuffer_; // M10 L7c-1
     GpuBuffer modelBuffer_;
     rhi::BindGroupHandle modelGroup_;
     rhi::BindGroupHandle textureGroup_;
     bool ownsTextureGroup_ = true; // faux : groupe donné par setMaterialGroup
-    std::vector<rhi::VertexBufferLayout> layouts_;
-    std::vector<rhi::VertexAttribute> attributes_;
+    static const std::shared_ptr<const VertexLayouts> &noLayouts();
+    static std::shared_ptr<const VertexLayouts> commonLayouts(VertexLayouts &&layouts);
+    std::shared_ptr<const VertexLayouts> layouts_ = noLayouts(); // jamais nul
     std::vector<std::uint32_t> instanceSizes_;
     std::uint32_t indexCount_ = 0;
+    std::uint64_t vertexRevision_ = 0;
     std::uint32_t instanceCount_ = 1;
     std::shared_ptr<ShaderProgram> program_;
     std::shared_ptr<ShaderProgram> instancedProgram_;
     std::shared_ptr<ShaderProgram> lightmapProgram_; // M10 L7c-6
     Aabb localBounds_ = Aabb::empty();
-    float localArea_ = 0.0f; // M10 L5
+    Aabb deformedBounds_ = Aabb::empty(); // G1480
+    bool staticVertices_ = true;          // G1340
+    float localArea_ = 0.0f;              // M10 L5
     std::shared_ptr<PbrMaterial> material_;
     std::vector<std::byte> pushConstants_;
     glm::vec3 position_{0.0f};
@@ -272,24 +341,21 @@ class Mesh
     glm::mat4 uploadedPreviousWorld_{1.0f};
     glm::vec3 uploadedPreviousOrigin_{0.0f};
     // Historique de mouvement d'un dessin logique (emplacement `setHistorySlot`).
-    struct MotionHistory
-    {
-        glm::mat4 previousWorld{1.0f}; // modèle (monde) de l'image précédente
-        glm::mat4 lastWorld{1.0f};     // modèle (monde) vu par le dernier prepareTransform de cet emplacement
-        bool hasLastWorld = false;
-        std::uint64_t lastFrame = 0;
-    };
-    std::vector<MotionHistory> history_ = std::vector<MotionHistory>(1);
+    std::vector<TransformTrack> history_ = std::vector<TransformTrack>(1); // un suivi par emplacement d'historique
     std::uint32_t historySlot_ = 0;
     std::uint32_t objectId_ = 0;
     bool receivesShadows_ = true;
-    glm::vec4 glow_{0.0f};            // API-40
+    glm::vec4 glow_{0.0f};                      // API-40
     std::array<std::uint32_t, 2> glowPacked_{}; // `info.z`, `info.w` du bloc du modèle
-    std::uint32_t surfaceBits_ = 0;   // M10 L3 : bits de `info.y` (0 : non réglé)
-    std::uint32_t lightmapPage_ = 0;  // M10 L7c-6 : page + 1 (0 : pas de lightmap), bits 24 à 31 de `info.y`
+    std::uint32_t surfaceBits_ = 0;             // M10 L3 : bits de `info.y` (0 : non réglé)
+    std::uint32_t lightmapPage_ = 0;            // M10 L7c-6 : page + 1 (0 : pas de lightmap), bits 24 à 31 de `info.y`
     glm::vec4 lightmapScaleOffset_{1.0f, 1.0f, 0.0f, 0.0f};
     AovMaterial aovMaterial_;
     std::array<std::byte, kModelBlockSize> modelBlock_{};
 };
+
+// Vrai si `layouts` est la disposition de `mesh`, le même objet ou un égal (pipelines déjà trouvés, G1465).
+bool sameVertexLayouts(const std::shared_ptr<const VertexLayouts> &layouts, const Mesh &mesh) noexcept;
+bool equalLayouts(const VertexLayouts &x, const VertexLayouts &y) noexcept;
 
 } // namespace orosmo::renderer

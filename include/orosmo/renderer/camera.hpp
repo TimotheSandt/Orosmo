@@ -54,7 +54,10 @@ class Camera
     Projection projection() const noexcept { return projection_; }
     float orthographicHeight() const noexcept { return orthoHeight_; }
     void setAspect(float aspect) { aspect_ = aspect; }
-    void setAspect(unsigned width, unsigned height) { aspect_ = height != 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f; }
+    void setAspect(unsigned width, unsigned height)
+    {
+        aspect_ = height != 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    }
     void setWireframe(bool enabled) { wireframe_ = enabled; }
     // Décalage sous-pixel ajouté à la projection quand un mode temporel est actif (coordonnées normalisées).
     void setJitter(const glm::vec2 &jitter) { jitter_ = jitter; }

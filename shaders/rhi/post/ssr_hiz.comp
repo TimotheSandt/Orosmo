@@ -1,51 +1,114 @@
 #version 450
-// REN-15 (M10 L3) : pyramide de la profondeur la plus PROCHE pour la marche Hi-Z des réflexions écran (SsrFeature, passe
-// « post.ssr.hiz »). Niveau 0 (OROSMO_SSR_FROM_DEPTH) : la profondeur linéaire de l'AOV, 0 (pas de géométrie) devenu kSsrFar.
-// Niveau i : minimum des texels 2x..2x+1 du niveau i - 1 ; sur un bord de taille impaire, le dernier texel prend aussi la colonne
-// (ou la ligne) restante (même règle que ssrBuildPyramid, ssr.cpp, et que hiz_build.comp).
+// REN-15 (M10 L3) : pyramide de la profondeur la plus PROCHE (x) et la plus LOINTAINE (y) pour la marche Hi-Z des réflexions écran
+// (SsrFeature, passe « post.ssr.hiz »). Le niveau 0 est la profondeur de la scène elle-même, lue sur place : la texture commence
+// au niveau 1. Elle porte ssrScreenDepth (ssr_common.glsl) de ces profondeurs, linéaire le long d'un rayon à l'écran, et l'épaisseur
+// est déjà ajoutée à la plus lointaine : la marche compare sans calcul. Cette grandeur décroît quand la profondeur croît : la plus
+// proche est le maximum, la plus lointaine le minimum.
+// Un groupe fait quatre niveaux d'un coup (un carré de 16 × 16 texels de la source) : deux dispatchs, une seule attente, pour les
+// huit niveaux. Le premier lit la profondeur de la scène (OROSMO_SSR_FROM_DEPTH), le second le quatrième niveau. La texture est agrandie au multiple de
+// 2^8 au-dessus de l'image : la case (x, y) du niveau i couvre exactement les pixels de x << i à (x + 1) << i, sans reste au bord.
+// Mêmes profondeurs que ssrBuildPyramid et ssrBuildFarthestPyramid (ssr.cpp).
+// Le premier dispatch marque aussi, dans `reflectiveTiles`, les carrés de 16 × 16 pixels où un pixel au moins peut refléter : les passes
+// suivantes ne dessinent que ceux-là (ssr_tiles.vert).
+
+#include "ssr_common.glsl"
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 #ifdef OROSMO_SSR_FROM_DEPTH
-layout(set = 0, binding = 0) uniform sampler2D linearDepth;
+layout(set = 0, binding = 0) uniform sampler2D sceneDepth; // z inversé : 0 sans géométrie
+layout(set = 0, binding = 5, r32ui) uniform writeonly uimage2D reflectiveTiles; // un texel par groupe : 1 si un pixel y reflète
+layout(set = 0, binding = 6) uniform sampler2D reflectance;                     // a : rugosité (1 sans géométrie)
 #else
-layout(set = 0, binding = 0, r32f) uniform readonly image2D source;
+layout(set = 0, binding = 0, rg32f) uniform readonly image2D source;
 #endif
-layout(set = 0, binding = 1, r32f) uniform writeonly image2D destination;
+layout(set = 0, binding = 1, rg32f) uniform writeonly image2D level1;
+layout(set = 0, binding = 2, rg32f) uniform writeonly image2D level2;
+layout(set = 0, binding = 3, rg32f) uniform writeonly image2D level3;
+layout(set = 0, binding = 4, rg32f) uniform writeonly image2D level4;
 
-const float kSsrFar = 1.0e30;
+layout(push_constant) uniform Push
+{
+    ivec4 source; // xy : taille utile de la source (au-delà, la dernière ligne ou colonne est répétée)
+    vec4 depth;   // x : épaisseur, y : 1 en projection orthographique, z : rugosité à partir de laquelle rien ne reflète
+    vec4 terms;   // xy : ssrDepthTerms
+} pc;
+
+shared vec2 cells[8][8]; // les cases du niveau courant du groupe
+#ifdef OROSMO_SSR_FROM_DEPTH
+shared uint reflective;
+#endif
+
+vec2 reduce(vec2 a, vec2 b) { return vec2(max(a.x, b.x), min(a.y, b.y)); }
+
+// Les 2 × 2 texels de la source sous la case ; `mirror` : l'un d'eux peut refléter.
+vec2 readSource(ivec2 texel, out bool mirror)
+{
+#ifdef OROSMO_SSR_FROM_DEPTH
+    vec2 corner = vec2(texel * 2 + 1) / vec2(pc.source.xy); // entre les quatre texels ; au-delà du bord, l'échantillonneur le répète
+    vec4 depth = textureGather(sceneDepth, corner);
+    vec4 roughness = textureGather(reflectance, corner, 3);
+    mirror = any(lessThan(roughness, vec4(pc.depth.z)));
+    vec4 surface = mix(vec4(2.0), depth, greaterThan(depth, vec4(0.0))); // 2 : plus près que tout, pas de géométrie
+    float closest = max(max(depth.x, depth.y), max(depth.z, depth.w));   // z inversé
+    float farthest = min(min(surface.x, surface.y), min(surface.z, surface.w));
+    bool orthographic = pc.depth.y != 0.0;
+    return vec2(ssrScreenRange(closest, pc.terms.xy, pc.depth.x, orthographic).x,
+                ssrScreenRange(closest > 0.0 ? farthest : 0.0, pc.terms.xy, pc.depth.x, orthographic).y);
+#else
+    mirror = false;
+    ivec2 last = pc.source.xy - 1;
+    ivec2 a = min(texel * 2, last);
+    ivec2 b = min(texel * 2 + 1, last);
+    return reduce(reduce(imageLoad(source, a).rg, imageLoad(source, ivec2(b.x, a.y)).rg),
+                  reduce(imageLoad(source, ivec2(a.x, b.y)).rg, imageLoad(source, b).rg));
+#endif
+}
 
 void main()
 {
     ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
-    ivec2 size = imageSize(destination);
-    if (texel.x >= size.x || texel.y >= size.y)
-    {
-        return;
-    }
+    ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    bool mirror;
+    vec2 value = readSource(texel, mirror);
+    imageStore(level1, texel, vec4(value, 0.0, 0.0));
+    cells[local.y][local.x] = value;
 #ifdef OROSMO_SSR_FROM_DEPTH
-    float d = texelFetch(linearDepth, texel, 0).r;
-    imageStore(destination, texel, vec4(d > 0.0 ? d : kSsrFar));
-#else
-    ivec2 sourceSize = imageSize(source);
-    ivec2 first = min(texel * 2, sourceSize - 1);
-    ivec2 last = min(texel * 2 + 1, sourceSize - 1);
-    if (texel.x == size.x - 1)
+    reflective = 0u; // tous y écrivent la même valeur, avant la première attente
+#endif
+    for (int level = 1; level <= 3; ++level)
     {
-        last.x = sourceSize.x - 1;
-    }
-    if (texel.y == size.y - 1)
-    {
-        last.y = sourceSize.y - 1;
-    }
-    float closest = kSsrFar;
-    for (int y = first.y; y <= last.y; ++y)
-    {
-        for (int x = first.x; x <= last.x; ++x)
+        memoryBarrierShared();
+        barrier();
+#ifdef OROSMO_SSR_FROM_DEPTH
+        if (level == 1 && mirror)
         {
-            closest = min(closest, imageLoad(source, ivec2(x, y)).r);
+            atomicOr(reflective, 1u);
+        }
+#endif
+        int stride = 1 << level; // une case sur `stride` porte le niveau
+        int previous = stride >> 1;
+        if ((local.x & (stride - 1)) == 0 && (local.y & (stride - 1)) == 0)
+        {
+            value = reduce(reduce(cells[local.y][local.x], cells[local.y][local.x + previous]),
+                           reduce(cells[local.y + previous][local.x], cells[local.y + previous][local.x + previous]));
+            cells[local.y][local.x] = value;
+            ivec2 target = texel >> level;
+            if (level == 1)
+            {
+                imageStore(level2, target, vec4(value, 0.0, 0.0));
+            }
+            else if (level == 2)
+            {
+                imageStore(level3, target, vec4(value, 0.0, 0.0));
+            }
+            else
+            {
+                imageStore(level4, target, vec4(value, 0.0, 0.0));
+#ifdef OROSMO_SSR_FROM_DEPTH
+                imageStore(reflectiveTiles, target, uvec4(reflective)); // écrit au niveau 1, deux attentes plus tôt
+#endif
+            }
         }
     }
-    imageStore(destination, texel, vec4(closest));
-#endif
 }

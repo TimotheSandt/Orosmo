@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -83,7 +87,8 @@ void main() { data[0] = params.rate + float(params.steps) + float(params.seed) +
         REQUIRE(cs.has_value());
         const auto &members = cs->reflection.pushConstantMembers;
         REQUIRE(members.size() == 7);
-        const auto find = [&](const char *name) {
+        const auto find = [&](const char *name)
+        {
             const auto it = std::find_if(members.begin(), members.end(), [&](const ReflectedMember &m) { return m.name == name; });
             REQUIRE(it != members.end());
             return *it;
@@ -125,9 +130,34 @@ void main() { data[0] = params.rate + float(params.steps) + float(params.seed) +
         CHECK(vglsl->find("gl_VertexID") != std::string::npos); // gl_VertexIndex est la forme Vulkan
     }
 
+    TEST_CASE("G1296 flatBinding is injective over the 3 groups x 16 bindings, low and high, and never gives the push constant slot "
+              "(review of PR #170)")
+    {
+        // Le backend OpenGL retire des emplacements lus ceux que fournit n'importe quelle place de groupe : juste parce qu'un
+        // emplacement plat ne peut venir que d'un seul (groupe, liaison).
+        std::vector<int> owner(orosmo::rhi::kFlatBindingCount, -1);
+        for (std::uint32_t group = 0; group < orosmo::rhi::kGroupCount; ++group)
+        {
+            for (std::uint32_t binding = 0; binding < orosmo::rhi::kBindingsPerGroup; ++binding)
+            {
+                const std::uint32_t flat = orosmo::rhi::flatBinding(group, binding);
+                CAPTURE(group);
+                CAPTURE(binding);
+                REQUIRE(flat < orosmo::rhi::kFlatBindingCount);
+                CHECK(flat != orosmo::rhi::kPushConstantBinding);
+                CHECK(owner[flat] == -1);
+                owner[flat] = static_cast<int>(group * orosmo::rhi::kBindingsPerGroup + binding);
+            }
+        }
+        // Tous les emplacements sont pris, sauf celui des push constants : 48 liaisons, 49 emplacements.
+        CHECK(std::count(owner.begin(), owner.end(), -1) == 1);
+        CHECK(owner[orosmo::rhi::kPushConstantBinding] == -1);
+    }
+
     TEST_CASE("errors name the file and line; unsupported binding layouts are refused")
     {
-        auto bad = compileGlsl(ShaderStage::kVertex, "#version 450\nvoid main() {\n  gl_Position = nonsense;\n}\n", {.name = "broken.vert"});
+        auto bad =
+            compileGlsl(ShaderStage::kVertex, "#version 450\nvoid main() {\n  gl_Position = nonsense;\n}\n", {.name = "broken.vert"});
         REQUIRE_FALSE(bad.has_value());
         CHECK((tests::errorOf(bad) == orosmo::core::ErrorCode::kParse));
         CHECK(bad.error().message.find("broken.vert:3") != std::string::npos);
@@ -164,6 +194,40 @@ void main() { c = u.v + texture(t, vec2(0.5)); })";
                       orosmo::rhi::flatBinding(2, 15) == 48 && orosmo::rhi::kFlatBindingCount == 49 &&
                       orosmo::rhi::kPushConstantBinding == 24);
 
+        // Revue de #170 : les ressources opaques (texture, image) ont aussi leur `layout(binding = N)` dans le GLSL 430 traduit ;
+        // le backend OpenGL lit cette unité à l'édition de liens pour vérifier les groupes liés (G1296).
+        const char *opaque = R"(#version 450
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 1) buffer Out { float data[]; };
+layout(set = 0, binding = 2, r32f) uniform readonly image2D img;
+layout(set = 1, binding = 9) uniform sampler2D tex;
+void main() { data[0] = imageLoad(img, ivec2(0)).r + texelFetch(tex, ivec2(0), 0).r; })";
+        auto opaqueSpirv = compileGlsl(ShaderStage::kCompute, opaque, {.name = "opaque"});
+        REQUIRE(opaqueSpirv.has_value());
+        auto opaqueGlsl = translateToGlsl430(*opaqueSpirv);
+        REQUIRE(opaqueGlsl.has_value());
+        INFO(*opaqueGlsl);
+        // The whole number after « binding = » is compared (« binding = 2 » must not pass for 20 to 29).
+        const auto declares = [&](int binding, std::string_view type)
+        {
+            std::istringstream lines(*opaqueGlsl);
+            for (std::string line; std::getline(lines, line);)
+            {
+                const std::size_t at = line.find("binding = ");
+                if (line.find(type) == std::string::npos || at == std::string::npos)
+                    continue;
+                std::size_t end = at + 10;
+                while (end < line.size() && line[end] >= '0' && line[end] <= '9')
+                    ++end;
+                if (end > at + 10 && std::stoi(line.substr(at + 10, end - at - 10)) == binding)
+                    return true;
+            }
+            return false;
+        };
+        CHECK(declares(2, "image2D"));        // groupe 0, liaison 2
+        CHECK(declares(34, "sampler2D"));     // 25 + 1 * 8 + (9 - 8)
+        CHECK_FALSE(declares(20, "image2D")); // the number itself, not a prefix of it
+
         const char *separate = R"(#version 450
 layout(set = 0, binding = 0) uniform texture2D t;
 layout(set = 0, binding = 1) uniform sampler s;
@@ -179,7 +243,8 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         // Le fichier principal est HORS de la racine d'inclusion : `lib/color.glsl` ne peut venir que de la racine (le premier
         // candidat, relatif au fichier principal, n'existe pas) ; `common.glsl` vient ensuite du dossier de color.glsl.
         TempDir dir;
-        dir.write("root/lib/color.glsl", "#extension GL_GOOGLE_include_directive : enable\n#include \"common.glsl\"\nvec4 shade() { return vec4(TINT, 1.0); }\n");
+        dir.write("root/lib/color.glsl",
+                  "#extension GL_GOOGLE_include_directive : enable\n#include \"common.glsl\"\nvec4 shade() { return vec4(TINT, 1.0); }\n");
         dir.write("root/lib/common.glsl", "const vec3 TINT = vec3(0.25, 0.5, 0.75);\n");
         const std::string main = "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"lib/color.glsl\"\n"
                                  "layout(location = 0) out vec4 c;\nvoid main() { c = shade(); }\n";
@@ -197,7 +262,8 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         CHECK(none.error().message.find("no include resolver") != std::string::npos);
 
         options.includeResolver = fileIncludeResolver({dir.path / "root"});
-        const std::string absent = "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"absent.glsl\"\nvoid main() {}\n";
+        const std::string absent =
+            "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"absent.glsl\"\nvoid main() {}\n";
         auto missing = compileGlsl(ShaderStage::kFragment, absent, options);
         REQUIRE_FALSE(missing.has_value());
         CHECK(missing.error().message.find("include not found") != std::string::npos);
@@ -237,7 +303,7 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         dir.write("inc.glsl", "const float K = 0.5;\n"); // l'include change : autre clé
         REQUIRE(fresh.compile(ShaderStage::kFragment, src, options).has_value());
         CHECK(fresh.misses() == 1);
-        options.defines = {{"FANCY", "1"}};                // une macro change : autre clé
+        options.defines = {{"FANCY", "1"}}; // une macro change : autre clé
         REQUIRE(fresh.compile(ShaderStage::kFragment, src, options).has_value());
         CHECK(fresh.misses() == 2);
 
@@ -284,17 +350,19 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
         CHECK((tests::errorOf(straddle) == ErrorCode::kInvalidArgument));
         CHECK(straddle.error().message.find("cannot cross") != std::string::npos);
         // Chevauchement : t[2] occupe 0 et 1, u est en 1.
-        auto overlap = compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
-                                                                  "layout(set = 0, binding = 1) uniform sampler2D u;\n"
-                                                                  "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
+        auto overlap = compileGlsl(ShaderStage::kFragment,
+                                   head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
+                                          "layout(set = 0, binding = 1) uniform sampler2D u;\n"
+                                          "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
         REQUIRE_FALSE(overlap.has_value());
         CHECK((tests::errorOf(overlap) == ErrorCode::kInvalidArgument));
         CHECK(overlap.error().message.find("'t'") != std::string::npos);
         CHECK(overlap.error().message.find("'u'") != std::string::npos);
         // Sans chevauchement : accepté, et la réflexion donne la taille du tableau.
-        auto fine = compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
-                                                               "layout(set = 0, binding = 2) uniform sampler2D u;\n"
-                                                               "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
+        auto fine = compileGlsl(ShaderStage::kFragment,
+                                head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
+                                       "layout(set = 0, binding = 2) uniform sampler2D u;\n"
+                                       "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)) + texture(u, vec2(0)); }\n");
         REQUIRE(fine.has_value());
         REQUIRE(fine->reflection.bindings.size() == 2);
         CHECK(fine->reflection.bindings[0].count == 2u);
@@ -423,7 +491,8 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
     {
         TempDir dir;
         dir.write("inc.glsl", "const float K = 0.25;\n");
-        const std::string head = "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"inc.glsl\"\nlayout(location = 0) out vec4 c;\n";
+        const std::string head =
+            "#version 450\n#extension GL_GOOGLE_include_directive : enable\n#include \"inc.glsl\"\nlayout(location = 0) out vec4 c;\n";
         dir.write("s.frag", head + "void main() { c = vec4(K); }\n");
 
         int reloads = 0;
@@ -480,7 +549,8 @@ TEST_SUITE("rhi/backend/shader")
 
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {4, 4}, "color");
             const TextureHandle ids = gpu.target(Format::kR32Uint, {4, 4}, "ids");
-            const PipelineHandle pipe = gpu.pipeline(*vs, *fs, {ColorTargetState{.format = Format::kRGBA8Unorm}, ColorTargetState{.format = Format::kR32Uint}});
+            const PipelineHandle pipe =
+                gpu.pipeline(*vs, *fs, {ColorTargetState{.format = Format::kRGBA8Unorm}, ColorTargetState{.format = Format::kR32Uint}});
 
             const float tint[4] = {1.0f, 0.5f, 0.25f, 1.0f};
             const BufferHandle frame = gpu.buffer(BufferUsage::kUniform, std::as_bytes(std::span(tint)), 0, "frame");
@@ -518,9 +588,12 @@ TEST_SUITE("rhi/backend/shader")
                     e.endRenderPass();
                 });
             const auto px = gpu.pixel(color, 1, 1);
-            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[0])) - 128) <= 1); // 1.0 * 1.0 * 0.5 (arrondi UNORM : tolérance d'un niveau)
-            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[1])) - 128) <= 1); // 1.0 * 0.5 * 1.0 (arrondi UNORM : tolérance d'un niveau)
-            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[2])) - 64) <= 1); // 1.0 * 0.25 * 1.0 (arrondi UNORM : tolérance d'un niveau)
+            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[0])) - 128) <=
+                  1); // 1.0 * 1.0 * 0.5 (arrondi UNORM : tolérance d'un niveau)
+            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[1])) - 128) <=
+                  1); // 1.0 * 0.5 * 1.0 (arrondi UNORM : tolérance d'un niveau)
+            CHECK(std::abs(static_cast<int>(static_cast<std::uint8_t>(px[2])) - 64) <=
+                  1); // 1.0 * 0.25 * 1.0 (arrondi UNORM : tolérance d'un niveau)
             std::uint32_t id = 0;
             const auto idPx = gpu.pixel(ids, 1, 1);
             std::memcpy(&id, idPx.data(), 4);

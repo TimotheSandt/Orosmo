@@ -124,10 +124,26 @@ elseif(APPLE)
         "-framework QuartzCore" "-framework Metal" "-framework CoreFoundation"
     )
 else()
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "14.0")
-        set(_OROSMO_STACKTRACE_LIB stdc++_libbacktrace)
-    else()
-        set(_OROSMO_STACKTRACE_LIB stdc++exp)
+    # <stacktrace>: the library comes with the libstdc++ actually used (_GLIBCXX_RELEASE of its headers), not with the
+    # compiler (clang 19 may use the libstdc++ 13): 13 or older -> stdc++_libbacktrace, 14+ -> stdc++exp, nothing with
+    # another standard library (libc++: no <stacktrace>). Same rule as tools/engine-sdk/engine.mk: when the probe itself fails
+    # (no compiler, command error), stdc++exp, the previous default (review of #162).
+    set(_OROSMO_STACKTRACE_LIB stdc++exp)
+    if(CMAKE_CXX_COMPILER)
+        # The project's own flags too (empty by default: same result): one that selects another libstdc++
+        # (--gcc-install-dir, --gcc-toolchain) is seen by the probe as by the build.
+        separate_arguments(_OROSMO_PROBE_FLAGS UNIX_COMMAND "${CMAKE_CXX_FLAGS}")
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" ${_OROSMO_PROBE_FLAGS} -x c++ -include cstddef -E -dM /dev/null
+            OUTPUT_VARIABLE _OROSMO_CXX_MACROS ERROR_QUIET RESULT_VARIABLE _OROSMO_CXX_RESULT)
+        if(_OROSMO_CXX_RESULT EQUAL 0)
+            if(_OROSMO_CXX_MACROS MATCHES "define _GLIBCXX_RELEASE ([0-9]+)")
+                if(CMAKE_MATCH_1 LESS 14)
+                    set(_OROSMO_STACKTRACE_LIB stdc++_libbacktrace)
+                endif()
+            else()
+                set(_OROSMO_STACKTRACE_LIB "")   # preprocessor ran, no libstdc++ (libc++): nothing to link
+            endif()
+        endif()
     endif()
     set(_OROSMO_PLATFORM_LIBS
         volk glfw3 glad GL msdfgen-core ${_OROSMO_STACKTRACE_LIB}

@@ -102,7 +102,8 @@ TEST_SUITE("ui/color")
         h.frame();
         CHECK(editor.format() == ui::ColorFormat::kHsv);
         std::vector<ui::Slider *> sliders;
-        std::function<void(ui::Widget &)> walk = [&](ui::Widget &w) {
+        std::function<void(ui::Widget &)> walk = [&](ui::Widget &w)
+        {
             if (auto *s = dynamic_cast<ui::Slider *>(&w))
                 sliders.push_back(s);
             for (const auto &c : w.children())

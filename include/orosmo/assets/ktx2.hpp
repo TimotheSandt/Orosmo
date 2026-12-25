@@ -45,10 +45,10 @@ core::Result<TextureLevels> loadKtx2(const std::filesystem::path &path, const rh
 struct Ktx2EncodeOptions
 {
     TextureRole role = TextureRole::kColor; // couleur : sRGB ; données et normales : linéaire
-    bool mips = true;                        // chaîne complète, filtrée sur le CPU (boîte 2x2, dans l'espace linéaire)
-    bool basis = true;                       // UASTC (transcodable partout) ; false : RGBA8 non compressé
-    std::uint32_t uastcLevel = 1;            // 0 (le plus rapide) à 4 (le plus lent)
-    bool zstd = true;                        // supercompression Zstandard (niveau 18) du résultat
+    bool mips = true;                       // chaîne complète, filtrée sur le CPU (boîte 2x2, dans l'espace linéaire)
+    bool basis = true;                      // UASTC (transcodable partout) ; false : RGBA8 non compressé
+    std::uint32_t uastcLevel = 1;           // 0 (le plus rapide) à 4 (le plus lent)
+    bool zstd = true;                       // supercompression Zstandard (niveau 18) du résultat
 };
 
 // Chaîne de mips RGBA8 d'une image (niveau 0 compris) : boîte 2x2 déterministe, moyennée dans l'espace linéaire pour une couleur

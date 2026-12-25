@@ -368,7 +368,8 @@ TEST_SUITE("app/crowd-shadows/gpu") // tous les cas créent un device : suite GP
                         " dedicated, 656 vertices each), animated: atlas pass ", median(atlas), " ms, scene pass ", median(scenePass),
                         " ms, frame CPU ", median(cpu), " ms, first frame ", first, " ms; dedicated views ", stats.dedicatedViews,
                         ", redrawn ", stats.dedicatedUpdated, ", shadow draw calls ", stats.drawCalls, ", caster instances ",
-                        stats.casterInstances, "; device buffers +", static_cast<int>(a.device().stats().buffers) - static_cast<int>(buffersBefore));
+                        stats.casterInstances, "; device buffers +",
+                        static_cast<int>(a.device().stats().buffers) - static_cast<int>(buffersBefore));
                 CHECK(a.device().validationErrorCount() == 0);
             }
         }
@@ -398,7 +399,8 @@ TEST_SUITE("app/crowd-shadows/gpu") // tous les cas créent un device : suite GP
             for (std::uint32_t band = 0; band < 3; ++band)
             {
                 CAPTURE(band);
-                CHECK(darker(ordinary.image, byDefault.image, band * 64, band * 64 + 64) > 20); // l'ombre de ce membre (une trentaine de pixels)
+                CHECK(darker(ordinary.image, byDefault.image, band * 64, band * 64 + 64) >
+                      20); // l'ombre de ce membre (une trentaine de pixels)
             }
             const Shot hidden = crowdShot(backend, true, Members::kHidden);
             CHECK(hidden.scene.crowdAgents == 0);

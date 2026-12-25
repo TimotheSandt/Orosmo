@@ -19,8 +19,8 @@ writes it to `tools/target/release/cui` instead.
 ## Usage
 
 ```sh
-tools/cui run --output Generated apps/demo/src/UI/Views/PerformanceView.cui
-tools/cui check apps/demo/src/UI/Views/PerformanceView.cui          # JSON diagnostics (--stdin: source on stdin)
+tools/cui run --output Generated apps/demo/src/ui/views/performance_view.cui
+tools/cui check apps/demo/src/ui/views/performance_view.cui          # JSON diagnostics (--stdin: source on stdin)
 tools/cui spec                                                       # components, modifiers, theme properties (JSON)
 ```
 

@@ -15,8 +15,10 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <array>
 #include <cstring>
 #include <filesystem>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace rd = orosmo::renderer;
@@ -290,21 +292,78 @@ TEST_SUITE("renderer/instancing")
             scene.gpu.run(
                 [&](CommandEncoder &e)
                 {
-                    CHECK(failsWith(scene.renderer->drawCustom([](CommandEncoder &, BindGroupHandle) -> orosmo::core::Result<> { return {}; }),
-                                    ErrorCode::kInvalidArgument)); // aucune image ouverte
+                    CHECK(failsWith(
+                        scene.renderer->drawCustom([](CommandEncoder &, BindGroupHandle) -> orosmo::core::Result<> { return {}; }),
+                        ErrorCode::kInvalidArgument)); // aucune image ouverte
                     REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
                     REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
                     CHECK(failsWith(scene.renderer->drawCustom({}), ErrorCode::kInvalidArgument)); // rappel vide
-                    auto drawn = scene.instances->draw(*scene.renderer, batches); // enregistré AVANT le mur
+                    auto drawn = scene.instances->draw(*scene.renderer, batches);                  // enregistré AVANT le mur
                     REQUIRE(drawn.has_value());
                     REQUIRE(scene.renderer->drawMesh(*wall, scene.camera).has_value());
                     REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSize, kSize}}).has_value());
                 });
             const auto left = rgba(scene.gpu.pixel(out, 1, 4));
             const auto right = rgba(scene.gpu.pixel(out, 6, 4));
-            INFO("left ", int(left[0]), " ", int(left[1]), " ", int(left[2]), " right ", int(right[0]), " ", int(right[1]), " ", int(right[2]));
-            CHECK((near(left[0], 255) && near(left[1], 0))); // le mur cache l'instance verte
+            INFO("left ", int(left[0]), " ", int(left[1]), " ", int(left[2]), " right ", int(right[0]), " ", int(right[1]), " ",
+                 int(right[2]));
+            CHECK((near(left[0], 255) && near(left[1], 0)));   // le mur cache l'instance verte
             CHECK((near(right[2], 255) && near(right[0], 0))); // l'instance bleue passe devant le mur dessiné après elle
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1312 InstanceRenderer in the depth prepass: its batches are drawn there too, the picture is the same; the wireframe pass "
+              "and a debug view without depth stay out of it")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            InstancingScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            auto tile = rd::Mesh::create(*scene.gpu.device, squareData(3.0f, {1, 1, 1}, "tile"));
+            REQUIRE(tile.has_value());
+            const std::uint32_t mesh = *scene.instances->addMesh(*tile);
+            const std::uint32_t material = scene.instances->addMaterial({});
+            const std::uint32_t other = scene.instances->addMaterial({});
+            rd::InstanceBatchBuilder batches;
+            batches.add({mesh, material}, at(-1.0f, 0.0f, -5.0f), {0, 1, 0, 1}); // en partie caché par le suivant
+            batches.add({mesh, material}, at(0.0f, 1.0f, -3.0f), {0, 0, 1, 1});
+            batches.add({mesh, other}, at(1.0f, -1.0f, -4.0f), {1, 0, 0, 1});
+            batches.build();
+            const auto picture = [&](bool prepass, bool wireframe, rd::InstanceDrawStats &stats)
+            {
+                scene.renderer->setDepthPrepass(prepass);
+                const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "output");
+                stats = scene.render(out, batches, wireframe);
+                std::vector<std::array<int, 3>> pixels;
+                for (std::uint32_t y = 0; y < kSize; ++y)
+                {
+                    for (std::uint32_t x = 0; x < kSize; ++x)
+                    {
+                        const auto c = rgba(scene.gpu.pixel(out, x, y));
+                        pixels.push_back({c[0], c[1], c[2]});
+                    }
+                }
+                return pixels;
+            };
+            rd::InstanceDrawStats without;
+            rd::InstanceDrawStats with;
+            const auto reference = picture(false, false, without);
+            CHECK(without.prepassDrawCalls == 0);
+            CHECK(picture(true, false, with) == reference);
+            CHECK(with.prepassDrawCalls == with.drawCalls);
+            CHECK(with.drawCalls == without.drawCalls);
+
+            const auto lines = picture(false, true, without);
+            CHECK(picture(true, true, with) == lines);
+            CHECK(with.drawCalls == 2 * with.prepassDrawCalls); // les arêtes seulement dans la passe de scène
+
+            // Surdessin : ni test ni écriture de profondeur, tout doit être compté.
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kOverdraw).has_value());
+            const auto counted = picture(false, false, without);
+            CHECK(picture(true, false, with) == counted);
+            CHECK(with.prepassDrawCalls == 0);
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kNone).has_value());
             scene.gpu.expectNoValidationErrors();
         }
     }

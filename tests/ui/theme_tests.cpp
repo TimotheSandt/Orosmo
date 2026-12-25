@@ -20,7 +20,8 @@ bool near(const ui::Color &a, const ui::Color &b) { return glm::all(glm::lessTha
 // Rapport de contraste WCAG 2.x entre deux couleurs opaques (composantes sRGB 0..1).
 float contrast(const ui::Color &a, const ui::Color &b)
 {
-    const auto luminance = [](const ui::Color &c) {
+    const auto luminance = [](const ui::Color &c)
+    {
         const auto channel = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
         return 0.2126f * channel(c.r) + 0.7152f * channel(c.g) + 0.0722f * channel(c.b);
     };
@@ -150,15 +151,16 @@ TEST_SUITE("ui/theme")
         INFO((light ? std::string() : light.error().message));
         REQUIRE(dark.has_value());
         REQUIRE(light.has_value());
-        for (const char *widget : {"panel", "label", "title", "button", "checkbox", "slider", "textField", "dropdown", "popup", "item", "tab",
-                                   "tabs", "scroll", "tooltip", "plot", "section", "colorPicker", "separator"})
+        for (const char *widget : {"panel", "label", "title", "button", "checkbox", "slider", "textField", "dropdown", "popup", "item",
+                                   "tab", "tabs", "scroll", "tooltip", "plot", "section", "colorPicker", "separator"})
         {
             CAPTURE(widget);
             CHECK(dark->hasWidget(widget));
             CHECK(light->hasWidget(widget));
             CHECK(dark->style(widget, ui::WidgetState::kNormal).padding == light->style(widget, ui::WidgetState::kNormal).padding);
         }
-        CHECK_FALSE(near(dark->style("panel", ui::WidgetState::kNormal).background, light->style("panel", ui::WidgetState::kNormal).background));
+        CHECK_FALSE(
+            near(dark->style("panel", ui::WidgetState::kNormal).background, light->style("panel", ui::WidgetState::kNormal).background));
         CHECK(dark->style("button", ui::WidgetState::kFocus).borderWidth > 0.0f);
         // Variante à images (neuf parties) : elle étend le thème sombre.
         auto framed = ui::Theme::load(root / "framed.json");
@@ -182,19 +184,22 @@ TEST_SUITE("ui/theme")
         REQUIRE(dark.has_value());
         CHECK(argile->name() == "argile");
         // Même structure que les autres thèmes : base.json, tous ses widgets.
-        for (const char *widget : {"panel", "label", "title", "caption", "button", "checkbox", "slider", "textField", "textArea", "dropdown", "popup",
-                                   "item", "tab", "tabs", "scroll", "tooltip", "plot", "section", "sectionHeader", "colorPicker", "separator",
-                                   "radio", "dialog", "dialogTitle", "menuBar", "menu", "menuItem", "toast", "toastSuccess", "toastWarning",
-                                   "toastError", "focusRing", "debugPanel"})
+        for (const char *widget :
+             {"panel",         "label",        "title",        "caption",    "button",    "checkbox",    "slider",  "textField", "textArea",
+              "dropdown",      "popup",        "item",         "tab",        "tabs",      "scroll",      "tooltip", "plot",      "section",
+              "sectionHeader", "colorPicker",  "separator",    "radio",      "dialog",    "dialogTitle", "menuBar", "menu",      "menuItem",
+              "toast",         "toastSuccess", "toastWarning", "toastError", "focusRing", "debugPanel"})
         {
             CAPTURE(widget);
             CHECK(argile->hasWidget(widget));
         }
-        for (const char *token : {"color.background", "color.surface", "color.surfaceRaised", "color.outline", "color.outlineHover", "color.text",
-                                  "color.textMuted", "color.textDisabled", "color.muted", "color.control", "color.controlHover",
-                                  "color.controlDisabled", "color.field", "color.primary", "color.primaryHover", "color.onPrimary", "color.focus",
-                                  "color.scrollbar", "color.tooltip", "color.onTooltip", "color.success", "color.warning", "color.error",
-                                  "color.backdrop", "color.shadow", "color.danger", "color.onDanger"})
+        for (const char *token :
+             {"color.background",   "color.surface",         "color.surfaceRaised", "color.outline",  "color.outlineHover",
+              "color.text",         "color.textMuted",       "color.textDisabled",  "color.muted",    "color.control",
+              "color.controlHover", "color.controlDisabled", "color.field",         "color.primary",  "color.primaryHover",
+              "color.onPrimary",    "color.focus",           "color.scrollbar",     "color.tooltip",  "color.onTooltip",
+              "color.success",      "color.warning",         "color.error",         "color.backdrop", "color.shadow",
+              "color.danger",       "color.onDanger"})
         {
             CAPTURE(token);
             CHECK(dark->token(token).has_value());
@@ -202,7 +207,8 @@ TEST_SUITE("ui/theme")
             CHECK(std::holds_alternative<ui::Color>(*argile->token(token)));
         }
         // Polices du thème : texte (Atkinson Hyperlegible Next), boutons en gras, titres (Fraunces).
-        const auto font = [&](std::string_view widget) {
+        const auto font = [&](std::string_view widget)
+        {
             const auto &face = argile->style(widget, ui::WidgetState::kNormal).font;
             return face ? face->name : std::string("default");
         };
@@ -258,7 +264,8 @@ TEST_SUITE("ui/theme")
     {
         tests::TempDir dir("ui_theme_reload");
         dir.write("base.json", kBase);
-        dir.write("t.json", R"({"extends": "base.json", "tokens": {"color.primary": "#000000", "color.text": "#111111", "color.muted": "#222222"}})");
+        dir.write("t.json",
+                  R"({"extends": "base.json", "tokens": {"color.primary": "#000000", "color.text": "#111111", "color.muted": "#222222"}})");
         orosmo::core::FileWatcher watcher;
         ui::ThemeHost host;
         REQUIRE(host.load(dir.path / "t.json").has_value());
@@ -290,7 +297,9 @@ TEST_SUITE("ui/theme")
     {
         tests::TempDir dir("ui_theme_reload");
         dir.write("base.json", kBase);
-        dir.write("dark.json", R"({"name": "dark", "extends": "base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
+        dir.write(
+            "dark.json",
+            R"({"name": "dark", "extends": "base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
         dir.write("light.json", R"({"name": "light", "extends": "base.json", "tokens": {"color.primary": "not a color"}})");
         orosmo::core::FileWatcher watcher;
         ui::ThemeHost host;
@@ -300,13 +309,17 @@ TEST_SUITE("ui/theme")
         // Thème demandé invalide : le sombre reste, mais corriger light.json installe le clair.
         CHECK_FALSE(host.load(dir.path / "light.json").has_value());
         CHECK(host.current().name() == "dark");
-        dir.write("light.json", R"({"name": "light", "extends": "base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
+        dir.write(
+            "light.json",
+            R"({"name": "light", "extends": "base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
         CHECK(watcher.poll() >= 1);
         CHECK(host.reloadIfChanged());
         CHECK(host.current().name() == "light");
 
         // Un nouveau parent qui n'existe pas encore : sa création relance le chargement.
-        dir.write("light.json", R"({"name": "light2", "extends": "new-base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
+        dir.write(
+            "light.json",
+            R"({"name": "light2", "extends": "new-base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
         CHECK(watcher.poll() >= 1);
         CHECK_FALSE(host.reloadIfChanged());
         dir.write("new-base.json", kBase);
@@ -316,7 +329,9 @@ TEST_SUITE("ui/theme")
 
         // set() installe un thème sans fichier : une modification signalée juste avant ne le remplace pas. Nom de longueur
         // différente : la taille change, la modification est vue même si l'horodatage ne bouge pas (Windows, G124).
-        dir.write("light.json", R"({"name": "light-three", "extends": "new-base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
+        dir.write(
+            "light.json",
+            R"({"name": "light-three", "extends": "new-base.json", "tokens": {"color.primary": "#336699", "color.text": "#eeeeee", "color.muted": "#555555"}})");
         CHECK(watcher.poll() >= 1);
         host.set(ui::Theme::fallback());
         CHECK_FALSE(host.reloadIfChanged());
@@ -330,5 +345,51 @@ TEST_SUITE("ui/theme")
         CHECK(theme.name() == "fallback");
         CHECK(theme.style("button", ui::WidgetState::kNormal).fontSize > 0.0f);
         CHECK(theme.style("anything", ui::WidgetState::kNormal).foreground.a > 0.0f);
+    }
+
+    TEST_CASE(
+        "numberToken returns the token value or the fallback; shipped themes expose the UI-07 widget tokens, the Plot ones optional (G111)")
+    {
+        auto parsed = ui::Theme::parse(R"({
+            "name": "numbers",
+            "tokens": {
+                "color.primary": "#336699",
+                "base": 14,
+                "alias": "base"
+            }
+        })");
+        REQUIRE(parsed.has_value());
+        CHECK(parsed->numberToken("base", 1.0f) == doctest::Approx(14.0f));
+        CHECK(parsed->numberToken("alias", 1.0f) == doctest::Approx(14.0f));
+        CHECK(parsed->numberToken("missing", 7.5f) == doctest::Approx(7.5f));
+        CHECK(parsed->numberToken("color.primary", 9.0f) == doctest::Approx(9.0f));
+
+        // Thème de secours : aucun de ces jetons, les valeurs par défaut s'appliquent.
+        const ui::Theme fb = ui::Theme::fallback();
+        for (const char *name :
+             {"textField.minChars", "plot.width", "plot.height", "scroll.stepLines", "tooltip.offsetX", "tooltip.offsetY"})
+        {
+            CAPTURE(name);
+            CHECK_FALSE(fb.token(name).has_value());
+            CHECK(fb.numberToken(name, 42.0f) == doctest::Approx(42.0f));
+        }
+
+        // Tous les thèmes livrés héritent des jetons de base.json avec les valeurs par défaut d'origine. Les jetons de Plot
+        // (plot.width / plot.height) sont optionnels et absents des thèmes livrés : la taille par défaut d'un Plot reste dérivée
+        // de style.width (style.width * 6 / * 3), donc d'une surcharge de control.size ou de widgets.plot.width.
+        const auto root = tests::repoRoot(__FILE__) / "res" / "themes";
+        for (const char *file : {"dark.json", "light.json", "framed.json", "hud.json", "argile.json"})
+        {
+            CAPTURE(file);
+            auto theme = ui::Theme::load(root / file);
+            INFO((theme ? std::string() : theme.error().message));
+            REQUIRE(theme.has_value());
+            CHECK(theme->numberToken("textField.minChars", 0.0f) == doctest::Approx(10.0f));
+            CHECK_FALSE(theme->token("plot.width").has_value());
+            CHECK_FALSE(theme->token("plot.height").has_value());
+            CHECK(theme->numberToken("scroll.stepLines", 0.0f) == doctest::Approx(3.0f));
+            CHECK(theme->numberToken("tooltip.offsetX", 0.0f) == doctest::Approx(12.0f));
+            CHECK(theme->numberToken("tooltip.offsetY", 0.0f) == doctest::Approx(18.0f));
+        }
     }
 }

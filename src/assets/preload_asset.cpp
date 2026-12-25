@@ -41,8 +41,8 @@ int hexValue(char c) noexcept
 std::string quoted(const std::string &text) { return Json(text).dump(-1, ' ', false, Json::error_handler_t::replace); }
 
 // Les éléments sans doublon : la première place, le plus grand `copies` ; un élément déjà dans `start` n'est pas dans `desync`.
-void addUnique(std::vector<PreloadEntry> &into, std::map<std::pair<PreloadKind, std::string>, std::pair<std::vector<PreloadEntry> *, std::size_t>> &seen,
-               PreloadEntry entry)
+void addUnique(std::vector<PreloadEntry> &into,
+               std::map<std::pair<PreloadKind, std::string>, std::pair<std::vector<PreloadEntry> *, std::size_t>> &seen, PreloadEntry entry)
 {
     const auto key = std::pair{entry.kind, entry.name};
     if (const auto found = seen.find(key); found != seen.end())
@@ -253,7 +253,8 @@ bool windowsReserved(std::string_view scene)
     {
         const std::string_view digit = std::string_view(lower).substr(3);
         // 1 à 9, et les chiffres en exposant ¹ ² ³ (U+00B9, U+00B2, U+00B3) que Windows réserve aussi.
-        return (digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9') || digit == "\xC2\xB9" || digit == "\xC2\xB2" || digit == "\xC2\xB3";
+        return (digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9') || digit == "\xC2\xB9" || digit == "\xC2\xB2" ||
+               digit == "\xC2\xB3";
     }
     return false;
 }
@@ -270,9 +271,8 @@ std::string shown(unsigned char c)
 
 core::Result<> checkSceneName(std::string_view scene)
 {
-    const auto refused = [&](const std::string &why) {
-        return makeError(ErrorCode::kInvalidArgument, "scene name " + quoted(std::string(scene)) + ": " + why);
-    };
+    const auto refused = [&](const std::string &why)
+    { return makeError(ErrorCode::kInvalidArgument, "scene name " + quoted(std::string(scene)) + ": " + why); };
     if (scene.empty())
         return refused("empty : a scene needs a name (its preload file is named after it)");
     if (scene.size() > kMaxSceneNameBytes)
@@ -296,7 +296,8 @@ core::Result<> checkSceneName(std::string_view scene)
         return refused("ends with '.' (Windows drops it) : remove it");
     if (windowsReserved(scene))
         return refused("a reserved file name on Windows (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, CONIN$, CONOUT$, in any case, "
-                       "before any dot) : change it (\"" + std::string(scene.substr(0, scene.find('.'))) + "_\" for instance)");
+                       "before any dot) : change it (\"" +
+                       std::string(scene.substr(0, scene.find('.'))) + "_\" for instance)");
     return {};
 }
 
@@ -338,7 +339,8 @@ core::Result<> checkSceneNames(std::span<const std::string> scenes)
             std::string names;
             for (const std::string &scene : same)
                 names += (names.empty() ? "" : " and ") + quoted(scene);
-            add("scene names " + names + " differ only by case : their preload files would be one on Windows and macOS : rename one of them");
+            add("scene names " + names +
+                " differ only by case : their preload files would be one on Windows and macOS : rename one of them");
         }
     if (!problems.empty())
         return makeError(ErrorCode::kInvalidArgument, problems);
@@ -437,7 +439,8 @@ std::string writePreloadSource(const ScenePreload &preload)
                       "playing it in a debug build (Orosmo, API-36), or written by a tool. Rewritten by the debug builds; delete it, or "
                       "run with --relearn, to learn it again.\",\n  \"scene\": " +
                       quoted(preload.scene) + ",\n";
-    const auto list = [&out](const char *key, const std::vector<PreloadEntry> &entries, bool last) {
+    const auto list = [&out](const char *key, const std::vector<PreloadEntry> &entries, bool last)
+    {
         out += std::string("  \"") + key + "\": [";
         for (std::size_t i = 0; i < entries.size(); ++i)
         {
@@ -473,11 +476,12 @@ core::Result<ScenePreload> parsePreloadSource(std::string_view text, std::string
         if (!named->is_string())
             return makeError(ErrorCode::kParse, "\"scene\" is not a string");
         if (named->get<std::string>() != scene)
-            return makeError(ErrorCode::kParse, "\"scene\" is \"" + named->get<std::string>() + "\" in the file of scene \"" + std::string(scene) +
-                                                    "\" (renamed ? the file name gives the scene)");
+            return makeError(ErrorCode::kParse, "\"scene\" is \"" + named->get<std::string>() + "\" in the file of scene \"" +
+                                                    std::string(scene) + "\" (renamed ? the file name gives the scene)");
     }
     std::map<std::pair<PreloadKind, std::string>, std::pair<std::vector<PreloadEntry> *, std::size_t>> seen;
-    for (const auto &[key, into] : {std::pair<const char *, std::vector<PreloadEntry> *>{"start", &out.start}, {"desyncStart", &out.desync}})
+    for (const auto &[key, into] :
+         {std::pair<const char *, std::vector<PreloadEntry> *>{"start", &out.start}, {"desyncStart", &out.desync}})
     {
         const auto list = root.find(key);
         if (list == root.end())
@@ -499,13 +503,15 @@ core::Result<ScenePreload> parsePreloadSource(std::string_view text, std::string
             e.name = name->get<std::string>();
             const auto k = preloadKindFrom(kind->get<std::string>());
             if (!k)
-                return makeError(ErrorCode::kParse, std::string("\"") + key + "\": unknown kind \"" + kind->get<std::string>() + "\" of " + e.name +
-                                                        " (model, object, group, texture, sound)");
+                return makeError(ErrorCode::kParse, std::string("\"") + key + "\": unknown kind \"" + kind->get<std::string>() + "\" of " +
+                                                        e.name + " (model, object, group, texture, sound)");
             e.kind = *k;
             if (const auto copies = entry.find("copies"); copies != entry.end())
             {
-                if (!copies->is_number_integer() || copies->get<long long>() < 1 || copies->get<long long>() > std::numeric_limits<int>::max())
-                    return makeError(ErrorCode::kParse, std::string("\"") + key + "\": \"copies\" of " + e.name + " is not a whole number from 1");
+                if (!copies->is_number_integer() || copies->get<long long>() < 1 ||
+                    copies->get<long long>() > std::numeric_limits<int>::max())
+                    return makeError(ErrorCode::kParse,
+                                     std::string("\"") + key + "\": \"copies\" of " + e.name + " is not a whole number from 1");
                 e.copies = static_cast<int>(copies->get<long long>());
             }
             addUnique(*into, seen, std::move(e));

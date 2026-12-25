@@ -23,10 +23,12 @@ Dialog::Dialog(std::string title, Binding<bool> open, bool dismissOnOutsideClick
     bar.emplace<Label>(std::move(title), "dialogTitle").setWidth(SizeSpec::fill());
     auto &close = bar.emplace<Button>("x", "dialogClose");
     close.setTooltip("Close (Escape)");
-    close.onClick([this](const Event &) {
-        if (ui_ != nullptr)
-            this->close(*ui_);
-    });
+    close.onClick(
+        [this](const Event &)
+        {
+            if (ui_ != nullptr)
+                this->close(*ui_);
+        });
     panel_->emplace<Separator>();
     body_ = &panel_->emplace<VBox>();
 }
@@ -149,31 +151,36 @@ bool menuEntryKey(Ui &ui, Widget &self, int key)
 {
     switch (key)
     {
-    case kKeyUp: focusSibling(ui, self, -1); return true;
-    case kKeyDown: focusSibling(ui, self, 1); return true;
-    case kKeyLeft:
-    case kKeyEscape:
-    {
-        Widget *owner = ui.popupOwnerOf(self);
-        if (owner == nullptr)
-            return false;
-        auto *menu = dynamic_cast<Menu *>(owner);
-        if (key == kKeyLeft && menu != nullptr && menu->inBar())
+        case kKeyUp:
+            focusSibling(ui, self, -1);
+            return true;
+        case kKeyDown:
+            focusSibling(ui, self, 1);
+            return true;
+        case kKeyLeft:
+        case kKeyEscape:
         {
-            switchBarMenu(ui, *menu, -1, true);
+            Widget *owner = ui.popupOwnerOf(self);
+            if (owner == nullptr)
+                return false;
+            auto *menu = dynamic_cast<Menu *>(owner);
+            if (key == kKeyLeft && menu != nullptr && menu->inBar())
+            {
+                switchBarMenu(ui, *menu, -1, true);
+                return true;
+            }
+            if (key == kKeyLeft && menu == nullptr)
+                return true; // menu contextuel : rien à gauche
+            ui.closePopupOf(*owner);
+            ui.focus(owner->canTakeFocus() ? owner : nullptr);
             return true;
         }
-        if (key == kKeyLeft && menu == nullptr)
-            return true; // menu contextuel : rien à gauche
-        ui.closePopupOf(*owner);
-        ui.focus(owner->canTakeFocus() ? owner : nullptr);
-        return true;
-    }
-    case kKeyRight:
-        if (Menu *bar = barMenuOf(ui, self))
-            switchBarMenu(ui, *bar, 1, true);
-        return true;
-    default: return false;
+        case kKeyRight:
+            if (Menu *bar = barMenuOf(ui, self))
+                switchBarMenu(ui, *bar, 1, true);
+            return true;
+        default:
+            return false;
     }
 }
 } // namespace
@@ -203,7 +210,9 @@ void MenuItem::drawContent(const Ui &ui, renderer::DrawList &list, const Style &
     if (checked_.get && checked_.value())
     {
         const float d = style.width * 0.5f;
-        list.rect(renderer::DrawRect{.position = {c.position.x + d * 0.5f, c.position.y + (c.size.y - d) * 0.5f}, .size = glm::vec2(d), .color = style.accent,
+        list.rect(renderer::DrawRect{.position = {c.position.x + d * 0.5f, c.position.y + (c.size.y - d) * 0.5f},
+                                     .size = glm::vec2(d),
+                                     .color = style.accent,
                                      .radius = d * 0.25f});
     }
     const float text = style.width + style.spacing;
@@ -245,16 +254,23 @@ void Menu::onKey(Ui &ui, int key)
     {
         switch (key)
         {
-        case kKeyDown:
-        case kKeyEnter:
-        case kKeySpace: open(ui, true); break;
-        case kKeyLeft: switchBarMenu(ui, *this, -1, ui.popupOpenFor(*this)); break;
-        case kKeyRight: switchBarMenu(ui, *this, 1, ui.popupOpenFor(*this)); break;
-        case kKeyEscape:
-            if (ui.popupOpenFor(*this))
-                ui.closePopupOf(*this);
-            break;
-        default: break;
+            case kKeyDown:
+            case kKeyEnter:
+            case kKeySpace:
+                open(ui, true);
+                break;
+            case kKeyLeft:
+                switchBarMenu(ui, *this, -1, ui.popupOpenFor(*this));
+                break;
+            case kKeyRight:
+                switchBarMenu(ui, *this, 1, ui.popupOpenFor(*this));
+                break;
+            case kKeyEscape:
+                if (ui.popupOpenFor(*this))
+                    ui.closePopupOf(*this);
+                break;
+            default:
+                break;
         }
         return;
     }
@@ -296,7 +312,8 @@ void Menu::onHoverChanged(Ui &ui, bool hovered)
 glm::vec2 Menu::measureContent(Ui &ui, glm::vec2, const Style &style)
 {
     const float arrow = inBar() ? 0.0f : 2.0f * style.spacing + ui.font().measure(">", style.fontSize, style.font.get()).x;
-    return {ui.font().measure(title_, style.fontSize, style.font.get()).x + arrow + (inBar() ? 0.0f : style.width + style.spacing), lineHeight(ui, style)};
+    return {ui.font().measure(title_, style.fontSize, style.font.get()).x + arrow + (inBar() ? 0.0f : style.width + style.spacing),
+            lineHeight(ui, style)};
 }
 
 void Menu::drawContent(const Ui &ui, renderer::DrawList &list, const Style &style) const
@@ -333,10 +350,14 @@ const char *toastStyle(NotificationKind kind)
 {
     switch (kind)
     {
-    case NotificationKind::kSuccess: return "toastSuccess";
-    case NotificationKind::kWarning: return "toastWarning";
-    case NotificationKind::kError: return "toastError";
-    default: return "toast";
+        case NotificationKind::kSuccess:
+            return "toastSuccess";
+        case NotificationKind::kWarning:
+            return "toastWarning";
+        case NotificationKind::kError:
+            return "toastError";
+        default:
+            return "toast";
     }
 }
 } // namespace
@@ -381,8 +402,10 @@ void Notifications::drawContent(const Ui &ui, renderer::DrawList &list, const St
         const Rect r{{c.position.x, y}, {c.size.x, one}};
         drawBox(list, r, s);
         const float bar = toastBar(base);
-        list.rect(renderer::DrawRect{.position = r.position, .size = {bar, r.size.y}, .color = s.accent, .radius = std::min(s.radius, bar * 0.5f)});
-        drawText(ui, list, n.text, {{r.position.x + bar + s.padding, r.position.y}, {r.size.x - bar - 2.0f * s.padding, r.size.y}}, s, Align::kStart);
+        list.rect(renderer::DrawRect{
+            .position = r.position, .size = {bar, r.size.y}, .color = s.accent, .radius = std::min(s.radius, bar * 0.5f)});
+        drawText(ui, list, n.text, {{r.position.x + bar + s.padding, r.position.y}, {r.size.x - bar - 2.0f * s.padding, r.size.y}}, s,
+                 Align::kStart);
         placed_.push_back({n.id, r});
         y += one + style.spacing;
     }
@@ -466,13 +489,14 @@ void ImageView::drawContent(const Ui &, renderer::DrawList &list, const Style &s
     else if (fit_ == ImageFit::kCover)
     {
         // Partie centrale de l'image, aux proportions du widget.
-        const glm::vec2 keep = imageAspect > boxAspect ? glm::vec2(boxAspect / imageAspect, 1.0f) : glm::vec2(1.0f, imageAspect / boxAspect);
+        const glm::vec2 keep =
+            imageAspect > boxAspect ? glm::vec2(boxAspect / imageAspect, 1.0f) : glm::vec2(1.0f, imageAspect / boxAspect);
         uv0 = (glm::vec2(1.0f) - keep) * 0.5f;
         uv1 = uv0 + keep;
     }
     const glm::vec2 p1 = pos + size;
-    const float q[] = {pos.x, pos.y, uv0.x, uv0.y, pos.x, p1.y, uv0.x, uv1.y, p1.x, p1.y, uv1.x, uv1.y,
-                       pos.x, pos.y, uv0.x, uv0.y, p1.x, p1.y, uv1.x, uv1.y, p1.x, pos.y, uv1.x, uv0.y};
+    const float q[] = {pos.x, pos.y, uv0.x, uv0.y, pos.x, p1.y, uv0.x, uv1.y, p1.x, p1.y,  uv1.x, uv1.y,
+                       pos.x, pos.y, uv0.x, uv0.y, p1.x,  p1.y, uv1.x, uv1.y, p1.x, pos.y, uv1.x, uv0.y};
     list.image(renderer::DrawImage{.image = image, .vertices = std::vector<float>(std::begin(q), std::end(q)), .tint = tint_});
 }
 

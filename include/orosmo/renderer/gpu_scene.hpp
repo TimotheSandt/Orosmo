@@ -27,17 +27,17 @@ inline constexpr std::uint32_t kGpuSceneMaxLevels = 8;
 // Enregistrement d'un objet (std430, même disposition que `SceneObject` de shaders/rhi/gpu_cull.comp).
 struct GpuSceneObject
 {
-    glm::vec4 model[4];     // transformation (monde)
-    glm::vec4 normal[3];    // matrice des normales (inverse transposée), w = 0
+    glm::vec4 model[4];  // transformation (monde)
+    glm::vec4 normal[3]; // matrice des normales (inverse transposée), w = 0
     glm::vec4 color;
-    glm::vec4 boundsMin;    // boîte monde (w = 0)
-    glm::vec4 boundsMax;
-    std::uint32_t info[4];  // drapeaux (bit 0 : vivant), nombre de niveaux, réglages de LOD, matériau
+    glm::vec4 boundsMin;                    // boîte monde ; w : identifiant d'objet (bits de ObjectDesc::objectId, M10 bis L10)
+    glm::vec4 boundsMax;                    // w : génération de l'emplacement (bits de ObjectId::generation : historique de mouvement)
+    std::uint32_t info[4];                  // drapeaux (bit 0 : vivant), nombre de niveaux, réglages de LOD, matériau
     std::uint32_t lods[kGpuSceneMaxLevels]; // maillage de chaque niveau
 };
 static_assert(sizeof(GpuSceneObject) == 208, "GpuSceneObject : 13 vec4 (std430)");
-static_assert(offsetof(GpuSceneObject, color) == 112 && offsetof(GpuSceneObject, boundsMin) == 128 && offsetof(GpuSceneObject, info) == 160 &&
-                  offsetof(GpuSceneObject, lods) == 176,
+static_assert(offsetof(GpuSceneObject, color) == 112 && offsetof(GpuSceneObject, boundsMin) == 128 &&
+                  offsetof(GpuSceneObject, info) == 160 && offsetof(GpuSceneObject, lods) == 176,
               "GpuSceneObject : offsets de SceneObject (gpu_cull.comp)");
 inline constexpr std::uint32_t kGpuSceneAlive = 1u;
 
@@ -61,12 +61,12 @@ struct GpuSceneRange
 
 struct GpuSceneSyncStats
 {
-    std::uint32_t changedObjects = 0; // emplacements relus (modifiés depuis la synchronisation précédente)
+    std::uint32_t changedObjects = 0;  // emplacements relus (modifiés depuis la synchronisation précédente)
     std::uint32_t uploadedObjects = 0; // emplacements envoyés (plages fusionnées comprises)
     std::uint32_t uploadRanges = 0;
     std::uint64_t uploadedBytes = 0;
     std::uint32_t skippedObjects = 0; // plus de kGpuSceneMaxLevels niveaux : jamais dessinés par le GPU
-    bool fullUpload = false;           // tout renvoyé (premier envoi, autre ObjectSet, croissance du tampon, invalidate)
+    bool fullUpload = false;          // tout renvoyé (premier envoi, autre ObjectSet, croissance du tampon, invalidate)
 };
 
 class GpuScene

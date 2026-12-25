@@ -19,17 +19,6 @@ namespace
 
 constexpr float kPi = std::numbers::pi_v<float>;
 
-glm::vec2 hammersley(std::uint32_t i, std::uint32_t count) noexcept
-{
-    std::uint32_t bits = i;
-    bits = (bits << 16u) | (bits >> 16u);
-    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
-    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
-    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
-    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
-    return {(static_cast<float>(i) + 0.5f) / static_cast<float>(count), static_cast<float>(bits) * 2.3283064365386963e-10f};
-}
-
 // Visibilité de Smith-GGX corrélée (pbr.glsl).
 float visibilitySmith(float nDotV, float nDotL, float alpha) noexcept
 {
@@ -48,6 +37,17 @@ struct PrefilterBlock
 };
 
 } // namespace
+
+glm::vec2 hammersley(std::uint32_t i, std::uint32_t count) noexcept
+{
+    std::uint32_t bits = i;
+    bits = (bits << 16u) | (bits >> 16u);
+    bits = ((bits & 0x55555555u) << 1u) | ((bits & 0xAAAAAAAAu) >> 1u);
+    bits = ((bits & 0x33333333u) << 2u) | ((bits & 0xCCCCCCCCu) >> 2u);
+    bits = ((bits & 0x0F0F0F0Fu) << 4u) | ((bits & 0xF0F0F0F0u) >> 4u);
+    bits = ((bits & 0x00FF00FFu) << 8u) | ((bits & 0xFF00FF00u) >> 8u);
+    return {(static_cast<float>(i) + 0.5f) / static_cast<float>(count), static_cast<float>(bits) * 2.3283064365386963e-10f};
+}
 
 // Base réelle des harmoniques sphériques d'ordre 2 (même ordre que ibl_common.glsl).
 std::array<float, 9> shBasis(const glm::vec3 &n) noexcept
@@ -254,7 +254,8 @@ ShIrradiance ProbeSet::sample(const glm::vec3 &position, const ShIrradiance &env
     }
     for (std::size_t k = 0; k < 9; ++k)
     {
-        mixed.coefficients[k] = total >= 1.0f ? mixed.coefficients[k] / total : mixed.coefficients[k] + (1.0f - total) * environment.coefficients[k];
+        mixed.coefficients[k] =
+            total >= 1.0f ? mixed.coefficients[k] / total : mixed.coefficients[k] + (1.0f - total) * environment.coefficients[k];
     }
     return mixed;
 }
@@ -601,16 +602,20 @@ core::Result<> IblFeature::declarePasses(RenderGraphBuilder &builder)
         }
         paramsDirty_ = false;
     }
-    if (auto r = builder.addFrameBinding({.binding = kIblEnvironmentBinding, .type = rhi::BindingType::kSampledTexture, .texture = cube_, .sampler = cubeSampler_});
+    if (auto r = builder.addFrameBinding(
+            {.binding = kIblEnvironmentBinding, .type = rhi::BindingType::kSampledTexture, .texture = cube_, .sampler = cubeSampler_});
         !r)
     {
         return r;
     }
-    if (auto r = builder.addFrameBinding({.binding = kIblBrdfLutBinding, .type = rhi::BindingType::kSampledTexture, .texture = lut_, .sampler = lutSampler_}); !r)
+    if (auto r = builder.addFrameBinding(
+            {.binding = kIblBrdfLutBinding, .type = rhi::BindingType::kSampledTexture, .texture = lut_, .sampler = lutSampler_});
+        !r)
     {
         return r;
     }
-    return builder.addFrameBinding({.binding = kIblParamsBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = params_.handle(), .size = sizeof(GpuIblBlock)});
+    return builder.addFrameBinding(
+        {.binding = kIblParamsBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = params_.handle(), .size = sizeof(GpuIblBlock)});
 }
 
 } // namespace orosmo::renderer

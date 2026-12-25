@@ -28,10 +28,10 @@ doctest…) sont listées dans `vcpkg.json`.
 ## Linux
 
 Les paquets apt fournissent ce qu'Ubuntu et Debian ont ; une seule commande vcpkg, qui lit `vcpkg.json`, ajoute glad v1,
-msdfgen, nlohmann-json et GLFW 3.4+ (Wayland natif, X11 sinon).
+glm (1.0.3, la même version que sous Windows et macOS), msdfgen, nlohmann-json et GLFW 3.4+ (Wayland natif, X11 sinon).
 
 ```bash
-sudo apt install build-essential cmake cargo python3 libglm-dev libstb-dev libshaderc-dev glslc \
+sudo apt install build-essential cmake cargo python3 libstb-dev libshaderc-dev glslc \
     doctest-dev libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool pkg-config libwayland-dev libxkbcommon-dev wayland-protocols \
     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -39,8 +39,12 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg     # vcpkg au commit épinglé par vcpkg.js
 ~/vcpkg/vcpkg install                   # à la racine du dépôt
 ```
 
+Le compilateur du langage d'interface (`tools/cui-rs`) demande **Rust 1.85 ou plus** (édition 2024), et l'outil `orosmo` (`make engine-tool`) **Rust 1.86 ou plus** (dépendance verrouillée `idna_adapter` 1.2.2) : vérifiez `cargo --version`. Le paquet `cargo` d'Ubuntu 24.04 est en 1.75 (celui de Pop!_OS 24.04, utilisé ici, en 1.95) ; s'il est trop ancien, installez Rust par [rustup](https://rustup.rs) (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, comme la CI qui prend la version stable), puis vérifiez que `which cargo` donne `~/.cargo/bin/cargo`.
+
 Au premier `make`, le script `tools/setup-linux-deps.sh` relie les paquets apt au dossier `vcpkg_installed/` ; il n'y a rien
 d'autre à lancer. Si le dépôt est sur un disque monté sans bit exécutable, lancez les scripts avec `sh`.
+
+Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et s'arrête en demandant de relancer `~/vcpkg/vcpkg install`. Si `vcpkg install` a tourné avant que ce lien soit retiré, il a noté glm comme installé sans pouvoir l'écrire : supprimez `vcpkg_installed/` (dossier généré) et relancez-le. Lancez ensuite `make fclean demo-fclean` avant de recompiler : les objets faits avec l'ancien glm ne sont pas refaits tout seuls (`libglm-dev` peut rester installé, il n'est plus lu).
 
 ## Windows et macOS
 
@@ -65,7 +69,7 @@ make run           # lance la démo
 
 `make run` lance le dernier binaire construit (debug ou release, le plus récent) et reconstruit au besoin. La démo
 utilise Vulkan par défaut et retombe sur OpenGL si Vulkan ne démarre pas. Dans la démo, `Échap` ouvre et ferme l'interface
-(le bouton `Quit` quitte). Pour passer des options, voir [Explorer la démo](/demarrer/demo/).
+(le bouton `Quit` quitte). Pour passer des options, `make run ARGS="--scene lighting"` ; voir [Explorer la démo](/demarrer/demo/).
 
 Dans un terminal, `make` affiche une barre de progression à la place des commandes. `make V=1` montre les commandes
 complètes, `ORS_NO_PROGRESS=1 make …` garde l'affichage habituel, `WERROR=0` rend les avertissements non bloquants.
@@ -82,8 +86,11 @@ make cui-test                                # compilateur .cui
 
 ## Problèmes courants
 
-- **`<stacktrace>` ne se lie pas.** `engine.mk` choisit `-lstdc++_libbacktrace` avec GCC 13 et `-lstdc++exp` avec GCC 14 et
-  plus. Si vous écrivez votre propre commande d'édition de liens, ajoutez la bibliothèque qui correspond à votre version.
+- **`<stacktrace>` ne se lie pas.** `engine.mk` choisit d'après la libstdc++ réellement utilisée (sa macro
+  `_GLIBCXX_RELEASE`), pas d'après le compilateur : `-lstdc++_libbacktrace` avec la libstdc++ 13, `-lstdc++exp` avec la 14
+  et plus, rien avec la libc++ ; clang 19 sur une libstdc++ 13 prend donc `-lstdc++_libbacktrace`. Si vous écrivez votre
+  propre commande d'édition de liens, ajoutez la bibliothèque qui correspond à votre libstdc++
+  (`g++ -x c++ -include cstddef -E -dM /dev/null | grep _GLIBCXX_RELEASE`).
 - **`Permission denied` sur un script.** Le dépôt est sur un disque sans bit exécutable : `sh tools/setup-linux-deps.sh`.
 - **Vulkan ne démarre pas.** La démo l'écrit sur la sortie d'erreur et utilise OpenGL. `--strict-backend` interdit ce repli.
   `--list-apis` dit ce qui est compilé.

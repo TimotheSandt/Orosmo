@@ -76,6 +76,8 @@ struct ShIrradiance
 // Base réelle des harmoniques sphériques d'ordre 2 dans la direction `n` (unitaire), même ordre que les coefficients (M10 L6 :
 // publique pour la projection des captures des sondes, probe_volume.hpp).
 std::array<float, 9> shBasis(const glm::vec3 &n) noexcept;
+// Point `i` sur `count` de la suite de Hammersley (bits de `i` renversés), dans [0, 1]² : échantillons des préfiltrages (IBL, reflets).
+glm::vec2 hammersley(std::uint32_t i, std::uint32_t count) noexcept;
 // Projection d'un environnement, pondérée par l'angle solide de chaque texel. kInvalidArgument pour une image vide, ET pour une
 // image non vide trop petite pour résoudre les neuf coefficients (ex. 1 × 1). Pour un environnement uniforme,
 // `uniformEquirect(radiance)` (8 × 4 par défaut) convient.
@@ -116,10 +118,10 @@ class ProbeSet
 
 struct IblSettings
 {
-    std::uint32_t cubeSize = 128;     // côté du niveau 0 du cube préfiltré
-    std::uint32_t mipLevels = 6;      // niveaux de rugosité (bornés par la chaîne complète du cube)
-    std::uint32_t samples = 64;       // échantillons GGX par texel du préfiltrage
-    std::uint32_t brdfLutSize = 64;   // côté de la table BRDF
+    std::uint32_t cubeSize = 128;   // côté du niveau 0 du cube préfiltré
+    std::uint32_t mipLevels = 6;    // niveaux de rugosité (bornés par la chaîne complète du cube)
+    std::uint32_t samples = 64;     // échantillons GGX par texel du préfiltrage
+    std::uint32_t brdfLutSize = 64; // côté de la table BRDF
     float diffuseIntensity = 1.0f;
     float specularIntensity = 1.0f;
 };
@@ -152,6 +154,7 @@ class IblFeature final : public RenderFeature
     IblFeature &operator=(const IblFeature &) = delete;
 
     std::string name() const override { return kName; }
+    bool leavesSceneColor() const noexcept override { return true; }
     bool supports(const rhi::Capabilities &capabilities) const noexcept override { return capabilities.compute; }
     // Origine des shaders de l'image (position monde de la caméra en rendu relatif, 0 sinon) : les sondes sont envoyées
     // relatives à elle (soustraction en double), le bloc est réécrit quand elle change.
@@ -183,7 +186,10 @@ class IblFeature final : public RenderFeature
 
   private:
     core::Result<> uploadParams();
-    IblFeature(rhi::Device &device, PipelineCache &pipelines, IblSettings settings) : device_(device), pipelines_(pipelines), settings_(settings) {}
+    IblFeature(rhi::Device &device, PipelineCache &pipelines, IblSettings settings)
+        : device_(device), pipelines_(pipelines), settings_(settings)
+    {
+    }
     core::Result<> createStaticResources(ShaderLibrary &library, const std::filesystem::path &shaderDirectory);
     core::Result<> prefilter(rhi::TextureHandle equirect);
     void release() noexcept;

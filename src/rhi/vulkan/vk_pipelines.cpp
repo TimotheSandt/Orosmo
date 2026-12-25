@@ -37,9 +37,12 @@ spv::ExecutionModel executionModelOf(ShaderStage stage) noexcept
 {
     switch (stage)
     {
-        case ShaderStage::kVertex: return spv::ExecutionModelVertex;
-        case ShaderStage::kFragment: return spv::ExecutionModelFragment;
-        case ShaderStage::kCompute: return spv::ExecutionModelGLCompute;
+        case ShaderStage::kVertex:
+            return spv::ExecutionModelVertex;
+        case ShaderStage::kFragment:
+            return spv::ExecutionModelFragment;
+        case ShaderStage::kCompute:
+            return spv::ExecutionModelGLCompute;
     }
     return spv::ExecutionModelVertex;
 }
@@ -47,7 +50,8 @@ spv::ExecutionModel executionModelOf(ShaderStage stage) noexcept
 // Lit l'interface d'un module SPIR-V : descripteurs (groupe, liaison, type, nombre), push constants, taille de groupe (compute),
 // entrées du sommet. Mêmes règles que la réflexion du compilateur de shaders (shader_compiler.cpp) : trois groupes de huit
 // liaisons, pas de textures et d'échantillonneurs séparés, pas de tableau de ressources sans taille.
-Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, ShaderStage stage, const std::string &entryPoint, const std::string &name)
+Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, ShaderStage stage, const std::string &entryPoint,
+                                     const std::string &name)
 {
     ShaderInterface out;
     try
@@ -63,7 +67,8 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
             }
         }
         if (!found)
-            return makeError(ErrorCode::kInvalidArgument, "createShader (" + name + "): no entry point '" + entryPoint + "' for this stage");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "createShader (" + name + "): no entry point '" + entryPoint + "' for this stage");
 
         const spirv_cross::ShaderResources resources = compiler.get_shader_resources();
         std::string problem;
@@ -75,6 +80,7 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
                 d.set = compiler.get_decoration(r.id, spv::DecorationDescriptorSet);
                 d.binding = compiler.get_decoration(r.id, spv::DecorationBinding);
                 d.type = type;
+                d.writable = type == BindingType::kStorageBuffer && !compiler.get_buffer_block_flags(r.id).get(spv::DecorationNonWritable);
                 const spirv_cross::SPIRType &t = compiler.get_type(r.type_id);
                 std::uint64_t count = 1;
                 for (std::size_t i = 0; i < t.array.size(); ++i)
@@ -89,8 +95,9 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
                 }
                 if (d.set >= kGroupCount || d.binding >= kBindingsPerGroup || d.binding + count > kBindingsPerGroup)
                 {
-                    problem = "'" + r.name + "' uses set " + std::to_string(d.set) + ", binding " + std::to_string(d.binding) + ": the RHI has " +
-                              std::to_string(kGroupCount) + " groups of " + std::to_string(kBindingsPerGroup) + " bindings";
+                    problem = "'" + r.name + "' uses set " + std::to_string(d.set) + ", binding " + std::to_string(d.binding) +
+                              ": the RHI has " + std::to_string(kGroupCount) + " groups of " + std::to_string(kBindingsPerGroup) +
+                              " bindings";
                     continue;
                 }
                 d.count = static_cast<std::uint32_t>(count);
@@ -101,6 +108,9 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
         add(resources.storage_buffers, BindingType::kStorageBuffer);
         add(resources.sampled_images, BindingType::kSampledTexture);
         add(resources.storage_images, BindingType::kStorageImage);
+        add(resources.acceleration_structures, BindingType::kAccelerationStructure);
+        for (const spv::Capability capability : compiler.get_declared_capabilities())
+            out.rayQuery = out.rayQuery || capability == spv::CapabilityRayQueryKHR;
         if (!resources.separate_images.empty() || !resources.separate_samplers.empty())
             problem = "separate textures and samplers are not supported: declare a combined 'sampler2D' (RHI binding model)";
         if (!problem.empty())
@@ -112,8 +122,8 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
             const ReflectedDescriptor &a = out.descriptors[i - 1];
             const ReflectedDescriptor &b = out.descriptors[i];
             if (a.set == b.set && b.binding < a.binding + a.count)
-                return makeError(ErrorCode::kInvalidArgument, "createShader (" + name + "): two resources overlap in set " + std::to_string(b.set) +
-                                                                  ", binding " + std::to_string(b.binding));
+                return makeError(ErrorCode::kInvalidArgument, "createShader (" + name + "): two resources overlap in set " +
+                                                                  std::to_string(b.set) + ", binding " + std::to_string(b.binding));
         }
         if (!resources.push_constant_buffers.empty())
         {
@@ -165,7 +175,8 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
 
 // Fusionne les descripteurs de plusieurs étages en liaisons par groupe (étages réunis). Deux étages qui déclarent la même liaison
 // avec un autre type ou un autre nombre : kInvalidArgument.
-Result<std::array<std::vector<DescriptorBinding>, kGroupCount>> mergeInterfaces(std::span<const ShaderRes *const> shaders, const std::string &name)
+Result<std::array<std::vector<DescriptorBinding>, kGroupCount>> mergeInterfaces(std::span<const ShaderRes *const> shaders,
+                                                                                const std::string &name)
 {
     std::array<std::vector<DescriptorBinding>, kGroupCount> groups;
     for (const ShaderRes *shader : shaders)
@@ -180,8 +191,8 @@ Result<std::array<std::vector<DescriptorBinding>, kGroupCount>> mergeInterfaces(
                 continue;
             }
             if (it->type != d.type || it->count != d.count)
-                return makeError(ErrorCode::kInvalidArgument, "pipeline (" + name + "): set " + std::to_string(d.set) + ", binding " + std::to_string(d.binding) +
-                                                                  " has different types in two stages");
+                return makeError(ErrorCode::kInvalidArgument, "pipeline (" + name + "): set " + std::to_string(d.set) + ", binding " +
+                                                                  std::to_string(d.binding) + " has different types in two stages");
             it->stages |= toVk(shader->stage);
         }
     }
@@ -193,7 +204,8 @@ Result<std::array<std::vector<DescriptorBinding>, kGroupCount>> mergeInterfaces(
         {
             if (static_cast<std::uint64_t>(list[i - 1].binding) + list[i - 1].count > list[i].binding)
                 return makeError(ErrorCode::kInvalidArgument, "pipeline (" + name + "): binding " + std::to_string(list[i].binding) +
-                                                                  " overlaps the array that starts at binding " + std::to_string(list[i - 1].binding));
+                                                                  " overlaps the array that starts at binding " +
+                                                                  std::to_string(list[i - 1].binding));
         }
     }
     return groups;
@@ -219,9 +231,9 @@ bool pipelineCacheMatches(const std::vector<char> &data, const VkPhysicalDeviceP
         return false;
     VkPipelineCacheHeaderVersionOne header{};
     std::memcpy(&header, data.data(), sizeof header);
-    return header.headerSize >= sizeof header && header.headerSize <= data.size() && header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE &&
-           header.vendorID == props.vendorID && header.deviceID == props.deviceID &&
-           std::memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
+    return header.headerSize >= sizeof header && header.headerSize <= data.size() &&
+           header.headerVersion == VK_PIPELINE_CACHE_HEADER_VERSION_ONE && header.vendorID == props.vendorID &&
+           header.deviceID == props.deviceID && std::memcmp(header.pipelineCacheUUID, props.pipelineCacheUUID, VK_UUID_SIZE) == 0;
 }
 
 // Dispositions de groupe et de pipeline d'un ensemble de shaders.
@@ -320,9 +332,11 @@ void VulkanDevice::shutdownPipelines() noexcept
 Result<ShaderHandle> VulkanDevice::createShader(const ShaderDesc &desc)
 {
     if (desc.language != ShaderLanguage::kSpirv)
-        return makeError(ErrorCode::kUnsupported, "createShader: the Vulkan backend only accepts SPIR-V (use createShaderFromGlsl) (" + desc.debugName + ")");
+        return makeError(ErrorCode::kUnsupported,
+                         "createShader: the Vulkan backend only accepts SPIR-V (use createShaderFromGlsl) (" + desc.debugName + ")");
     if (desc.code.empty() || desc.code.size() % 4 != 0)
-        return makeError(ErrorCode::kInvalidArgument, "createShader: SPIR-V code is empty or not a whole number of words (" + desc.debugName + ")");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "createShader: SPIR-V code is empty or not a whole number of words (" + desc.debugName + ")");
     std::vector<std::uint32_t> words(desc.code.size() / 4);
     std::memcpy(words.data(), desc.code.data(), desc.code.size());
     if (words[0] != kSpirvMagic)
@@ -330,6 +344,9 @@ Result<ShaderHandle> VulkanDevice::createShader(const ShaderDesc &desc)
     auto interface = reflectSpirv(words, desc.stage, desc.entryPoint, desc.debugName);
     if (!interface)
         return std::unexpected(interface.error());
+    if (interface->rayQuery && !caps_.rayQuery)
+        return makeError(ErrorCode::kUnsupported,
+                         "createShader: ray queries need Capabilities::rayQuery (DeviceDesc::enableRayQuery) (" + desc.debugName + ")");
 
     auto info = makeStruct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
     info.codeSize = desc.code.size();
@@ -422,9 +439,11 @@ Result<VkPipelineLayout> VulkanDevice::pipelineLayoutFor(const std::array<const 
         for (const DescriptorBinding &b : set->bindings)
             (b.type == BindingType::kUniformBuffer ? dynamicUniform : dynamicStorage) += isBufferDescriptor(b.type) ? b.count : 0;
     }
-    if (dynamicUniform > properties_.limits.maxDescriptorSetUniformBuffersDynamic || dynamicStorage > properties_.limits.maxDescriptorSetStorageBuffersDynamic)
-        return makeError(ErrorCode::kOutOfRange, "pipeline layout: more dynamic uniform (" + std::to_string(dynamicUniform) + ") or storage (" +
-                                                     std::to_string(dynamicStorage) + ") buffer descriptors than the device allows");
+    if (dynamicUniform > properties_.limits.maxDescriptorSetUniformBuffersDynamic ||
+        dynamicStorage > properties_.limits.maxDescriptorSetStorageBuffersDynamic)
+        return makeError(ErrorCode::kOutOfRange, "pipeline layout: more dynamic uniform (" + std::to_string(dynamicUniform) +
+                                                     ") or storage (" + std::to_string(dynamicStorage) +
+                                                     ") buffer descriptors than the device allows");
     const VkPushConstantRange range{pushStages, 0, pushSize};
     auto info = makeStruct<VkPipelineLayoutCreateInfo>(VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO);
     info.setLayoutCount = static_cast<std::uint32_t>(layouts.size());
@@ -442,6 +461,13 @@ Result<VkPipelineLayout> VulkanDevice::pipelineLayoutFor(const std::array<const 
 
 namespace
 {
+// Un étage déclare un tampon de stockage inscriptible (G1342).
+bool writesBuffers(std::span<const ShaderRes *const> shaders)
+{
+    return std::ranges::any_of(shaders, [](const ShaderRes *shader)
+                               { return std::ranges::any_of(shader->interface.descriptors, &ReflectedDescriptor::writable); });
+}
+
 Result<LayoutResult> layoutsFor(VulkanDevice &device, std::span<const ShaderRes *const> shaders, const std::string &name)
 {
     auto groups = mergeInterfaces(shaders, name);
@@ -466,7 +492,8 @@ Result<LayoutResult> layoutsFor(VulkanDevice &device, std::span<const ShaderRes 
         }
     }
     if (out.pushSize > device.capabilities().maxPushConstantSize)
-        return makeError(ErrorCode::kOutOfRange, "pipeline (" + name + "): push constant block larger than Capabilities::maxPushConstantSize");
+        return makeError(ErrorCode::kOutOfRange,
+                         "pipeline (" + name + "): push constant block larger than Capabilities::maxPushConstantSize");
     auto layout = device.pipelineLayoutFor(out.sets, out.pushSize, out.pushStages);
     if (!layout)
         return std::unexpected(layout.error());
@@ -487,7 +514,8 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
     const ShaderRes *vs = shaders_.get(desc.vertex);
     const ShaderRes *fs = shaders_.get(desc.fragment);
     if (vs == nullptr || vs->stage != ShaderStage::kVertex || fs == nullptr || fs->stage != ShaderStage::kFragment)
-        return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: needs a live vertex and a live fragment shader (" + desc.debugName + ")");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "createGraphicsPipeline: needs a live vertex and a live fragment shader (" + desc.debugName + ")");
     if (desc.colorTargets.size() > caps_.maxColorAttachments)
         return makeError(ErrorCode::kOutOfRange, "createGraphicsPipeline: too many color targets (" + desc.debugName + ")");
     for (const ColorTargetState &t : desc.colorTargets)
@@ -495,8 +523,8 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
         if (formatInfo(t.format).bytesPerTexel == 0 || formatInfo(t.format).isDepth())
             return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: invalid color target format (" + desc.debugName + ")");
         if (!formatSupports(t.format, TextureUsage::kRenderTarget))
-            return makeError(ErrorCode::kUnsupported, std::string("createGraphicsPipeline: format ") + toString(t.format) + " cannot be a render target (" +
-                                                          desc.debugName + ")");
+            return makeError(ErrorCode::kUnsupported, std::string("createGraphicsPipeline: format ") + toString(t.format) +
+                                                          " cannot be a render target (" + desc.debugName + ")");
         if (t.blend.enabled && formatInfo(t.format).kind == FormatKind::kUint)
             return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: blending on an integer target (" + desc.debugName + ")");
         if (t.blend.enabled)
@@ -504,16 +532,18 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
             VkFormatProperties props{};
             vkGetPhysicalDeviceFormatProperties(physicalDevice_, vkFormat(t.format), &props);
             if ((props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT) == 0)
-                return makeError(ErrorCode::kUnsupported, std::string("createGraphicsPipeline: format ") + toString(t.format) + " cannot be blended (" +
-                                                              desc.debugName + ")");
+                return makeError(ErrorCode::kUnsupported, std::string("createGraphicsPipeline: format ") + toString(t.format) +
+                                                              " cannot be blended (" + desc.debugName + ")");
         }
         if (!features_.independentBlend && !sameBlend(t, desc.colorTargets.front()))
-            return makeError(ErrorCode::kUnsupported, "createGraphicsPipeline: per-target blending needs independentBlend (" + desc.debugName + ")");
+            return makeError(ErrorCode::kUnsupported,
+                             "createGraphicsPipeline: per-target blending needs independentBlend (" + desc.debugName + ")");
     }
     if (desc.depthFormat != Format::kUndefined && !formatInfo(desc.depthFormat).isDepth())
         return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: depthFormat is not a depth format (" + desc.debugName + ")");
     if (desc.raster.fill == FillMode::kLine && !caps_.wireframe)
-        return makeError(ErrorCode::kUnsupported, "createGraphicsPipeline: FillMode::kLine needs Capabilities::wireframe (" + desc.debugName + ")");
+        return makeError(ErrorCode::kUnsupported,
+                         "createGraphicsPipeline: FillMode::kLine needs Capabilities::wireframe (" + desc.debugName + ")");
 
     PipelineRes res;
     std::vector<VkVertexInputBindingDescription> bindings;
@@ -522,23 +552,28 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
         if (vb.binding >= kMaxVertexBindings)
             return makeError(ErrorCode::kOutOfRange, "createGraphicsPipeline: vertex buffer binding >= 16 (" + desc.debugName + ")");
         if (res.vertexBindingUsed[vb.binding])
-            return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: vertex buffer binding declared twice (" + desc.debugName + ")");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "createGraphicsPipeline: vertex buffer binding declared twice (" + desc.debugName + ")");
         res.vertexBindingUsed[vb.binding] = true;
-        bindings.push_back({vb.binding, vb.stride, vb.stepRate == VertexStepRate::kInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
+        bindings.push_back({vb.binding, vb.stride,
+                            vb.stepRate == VertexStepRate::kInstance ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX});
     }
     std::vector<VkVertexInputAttributeDescription> attributes;
     for (const VertexAttribute &a : desc.vertexAttributes)
     {
         if (a.binding >= kMaxVertexBindings || !res.vertexBindingUsed[a.binding])
-            return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: attribute uses an undeclared vertex buffer binding (" + desc.debugName + ")");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "createGraphicsPipeline: attribute uses an undeclared vertex buffer binding (" + desc.debugName + ")");
         attributes.push_back({a.location, a.binding, toVk(a.format), a.offset});
     }
     // Une entrée du shader de sommets sans attribut n'a pas de valeur définie en Vulkan (OpenGL lit une constante) : refusé.
     for (std::uint32_t location : vs->interface.inputLocations)
     {
-        if (std::none_of(desc.vertexAttributes.begin(), desc.vertexAttributes.end(), [&](const VertexAttribute &a) { return a.location == location; }))
-            return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: vertex shader input location " + std::to_string(location) +
-                                                              " has no vertex attribute (" + desc.debugName + ")");
+        if (std::none_of(desc.vertexAttributes.begin(), desc.vertexAttributes.end(),
+                         [&](const VertexAttribute &a) { return a.location == location; }))
+            return makeError(ErrorCode::kInvalidArgument, "createGraphicsPipeline: vertex shader input location " +
+                                                              std::to_string(location) + " has no vertex attribute (" + desc.debugName +
+                                                              ")");
     }
 
     // « Édition de liens » : chaque entrée du fragment reçoit une sortie du sommet de même emplacement et de même type.
@@ -546,10 +581,10 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
     {
         auto out = std::find_if(vs->interface.stageOutputs.begin(), vs->interface.stageOutputs.end(),
                                 [&](const ShaderInterface::StageVariable &v) { return v.location == in.location; });
-        if (out == vs->interface.stageOutputs.end() || out->baseType != in.baseType || out->vecSize != in.vecSize || out->columns != in.columns ||
-            out->arraySize != in.arraySize)
-            return makeError(ErrorCode::kParse, "link (" + desc.debugName + "): fragment input '" + in.name + "' (location " + std::to_string(in.location) +
-                                                    ") has no vertex output of the same type");
+        if (out == vs->interface.stageOutputs.end() || out->baseType != in.baseType || out->vecSize != in.vecSize ||
+            out->columns != in.columns || out->arraySize != in.arraySize)
+            return makeError(ErrorCode::kParse, "link (" + desc.debugName + "): fragment input '" + in.name + "' (location " +
+                                                    std::to_string(in.location) + ") has no vertex output of the same type");
     }
 
     const ShaderRes *stagesRes[] = {vs, fs};
@@ -652,6 +687,7 @@ Result<PipelineHandle> VulkanDevice::createGraphicsPipeline(const GraphicsPipeli
     setObjectName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(res.pipeline), desc.debugName);
     res.layout = layouts->layout;
     res.compute = false;
+    res.writesBuffers = writesBuffers(stagesRes);
     res.sets = layouts->sets;
     res.pushConstantSize = layouts->pushSize;
     res.pushStages = layouts->pushStages;
@@ -683,6 +719,7 @@ Result<PipelineHandle> VulkanDevice::createComputePipeline(const ComputePipeline
     setObjectName(VK_OBJECT_TYPE_PIPELINE, reinterpret_cast<std::uint64_t>(res.pipeline), desc.debugName);
     res.layout = layouts->layout;
     res.compute = true;
+    res.writesBuffers = writesBuffers(stagesRes);
     res.sets = layouts->sets;
     res.pushConstantSize = layouts->pushSize;
     res.pushStages = layouts->pushStages;
@@ -698,11 +735,11 @@ Result<BindGroupHandle> VulkanDevice::createBindGroup(const BindGroupDesc &desc)
     std::uint32_t seen = 0;
     for (const BindGroupEntry &e : desc.entries)
     {
-        const std::string where = " (bind group " + desc.debugName + ", binding " + std::to_string(e.binding) + ")";
+        const auto where = [&] { return " (bind group " + desc.debugName + ", binding " + std::to_string(e.binding) + ")"; };
         if (e.binding >= kBindingsPerGroup)
-            return makeError(ErrorCode::kOutOfRange, "createBindGroup: binding >= kBindingsPerGroup" + where);
+            return makeError(ErrorCode::kOutOfRange, "createBindGroup: binding >= kBindingsPerGroup" + where());
         if ((seen & (1u << e.binding)) != 0)
-            return makeError(ErrorCode::kAlreadyExists, "createBindGroup: duplicate binding" + where);
+            return makeError(ErrorCode::kAlreadyExists, "createBindGroup: duplicate binding" + where());
         seen |= 1u << e.binding;
         switch (e.type)
         {
@@ -711,31 +748,43 @@ Result<BindGroupHandle> VulkanDevice::createBindGroup(const BindGroupDesc &desc)
             {
                 const BufferRes *b = buffers_.get(e.buffer);
                 if (b == nullptr)
-                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null buffer" + where);
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null buffer" + where());
                 const BufferUsage need = e.type == BindingType::kUniformBuffer ? BufferUsage::kUniform : BufferUsage::kStorage;
                 if (!hasFlag(b->desc.usage, need))
-                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: buffer lacks the Uniform/Storage usage" + where);
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: buffer lacks the Uniform/Storage usage" + where());
                 const std::uint64_t align = e.type == BindingType::kUniformBuffer ? caps_.minUniformAlignment : caps_.minStorageAlignment;
                 if (e.offset % align != 0 || e.offset > b->desc.size || e.size > b->desc.size - e.offset)
-                    return makeError(ErrorCode::kOutOfRange, "createBindGroup: offset misaligned or range exceeds the buffer" + where);
+                    return makeError(ErrorCode::kOutOfRange, "createBindGroup: offset misaligned or range exceeds the buffer" + where());
                 break;
             }
             case BindingType::kSampledTexture:
             {
                 const TextureRes *t = textures_.get(e.texture);
                 if (t == nullptr || samplers_.get(e.sampler) == nullptr)
-                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture/sampler" + where);
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture/sampler" + where());
                 if (!hasFlag(t->desc.usage, TextureUsage::kSampled))
-                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Sampled usage" + where);
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Sampled usage" + where());
                 break;
             }
             case BindingType::kStorageImage:
             {
                 const TextureRes *t = textures_.get(e.texture);
                 if (t == nullptr)
-                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture" + where);
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null texture" + where());
                 if (!hasFlag(t->desc.usage, TextureUsage::kStorage))
-                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Storage usage" + where);
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Storage usage" + where());
+                break;
+            }
+            case BindingType::kAccelerationStructure:
+            {
+                if (!caps_.rayQuery)
+                    return makeError(ErrorCode::kUnsupported,
+                                     "createBindGroup: acceleration structures need Capabilities::rayQuery" + where());
+                const AccelerationStructureRes *a = accelerationStructures_.get(e.accelerationStructure);
+                if (a == nullptr)
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null acceleration structure" + where());
+                if (a->desc.type != AccelerationStructureType::kTopLevel)
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: shaders trace a TLAS, not a BLAS" + where());
                 break;
             }
         }
@@ -764,16 +813,18 @@ Result<std::pair<VkDescriptorSet, VkDescriptorPool>> VulkanDevice::allocateDescr
                 return std::unexpected(fromVk(result, "vkAllocateDescriptorSets").error());
         }
         // Réserve pleine (ou aucune) : une nouvelle. Les anciennes restent ; leurs jeux sont libérés avec leurs groupes.
+        // EXT-03 : des TLAS seulement quand l'extension est active (le type n'existe pas sinon).
         const VkDescriptorPoolSize sizes[] = {
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSetsPerPool * 2},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, kSetsPerPool * 2},
             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSetsPerPool * 4},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSetsPerPool},
+            {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kSetsPerPool / 4},
         };
         auto info = makeStruct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
         info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
         info.maxSets = kSetsPerPool;
-        info.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
+        info.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes)) - (rayQueryEnabled_ ? 0u : 1u);
         info.pPoolSizes = sizes;
         VkDescriptorPool pool = VK_NULL_HANDLE;
         if (auto r = fromVk(vkCreateDescriptorPool(device_, &info, nullptr, &pool), "vkCreateDescriptorPool"); !r)
@@ -801,13 +852,22 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         switch (e.type)
         {
             case BindingType::kUniformBuffer:
-            case BindingType::kStorageBuffer: alive = buffers_.get(e.buffer) != nullptr; break;
-            case BindingType::kSampledTexture: alive = textures_.get(e.texture) != nullptr && samplers_.get(e.sampler) != nullptr; break;
-            case BindingType::kStorageImage: alive = textures_.get(e.texture) != nullptr; break;
+            case BindingType::kStorageBuffer:
+                alive = buffers_.get(e.buffer) != nullptr;
+                break;
+            case BindingType::kSampledTexture:
+                alive = textures_.get(e.texture) != nullptr && samplers_.get(e.sampler) != nullptr;
+                break;
+            case BindingType::kStorageImage:
+                alive = textures_.get(e.texture) != nullptr;
+                break;
+            case BindingType::kAccelerationStructure:
+                alive = accelerationStructures_.get(e.accelerationStructure) != nullptr;
+                break;
         }
         if (!alive)
-            return makeError(ErrorCode::kNotFound, "bind group: a resource of the group (" + group->debugName + ", binding " + std::to_string(e.binding) +
-                                                       ") was destroyed");
+            return makeError(ErrorCode::kNotFound, "bind group: a resource of the group (" + group->debugName + ", binding " +
+                                                       std::to_string(e.binding) + ") was destroyed");
     }
     for (const auto &cached : group->sets)
     {
@@ -823,6 +883,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         VkDescriptorType type;
         VkDescriptorBufferInfo buffer;
         VkDescriptorImageInfo image;
+        VkAccelerationStructureKHR structure;
     };
     std::vector<Write> writes;
     for (const DescriptorBinding &b : layout.bindings)
@@ -830,13 +891,15 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         for (std::uint32_t i = 0; i < b.count; ++i)
         {
             const std::uint32_t binding = b.binding + i;
-            const std::string where = " (bind group " + group->debugName + ", binding " + std::to_string(binding) + ")";
-            auto it = std::find_if(group->entries.begin(), group->entries.end(), [&](const BindGroupEntry &e) { return e.binding == binding; });
+            const auto where = [&] { return " (bind group " + group->debugName + ", binding " + std::to_string(binding) + ")"; };
+            auto it =
+                std::find_if(group->entries.begin(), group->entries.end(), [&](const BindGroupEntry &e) { return e.binding == binding; });
             if (it == group->entries.end())
-                return makeError(ErrorCode::kInvalidArgument, "bind group: the pipeline needs a binding the group does not provide" + where);
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "bind group: the pipeline needs a binding the group does not provide" + where());
             if (it->type != b.type)
-                return makeError(ErrorCode::kInvalidArgument, "bind group: the binding type differs from the shader's" + where);
-            Write w{b.binding, i, toVk(b.type), {}, {}};
+                return makeError(ErrorCode::kInvalidArgument, "bind group: the binding type differs from the shader's" + where());
+            Write w{b.binding, i, toVk(b.type), {}, {}, VK_NULL_HANDLE};
             switch (b.type)
             {
                 case BindingType::kUniformBuffer:
@@ -844,7 +907,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                 {
                     const BufferRes *buffer = buffers_.get(it->buffer);
                     if (buffer == nullptr)
-                        return makeError(ErrorCode::kNotFound, "bind group: a buffer of the group was destroyed" + where);
+                        return makeError(ErrorCode::kNotFound, "bind group: a buffer of the group was destroyed" + where());
                     // Taille 0 : jusqu'à la fin du tampon, décalage dynamique déduit au moment de la liaison (VK_WHOLE_SIZE).
                     w.buffer = {buffer->buffer, it->offset, it->size != 0 ? it->size : VK_WHOLE_SIZE};
                     break;
@@ -854,7 +917,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                     const SamplerRes *sampler = samplers_.get(it->sampler);
                     const TextureRes *texture = textures_.get(it->texture);
                     if (sampler == nullptr || texture == nullptr)
-                        return makeError(ErrorCode::kNotFound, "bind group: a texture or sampler of the group was destroyed" + where);
+                        return makeError(ErrorCode::kNotFound, "bind group: a texture or sampler of the group was destroyed" + where());
                     const VkImageLayout rest = texture->restLayout;
                     auto view = fullView(it->texture);
                     if (!view)
@@ -866,26 +929,43 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                 {
                     const TextureRes *texture = textures_.get(it->texture);
                     if (texture == nullptr)
-                        return makeError(ErrorCode::kNotFound, "bind group: a texture of the group was destroyed" + where);
+                        return makeError(ErrorCode::kNotFound, "bind group: a texture of the group was destroyed" + where());
                     if (it->mipLevel >= texture->levels)
-                        return makeError(ErrorCode::kOutOfRange, "bind group: storage image mip level out of range" + where);
+                        return makeError(ErrorCode::kOutOfRange, "bind group: storage image mip level out of range" + where());
                     ImageViewKey key;
                     key.baseMip = it->mipLevel;
                     key.mipCount = 1;
                     key.layerCount = texture->desc.dimension == TextureDimension::k3D ? 1 : texture->layers;
                     switch (texture->desc.dimension)
                     {
-                        case TextureDimension::k2D: key.type = VK_IMAGE_VIEW_TYPE_2D; break;
-                        case TextureDimension::k2DArray: key.type = VK_IMAGE_VIEW_TYPE_2D_ARRAY; break;
+                        case TextureDimension::k2D:
+                            key.type = VK_IMAGE_VIEW_TYPE_2D;
+                            break;
+                        case TextureDimension::k2DArray:
+                            key.type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+                            break;
                         // imageCube côté shader (comme une liaison « layered » d'OpenGL) : une vue 2D_ARRAY y est refusée
                         // (VUID-vkCmdDispatch-viewType-07752).
-                        case TextureDimension::kCube: key.type = VK_IMAGE_VIEW_TYPE_CUBE; break;
-                        case TextureDimension::k3D: key.type = VK_IMAGE_VIEW_TYPE_3D; break;
+                        case TextureDimension::kCube:
+                            key.type = VK_IMAGE_VIEW_TYPE_CUBE;
+                            break;
+                        case TextureDimension::k3D:
+                            key.type = VK_IMAGE_VIEW_TYPE_3D;
+                            break;
                     }
                     auto view = imageView(it->texture, key);
                     if (!view)
                         return std::unexpected(view.error());
                     w.image = {VK_NULL_HANDLE, *view, VK_IMAGE_LAYOUT_GENERAL};
+                    break;
+                }
+                case BindingType::kAccelerationStructure:
+                {
+                    const AccelerationStructureRes *a = accelerationStructures_.get(it->accelerationStructure);
+                    if (a == nullptr)
+                        return makeError(ErrorCode::kNotFound,
+                                         "bind group: an acceleration structure of the group was destroyed" + where());
+                    w.structure = a->structure;
                     break;
                 }
             }
@@ -898,6 +978,8 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         return std::unexpected(allocated.error());
     std::vector<VkWriteDescriptorSet> vkWrites;
     vkWrites.reserve(writes.size());
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> structureWrites;
+    structureWrites.reserve(writes.size()); // adresses stables : pointées par les pNext
     for (const Write &w : writes)
     {
         auto write = makeStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
@@ -908,6 +990,14 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         write.descriptorType = w.type;
         if (w.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || w.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
             write.pBufferInfo = &w.buffer;
+        else if (w.type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
+        {
+            auto &structureWrite = structureWrites.emplace_back(makeStruct<VkWriteDescriptorSetAccelerationStructureKHR>(
+                VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR));
+            structureWrite.accelerationStructureCount = 1;
+            structureWrite.pAccelerationStructures = &w.structure;
+            write.pNext = &structureWrite;
+        }
         else
             write.pImageInfo = &w.image;
         vkWrites.push_back(write);

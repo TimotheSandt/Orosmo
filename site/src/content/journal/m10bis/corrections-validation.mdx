@@ -1,0 +1,689 @@
+---
+title: "M10 bis · Corrections après la validation"
+description: "Après l'essai du jalon M10 bis par l'auteur : vingt PR de correction vers dev. Plantage Vulkan de la scène lighting, reflets plus propres, effets de caméra dans l'API simple, LOD des modèles animés, copie de texture, thèmes, navigation, dossiers en snake_case, CI plus stricte."
+jalon: M10 bis
+lot: Corrections
+libelle: "Corrections · Après la validation"
+ordre: 22
+etat: fusionné
+maj: 2026-12-24
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import ssrAvant from '../../../assets/journal/m10bis/corrections-ssr-avant.webp';
+import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp';
+import Figure from '../../../components/journal/Figure.astro';
+import taauStable from '../../../assets/journal/m10bis/corrections-taau-stable.webp';
+import panneau from '../../../assets/journal/m10bis/corrections-panneau-lighting.webp';
+
+Le jalon M10 bis est passé dans `dev` (PR #159). L'auteur l'a essayé, puis a répondu aux questions ouvertes (A157 point 7,
+A159 à A162, dans `docs/QUESTIONS.md`). Chaque réponse qui demandait un changement a donné une petite PR `fix/M10bis-*`
+vers `dev` : vingt en tout, de #161 à #180. Ce lot (`docs/M10bis-etats-corrections`) reporte leurs effets dans la
+checklist, `docs/STATUS.md`, le brouillon de la version `v0.10.0` et ce journal.
+
+Rien ne change l'image d'un programme qui n'active pas les nouveautés, sauf la correction des réflexions écran
+(*screen-space reflections*, SSR), qui change le reflet quand les réflexions sont allumées, et quatre réglages choisis par l'auteur après les
+mesures : lumières sans ombre à demi-résolution, TAA qui lit la profondeur de la scène, écrêtage plus stable du TAA et du TAAU (`stableClip`), SMAA qui
+corrige l'image finale sur place.
+
+Le coût de chaque effet est dans la documentation, avant et après les optimisations. Le point de départ (`e3faee37`, après la PR #192) a déjà la
+demi-résolution des ombres et de l'éclairage global : [Coût des effets](/guides/rendu-3d/cout-des-effets/).
+
+## Ce qui change
+
+### Bogues trouvés en essayant la démo
+
+- **Plantage sous Vulkan dans `--scene lighting`** (#170). Touche 6 (éclairage global éteint) : l'image échouait avec
+  « the pipeline needs a binding the group does not provide ». Les formes de l'API simple gardaient un programme compilé
+  avec l'éclairage global, alors que ses ressources n'étaient plus liées. Maintenant, quand les définitions de la scène
+  changent, chaque forme reprend le bon programme (`Application::followSceneDefines`). OpenGL fait aussi la même
+  vérification que Vulkan : avant, il lisait sans rien dire ce qui restait lié.
+- **Reflets en marches d'escalier et reflets faux** (#174). Le rayon de la SSR s'arrêtait sur la face avant d'un objet au
+  lieu de passer derrière. Une deuxième pyramide de profondeur, la plus lointaine (*Hi-Z min-max*), le laisse passer.
+  Un impact trop enfoncé dans un objet s'efface au lieu de donner un reflet faux. Un cône de lecture adoucit le reflet
+  selon la rugosité. Voir l'image plus bas.
+- **Caméra libre dans la scène `lighting`** (#173) : ZQSD, Espace et Maj, clic droit pour tourner, `R` remet la vue de
+  départ. Sans entrée (captures, tests), la caméra ne bouge pas.
+- **Ombre d'un objet lumineux** (#169). L'auteur trouvait que l'ombre d'un objet qui fait de la lumière restait sombre.
+  Mesure faite : le rendu est juste. L'objet éclaire son ombre autant qu'avec le soleil éteint ; l'ombre reste visible
+  parce que le soleil apporte bien plus de lumière que la lueur. Un test le garde.
+
+### Ce que l'auteur a demandé
+
+- **Effets de caméra dans l'API simple** (#177) : profondeur de champ (*depth of field*), flou de mouvement
+  (*motion blur*), résolution dynamique et mise à l'échelle (*upscaling*). Ils restent éteints par défaut.
+
+  ```cpp
+  game.setDepthOfField(4.0f)        // mise au point à 4 m, ouverture f/2.8
+      .setMotionBlur(0.5f)
+      .setUpscaler(Upscaler::Fsr1, 0.67f);
+  ```
+
+  Les mêmes réglages existent en options : `--dof 4,2.8`, `--motion-blur 0.5`, `--dynamic-resolution 16`, `--upscale fsr1`,
+  `--render-scale 0.67`.
+- **Niveaux de détail des modèles animés** (*LOD*, #167, nouvelle ligne ANIM-07). Un niveau réduit joue la même animation
+  que le modèle complet, de deux façons : il a ses propres clips de mêmes noms, étirés à la même durée ; ou il reprend les
+  clips du modèle sur ses os de mêmes noms. Au changement de niveau, l'animation continue sans saut. Les foules ont aussi
+  leurs niveaux (`SceneRenderSystem::setCrowdLod`).
+- **Copie de texture à texture** dans le RHI (#165) : `CommandEncoder::copyTexture`, sous OpenGL et Vulkan (niveaux de mip,
+  couches, faces de cube, tranches 3D). En l'écrivant, un bogue de disposition d'image Vulkan est apparu, corrigé à part
+  (#172).
+- **Rapport de performance dans l'API simple** (#163) : `game.setPerfReport("perf.json")`.
+- **`orosmo init -C <dossier>`** (#161) : crée le projet ailleurs que dans le dossier courant, comme `git -C`.
+- **Thèmes** (#164) : les quatre dernières tailles écrites en dur dans les widgets (largeur d'un champ de texte, taille
+  d'un graphique, pas de la molette, décalage de l'infobulle) viennent maintenant du thème JSON. Les valeurs par défaut
+  sont les anciennes : rien ne bouge à l'écran.
+- **Navigation au clavier** (#166) : une zone qui défile (`ScrollView`) suit le widget qui prend le focus, du minimum
+  nécessaire, comme `scrollIntoView` du web.
+- **Vues de debug** (#176) : `--debug-view cascades` teinte chaque pixel selon la cascade d'ombre qui l'ombre ;
+  `--debug-view clusters` montre le nombre de lumières par cluster en carte de chaleur (*heatmap*).
+- **Éclairage cuit lu en version finale** (#168) : une cuisson faite pendant le développement, sur les fichiers sources,
+  est maintenant lue par la version finale, qui charge des `.asset` compilés.
+- **Dossiers en snake_case** (#171) : `src/ThirdParty/` devient `src/third_party/`, et les dossiers de la démo suivent.
+
+### Tests et CI
+
+- **Tests plus complets** (#179) : les sorties auxiliaires (*AOV*) rugosité, métal et émission sont lues au pixel ; le
+  rendu vers 8 cibles (*MRT*) est testé sous Vulkan aussi ; trois images de référence de plus dans `make demo-capture`,
+  dont la scène `lighting`.
+- **CI plus stricte** (#162, #175, #180) : le job clang de Linux devient bloquant ; la comparaison à l'image de référence et
+  la parité Vulkan / OpenGL aussi ; un contrôle du formatage est ajouté, seulement consultatif pour l'instant ; GCC 16 de
+  MinGW compile les tests ; les PR de documentation seule ne restent plus bloquées.
+
+## Les reflets en images
+
+Extrait agrandi trois fois de la scène `lighting` (Vulkan, 1280 × 720), sous la boule bleue : son reflet sur le sol brillant.
+Glissez le séparateur pour comparer.
+
+<Comparaison
+  avant={ssrAvant}
+  apres={ssrApres}
+  altAvant="Le reflet de la boule bleue sur le sol : traînées verticales et marches d'escalier sur ses bords et sous la boule de verre."
+  altApres="Le même reflet : bords lisses, sans traînées verticales ; le reflet de la boule de verre est propre."
+  avantNom="SSR avant"
+  apresNom="SSR corrigée"
+>
+  Réflexions écran avant et après la correction #174, même caméra (Vulkan, extrait agrandi trois fois).
+</Comparaison>
+
+Ce que la SSR ne peut pas faire reste vrai : elle ne reflète que ce qui est à l'écran. Le dessous de la boule n'est
+jamais vu par la caméra ; il vient du repli sur l'éclairage par environnement (G1298).
+
+## Le panneau de performances dans la scène `lighting`
+
+L'auteur trouvait la scène `lighting` lente et a demandé d'y voir les FPS et toutes les mesures. Elle a maintenant le même
+panneau de performances (*performance HUD*) que la cour : `--hud`, `Ctrl+F` pour changer de niveau, `--ui off` pour le
+retirer. Comme la scène est jouée par l'API simple, certaines lignes sont les siennes : le temps de mise à jour et de dessin,
+le temps GPU de chaque passe (les plus chères d'abord), ce qui borne l'image (GPU, vsync ou CPU, estimé), le build, les appels
+de dessin, les lumières, l'état de l'éclairage global et les effets allumés. Le panneau n'apparaît jamais dans une capture, une
+cuisson ou un `--perf-report` : les images de référence et les mesures ne changent pas.
+
+<Figure
+  src={panneau}
+  alt="La scène lighting sous Vulkan, avec en haut à gauche le panneau de performances : FPS, temps de l'image, temps GPU des passes (scene 15,27 ms en tête), limite, appels de dessin, lumières et éclairage global, périphérique, résolution, effets, mémoire ; en bas à droite les courbes des temps CPU et GPU."
+>
+  Le panneau au niveau `graph`, rendu sans fenêtre par le test « lighting HUD » (Vulkan, 1280 × 720, binaire release,
+  éclairage global encore en convergence).
+</Figure>
+
+Pourquoi la scène paraissait lente, mesuré sur la même machine (Intel Arc intégré, Mesa 26.1.6, 1280 × 720, tous les effets
+allumés) :
+
+| Binaire et API | Temps d'image | FPS | Travail CPU |
+| --- | ---: | ---: | ---: |
+| debug, Vulkan | 54,9 ms | 18 | 54 ms |
+| debug, Vulkan, couches de validation coupées | 16,4 ms | 61 | 6,0 ms |
+| release, Vulkan | 16,5 ms | 61 | 4,6 ms |
+| release, OpenGL | 19,5 ms | 51 | 11,3 ms |
+
+Trois causes. Le binaire debug demande les couches de validation Vulkan ; installées, comme ici, elles coûtent environ 50 ms
+de CPU par image. La
+vsync est allumée par défaut, et sur ce bureau (COSMIC sous Wayland) elle bloque tous les programmes vers 30 FPS. Enfin, la
+passe `scene` prend 10 à 12 ms de GPU sur cette puce intégrée : environ 60 FPS au mieux. Pour mesurer, prendre le binaire
+release et `--vsync off`.
+
+## La scène `lighting` deux fois plus rapide
+
+Le panneau a servi tout de suite : l'auteur lisait 16 FPS avec tous les effets, 50 sans aucun. Deux causes, deux corrections.
+
+**Le shader de la scène était trop cher.** Il prenait environ 80 % du temps GPU. Quatre changements :
+
+- les lumières de surface (*area lights*) calculaient seize sommets et un arc cosinus par arête pour chaque pixel ; les sommets
+  sont maintenant tournés un par un, et une formule rationnelle remplace l'arc cosinus ;
+- une lumière qui tourne le dos au pixel, ou qui n'apporte rien, ne fait plus lire son ombre ;
+- les échantillons de la pénombre variable (PCSS) tournent par petites rotations, sans cosinus ni sinus à chaque fois ;
+- la scène dessine d'abord sa profondeur (*depth prepass*) : seul l'objet visible est éclairé.
+
+**La validation de synchronisation coûtait environ 15 ms de CPU par image en debug.** La démo la coupe maintenant en fenêtre ;
+les captures, les tests et la CI la gardent, et la validation de base reste partout.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1920 × 1080" methode="--gpu-timings on, sans fenêtre, binaire release, tous les effets, médiane de trois lancements entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-15">
+
+| Temps GPU | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Vulkan, passe de scène | 35,6 | 10,8 |
+| Vulkan, total des passes | 44,3 | 18,5 |
+| OpenGL, passe de scène | 38,2 | 12,3 |
+| OpenGL, total des passes | 49,1 | 22,6 |
+
+</Mesures>
+
+Dans la vraie fenêtre de l'auteur (1430 × 1683 pixels, debug, Vulkan, sans vsync), on passe de 16 à 19 FPS à 34 à 39. La touche
+**8** allume la résolution dynamique (*dynamic resolution*) : la scène est rendue plus petite puis agrandie par FSR 1, et le
+binaire release tient 60 FPS. L'image devient un peu plus douce.
+
+L'image ne change presque pas : 59 pixels sur deux millions diffèrent de plus d'un niveau, tous sur le contour de la boule de verre.
+Comparée à un calcul en double précision, la nouvelle formule est la plus juste des deux : l'ancienne bornait un cosinus.
+Ce portable limite aussi son GPU : il tourne vers 900 à 1100 MHz sur 2250 pendant la scène, à cause de sa limite de puissance.
+
+### Ce que coûte chaque effet, tout seul
+
+L'auteur trouvait encore 25 FPS en release et a demandé un tableau effet par effet. `tools/lighting_costs.py --isolated` allume
+maintenant un seul effet à la fois (`--glass off` retire aussi la boule de verre).
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile de 300 images, meilleur de deux tours entrelacés ; bruit jusqu'à 0,9 ms" source="docs/PERF_BUDGETS.md, 2026-12-21">
+
+| Effet seul, temps GPU ajouté | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Objets lumineux qui éclairent | 4,0 | 3,3 |
+| Éclairage global | 3,5 | 3,1 |
+| Lumières de surface | 2,3 | 0,5 |
+| Ombres de la lampe | 0,9 | 0,9 |
+| Tout allumé (total) | 19,8 | 18,1 |
+
+</Mesures>
+
+Une lampe assez loin est maintenant intégrée avec sept points au lieu de ses quatre ou seize arêtes. L'éclairage
+global ne relit plus huit fois la description de sa grille. L'image change d'un niveau sur 255 au plus.
+
+Le reste ne vient plus d'un calcul de trop : le pilote ne compile ce gros shader qu'en SIMD8 (G1311). La scène allume donc d'office
+la **résolution dynamique** quand on la joue en fenêtre : 36 images par seconde avant, 71 à 74 après, à la taille de fenêtre de
+l'auteur. La touche **8** l'éteint pour juger l'image en pleine résolution.
+
+## Éclairage global à demi-résolution
+
+L'éclairage global varie lentement d'un pixel à l'autre. Une passe le calcule maintenant pour **un pixel sur quatre**, avant la scène, puis
+chaque pixel l'agrandit en suivant sa surface (*half resolution*). Au bord d'un objet ou dans un angle, les voisins ne sont pas sur la
+même surface : là, environ 3 % des pixels, le calcul reste entier.
+
+Dans la scène `lighting`, neuf pixels sur 2,4 millions changent de plus d'un niveau sur 255. Le GPU passe de 20,6 à 18,6 ms par image.
+L'effet est éteint par défaut (`game.setGlobalIlluminationHalfResolution(true)`), et allumé dans cette scène (`--half-gi off` pour
+comparer).
+
+## Ombres à demi-résolution
+
+Même idée pour les ombres, quatre lumières au plus. Là où les quatre voisins se contredisent franchement, l'ombre a un bord net : le
+calcul reste entier, sinon ce bord s'étalerait d'un pixel. Les pénombres, elles, ont un grain un peu plus gros : 0,04 % des pixels
+changent de plus de 8 niveaux sur 255.
+
+Avec l'éclairage global, le GPU passe de 20,6 à **16,2 ms** par image, et la scène de 39 à 48 images par seconde en pleine résolution, à la
+taille de fenêtre de l'auteur. Éteint par défaut (`game.setShadowHalfResolution(true)`), allumé dans cette scène (`--half-shadows off`
+pour comparer).
+
+En option, les **bords rapides** (`game.setHalfResolutionEdges(HalfResolutionEdges::Fast)`, `--half-exact-edges off`) retirent tout calcul
+entier du shader : environ 52 images par seconde, avec de petites marches sur les ombres fines. Les contours propres restent le défaut.
+
+## Lire les ombres deux fois plus vite
+
+Une ombre douce se calcule en deux temps : chercher ce qui cache la lumière, puis flouter le bord. Le shader écrivait ce calcul une fois, mais
+le compilateur de la carte graphique le **recopiait à chaque endroit qui l'appelait** (*inlining*) : cascade, fondu, ombre dédiée,
+projecteur, face de cube… soit 62 boucles au lieu de six. Le moteur prépare maintenant toutes les images d'ombre d'une lumière sous
+la même forme, et le shader les parcourt dans une seule boucle avec un seul filtre. Le programme, cinq fois plus court, traite 16 pixels à
+la fois au lieu de 8 : la passe des ombres à demi-résolution passe de 1,3 à 0,6 ms.
+
+Autre gain : dans l'API simple, une lumière dont l'ombre n'a pas changé garde son image au lieu de la redessiner. Au total, le GPU travaille environ 9 %
+de moins par image dans la scène `lighting`. Quatre-vingt-un pixels sur 2,4 millions changent de plus d'un niveau sur 255, dans les pénombres.
+
+## La lumière rebondie se stabilise cinq à neuf fois plus vite
+
+Au lancement ou après un changement de lumière, les sondes (*light probes*) se recapturent petit à petit, puis s'endorment. Chaque
+capture gardait 85 % de l'ancienne valeur, pour étaler le changement ; ce mélange freinait aussi les rebonds, et il fallait 72 captures par
+sonde. Maintenant le changement se fond en sept captures, du même pas au départ, puis les captures suivantes sont prises telles quelles :
+14 captures après un changement, 8 pour une grille neuve.
+
+Essai : la lampe et le néon de la scène `lighting` éteints d'un coup. Leur lumière directe disparaît aussitôt ; ce tableau suit la lumière
+rebondie, en écart moyen à l'image finale, sur 255.
+
+| Images après l'extinction | Avant | Maintenant |
+| ---: | ---: | ---: |
+| 30 | 2,49 | 2,44 |
+| 60 | 2,35 | 2,27 |
+| 120 | 2,06 | 1,90 |
+| 378 | 1,34 | 0,78 |
+| 756 | 0,76 | **0** |
+| 3 890 | 0 | 0 |
+
+Le début se ressemble, sans saut nouveau ; c'est la traîne qui disparaît. L'image finale est la même (1/255 au plus). Au lancement, la scène
+est stable après 432 images au lieu de 3 890.
+
+Lire les sondes coûte aussi moins cher à chaque image : 0,37 ms au lieu de 0,62. Une division entière, refaite pour chacune des huit sondes
+autour d'un point, prenait un tiers de cette passe.
+
+## Réflexions écran deux fois moins chères
+
+Les réflexions écran (*screen-space reflections*) relisaient et réécrivaient toute l'image, alors que seuls le sol, la boule bleue et la
+boule de verre reflètent : un cinquième des pixels. Elles ne parcourent plus que les carrés de l'image où quelque chose peut refléter. La
+boucle qui suit chaque rayon, elle, ne fait plus aucune division.
+
+Dans la scène `lighting`, les réflexions passent de 3,7 à **1,9 ms** et l'ensemble des passes du GPU coûte 7 % de moins. L'image ne
+change pas : 65 pixels isolés sur 2,4 millions bougent de plus d'un niveau sur 255.
+
+En option, les **rayons guides** (`SsrSettings::guideSpacing`) : un rayon complet tous les quatre pixels, les autres partent juste avant le
+point que leurs voisins ont touché. Encore 11 % de moins sur les réflexions, au risque de perdre un objet très fin dans un reflet. Éteints
+par défaut.
+
+**Moins de reflets manquants.** Un rayon a droit à 64 étapes. Le long d'une arête verticale, comme le socle de la boule de verre, 7 % des rayons les
+épuisaient sans rien toucher, et le reflet avait des colonnes vides. Le rayon avance maintenant tout droit jusqu'au premier endroit où quelque
+chose peut l'arrêter, et n'essaie plus deux fois la même case. Avec cent miroirs, 64 pixels s'écartent d'une image calculée avec huit fois plus
+d'étapes, au lieu de 400, pour 0,07 ms de plus.
+
+## Un verre qui ne calcule que ce qui se voit
+
+La boule de verre couvre un cinquantième de l'image et coûtait un vingtième du temps du GPU. Un verre laisse passer la lumière, il ne la
+diffuse pas : une lampe n'y compte que là où elle se reflète, en un petit point brillant. Le shader faisait pourtant tout l'éclairage
+d'un mur : sondes, ombres, lampes, pour multiplier le résultat par zéro.
+
+Le verre calcule maintenant d'abord ce qui se voit à travers lui. Une lumière qui vaut moins d'un quatre-millième de cette couleur n'a pas
+droit à son ombre, et une lampe loin du reflet est sautée. La passe coûte trois fois moins, et l'image est la même.
+
+## Moins d'images intermédiaires pour les réflexions
+
+Pour que le sol reflète la pièce, la scène écrivait quatre images de travail en plus de la couleur : orientation des surfaces, matériau,
+profondeur, couleur de base (*G-buffer*). Trois ne servaient qu'aux pixels qui reflètent, un sur cinq. Il en reste deux : l'orientation, et
+une image qui dit d'un coup combien et avec quelle netteté chaque surface reflète. La profondeur, elle, existait déjà : les réflexions
+lisent maintenant celle de la scène.
+
+Suivre un rayon réfléchi, c'est lire une carte grossière de la pièce tant qu'il est loin de tout, puis la profondeur exacte quand il approche
+d'un objet. Le GPU suit seize rayons à la fois, au même pas : dès qu'un seul lisait la profondeur exacte, les quinze autres attendaient. Ils
+lisent maintenant la carte ensemble, puis la profondeur ensemble.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, pleine résolution, 10e centile de 300 images, cinq tours, ordre inversé d'un tour à l'autre" source="docs/PERF_BUDGETS.md, 2026-12-22">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Boule de verre | 0,42 | 0,15 |
+| Pré-passe de profondeur | 0,34 | 0,27 |
+| Suivi des rayons réfléchis | 1,04 | 0,96 |
+| Total des passes | 6,9 | 6,5 |
+
+</Mesures>
+
+L'image ne change pas : 1/255 d'écart au plus.
+
+## Un flou qui ne calcule que ce qui est flou
+
+La profondeur de champ (*depth of field*) lisait 48 points autour de chaque pixel, même là où l'image est nette, et même au milieu d'un ciel
+uni où les 48 points ont la même couleur. L'image est maintenant découpée en tuiles de 16 pixels. Une tuile nette n'est ni floutée ni réécrite ;
+une tuile dont tout le voisinage a la même couleur garde sa couleur ; le reste est flouté comme avant.
+
+Le flou de mouvement (*motion blur*) suit la même idée : quand la caméra ne bouge pas, seuls les carrés de l'image où un objet se déplace
+sont recalculés. Quand elle bouge, tout bouge souvent ensemble : le calcul le reconnaît, et lit alors trois fois moins de choses.
+
+L'exposition automatique (*auto exposure*), elle, comptait la lumière de chaque pixel pour régler la luminosité de l'image, comme l'œil
+s'habitue à une pièce sombre. Un pixel sur vingt-cinq suffit : l'exposition trouvée est la même à 0,01 % près dans les scènes mesurées. Les pixels lus changent
+de place d'un carré à l'autre, sinon des rayures régulières pourraient être toutes comptées, ou toutes oubliées.
+
+Enfin, l'étalonnage des couleurs (*color grading*) et le vignettage ne demandent plus chacun une passe sur toute l'image : le tonemapping, qui
+passe déjà sur chaque pixel, les applique au passage.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, tours entrelacés, ramenés à la même fréquence du GPU ; temps ajouté à l'image par l'effet" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU de l'effet | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Profondeur de champ | 1,62 | 0,81 |
+| Exposition automatique | 1,35 | 0,07 |
+| Flou de mouvement, caméra immobile | 0,33 | 0,14 |
+| Flou de mouvement, caméra qui tourne | 1,76 | 1,08 |
+| Étalonnage et vignettage | 0,39 | 0,06 |
+| Image entière avec les cinq effets et le bloom | 5,15 | 2,42 |
+
+</Mesures>
+
+L'image ne change pas : 1/255 d'écart au plus. Une scène très texturée gagne moins sur la profondeur de champ (1,61 → 1,04 ms avec mille petits cubes de couleurs), puisque peu de ses
+tuiles sont unies.
+
+## Moins de travail pour le processeur
+
+En debug, le processeur limitait la scène `lighting`, pas le GPU. Un profil a montré une cause inattendue : pour chaque commande,
+le moteur préparait le texte d'un message d'erreur, même quand tout allait bien. Environ 65 000 petites allocations par image. Le texte
+n'est maintenant écrit que si la vérification échoue.
+
+Trois autres changements vont dans le même sens :
+
+- une liaison (*binding*) déjà faite n'est plus envoyée au pilote une seconde fois ;
+- une sonde d'éclairage regarde dans six directions : chaque vue ne dessine plus que les objets qu'elle peut voir ;
+- les groupes de ressources et le graphe de passes sont gardés d'une image à l'autre, post-traitements compris.
+
+Par image, les appels Vulkan passent de 6 600 à 1 820. En debug, le processeur exécute 4,5 fois moins d'instructions. En release, c'est
+le GPU qui fixe la cadence : ce travail y change peu de chose. L'image est la même, à l'octet près.
+
+## Des lampes trois fois moins chères
+
+Dans la scène `lighting`, le néon, le disque et le cube qui luit coûtaient à eux seuls les deux tiers de la passe de scène. Chaque pixel
+parcourait six lumières pour le cube, une par face, même celles qui lui tournent le dos. Le moteur les réunit maintenant en une seule, et le
+shader ne calcule que les faces visibles.
+
+De loin, une lampe n'a plus besoin de ses bords exacts : un petit développement mathématique autour de son centre (*Taylor expansion*)
+suffit, sans racine ni boucle. De près, le calcul exact reste.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, pleine résolution, 10e centile de 300 images, médiane de trois tours entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-22">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Lampes de la scène (néon, disque, cube) | 4,1 | 1,4 |
+| Passe de scène | 5,9 | 3,2 |
+| Total des passes | 15,3 | 12,4 |
+
+</Mesures>
+
+L'image ne change pas à l'œil : 12 pixels sur 2,4 millions bougent de plus d'un niveau sur 255, au bord de la boule de verre.
+
+## Les lampes à demi-résolution
+
+La lumière d'un néon ou d'un disque change lentement d'un pixel à l'autre, comme la lumière rebondie. Elle peut donc, elle aussi, se calculer
+pour **un pixel sur quatre** avant la scène, puis s'agrandir en suivant les surfaces (*half resolution*). Le calcul reste entier aux bords des
+objets et au pied d'une lampe posée sur un meuble, où la lumière tourne trop vite.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, pleine résolution ; passes sans fenêtre : 10e centile de 300 images, médiane de trois tours ; en fenêtre : image médiane, trois lancements entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-22">
+
+| Scène `lighting` | Lampes par pixel | Lampes à demi-résolution |
+| --- | ---: | ---: |
+| Passe de scène (ms) | 3,5 | 1,8 |
+| Passe des lampes (ms) | | 0,5 |
+| Total des passes (ms) | 8,6 | 7,0 |
+| Images par seconde en fenêtre | 128 | 163 |
+
+</Mesures>
+
+Les passes et les images par seconde viennent de deux séries prises à deux moments : le portable ne laissait pas la même fréquence au GPU,
+chaque ligne se compare de gauche à droite seulement.
+
+Dix pixels sur 2,4 millions changent de plus d'un niveau sur 255, deux au plus. C'est allumé par défaut
+(`game.setAreaLightHalfResolution(false)` pour l'éteindre ; `--half-area-lights off` pour comparer dans cette scène).
+
+Une lampe qui projette une ombre reste calculée pour chaque pixel, mais elle ne ralentit plus les autres : avant, une seule lampe ombrée
+ramenait toutes les lampes dans la boucle la plus lente du shader.
+
+## Un anticrénelage moins cher
+
+Quatre techniques lissent les bords en escalier (*anti-aliasing*) ou agrandissent une image rendue plus petite. Aucune ne change de recette,
+toutes font moins de travail :
+
+- **TAA** : il mélange l'image avec les précédentes, qu'il doit donc garder. Il écrivait son résultat, puis le recopiait pour les effets
+  suivants. Ils lisent maintenant directement l'image gardée. Ce qu'il retient de chaque pixel prend aussi deux fois moins de place.
+- **TAAU** : le même principe, à la taille de l'écran. Son programme gardait trop de valeurs à la fois pour que la carte Intel traite seize
+  pixels ensemble (*SIMD16*) ; elle n'en traitait que huit. Relire neuf pixels dans un cas rare, au lieu de les garder tout le temps,
+  suffit à débloquer les seize.
+- **SMAA** : après avoir cherché les bords, il parcourait et réécrivait l'image entière. Il ne touche plus qu'aux carrés de 32 pixels qui
+  ont un bord : un sur dix dans la scène de mesure.
+- **FXAA et SMAA**, quand ils passent en dernier, écrivent droit dans l'image affichée : une copie plein écran de moins.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre ; 10e centile de 80 images, médiane de trois ou quatre tours en ordre alterné, temps ramenés à la même fréquence du GPU par deux passes témoins" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| TAA, copie comprise | 1,48 | 1,05 |
+| SMAA | 0,59 | 0,46 |
+
+</Mesures>
+
+L'agrandissement TAAU, lui, prend 39 % de temps en moins. Dans la démo, tout effet qui passe en dernier fait gagner 0,2 ms de plus, sans la
+copie finale.
+
+L'image est identique à l'octet pour SMAA, FXAA et FSR 1, et à quelques pixels près pour le TAA et le TAAU.
+
+Le TAA lit aussi la profondeur de la scène au lieu d'en demander une deuxième (`TaaSettings::sceneDepth`) : environ 0,1 ms de moins par image. Il
+voit maintenant les personnages d'une foule à leur vraie place, et des pixels faux disparaissent autour d'eux.
+
+## Des effets d'image qui se passent le relais
+
+Les effets d'image se suivent : anticrénelage, profondeur de champ, bloom, conversion pour l'écran (*tonemapping*), agrandissement. Chacun est déjà
+allégé ; restait ce qui se perd entre deux.
+
+- **FSR 1** : pour agrandir l'image, il lit douze pixels et cherche la direction du contour. Sur un mur uni ou un dégradé doux, il n'y a pas de
+  contour. Son résultat ne peut de toute façon pas sortir des quatre pixels les plus proches : s'ils sont presque égaux, le programme s'arrête là.
+- **SMAA** : il réécrivait tout l'écran pour ne changer que les bords. L'effet d'avant écrit maintenant l'image affichée, et le
+  SMAA y corrige les seuls carrés qui ont un bord.
+- **TAA** : le moteur garde son plan de travail (*render graph*) d'une image à l'autre, sauf si un effet l'en empêche. Le TAA, avec ses deux
+  images gardées qui alternent, l'en empêchait. Tous les effets allumés, le processeur exécute 14 % d'instructions en moins par image.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, médiane de deux ou trois tours en ordre alterné, temps ramenés à la même fréquence du GPU par la passe de scène ; portable partagé avec d'autres calculs" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| FSR 1, agrandissement à 67 % | 0,99 | 0,49 |
+| SMAA, ses passes (GPU ralenti) | 0,96 | 0,74 |
+
+</Mesures>
+
+Le gain de FSR 1 dépend de l'image : moitié dans la cour de la démo, un quart dans la vallée, et une perte de 11 % si rien n'est uni.
+L'image ne change pas de plus d'un niveau sur 255. Avec le SMAA, un bord dont le contraste tombe juste au seuil peut être lissé ou non.
+
+**Un défaut ancien, trouvé en route.** Le TAA et le TAAU comparent l'image gardée aux neuf pixels voisins de l'image en cours, et la ramènent entre
+leurs couleurs si elle en sort. Près d'un bord gris, la teinte ne varie pas du tout : le simple arrondi de l'image gardée suffisait à la faire
+« sortir », et une partie du lissage était perdue. Avec une petite marge, les bords sont plus proches d'une image calculée seize fois plus
+finement, et l'effet coûte moins cher : 7 à 17 % de moins pour le TAA, 11 à 23 % pour le TAAU, selon la scène.
+
+<Figure
+  src={taauStable}
+  alt="Trois vues agrandies du même toit et du même sapin de la vallée. À gauche, le bord droit du sapin est coupé de points clairs ; au milieu, il est continu ; à droite, la référence, continue aussi."
+>
+  Vallée de la démo, TAAU à 67 %, agrandie six fois : avant, avec `stableClip`, référence calculée seize fois plus finement.
+</Figure>
+
+C'est maintenant le réglage par défaut (`TaaSettings::stableClip`, `TaauSettings::stableClip`). `--taa-stable-clip off` montre l'ancien dans la démo.
+
+## Des ombres de contact qui ne cherchent que là où il y a un contact
+
+L'ombre de contact (*contact shadow*) noircit le pied d'un objet posé au sol. Pour chaque pixel éclairé par le soleil, le shader avançait de
+douze petits pas vers la lumière en regardant, à chaque pas, si un objet cachait le chemin. Sur un sol nu, douze lectures pour rien.
+
+Le moteur découpe maintenant l'image en carrés de 16 pixels de côté et se demande d'abord si quelque chose **dépasse** du sol sur le chemin
+de la lumière. Rien ne dépasse : aucun pixel du carré ne peut être caché, et la recherche est sautée. Ce n'est pas une approximation :
+l'image est la même, à l'octet près (avec l'anticrénelage temporel, une centaine de pixels sur 800 000 bougent). La recherche se fait aussi avant de dessiner la scène, dans la profondeur de l'image en cours : l'ombre
+d'un objet qui bouge n'a plus une image de retard.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, ombres douces à demi-résolution, 10e centile, médiane de deux tours entrelacés, temps rapportés à une passe témoin du même lancement" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Ombres de contact, une pièce et neuf blocs | 1,70 | 0,47 |
+| Ombres de contact, 100 cubes de plus | 2,09 | 0,93 |
+| Image entière, une pièce et neuf blocs | 4,4 | 3,2 |
+
+</Mesures>
+
+Il faut les ombres à demi-résolution (`game.setShadowHalfResolution(true)`) ; sans elles, rien ne change. Une foule n'est pas dans la
+profondeur calculée d'avance : dès qu'il y en a une, le moteur reprend l'ancienne méthode.
+
+Même idée pour les lampes à ombre : le moteur calculait l'ombre d'une lampe jusqu'à 30 mètres, alors qu'elle n'éclairait plus rien à six. Il
+s'arrête maintenant à sa portée, et au bord du cône d'un projecteur. Avec quatre lampes ponctuelles, la passe des ombres prend 0,52 ms au
+lieu de 1,11. Une lampe ne dessine plus non plus, dans ses images d'ombre, les objets trop loin pour être éclairés. L'image est la même.
+
+## Cent lumières trois fois moins chères
+
+Dans une scène sans aucun néon ni panneau lumineux, le programme qui colore chaque pixel contenait quand même tout leur calcul. Il ne
+s'exécutait pas, mais il prenait de la place : la carte ne pouvait plus traiter que 8 pixels à la fois au lieu de 16 (*SIMD16*). Le moteur
+compile maintenant ce programme **sans les lampes de surface tant que la scène n'en a pas** : 305 instructions au lieu de 1 554.
+
+La boucle des lumières a changé aussi. Elle lisait toute la fiche d'une lumière (couleur, forme, cône) avant de savoir si elle atteint le
+pixel. Elle ne lit plus que le début, position et portée, et passe à la suivante si le pixel est trop loin.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, tours entrelacés, ramené à une passe témoin du même lancement" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| 10 lumières ponctuelles | 2,8 | 1,3 |
+| 100 lumières ponctuelles | 17,5 | 5,1 |
+| 100 lumières ponctuelles, forward+ | 6,7 | 3,2 |
+| 100 lampes de surface, forward+ | 11,7 | 5,6 |
+| 1 lampe de surface, demi-résolution permise | 1,9 | 1,3 |
+
+</Mesures>
+
+Le *forward+*, qui range les lumières par zones de l'écran, profite des mêmes changements, et ses lampes de surface savent maintenant
+passer à demi-résolution, comme sans lui.
+
+**Un recul corrigé au passage** : la demi-résolution des lampes a un prix fixe, et une seule lampe coûtait plus cher avec elle que sans. Le
+moteur ne s'en sert plus qu'à partir de dix lampes, ou de trois quand l'éclairage global ou les ombres sont déjà à demi-résolution (le
+double en *forward+*, où un pixel ne calcule que les lampes de sa zone).
+
+L'image ne change pas : un niveau sur 255 au plus.
+
+## Cent lumières, et tout le reste allumé
+
+Cent lumières seules étaient devenues bon marché. Avec l'éclairage global et les ombres en plus, elles coûtaient encore beaucoup plus que la
+somme des trois. Le programme qui colore les pixels devenait trop gros, la carte n'en traitait plus que 8 à la fois, et **chaque lumière
+payait le double**.
+
+**Les lumières ponctuelles passent à demi-résolution.** Elles rejoignent les lampes de surface : calculées pour un pixel sur quatre, puis
+agrandies en suivant les surfaces. Le moteur repère lui-même les endroits où cela se verrait (une lampe collée au sol, un reflet
+étroit, une petite boule brillante) et y refait le calcul entier. C'est allumé par défaut ; `game.setAreaLightHalfResolution(false)` l'éteint.
+
+**Un gaspillage trouvé au bord des objets.** Une carte graphique calcule toujours les pixels par carrés de 2 × 2, même si le triangle n'en
+touche qu'un. Les autres (*helper pixels*) sont jetés. Au contour d'un objet, ces pixels-là faisaient le calcul complet de toutes les lampes, pour rien. Ils
+ne le font plus.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, 10e centile, le plus rapide de deux lancements entrelacés ou plus, ramené à une passe témoin du même lancement" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image, demi-résolutions permises | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| 100 ponctuelles, éclairage global et ombres | 11,8 | 4,3 |
+| Les mêmes en forward+ | 8,0 | 4,1 |
+| 100 objets lumineux, 100 cubes, éclairage global et ombres | 8,2 | 5,5 |
+| 100 lampes de surface et 100 miroirs | 10,0 | 7,3 |
+| 100 verres et 100 ponctuelles | 8,3 | 5,2 |
+| 100 ponctuelles seules | 4,6 | 2,4 |
+
+</Mesures>
+
+**L'image** : un niveau sur 255 au plus avec 100 ponctuelles. Le cas le plus difficile, 100 objets lumineux devant 100 petites boules miroirs,
+a 21 pixels sur 2,4 millions à plus d'un niveau (3 au plus).
+
+**Ce qui coûte encore** : le verre calcule toujours chaque lumière pour chaque pixel, et 100 lampes de surface dans une pièce presque vide
+coûtent 0,2 ms de plus qu'avant.
+
+## Mille personnages au lieu de cent
+
+Un même fichier affiché mille fois était traité comme mille fichiers différents. Chaque copie relisait le glTF, renvoyait ses sommets, recréait
+ses matériaux et compilait son propre programme de déformation (*skinning*) : 90 ms par copie, une minute et demie pour mille.
+
+Les copies partagent maintenant tout ce qui ne change pas. Chacune garde sa pose, sa place et ses réglages ; si l'une change de couleur, elle
+reçoit son propre matériau et les autres ne bougent pas. Côté image, trois regroupements :
+
+- les os de tous les personnages partent en **un envoi**, et une seule passe de calcul déforme tous les corps ;
+- les objets qui ne diffèrent que par leur place sont dessinés en **un appel** (*instancing*) ; ceux qui ont chacun leurs sommets, comme des
+  personnages en mouvement, gardent un appel chacun, mais sans rien rebrancher entre deux ;
+- les formes de même espèce (tous les cubes, toutes les sphères) rangent leurs sommets dans les mêmes tampons, pour profiter du même
+  regroupement.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, banc d'une pièce avec mille exemplaires ; GPU : somme des passes, 10e centile, rapportée à une passe témoin du même lancement ; processeur : fil principal, le plus petit des tours ; un à trois tours entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Mille exemplaires, temps par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Personnages animés, processeur | 22,6 | 3,0 |
+| Personnages animés, GPU | 4,4 | 1,8 |
+| Modèles PBR, processeur | 11,2 | 1,0 |
+| Modèles PBR, GPU | 4,0 | 1,8 |
+| Formes dessinées seules, processeur | 3,5 | 1,1 |
+| Soixante-quatre plans à relief, GPU | 13,4 | 5,3 |
+
+</Mesures>
+
+Le portable était partagé avec d'autres calculs pendant ces mesures : chaque ligne se compare de gauche à droite, pas d'une ligne à l'autre. Les
+temps « après » comptent aussi la nouvelle boucle des lumières.
+
+Une piste a été abandonnée en route : confier la liste des dessins au GPU en une commande (*multi-draw indirect*). Elle n'allait pas plus vite, et
+le GPU s'est bloqué deux fois sur treize lancements, sans que la cause soit établie. Les dessins restent donc commandés un par un.
+
+Il n'y a rien à changer dans un jeu : `model("hero.gltf")` appelé mille fois suffit. L'image est la même, à
+l'octet près, sans lampe de surface. Une limite : deux surfaces d'objets différents exactement au même endroit peuvent changer d'ordre,
+puisque les copies sont dessinées ensemble.
+
+Les **plans à relief** (`heightPlane`) y gagnent aussi : chaque sommet de la grille était calculé six fois, une fois par triangle qui le touche.
+La grille est maintenant découpée en tuiles qui partagent leurs sommets.
+
+## Mille personnages, avec leurs ombres et la lumière rebondie
+
+Mille personnages seuls ne coûtaient presque plus rien. Avec les ombres et l'éclairage global (*global illumination*) allumés ensemble, l'image
+passait pourtant à 22 ms de GPU : bien plus que la somme des deux effets.
+
+La cause était une information manquante. L'éclairage global photographie la scène depuis des points répartis dans la pièce, les **sondes**
+(*probes*) : huit par image, dans six directions chacune, soit quarante-huit petites photos de 16 pixels de côté. Le moteur ne dessine dans une photo que ce
+qu'elle peut voir. Mais il ne connaissait pas la taille d'un personnage en mouvement, alors il les dessinait tous, partout : 96 000 dessins par
+image.
+
+Il calcule maintenant une **boîte autour de chaque personnage** (*bounding box*), qui suit sa pose, et s'en sert à trois endroits :
+
+- **Photos des sondes.** Un personnage n'est dessiné que dans la direction où il se trouve. Et comme ces photos sont minuscules, un
+  personnage lointain y tombe souvent *entre* deux pixels : il n'en colorerait aucun, donc il est sauté. La photo est exactement la même.
+- **Images d'ombre.** Chacune ne dessine que ce qu'elle voit, et les objets de même forme se suivent sans rien rebrancher entre deux.
+- **Image principale.** Un objet hors du champ de la caméra (*frustum culling*) n'est plus dessiné. Il projette toujours son ombre et compte
+  toujours dans la lumière rebondie.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1430 × 1683" methode="Vulkan, release, sans fenêtre, banc d'une pièce avec une lampe qui bouge ; somme des passes, 10e centile, rapportée à une passe témoin du même lancement ; deux tours entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-23">
+
+| Temps GPU par image | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| 1000 personnages, ombres et éclairage global | 22,5 | 6,9 |
+| dont les photos des sondes | 15,3 | 0,4 |
+| 100 personnages, ombres et éclairage global | 6,0 | 4,9 |
+| 1000 personnages, la plupart hors champ | 1,3 | 0,7 |
+
+</Mesures>
+
+L'image est identique, à l'octet près. Il n'y a rien à régler : `renderer.setFrustumCulling(false)` existe seulement pour comparer.
+
+Ce qui reste cher, ce sont les ombres sur les personnages eux-mêmes : la moitié du temps qui reste. L'explication la plus probable, pas encore
+vérifiée : de loin, un personnage fait 25 pixels de haut, presque tout est du contour, et le calcul rapide des ombres ne sert pas sur les
+contours.
+
+Une option a été ajoutée, **éteinte** : mettre une foule (`CrowdRenderer`) dans la profondeur calculée d'avance (*depth pre-pass*). Elle
+n'est utile qu'avec les ombres de contact, et change un peu l'image autour de la foule. Sans elles, l'image coûte 0,4 ms de plus.
+
+## Tout le code formaté d'un coup
+
+Avant, la CI ne vérifiait le formatage (*formatting*) que sur les lignes changées, et sans bloquer : 420 fichiers sur 603
+n'étaient pas formatés, un contrôle bloquant aurait été rouge sur presque chaque PR. L'auteur a choisi un seul commit de
+reformatage (A164 point 3) : `sh tools/format_sources.sh` avec clang-format 19.1.1, la version de la CI, sur `include/`,
+`src/` et `tests/` (427 fichiers). Hors espaces, il ne change que des commentaires rewrappés, l'ordre de déclarations `using`,
+des chaînes coupées en deux littéraux collés et des continuations de macros : rien qui change le programme. Le job
+« Format (clang-format 19) » vérifie maintenant tous les fichiers et fait échouer le run au premier fichier mal formaté
+(G1260 corrigé).
+
+## Mesures
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1280 × 720" methode="--perf-report de 300 images, 64 pas, pyramide Hi-Z (post.ssr.hiz) et marche (post.ssr.trace), médiane de trois rapports" source="PR #174, rapports --perf-report avant et après">
+
+| Passes de la SSR (temps GPU) | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Vulkan, pyramide | 0,43 | 0,63 |
+| Vulkan, marche | 0,84 | 0,92 |
+| Vulkan, total | 1,27 | 1,55 (+0,28) |
+| OpenGL, pyramide | 1,04 | 1,15 |
+| OpenGL, marche | 0,70 | 0,74 |
+| OpenGL, total | 1,74 | 1,89 (+0,15) |
+
+</Mesures>
+
+## État de la checklist
+
+- Passent à **Fait** : RHI-05 (copie de texture), REN-35 (vues de debug), UI-07 (thèmes), et la nouvelle ligne ANIM-07.
+- Passent à **Fait, limite justifiée** : REN-20 (effets de caméra) et REN-21 (AOV). Le reste est noté dans `docs/GAPS.md`.
+- RHI-15 (rendu vers plusieurs cibles) passe à « Fait (OpenGL et Vulkan) ».
+- REN-15, REN-16 et REN-43 gardent leur état : l'auteur les essaie d'abord.
+- Avec les décisions de l'auteur (#178, puis A163 et A164 du 2026-12-14 : WEB-03 et RHI-14 passent à Fait, REN-35 et UI-09
+  à « Fait, limite justifiée ») : **Fait 105, Partiel 19, Absent 33**.
+
+## Limites
+
+- LOD animé : passage net d'un niveau à l'autre, sans fondu (G1265 à G1267).
+- Effets de caméra : réglages fins hors de l'API simple, pas de `--dof off` (G1283 à G1287).
+- Vues `cascades` et `clusters` : pas sur les foules (G1288).
+- Scène `lighting` : le panneau ne sépare pas l'attente (vsync, GPU) du travail CPU (G1305), et `--fps-limit` y reste
+  refusé (G1125).
+- Trouvé en relisant : si la recréation du bloom ou du tonemapping échouait, l'effet était perdu (G1304). Corrigé comme
+  pour la profondeur de champ et le flou de mouvement : les nouveaux effets sont créés avant de retirer les anciens.
+
+Détail et preuves de chaque PR : `docs/STATUS.md`, section « M10 bis, corrections de validation (2026-12-13 et 2026-12-14) ».

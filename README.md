@@ -74,6 +74,21 @@ guide [L'API simple](site/src/content/docs/guides/application/api-simple.mdx).
 Ce que le moteur fait, avec les preuves : [docs/STATUS.md](docs/STATUS.md) et la checklist
 [docs/02-CHECKLIST_FONCTIONNALITES.md](docs/02-CHECKLIST_FONCTIONNALITES.md) ; ce qui manque : [docs/GAPS.md](docs/GAPS.md).
 
+## Essayer la démo (sans rien compiler)
+
+Chaque release (à partir de celle qui suit M10 bis) porte la démo du moteur toute prête, non signée, à extraire n'importe
+où : seul le pilote graphique est requis (Vulkan 1.3 par défaut, sinon OpenGL 4.3, choisi tout seul).
+
+| Système | Archive | Lancer |
+| --- | --- | --- |
+| Linux x64 (glibc 2.38+, Ubuntu 24.04+) | [`orosmo-demo-linux-x64.tar.gz`](https://github.com/TimotheSandt/Orosmo/releases/latest/download/orosmo-demo-linux-x64.tar.gz) | `tar -xzf orosmo-demo-linux-x64.tar.gz && ./orosmo-demo-linux-x64/Orosmo` |
+| Windows x64 | [`orosmo-demo-windows-x64.zip`](https://github.com/TimotheSandt/Orosmo/releases/latest/download/orosmo-demo-windows-x64.zip) | extraire, puis `Orosmo.exe` |
+
+Options utiles : `--api vulkan|opengl`, `--ui off|hud|full`, `--scene default|mixed|anim|valley|valley-dusk|lighting`,
+`--shadows on`, `--post full`, `--help` pour toutes ; `Échap` ouvre l'interface. Le `README.md` de l'archive donne les
+touches et les pilotes ; macOS n'a pas encore d'archive (G1235). La même archive se construit depuis le dépôt :
+`make demo-package` (voir [Explorer la démo](https://orosmo.gasshog.fr/demarrer/demo/)).
+
 ## Installer le SDK (écrire un jeu)
 
 Pour écrire un jeu, il n'y a rien à compiler du moteur. L'installeur installe les paquets système (après confirmation),
@@ -92,7 +107,7 @@ passent après `sh -s --`. Le plus prudent est de télécharger le script, de le
 Ensuite :
 
 ```bash
-orosmo init mygame && cd mygame         # config.mk nomme la version du moteur (OROSMO_VERSION)
+orosmo init mygame && cd mygame         # config.mk nomme la version du moteur (OROSMO_VERSION) ; -C dossier : créer ailleurs (dossier créé au besoin)
 orosmo run                              # compile (make debug) puis lance bin/debug/main
 orosmo bake                             # cuit l'éclairage précalculé de chaque scène qui déclare un fichier (API simple)
 ```
@@ -111,16 +126,19 @@ récent (Ubuntu 24.04+) ; Windows et macOS ne sont pas vérifiés ([docs/GAPS.md
 
 ## Compiler
 
-### Linux (apt d'abord, vcpkg pour glad, msdfgen, nlohmann-json et GLFW)
+### Linux (apt d'abord, vcpkg pour glad, glm, msdfgen, nlohmann-json et GLFW)
 
 ```bash
 sudo apt install build-essential cmake cargo python3 \
-    libglm-dev libstb-dev libshaderc-dev glslc doctest-dev libfreetype-dev \
+    libstb-dev libshaderc-dev glslc doctest-dev libfreetype-dev \
     libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool \
     pkg-config libwayland-dev libxkbcommon-dev wayland-protocols libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+# Rust : 1.85 ou plus pour make all-debug (édition 2024 de tools/cui-rs), 1.86 ou plus pour make engine-tool (idna_adapter
+# de l'outil orosmo) : cargo --version. Le paquet cargo d'Ubuntu 24.04 est en 1.75 :
+# dans ce cas, Rust par rustup (https://rustup.rs), comme la CI.
 
-# glad (v1), msdfgen, nlohmann-json (JSON) et GLFW (3.4 et plus : Wayland natif, X11 sinon ; le paquet apt d'Ubuntu 24.04
+# glad (v1), glm (1.0.3, comme Windows et macOS), msdfgen, nlohmann-json (JSON) et GLFW (3.4 et plus : Wayland natif, X11 sinon ; le paquet apt d'Ubuntu 24.04
 # est en 3.3, X11 seulement, donc XWayland sous Wayland) viennent de vcpkg, en UNE commande qui lit vcpkg.json (et
 # vcpkg-configuration.json : l'overlay port de xatlas, tools/vcpkg-ports/xatlas)
 sh tools/vcpkg-bootstrap.sh ~/vcpkg           # vcpkg au commit épinglé par vcpkg.json (builtin-baseline), comme la CI ;
@@ -129,6 +147,8 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg           # vcpkg au commit épinglé par vc
 
 make all-debug                           # relie les paquets apt tout seul, puis moteur -> démo (debug)
 ```
+
+Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et s'arrête en demandant de relancer `~/vcpkg/vcpkg install`. Si `vcpkg install` a tourné avant que ce lien soit retiré, il a noté glm comme installé sans pouvoir l'écrire : supprimez `vcpkg_installed/` (dossier généré) et relancez-le. Lancez ensuite `make fclean demo-fclean` avant de recompiler : les objets faits avec l'ancien glm ne sont pas refaits tout seuls (`libglm-dev` peut rester installé, il n'est plus lu).
 
 Dans un terminal, `make` affiche une barre de progression (`tools/build_progress.py`) au lieu des commandes : fichiers compilés,
 en cours, restants et à jour (sautés), puis un résumé ; les avertissements, erreurs et sorties des tests s'affichent au-dessus.
@@ -155,7 +175,7 @@ make all-debug
 
 | Commande | Effet |
 | --- | --- |
-| `make run` | Construit si besoin puis lance la démo unique (`apps/demo/bin/<type>/` ; `Escape` ou Start à la manette ouvre/ferme l'UI, `Ctrl+F` fait défiler les niveaux du panneau de performances, `F12` ouvre les outils de debug, `F10` bascule le plein écran dans les builds debug, bouton `Quit` ou `File > Quit` pour quitter) |
+| `make run` | Construit si besoin puis lance la démo unique, avec les options de `ARGS` (`make run ARGS="--scene lighting"`) (`apps/demo/bin/<type>/` ; `Escape` ou Start à la manette ouvre/ferme l'UI, `Ctrl+F` fait défiler les niveaux du panneau de performances, `F12` ouvre les outils de debug, `F10` bascule le plein écran dans les builds debug, bouton `Quit` ou `File > Quit` pour quitter) |
 | `make demo-capture` | Capture hors écran de la démo unifiée (scène 3D, thèmes `dark`/`light`/`framed`/`argile`, onglets UI) |
 | `make demo-test` | Construit et lance les tests (`tests/`, doctest ; filtres : `-ts=<suite>`, `-tc=<cas>`) |
 | `make demo-test SANITIZE=address,undefined` | Idem sous ASan + UBSan (arbre propre : `make fclean` avant) |
@@ -165,15 +185,17 @@ make all-debug
 | `python3 tools/compare_png.py A.png B.png` | Compare deux images (tolérance, budget de pixels, image de différence) |
 | `python3 -m unittest discover -s tests/tools` | Tests des outils Python |
 | `make debug` / `make release` | Archives du moteur dans `lib/<type>/` |
-| `make all-debug` / `make all-release` | Moteur → `apps/demo/orosmo/` → démo |
+| `make all-debug` / `make all-release` | Moteur → `apps/demo/orosmo/` → démo (`apps/demo/bin/debug/main`, `apps/demo/bin/release/Orosmo`) |
 | `make sync-demo` | Copie le moteur construit dans `apps/demo/orosmo/` |
 | `make dist` / `make engine-tool` | Paquet du moteur (`dist/orosmo-pkg-<plateforme>.zip`, avec `deps/`) / outil `orosmo` |
 | `make cui-test` | Tests du compilateur du langage d'interface (cargo test + entrées invalides de bout en bout) |
 | `make exemple` / `make exemple-run ARGS="--api opengl"` | Exemple complet de l'API simple construit comme un projet d'utilisateur (`build/exemple/projet`, moteur dans `build/exemple/home`) ; seul ce qui a changé (exemple ou moteur) est refait ; en debug par défaut (outils F12), `EXEMPLE_TYPE=release` pour la version finale |
+| `make demo-package` | La démo release construite contre le paquet du moteur, comme un projet d'utilisateur, puis archivée avec `res/`, `assets/`, un README et les licences : `dist/orosmo-demo-<plateforme>.tar.gz` (Windows : `.zip`), comme la CI de release |
 | `make e2e-init` | De bout en bout depuis le paquet extrait en lecture seule : `orosmo init`, compilation sans vcpkg, lancement, exemple `minimal`, CMake (BLD-02) |
 | `make clean` / `make fclean` / `make demo-fclean` | Nettoyage |
 | `sh tools/check-repo.sh` | Contrôle d'hygiène du dépôt (binaires, casse, CRLF) |
-| `sh tools/format_sources.sh` | Formatage (`clang-format`) |
+| `sh tools/format_sources.sh` | Formatage (`clang-format`) de tout `include/`, `src/` et `tests/` (écrit les fichiers) |
+| `sh tools/format_sources.sh --check [--base <rev>] [fichiers]` | Vérifie le formatage sans rien écrire (`clang-format --dry-run --Werror` ; code 1 si un fichier est à formater, 2 si clang-format manque) ; sans `--base`, comme le job « Format » de la CI (bloquant : l'arbre est formaté par clang-format 19.1.1, G1260) ; `--base origin/dev` : seulement les lignes changées depuis `origin/dev`. Exécutable : `--clang-format <exe>` ou `CLANG_FORMAT` (la CI prend `clang-format-19`) ; Windows : `tools/format_sources.ps1 -ClangFormat <exe> -Check` (fichiers entiers) |
 
 ## Organisation
 

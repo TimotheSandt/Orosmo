@@ -24,10 +24,7 @@ constexpr double kTouchTolerance = 1e-3;
 constexpr double kDegenerateArea = 1e-18;
 constexpr std::uint32_t kNoTriangle = 0xFFFFFFFFu;
 
-double cross2(const glm::dvec2 &a, const glm::dvec2 &b) noexcept
-{
-    return a.x * b.y - a.y * b.x;
-}
+double cross2(const glm::dvec2 &a, const glm::dvec2 &b) noexcept { return a.x * b.y - a.y * b.x; }
 
 // Point du triangle (a, b, c), sens anti-horaire, le plus proche de p : coordonnées barycentriques (Ericson, « Real-Time Collision
 // Detection », 5.1.5).
@@ -96,7 +93,7 @@ struct Candidate
     double distance = std::numeric_limits<double>::infinity(); // carré de la distance du point au centre du texel
     std::uint32_t triangle = kNoTriangle;
     glm::dvec3 barycentric{0.0};
-    std::uint64_t mask = 0;          // sous-échantillons couverts
+    std::uint64_t mask = 0;            // sous-échantillons couverts
     std::uint32_t chart = kNoTriangle; // première chart qui touche le texel
     bool shared = false;
 };
@@ -114,8 +111,8 @@ glm::vec3 unit(const glm::dvec3 &v) noexcept
     return length > 0.0 ? glm::vec3(v / length) : glm::vec3(0.0f);
 }
 
-void rasterizeInstance(const LightmapAtlasInstance &instance, std::uint32_t object, const LightmapAtlasRect &rect,
-                       std::uint32_t subsamples, LightmapGBuffer &out, std::uint32_t &shared)
+void rasterizeInstance(const LightmapAtlasInstance &instance, std::uint32_t object, const LightmapAtlasRect &rect, std::uint32_t subsamples,
+                       LightmapGBuffer &out, std::uint32_t &shared)
 {
     const std::uint32_t size = rect.size;
     std::vector<Candidate> texels(static_cast<std::size_t>(size) * size);
@@ -144,8 +141,8 @@ void rasterizeInstance(const LightmapAtlasInstance &instance, std::uint32_t obje
     const double step = 1.0 / static_cast<double>(subsamples);
     const auto toTexel = [&](std::uint32_t v) { return glm::dvec2(instance.lightmapUvs[v]) * scale; };
     // `swapped` : sommets 1 et 2 échangés pour le sens anti-horaire ; les barycentriques gardées suivent l'ordre des indices.
-    const auto consider = [](Candidate &texel, std::uint32_t triangle, const glm::dvec2 (&p)[3], bool swapped, double x, double y,
-                             std::uint32_t chart)
+    const auto consider =
+        [](Candidate &texel, std::uint32_t triangle, const glm::dvec2(&p)[3], bool swapped, double x, double y, std::uint32_t chart)
     {
         const glm::dvec2 center{x + 0.5, y + 0.5};
         const glm::dvec3 bary = closestBarycentric(center, p[0], p[1], p[2]);
@@ -296,9 +293,7 @@ core::Result<LightmapGBuffer> rasterizeLightmapGBuffer(std::span<const LightmapA
 
     // Chaque instance n'écrit que son rectangle (les rectangles ne se recouvrent pas) : aucun partage entre threads.
     const auto one = [&](std::size_t i)
-    {
-        rasterizeInstance(instances[i], static_cast<std::uint32_t>(i), atlas.rects[i], options.subsamples, out, out.sharedTexels[i]);
-    };
+    { rasterizeInstance(instances[i], static_cast<std::uint32_t>(i), atlas.rects[i], options.subsamples, out, out.sharedTexels[i]); };
     if (tasks != nullptr)
         tasks->parallelFor(instances.size(), 1, one);
     else

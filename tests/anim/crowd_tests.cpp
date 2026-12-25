@@ -9,13 +9,19 @@
 #include <orosmo/anim/crowd.hpp>
 #include <orosmo/anim/skinning.hpp>
 #include <orosmo/assets/render_model.hpp>
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
+#include <orosmo/renderer/render_feature.hpp>
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <atomic>
+#include <cstddef>
 #include <cstdlib>
+#include <thread>
 
 namespace fs = std::filesystem;
 namespace an = orosmo::anim;
@@ -252,6 +258,43 @@ TEST_SUITE("anim/crowd")
             }
             CHECK(lit > 4);      // le bras est bien dans l'image
             CHECK(maxDiff <= 2); // arrondis du rendu seulement
+
+            // G1420 : sans lumière de surface, la foule est dessinée par un programme qui n'a pas leur calcul ; avec une, elle la voit.
+            const auto draw = [&](bool addLamp)
+            {
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        if (addLamp) // the first one, in an open frame, before any mesh of the scene : the crowd already sees it
+                        {
+                            s.lights->addLight(rd::rectLight({.position = {0, 1, 3},
+                                                              .direction = {0, 0, -1},
+                                                              .width = 2.0f,
+                                                              .height = 2.0f,
+                                                              .intensity = 2.0f,
+                                                              .range = 20.0f}));
+                            REQUIRE(s.lights->upload().has_value());
+                        }
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        REQUIRE((*crowd)->draw(*s.renderer).has_value());
+                        REQUIRE(s.renderer->endFrame({out, Format::kRGBA8Unorm, {16, 16}}).has_value());
+                    });
+                auto pixels = s.gpu->readTexture(out);
+                REQUIRE(pixels.has_value());
+                long sum = 0;
+                for (std::size_t p = 0; p < pixels->size(); p += 4)
+                {
+                    sum += static_cast<long>((*pixels)[p]);
+                }
+                return sum;
+            };
+            s.lights->setAmbientLight(Vec3(1.0f), 0.2f);
+            REQUIRE(s.lights->upload().has_value());
+            const long dark = draw(false);
+            const long first = draw(true);
+            CHECK(first > dark + dark / 2);
+            CHECK(draw(false) == first);
             s.gpu.expectNoValidationErrors();
         }
     }
@@ -331,6 +374,127 @@ TEST_SUITE("anim/crowd")
                 MESSAGE(std::string(tests::backendName(backend)), ": 1000 agents (", stats.drawCalls, " draw call), GPU frame ",
                         static_cast<double>(elapsed->count()) / 1e6, " ms");
             }
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("agentPalette can be called from several threads at once: each gets the palette of its own pose")
+    {
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        CrowdScene s(backends.front());
+        const as::Model model = makeArm();
+        as::RenderModel render = s.model(model, false, "arm");
+        auto made = an::CrowdRenderer::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir(), model, render);
+        REQUIRE(made.has_value());
+        const an::CrowdRenderer &crowd = **made;
+        constexpr int kThreads = 4;
+        std::atomic<int> wrong{0};
+        std::atomic<int> ready{0};
+        std::vector<std::thread> threads;
+        for (int t = 0; t < kThreads; ++t)
+        {
+            threads.emplace_back(
+                [&, t]
+                {
+                    const an::Pose pose = bent(model, 0.3f * static_cast<float>(t + 1));
+                    const auto world = an::worldMatrices(an::nodeParents(model), pose);
+                    if (!world)
+                    {
+                        ++wrong;
+                        ++ready;
+                        return;
+                    }
+                    const std::vector<Mat4> expected = an::jointPalette(model.skins[0], *world, -1);
+                    std::vector<Mat4> palette(2);
+                    ++ready;
+                    while (ready < kThreads) // tous ensemble
+                    {
+                        std::this_thread::yield();
+                    }
+                    for (int i = 0; i < 20000; ++i)
+                    {
+                        wrong += (!crowd.agentPalette(pose, palette) || palette != expected) ? 1 : 0;
+                    }
+                });
+        }
+        for (std::thread &thread : threads)
+        {
+            thread.join();
+        }
+        CHECK(wrong == 0);
+    }
+
+    TEST_CASE("G1484 a crowd in the depth pre-pass: same picture to the byte, the pre-pass is complete and has its normals; off by default")
+    {
+        // Ce que les plugins savent de la pré-passe (les ombres de contact la demandent complète).
+        struct Watcher final : rd::RenderFeature
+        {
+            std::string name() const override { return "watcher"; }
+            void observePrepass(const rd::PrepassContent &content) noexcept override { complete = content.complete; }
+            orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &) override { return {}; }
+            bool complete = false;
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            CrowdScene s(backend);
+            auto added = s.renderer->addFeature(std::make_unique<Watcher>());
+            REQUIRE(added.has_value());
+            const auto *watcher = static_cast<const Watcher *>(*added);
+            const as::Model model = makeArm();
+            as::RenderModel render = s.model(model, false, "arm");
+            auto crowd = an::CrowdRenderer::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir(), model, render);
+            REQUIRE(crowd.has_value());
+            CHECK_FALSE((*crowd)->depthPrepass());
+            std::vector<Mat4> worlds;
+            std::vector<an::Pose> poses;
+            for (int i = 0; i < 6; ++i) // les uns devant les autres
+            {
+                worlds.push_back(
+                    glm::translate(Mat4(1.0f), Vec3(0.3f * static_cast<float>(i) - 0.8f, 0.0f, -0.4f * static_cast<float>(i))));
+                poses.push_back(bent(model, 0.3f * static_cast<float>(i)));
+            }
+            REQUIRE((*crowd)->setAgents(worlds, poses).has_value());
+            rd::Camera camera;
+            camera.setAspect(32, 32);
+            camera.setPosition({0.0f, 1.0f, 4.0f});
+            camera.setOrientation({0.0f, 0.0f, -1.0f});
+            camera.setFarPlane(100.0f);
+            s.renderer->setOutputResolution(32, 32);
+            const TextureHandle out = s.gpu.target(Format::kRGBA8Unorm, {32, 32}, "out");
+            const auto picture = [&](bool prepass, bool inside)
+            {
+                s.renderer->setDepthPrepass(prepass);
+                (*crowd)->setDepthPrepass(inside);
+                s.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(s.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(s.renderer->setCamera(camera).has_value());
+                        auto drawn = (*crowd)->draw(*s.renderer);
+                        INFO((drawn ? std::string() : drawn.error().message));
+                        REQUIRE(drawn.has_value());
+                        CHECK(drawn->drawCalls == 1);
+                        REQUIRE(s.renderer->endFrame({out, Format::kRGBA8Unorm, {32, 32}}).has_value());
+                    });
+                auto bytes = s.gpu->readTexture(out);
+                REQUIRE(bytes.has_value());
+                return *bytes;
+            };
+            const auto plain = picture(false, false);
+            CHECK(std::ranges::count_if(plain, [](std::byte b) { return b != std::byte{0}; }) > 32 * 32 + 50); // l'alpha, et des pixels
+            CHECK((picture(false, true) == plain)); // pas de pré-passe : sans effet
+            CHECK((picture(true, false) == plain));
+            CHECK_FALSE(watcher->complete);
+            CHECK((picture(true, true) == plain));
+            CHECK(watcher->complete);
+            // Avec les normales dans la cible, l'image ne change pas non plus.
+            REQUIRE(s.renderer->declareAov(rd::Aov::kNormals).has_value());
+            CHECK((picture(true, true) == picture(true, false)));
             s.gpu.expectNoValidationErrors();
         }
     }

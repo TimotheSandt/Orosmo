@@ -38,7 +38,7 @@ struct Files28
 // What the scenes did, kept across the changes.
 struct Seen28
 {
-    std::string change;   // the current scene asks for it at its next update (or its `loading`)
+    std::string change; // the current scene asks for it at its next update (or its `loading`)
     SceneChange options{};
     bool whenReady = false; // `changeSceneWhenReady` instead
     int menuUpdates = 0;

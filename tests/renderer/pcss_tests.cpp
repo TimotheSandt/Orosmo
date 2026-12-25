@@ -54,7 +54,8 @@ TEST_SUITE("shadows-pcss")
             CHECK(rd::pcssPerspectiveBlocker(0.5f, 8.0f, w, texelAt1m) == doctest::Approx(blocker).epsilon(1e-4));
             previous = w;
         }
-        CHECK(rd::pcssPerspectivePenumbra(1.0f, 8.0f, 4.0f, texelAt1m) == doctest::Approx(2.0f * rd::pcssPerspectivePenumbra(0.5f, 8.0f, 4.0f, texelAt1m)));
+        CHECK(rd::pcssPerspectivePenumbra(1.0f, 8.0f, 4.0f, texelAt1m) ==
+              doctest::Approx(2.0f * rd::pcssPerspectivePenumbra(0.5f, 8.0f, 4.0f, texelAt1m)));
         // Aucune pénombre : source ponctuelle, bloqueur derrière le récepteur ou confondu avec lui.
         CHECK(rd::pcssPerspectivePenumbra(0.0f, 8.0f, 4.0f, texelAt1m) == 0.0f);
         CHECK(rd::pcssPerspectivePenumbra(0.5f, 8.0f, 8.0f, texelAt1m) == 0.0f);
@@ -142,8 +143,8 @@ TEST_SUITE("shadows-pcss")
                     nearest = std::min(nearest, glm::length(s - rd::vogelDiskSample(j, count, 0.7f)));
                 }
             }
-            CHECK(glm::length(mean) < 0.2f);                                 // centré
-            CHECK(nearest > 0.5f / std::sqrt(static_cast<float>(count)));    // pas d'amas
+            CHECK(glm::length(mean) < 0.2f);                              // centré
+            CHECK(nearest > 0.5f / std::sqrt(static_cast<float>(count))); // pas d'amas
         }
         // Bande de garde : celle du PCF tant que le PCSS est éteint (L1 inchangé), le rayon maximal du noyau sinon.
         CHECK(rd::pointShadowGuardTexels(1, false, 8.0f) == 3u);
@@ -180,7 +181,8 @@ TEST_SUITE("shadows-pcss")
         CHECK(rd::pcssSourceRadius(lamp, -1.0f, 10.0f) == doctest::Approx(rd::kDefaultSourceRadius));
         CHECK(rd::pcssSourceRadius(lamp, std::nanf(""), -1.0f) == doctest::Approx(rd::kDefaultSourceRadius));
         const rd::Light rect = rd::rectLight({.width = 2.0f, .height = 0.5f});
-        CHECK(rd::pcssSourceRadius(rect, -1.0f, -1.0f) == doctest::Approx(std::sqrt(1.0f / glm::pi<float>()))); // disque de même aire (1 m²)
+        CHECK(rd::pcssSourceRadius(rect, -1.0f, -1.0f) ==
+              doctest::Approx(std::sqrt(1.0f / glm::pi<float>()))); // disque de même aire (1 m²)
         CHECK(rd::pcssSourceRadius(rect, 0.2f, -1.0f) == doctest::Approx(0.2f));
         const rd::Light disk = rd::diskLight({.radius = 0.75f});
         CHECK(rd::pcssSourceRadius(disk, -1.0f, -1.0f) == doctest::Approx(0.75f));
@@ -403,10 +405,7 @@ struct PcssScene
     }
 };
 
-rd::Light spotDown()
-{
-    return rd::spotLight({0, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(40.0f)), 0.95f, 0.0f, 0.0f);
-}
+rd::Light spotDown() { return rd::spotLight({0, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(40.0f)), 0.95f, 0.0f, 0.0f); }
 
 // M10 L4b : largeur mesurée attendue (m) d'un bord droit flouté par un noyau en disque de demi-largeur `half` (m) : `penumbra()` compte
 // les pixels entre 10 % et 90 % d'éclairage ; sous un disque, la part éclairée vaut 1/2 + (t √(1 − t²) + asin t) / π à t demi-largeurs
@@ -439,7 +438,8 @@ TEST_SUITE("renderer/pcss")
                 // Le centre de l'ombre reste sombre, le côté éclairé reste éclairé.
                 CHECK(scene.red(-1.8f, 0.0f) < 10);
                 CHECK(scene.red(1.8f, 0.0f) == 255);
-                MESSAGE(std::string(tests::backendName(backend)), " spot, blocker ", height, " m, source radius ", sourceRadius, " m : penumbra ", w, " m");
+                MESSAGE(std::string(tests::backendName(backend)), " spot, blocker ", height, " m, source radius ", sourceRadius,
+                        " m : penumbra ", w, " m");
                 return w;
             };
             const double low = widths(1.0f, 0.5f);
@@ -473,7 +473,8 @@ TEST_SUITE("renderer/pcss")
                 const double w = scene.penumbra();
                 CHECK(scene.red(-1.8f, 0.0f) < 10);
                 CHECK(scene.red(1.8f, 0.0f) == 255);
-                MESSAGE(std::string(tests::backendName(backend)), " sun, blocker ", height, " m, ", degrees, " degrees : penumbra ", w, " m");
+                MESSAGE(std::string(tests::backendName(backend)), " sun, blocker ", height, " m, ", degrees, " degrees : penumbra ", w,
+                        " m");
                 return w;
             };
             const double low = widths(1.0f, 10.0f);
@@ -559,20 +560,22 @@ TEST_SUITE("renderer/pcss")
             rd::ShadowSettings settings = pcssSettings(true);
             settings.atlasSize = 512;
             settings.pointResolution = 128; // six faces de 128 dans l'atlas de 512
-            settings.softMaxRadius = 32.0f;  // garde de 34 texels demandée, 32 (le quart de la face) accordée
+            settings.softMaxRadius = 32.0f; // garde de 34 texels demandée, 32 (le quart de la face) accordée
             settings.softRotate = true;
             PcssScene scene(backend, settings);
             REQUIRE(scene.gpu.device);
             scene.camera.setOrthographic(20.0f);
             rd::MeshBuilder builder(rd::MeshLayout::kColored);
-            for (const glm::vec3 center : {glm::vec3(0, 1, 0), glm::vec3(3, 1, 0), glm::vec3(-3, 1, 0), glm::vec3(0, 1, 3), glm::vec3(0, 1, -3)})
+            for (const glm::vec3 center :
+                 {glm::vec3(0, 1, 0), glm::vec3(3, 1, 0), glm::vec3(-3, 1, 0), glm::vec3(0, 1, 3), glm::vec3(0, 1, -3)})
             {
                 builder.addSphere(glm::vec3(0.5f), glm::vec4(1.0f), center);
             }
             auto spheres = builder.create(*scene.gpu.device);
             REQUIRE(spheres.has_value());
             REQUIRE(scene.shadows->addMeshCaster(*spheres, rd::Aabb::empty(), rd::CasterMobility::kStatic).has_value());
-            scene.light(rd::pointLight({.position = {0, 2, 0}, .range = 20.0f}), {.spotNear = 0.1f, .spotRange = 20.0f, .sourceRadius = 0.5f});
+            scene.light(rd::pointLight({.position = {0, 2, 0}, .range = 20.0f}),
+                        {.spotNear = 0.1f, .spotRange = 20.0f, .sourceRadius = 0.5f});
             scene.frame();
             const rd::ShadowGpuData &data = scene.shadows->gpuData();
             REQUIRE(data.points.x == 1.0f);
@@ -613,9 +616,9 @@ TEST_SUITE("renderer/pcss")
             // Arêtes du cube (diagonales), loin des boules : éclairé, aucune lecture dans la tuile voisine de l'atlas. (À 1,5 m de l'axe,
             // la pénombre estimée de la boule du dessous déborde : le haut de la boule, plus près de la lumière, entre dans la
             // recherche ; limite du PCSS, G951.)
-            for (const auto &[x, z] : {std::pair{4.0f, 4.0f}, std::pair{-4.0f, 4.0f}, std::pair{4.0f, -4.0f}, std::pair{-4.0f, -4.0f},
-                                      std::pair{8.0f, 8.0f}, std::pair{-8.0f, -8.0f}, std::pair{2.5f, 2.5f}, std::pair{-2.5f, -2.5f},
-                                      std::pair{2.5f, -2.5f}, std::pair{-2.5f, 2.5f}})
+            for (const auto &[x, z] :
+                 {std::pair{4.0f, 4.0f}, std::pair{-4.0f, 4.0f}, std::pair{4.0f, -4.0f}, std::pair{-4.0f, -4.0f}, std::pair{8.0f, 8.0f},
+                  std::pair{-8.0f, -8.0f}, std::pair{2.5f, 2.5f}, std::pair{-2.5f, -2.5f}, std::pair{2.5f, -2.5f}, std::pair{-2.5f, 2.5f}})
             {
                 INFO("lit at ", x, ", ", z);
                 CHECK(at(x, z) == 255);
@@ -688,7 +691,8 @@ TEST_SUITE("renderer/pcss")
             rd::MeshBuilder builder(rd::MeshLayout::kColored);
             for (int i = 0; i < 9; ++i)
             {
-                builder.addSphere(glm::vec3(0.6f), glm::vec4(1.0f), glm::vec3(static_cast<float>(i % 3 - 1) * 3.0f, 1.5f, static_cast<float>(i / 3 - 1) * 3.0f));
+                builder.addSphere(glm::vec3(0.6f), glm::vec4(1.0f),
+                                  glm::vec3(static_cast<float>(i % 3 - 1) * 3.0f, 1.5f, static_cast<float>(i / 3 - 1) * 3.0f));
             }
             auto spheres = builder.create(*scene.gpu.device);
             REQUIRE(spheres.has_value());
@@ -754,8 +758,8 @@ TEST_SUITE("renderer/pcss")
                 }
                 REQUIRE_FALSE(times.empty());
                 std::sort(times.begin(), times.end());
-                MESSAGE(std::string(tests::backendName(backend)), " 1280x720, ", std::string(v.name), ": scene pass median ", times[times.size() / 2],
-                        " ms, min ", times.front(), " ms (", times.size(), " frames)");
+                MESSAGE(std::string(tests::backendName(backend)), " 1280x720, ", std::string(v.name), ": scene pass median ",
+                        times[times.size() / 2], " ms, min ", times.front(), " ms (", times.size(), " frames)");
             }
             orosmo::core::Profiler::ClearGpuQueries();
             orosmo::core::Profiler::SetGpuTimerFactory(nullptr);

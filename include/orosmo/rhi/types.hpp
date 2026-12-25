@@ -25,7 +25,8 @@ enum class Backend : std::uint8_t
 const char *toString(Backend backend) noexcept;
 
 // ── Masques de bits ─────────────────────────────────────────────────────────────────────────────────────────────
-template <typename E> concept FlagEnum = std::is_enum_v<E> && requires { E::kNone; };
+template <typename E>
+concept FlagEnum = std::is_enum_v<E> && requires { E::kNone; };
 
 template <FlagEnum E> constexpr E operator|(E a, E b) noexcept
 {
@@ -151,6 +152,9 @@ enum class BufferUsage : std::uint16_t
     kIndirect = 1 << 4,
     kCopySrc = 1 << 5,
     kCopyDst = 1 << 6,
+    // EXT-03 : sommets ou indices lus par la construction d'une structure d'accélération (BLAS). Exige
+    // `Capabilities::accelerationStructure` : sinon `createBuffer` refuse avec kUnsupported.
+    kAccelerationStructureInput = 1 << 7,
 };
 
 // docs/03 §3 règle 6.
@@ -197,12 +201,17 @@ struct TextureDesc
 {
     TextureDimension dimension = TextureDimension::k2D;
     Format format = Format::kRGBA8Unorm;
-    Extent3D size{1, 1, 1}; // depth = profondeur pour k3D, ignoré sinon
+    Extent3D size{1, 1, 1};      // depth = profondeur pour k3D, ignoré sinon
     std::uint32_t mipLevels = 1; // 0 = chaîne complète
     std::uint32_t layers = 1;    // k2DArray ; 6 pour kCube (forcé)
     TextureUsage usage = TextureUsage::kSampled;
     std::string debugName{};
 };
+
+// M10 bis L15 : octets occupés par les texels d'une texture, tous niveaux et toutes couches (lignes serrées ; formats compressés par
+// blocs entiers). `mipLevels` 0 : chaîne complète ; un cube compte 6 couches, une texture 3D ses tranches à chaque niveau. C'est la
+// taille que compte OpenGL (`Device::memoryStats`) : le pilote peut réserver plus (alignement, compression des cibles).
+std::uint64_t textureBytes(const TextureDesc &desc) noexcept;
 
 enum class Filter : std::uint8_t
 {
@@ -238,7 +247,7 @@ struct SamplerDesc
     AddressMode addressU = AddressMode::kRepeat;
     AddressMode addressV = AddressMode::kRepeat;
     AddressMode addressW = AddressMode::kRepeat;
-    float maxAnisotropy = 1.0f; // > 1 exige Capabilities::anisotropy
+    float maxAnisotropy = 1.0f;         // > 1 exige Capabilities::anisotropy
     std::optional<CompareOp> compare{}; // échantillonneur de comparaison (ombres)
     std::array<float, 4> borderColor{0.0f, 0.0f, 0.0f, 0.0f};
     float minLod = 0.0f;
@@ -443,6 +452,9 @@ enum class BindingType : std::uint8_t
     kStorageBuffer,
     kSampledTexture, // texture + échantillonneur (liés ensemble)
     kStorageImage,
+    // EXT-03 : structure d'accélération de haut niveau (TLAS), `accelerationStructureEXT` en GLSL (ray queries). Exige
+    // `Capabilities::rayQuery`.
+    kAccelerationStructure,
 };
 
 struct BindGroupEntry
@@ -452,12 +464,16 @@ struct BindGroupEntry
     // tampons
     BufferHandle buffer{};
     std::uint64_t offset = 0;
-    std::uint64_t size = 0; // 0 : jusqu'à la fin du tampon
+    std::uint64_t size = 0;     // 0 : jusqu'à la fin du tampon
     bool dynamicOffset = false; // consomme une valeur de `dynamicOffsets` dans setBindGroup, dans l'ordre des entrées
     // textures
     TextureHandle texture{};
     SamplerHandle sampler{}; // kSampledTexture
-    std::uint32_t mipLevel = 0; // kStorageImage ; tableaux, cubes et 3D sont liés en entier (toutes les couches) ; un cube se lit en imageCube
+    std::uint32_t mipLevel =
+        0; // kStorageImage ; tableaux, cubes et 3D sont liés en entier (toutes les couches) ; un cube se lit en imageCube
+    // kAccelerationStructure : une TLAS construite (une BLAS est refusée).
+    AccelerationStructureHandle accelerationStructure{};
+    friend bool operator==(const BindGroupEntry &, const BindGroupEntry &) = default;
 };
 
 struct BindGroupDesc
@@ -554,5 +570,93 @@ struct TextureCopy
     std::uint64_t bufferOffset = 0;
     std::uint32_t bufferRowLength = 0; // en texels ; 0 : lignes serrées
 };
+
+// RHI-05 : région d'une copie de texture à texture (`CommandEncoder::copyTexture` ; Vulkan `VkImageCopy`, OpenGL
+// `glCopyImageSubData`, Unity `Graphics.CopyTexture`). La même région, de taille `size`, est lue dans la source et écrite dans la
+// destination. `size.depth` compte des tranches (texture 3D) ou des couches (tableau, cube : faces 0 à 5 dans l'ordre +X, -X, +Y,
+// -Y, +Z, -Z) ; on peut ainsi copier une couche de tableau dans une tranche 3D ou une face de cube dans une texture 2D.
+struct TextureToTextureCopy
+{
+    std::uint32_t srcMipLevel = 0;
+    std::uint32_t srcLayer = 0; // première couche (tableau, face de cube) ; ignoré pour k2D et k3D
+    Offset3D srcOffset{};       // z : première tranche d'une texture 3D ; 0 pour les autres
+    std::uint32_t dstMipLevel = 0;
+    std::uint32_t dstLayer = 0;
+    Offset3D dstOffset{};
+    Extent3D size{0, 0, 0}; // {0,0,0} : tout le niveau source depuis `srcOffset` (et toutes les couches depuis `srcLayer`)
+};
+
+// RHI-05 : vrai si `copyTexture` copie des texels du format `src` vers le format `dst` : même taille de texel (les octets sont
+// copiés tels quels, sans conversion : RGBA8Unorm <-> RGBA8Srgb, R32Float <-> R32Uint...). Refusés : un format compressé, une
+// profondeur ou un pochoir vers un autre format (copie seulement vers le même), BGRA8 vers un autre format (OpenGL le range en
+// RGBA, Vulkan en BGRA : l'ordre des canaux copiés différerait selon le backend).
+bool textureCopyCompatible(Format src, Format dst) noexcept;
+
+// ── Structures d'accélération de rayons (EXT-03, M10 bis L1) ─────────────────────────────────────────────────────────
+// Ray queries seulement (GLSL `GL_EXT_ray_query`, en compute et en fragment) : ni pipeline de ray tracing, ni shader binding
+// table. Noms de Vulkan, DX12 et Unity : BLAS (bottom-level, la géométrie d'un maillage) et TLAS (top-level, des instances de
+// BLAS placées dans le monde). Disponibles selon `Capabilities::accelerationStructure` et `Capabilities::rayQuery` ; sinon
+// (OpenGL, Metal, Vulkan sans les extensions ou sans `DeviceDesc::enableRayQuery`) les fonctions refusent avec kUnsupported.
+enum class AccelerationStructureType : std::uint8_t
+{
+    kBottomLevel, // BLAS : triangles
+    kTopLevel,    // TLAS : instances de BLAS
+};
+
+// Préférences de construction (VkBuildAccelerationStructureFlagsKHR, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS).
+enum class AccelerationStructureFlags : std::uint8_t
+{
+    kNone = 0,
+    kPreferFastTrace = 1 << 0, // tracé plus rapide, construction plus lente (géométrie statique)
+    kPreferFastBuild = 1 << 1, // construction plus rapide (géométrie qui change souvent) ; exclusif avec kPreferFastTrace
+    kAllowUpdate = 1 << 2,     // autorise `buildAccelerationStructure(..., kUpdate)` (mise à jour en place, refit)
+};
+
+enum class AccelerationStructureBuildMode : std::uint8_t
+{
+    kBuild,  // construction complète
+    kUpdate, // mise à jour en place d'une structure déjà construite avec kAllowUpdate (même topologie, même nombre d'instances)
+};
+
+// Une géométrie de triangles d'une BLAS. Les tampons portent l'usage kAccelerationStructureInput ; ils sont lus à chaque
+// construction (pas à la création) et doivent alors être vivants.
+struct AccelerationStructureGeometry
+{
+    BufferHandle vertexBuffer{};
+    std::uint64_t vertexOffset = 0;                    // multiple de 4
+    VertexFormat vertexFormat = VertexFormat::kFloat3; // position : kFloat3 seulement
+    std::uint32_t vertexStride = 12;                   // octets entre deux sommets : multiple de 4, au moins 12
+    std::uint32_t vertexCount = 0;
+    BufferHandle indexBuffer{};    // nul : triangles non indexés (vertexCount multiple de 3)
+    std::uint64_t indexOffset = 0; // multiple de la taille d'un indice
+    IndexType indexType = IndexType::kUint32;
+    std::uint32_t indexCount = 0; // multiple de 3 (indexé)
+    bool opaque = true;           // VK_GEOMETRY_OPAQUE_BIT_KHR : pas de candidat non opaque à confirmer
+};
+
+struct AccelerationStructureDesc
+{
+    AccelerationStructureType type = AccelerationStructureType::kBottomLevel;
+    AccelerationStructureFlags flags = AccelerationStructureFlags::kPreferFastTrace;
+    std::vector<AccelerationStructureGeometry> geometries{}; // BLAS : au moins une ; TLAS : aucune
+    std::uint32_t maxInstances = 0;                          // TLAS : au moins 1 ; BLAS : 0
+    std::string debugName{};
+};
+
+// Plus grand `instanceId` : 24 bits (VkAccelerationStructureInstanceKHR::instanceCustomIndex).
+inline constexpr std::uint32_t kMaxAccelerationStructureInstanceId = (1u << 24) - 1;
+
+// Une instance d'une TLAS (`Device::setTopLevelInstances`).
+struct AccelerationStructureInstance
+{
+    // Objet -> monde, matrice 3 × 4 rangée par lignes (VkTransformMatrixKHR, D3D12 Transform[3][4]) : les trois premières
+    // colonnes sont la rotation et l'échelle, la quatrième la translation.
+    std::array<float, 12> transform{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    std::uint32_t instanceId = 0; // 24 bits ; lu par rayQueryGetIntersectionInstanceCustomIndexEXT
+    std::uint8_t mask = 0xFF;     // 8 bits ; un rayon ne voit l'instance que si (mask & cullMask du rayon) != 0
+    AccelerationStructureHandle blas{};
+};
+
+// Validation sans périphérique : `validateAccelerationStructureDesc` et `validateAccelerationStructureInstance` (device.hpp).
 
 } // namespace orosmo::rhi

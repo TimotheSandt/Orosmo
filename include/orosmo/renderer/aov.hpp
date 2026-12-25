@@ -8,8 +8,8 @@
 // voir `shaders/rhi/aov.glsl`) ; un programme qui n'écrit que la couleur reste valable : ses AOV gardent leur valeur d'effacement.
 //
 // Résolution MSAA (la cible de scène est aujourd'hui mono-échantillon : règle documentée, appliquée par `aovResolveRule`) :
-// les valeurs continues (mouvement, rugosité/métal, émission, albédo) sont moyennées sur les échantillons couverts ; les normales
-// sont décodées, moyennées puis renormalisées avant ré-encodage ; la profondeur linéaire prend l'échantillon le plus proche ; les
+// les valeurs continues (mouvement, rugosité/métal, émission, albédo, réflectance) sont moyennées sur les échantillons couverts ; les
+// normales sont décodées, moyennées puis renormalisées avant ré-encodage ; la profondeur linéaire prend l'échantillon le plus proche ; les
 // IDENTIFIANTS ne sont JAMAIS moyennés : on garde celui de l'échantillon le plus proche.
 #pragma once
 
@@ -32,13 +32,16 @@ namespace orosmo::renderer
 
 enum class Aov : std::uint8_t
 {
-    kMotion,      // RG16Float : (NDC courant - NDC précédent) / 2, sans le jitter ; (0, 0) = immobile / pas de géométrie
-    kNormals,     // RG16Float : normale monde, encodage octaédrique (coords.glsl octEncode, valeurs dans [0, 1]) ; la couverture se lit dans la profondeur linéaire ou l'identifiant
+    kMotion,  // RG16Float : (NDC courant - NDC précédent) / 2, sans le jitter ; (0, 0) = immobile / pas de géométrie
+    kNormals, // RG16Float : normale monde, encodage octaédrique (coords.glsl octEncode, valeurs dans [0, 1]) ; la couverture se lit dans la
+              // profondeur linéaire ou l'identifiant
     kMaterial,    // RG8Unorm : rugosité, métal
     kObjectId,    // R32Uint : identifiant d'objet (Mesh::setObjectId) ; 0 = aucun objet
     kLinearDepth, // R32Float : distance le long de l'axe de la vue, en unités monde ; 0 = pas de géométrie
     kEmission,    // RGBA16Float : lumière émise (rgb), a inutilisé
     kAlbedo,      // RGBA8Unorm : couleur de base avant éclairage
+    kReflectance, // RGBA8Unorm : ce qu'un reflet lit du matériau en une seule cible (G1410) : rgb racine carrée du reflet de face F0
+                  // (0,2 exactement pour un diélectrique), a rugosité ; (0, 0, 0, 1) sans géométrie : mat, rien ne reflète
     kCount,
 };
 inline constexpr std::size_t kAovCount = static_cast<std::size_t>(Aov::kCount);
@@ -53,11 +56,12 @@ enum class AovResolve : std::uint8_t
 
 struct AovInfo
 {
-    std::string_view name;   // "motion", "normals", "material", "object-id", "linear-depth", "emission", "albedo"
+    std::string_view name;   // "motion", "normals", "material", "object-id", "linear-depth", "emission", "albedo", "reflectance"
     std::string_view define; // macro GLSL de `aovShaderDefines`
     rhi::Format format;
     AovResolve resolve;
-    std::array<float, 4> clear; // valeur d'effacement : les normales valent -1 (hors de [0, 1] : « pas de géométrie »), le reste 0
+    std::array<float, 4> clear; // valeur d'effacement : les normales valent -1 (hors de [0, 1] : « pas de géométrie »), la rugosité de
+                                // kReflectance 1, le reste 0
 };
 const AovInfo &aovInfo(Aov aov) noexcept;
 AovResolve aovResolveRule(Aov aov) noexcept;

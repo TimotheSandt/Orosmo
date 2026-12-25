@@ -35,8 +35,8 @@ float bayerThreshold4(std::uint32_t x, std::uint32_t y) noexcept;
 // Vrai si le texel (x, y) de la carte d'ombre reçoit la profondeur du caster (donc de l'ombre). Même décision que le shader.
 bool transparentShadowKeeps(const TransparentShadow &shadow, std::uint32_t x, std::uint32_t y) noexcept;
 
-// Part de texels d'ombre d'un motif de trame complet (16 texels) : kFull 1, kNone 0, kMasked 0 ou 1, kDithered : nombre de seuils <= alpha / 16
-// (une quantification de 1/16 près de alpha).
+// Part de texels d'ombre d'un motif de trame complet (16 texels) : kFull 1, kNone 0, kMasked 0 ou 1, kDithered : nombre de seuils <= alpha
+// / 16 (une quantification de 1/16 près de alpha).
 float transparentShadowCoverage(const TransparentShadow &shadow) noexcept;
 
 // Mode conseillé selon le mode de fusion du matériau : kOpaque -> kFull, kMask/kMaskA2C -> kMasked, kDithered, kBlend, kPremultiplied,

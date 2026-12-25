@@ -154,7 +154,8 @@ std::uint32_t MeshBuilder::addChartVertex(const MeshVertex &vertex, std::uint32_
 
 core::Result<std::vector<glm::vec2>> MeshBuilder::lightmapUvs() const
 {
-    const auto fail = [this](const std::string &why) { return makeError(ErrorCode::kInvalidArgument, "MeshBuilder::lightmapUvs: '" + name_ + "' " + why); };
+    const auto fail = [this](const std::string &why)
+    { return makeError(ErrorCode::kInvalidArgument, "MeshBuilder::lightmapUvs: '" + name_ + "' " + why); };
     if (!lightmapUvs_)
     {
         return fail("has no lightmap UVs (call enableLightmapUvs before adding shapes)");
@@ -393,8 +394,8 @@ core::Result<MeshData> MeshBuilder::build() const
 {
     if (indices_.empty() || indices_.size() % 3 != 0)
     {
-        return makeError(ErrorCode::kInvalidArgument, "MeshBuilder::build: '" + name_ + "' needs whole triangles (" +
-                                                          std::to_string(indices_.size()) + " indices)");
+        return makeError(ErrorCode::kInvalidArgument,
+                         "MeshBuilder::build: '" + name_ + "' needs whole triangles (" + std::to_string(indices_.size()) + " indices)");
     }
     for (const std::uint32_t index : indices_)
     {
@@ -426,8 +427,8 @@ core::Result<MeshData> MeshBuilder::build() const
         data.vertices.reserve(vertices_.size() * 9);
         for (const MeshVertex &v : vertices_)
         {
-            data.vertices.insert(data.vertices.end(), {v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z, v.color.r,
-                                                       v.color.g, v.color.b});
+            data.vertices.insert(data.vertices.end(), {v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z,
+                                                       v.color.r, v.color.g, v.color.b});
         }
         return data;
     }
@@ -450,8 +451,8 @@ core::Result<MeshData> MeshBuilder::build() const
     {
         const MeshVertex &v = vertices_[i];
         const glm::vec4 &t = tangents[i];
-        data.vertices.insert(data.vertices.end(), {v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z, v.uv.x, v.uv.y,
-                                                   t.x, t.y, t.z, t.w, v.color.r, v.color.g, v.color.b, v.color.a});
+        data.vertices.insert(data.vertices.end(), {v.position.x, v.position.y, v.position.z, v.normal.x, v.normal.y, v.normal.z, v.uv.x,
+                                                   v.uv.y, t.x, t.y, t.z, t.w, v.color.r, v.color.g, v.color.b, v.color.a});
     }
     return data;
 }

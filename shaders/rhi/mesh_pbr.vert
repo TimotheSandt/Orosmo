@@ -18,6 +18,22 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
     mat4 matrix;
 } camera;
 
+#ifdef OROSMO_DRAW_TABLE
+// G1462 : dessins regroupés (SceneRenderer::mergeDraws) : le même bloc, dans la table de l'image ; chaque dessin ou instance donne sa
+// ligne (256 octets).
+struct ModelData
+{
+    mat4 model;
+    mat4 normalMatrix;
+    mat4 prevModel;
+    uvec4 info;
+    vec4 lightmapScaleOffset;
+    vec4 unused0;
+    vec4 unused1;
+};
+layout(set = 2, binding = 0, std430) readonly buffer ModelTable { ModelData rows[]; } modelTable;
+layout(location = 12) in uint drawRow;
+#else
 layout(set = 2, binding = 0, std140) uniform ModelBlock
 {
     mat4 model;
@@ -26,6 +42,7 @@ layout(set = 2, binding = 0, std140) uniform ModelBlock
     uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (bit 0 : ne reçoit pas, Mesh::setReceivesShadows)
     vec4 lightmapScaleOffset; // M10 L7c-6 : UV de la page de lightmap = UV2 × xy + zw (Mesh::setLightmap)
 } model;
+#endif
 
 layout(location = 0) out vec3 normal;
 layout(location = 1) out vec3 crntPos;
@@ -46,6 +63,11 @@ layout(location = 9) flat out uint shadowFlags;
 // couleur, a > 0 : remplace l'émission du matériau PBR. Toujours écrite.
 layout(location = 10) flat out vec4 drawGlow;
 
+#ifdef OROSMO_PBR_TRANSMISSION
+// M10 bis L9 : échelle du modèle (longueur des colonnes de la matrice) : l'épaisseur du volume est donnée dans l'espace du maillage.
+layout(location = 3) flat out vec3 modelScale;
+#endif
+
 #ifdef OROSMO_LIGHTMAP
 // M10 L7c-1 : UV2 des lightmaps (TEXCOORD_1), second flux de sommets (liaison 2, Mesh::kLightmapUvLocation), passée au fragment
 // shader ; sans OROSMO_LIGHTMAP, rien ne change. M10 L7c-6 : placée dans la page de l'objet (`lightmapScaleOffset`), sauf pour la
@@ -56,6 +78,9 @@ layout(location = 11) out vec2 lightmapUv;
 
 void main()
 {
+#ifdef OROSMO_DRAW_TABLE
+    const ModelData model = modelTable.rows[drawRow];
+#endif
     crntPos = vec3(model.model * vec4(aPos, 1.0f));
     normal = mat3(model.normalMatrix) * aNormal;
     // La tangente suit la surface (matrice du modèle, pas l'inverse transposée). Un miroir (déterminant négatif) retourne
@@ -67,6 +92,9 @@ void main()
     shadowFlags = model.info.y;
     drawGlow = vec4(unpackHalf2x16(model.info.z), unpackHalf2x16(model.info.w));
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
+#ifdef OROSMO_PBR_TRANSMISSION
+    modelScale = vec3(length(model.model[0].xyz), length(model.model[1].xyz), length(model.model[2].xyz));
+#endif
 #ifdef OROSMO_LIGHTMAP
 #ifdef OROSMO_DEBUG_VIEW
     lightmapUv = aLightmapUv;

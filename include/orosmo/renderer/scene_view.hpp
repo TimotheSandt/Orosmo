@@ -39,7 +39,8 @@ class SceneView
 {
   public:
     static core::Result<std::unique_ptr<SceneView>> create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
-                                                           const std::filesystem::path &shaderDirectory, std::uint32_t width, std::uint32_t height);
+                                                           const std::filesystem::path &shaderDirectory, std::uint32_t width,
+                                                           std::uint32_t height);
     // A75.4 : même fabrique depuis un `RenderContext`.
     static core::Result<std::unique_ptr<SceneView>> create(const RenderContext &context, std::uint32_t width, std::uint32_t height)
     {
@@ -100,7 +101,8 @@ struct ViewPlacement
 };
 
 // Plugin : compose les vues placées dans la sortie de l'image (après la mise à l'échelle). Les placements valent pour UNE image
-// (retirés à la déclaration de la passe, et à la fin de l'image même si elle échoue). Une zone qui dépasse la sortie est découpée par la destination ; une zone vide est ignorée.
+// (retirés à la déclaration de la passe, et à la fin de l'image même si elle échoue). Une zone qui dépasse la sortie est découpée par la
+// destination ; une zone vide est ignorée.
 class ViewsFeature final : public RenderFeature
 {
   public:

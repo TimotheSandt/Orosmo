@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <string>
 
 namespace orosmo::anim
@@ -24,8 +25,7 @@ template <typename T> T hermite(const T &v0, const T &out0, const T &in1, const 
 }
 
 // Valeur d'une piste (3 ou 4 composantes) au temps `time`.
-template <typename T, typename Read, typename Lerp>
-T evaluate(const assets::AnimationChannel &ch, float time, Read read, Lerp lerp)
+template <typename T, typename Read, typename Lerp> T evaluate(const assets::AnimationChannel &ch, float time, Read read, Lerp lerp)
 {
     const std::size_t keys = ch.times.size();
     const std::size_t n = ch.componentCount;
@@ -47,8 +47,10 @@ T evaluate(const assets::AnimationChannel &ch, float time, Read read, Lerp lerp)
     const float t = dt > 0.0f ? (time - ch.times[k0]) / dt : 0.0f;
     switch (ch.interpolation)
     {
-        case assets::Interpolation::kStep: return value(k0);
-        case assets::Interpolation::kLinear: return lerp(value(k0), value(k1), t);
+        case assets::Interpolation::kStep:
+            return value(k0);
+        case assets::Interpolation::kLinear:
+            return lerp(value(k0), value(k1), t);
         case assets::Interpolation::kCubicSpline:
         {
             const T out0 = read(ch.values, (k0 * 3 + 2) * n);
@@ -83,7 +85,8 @@ core::Result<Clip> Clip::fromData(assets::AnimationData data, std::size_t nodeCo
         if (ch.node < 0 || static_cast<std::size_t>(ch.node) >= nodeCount || ch.times.empty() || ch.componentCount != expected ||
             ch.values.size() != ch.times.size() * groups * expected || !std::is_sorted(ch.times.begin(), ch.times.end()))
         {
-            return makeError(ErrorCode::kParse, "Clip: animation '" + data.name + "' has a channel with a bad node, key count or component count");
+            return makeError(ErrorCode::kParse,
+                             "Clip: animation '" + data.name + "' has a channel with a bad node, key count or component count");
         }
         data.duration = std::max(data.duration, ch.times.back());
     }
@@ -91,6 +94,106 @@ core::Result<Clip> Clip::fromData(assets::AnimationData data, std::size_t nodeCo
     clip.data_ = std::move(data);
     clip.nodeCount_ = nodeCount;
     return clip;
+}
+
+core::Result<Clip> Clip::remapped(std::span<const int> nodes, std::size_t nodeCount) const
+{
+    if (nodes.size() != nodeCount_)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "Clip::remapped: expected " + std::to_string(nodeCount_) + " nodes, got " + std::to_string(nodes.size()));
+    }
+    assets::AnimationData data;
+    data.name = data_.name;
+    data.duration = data_.duration; // la durée du clip, même si ses dernières clés visaient un os retiré
+    for (const assets::AnimationChannel &ch : data_.channels)
+    {
+        // Une piste `kWeights` n'est pas validée par `fromData` (ignorée, ANIM-05) : son nœud peut être hors limites.
+        if (ch.node < 0 || static_cast<std::size_t>(ch.node) >= nodes.size())
+        {
+            continue;
+        }
+        const int to = nodes[static_cast<std::size_t>(ch.node)];
+        if (to < 0)
+        {
+            continue;
+        }
+        if (static_cast<std::size_t>(to) >= nodeCount)
+        {
+            return makeError(ErrorCode::kInvalidArgument,
+                             "Clip::remapped: node " + std::to_string(to) + " of " + std::to_string(nodeCount));
+        }
+        assets::AnimationChannel moved = ch;
+        moved.node = to;
+        data.channels.push_back(std::move(moved));
+    }
+    auto out = fromData(std::move(data), nodeCount);
+    if (out)
+    {
+        out->events_ = events_;
+    }
+    return out;
+}
+
+Clip Clip::stretched(float duration) const
+{
+    Clip out = *this;
+    if (!std::isfinite(duration) || duration < 0.0f || !std::isfinite(data_.duration) || data_.duration < 0.0f ||
+        duration == data_.duration)
+    {
+        return out;
+    }
+    if (!(data_.duration > 0.0f) || !(duration > 0.0f))
+    {
+        // Une durée nulle d'un côté : pas de rapport. Depuis 0, les clés (toutes à 0) restent : la même pose est tenue jusqu'à la
+        // nouvelle durée. Vers 0, les clés et les événements vont à 0 : la première pose, finie tout de suite comme le clip visé.
+        if (!(duration > 0.0f))
+        {
+            for (assets::AnimationChannel &ch : out.data_.channels)
+            {
+                std::fill(ch.times.begin(), ch.times.end(), 0.0f);
+            }
+            for (AnimationEvent &e : out.events_)
+            {
+                e.time = 0.0f;
+            }
+        }
+        out.data_.duration = duration;
+        return out;
+    }
+    // En double : le rapport de deux durées float finies (1e-30 et 1e30) déborderait en float. Un temps reste dans [0, duration]
+    // (une clé est au plus à la durée du clip) ; une tangente est bornée aux valeurs finies d'un float.
+    const double factor = static_cast<double>(duration) / static_cast<double>(data_.duration);
+    constexpr double kMax = static_cast<double>(std::numeric_limits<float>::max());
+    for (assets::AnimationChannel &ch : out.data_.channels)
+    {
+        for (float &t : ch.times)
+        {
+            t = static_cast<float>(std::clamp(static_cast<double>(t) * factor, 0.0, static_cast<double>(duration)));
+        }
+        const std::size_t n = ch.componentCount;
+        // Tangentes d'entrée et de sortie (groupes 0 et 2 de chaque clé) : dérivées par seconde, divisées par le facteur. Une piste
+        // dont les valeurs n'ont pas la taille attendue (`kWeights`, non validée par `fromData`) garde les siennes.
+        if (ch.interpolation == assets::Interpolation::kCubicSpline && n > 0 && ch.values.size() == ch.times.size() * 3 * n)
+        {
+            for (std::size_t k = 0; k < ch.times.size(); ++k)
+            {
+                for (std::size_t c = 0; c < n; ++c)
+                {
+                    for (const std::size_t at : {k * 3 * n + c, (k * 3 + 2) * n + c})
+                    {
+                        ch.values[at] = static_cast<float>(std::clamp(static_cast<double>(ch.values[at]) / factor, -kMax, kMax));
+                    }
+                }
+            }
+        }
+    }
+    out.data_.duration = duration;
+    for (AnimationEvent &e : out.events_)
+    {
+        e.time = static_cast<float>(std::clamp(static_cast<double>(e.time) * factor, 0.0, static_cast<double>(duration)));
+    }
+    return out;
 }
 
 void Clip::addEvent(float time, std::string name)
@@ -104,24 +207,32 @@ core::Result<> Clip::sample(float time, Pose &pose) const
 {
     if (pose.nodes.size() != nodeCount_)
     {
-        return makeError(ErrorCode::kInvalidArgument, "Clip::sample: the pose has " + std::to_string(pose.nodes.size()) + " nodes, the clip " +
-                                                          std::to_string(nodeCount_));
+        return makeError(ErrorCode::kInvalidArgument, "Clip::sample: the pose has " + std::to_string(pose.nodes.size()) +
+                                                          " nodes, the clip " + std::to_string(nodeCount_));
     }
     time = std::clamp(time, 0.0f, data_.duration);
     const auto mix3 = [](const core::Vec3 &a, const core::Vec3 &b, float t) { return glm::mix(a, b, t); };
     for (const assets::AnimationChannel &ch : data_.channels)
     {
+        if (ch.path == assets::AnimationPath::kWeights)
+        {
+            continue; // ANIM-05 ; son nœud n'est pas validé par `fromData`
+        }
         Transform &node = pose.nodes[static_cast<std::size_t>(ch.node)];
         switch (ch.path)
         {
-            case assets::AnimationPath::kTranslation: node.translation = evaluate<core::Vec3>(ch, time, vec3At, mix3); break;
-            case assets::AnimationPath::kScale: node.scale = evaluate<core::Vec3>(ch, time, vec3At, mix3); break;
-            case assets::AnimationPath::kRotation:
-                node.rotation = glm::normalize(evaluate<core::Quat>(ch, time, quatAt, [](const core::Quat &a, const core::Quat &b, float t) {
-                    return glm::slerp(a, b, t);
-                }));
+            case assets::AnimationPath::kTranslation:
+                node.translation = evaluate<core::Vec3>(ch, time, vec3At, mix3);
                 break;
-            case assets::AnimationPath::kWeights: break; // ANIM-05
+            case assets::AnimationPath::kScale:
+                node.scale = evaluate<core::Vec3>(ch, time, vec3At, mix3);
+                break;
+            case assets::AnimationPath::kRotation:
+                node.rotation = glm::normalize(evaluate<core::Quat>(ch, time, quatAt, [](const core::Quat &a, const core::Quat &b, float t)
+                                                                    { return glm::slerp(a, b, t); }));
+                break;
+            case assets::AnimationPath::kWeights:
+                break; // ANIM-05
         }
     }
     return {};

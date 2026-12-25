@@ -6,9 +6,12 @@
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/light.hpp>
+#include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/transparent_feature.hpp>
@@ -17,6 +20,8 @@
 #include <array>
 #include <filesystem>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace rd = orosmo::renderer;
@@ -73,10 +78,7 @@ struct TransparentScene
         REQUIRE(program.has_value());
         meshProgram = *program;
     }
-    ~TransparentScene()
-    {
-        renderer.reset();
-    }
+    ~TransparentScene() { renderer.reset(); }
 
     // Carré de côté `side` (plan z = 0, normale +Z), couleur des sommets donnée ; placé à (x, 0, z).
     rd::Mesh quad(float side, const Color &c, float x, float z, const char *name)
@@ -139,7 +141,10 @@ bool close(const Rgb &a, const Rgb &b, int tolerance = 2)
 {
     return std::abs(a[0] - b[0]) <= tolerance && std::abs(a[1] - b[1]) <= tolerance && std::abs(a[2] - b[2]) <= tolerance;
 }
-Rgb byte(float r, float g, float b) { return {static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f)}; }
+Rgb byte(float r, float g, float b)
+{
+    return {static_cast<int>(r * 255.0f + 0.5f), static_cast<int>(g * 255.0f + 0.5f), static_cast<int>(b * 255.0f + 0.5f)};
+}
 
 // Référence CPU du mélange d'un mode : source (r, g, b) d'opacité `a` sur le fond `dst`.
 std::array<float, 3> blendReference(rd::BlendMode mode, const Color &src, float a, const Color &dst)
@@ -149,11 +154,19 @@ std::array<float, 3> blendReference(rd::BlendMode mode, const Color &src, float 
     {
         switch (mode)
         {
-        case rd::BlendMode::kBlend:
-        case rd::BlendMode::kTransmission: out[i] = src[i] * a + dst[i] * (1.0f - a); break;
-        case rd::BlendMode::kAdditive: out[i] = std::min(1.0f, src[i] * a + dst[i]); break;
-        case rd::BlendMode::kPremultiplied: out[i] = src[i] * a + dst[i] * (1.0f - a); break; // le shader prémultiplie : src * a + dst * (1 - a)
-        default: out[i] = src[i]; break;
+            case rd::BlendMode::kBlend:
+            case rd::BlendMode::kTransmission:
+                out[i] = src[i] * a + dst[i] * (1.0f - a);
+                break;
+            case rd::BlendMode::kAdditive:
+                out[i] = std::min(1.0f, src[i] * a + dst[i]);
+                break;
+            case rd::BlendMode::kPremultiplied:
+                out[i] = src[i] * a + dst[i] * (1.0f - a);
+                break; // le shader prémultiplie : src * a + dst * (1 - a)
+            default:
+                out[i] = src[i];
+                break;
         }
     }
     return out;
@@ -237,7 +250,8 @@ TEST_SUITE("renderer/transparency")
                     {
                         const Rgb want = x < 4 ? byte(expected[0], expected[1], expected[2]) : byte(0, 0, 1);
                         const Rgb got = scene.at(out, x, y);
-                        INFO("pixel ", x, ",", y, " = ", got[0], " ", got[1], " ", got[2], ", expected ", want[0], " ", want[1], " ", want[2]);
+                        INFO("pixel ", x, ",", y, " = ", got[0], " ", got[1], " ", got[2], ", expected ", want[0], " ", want[1], " ",
+                             want[2]);
                         CHECK(close(got, want));
                     }
                 }
@@ -271,9 +285,9 @@ TEST_SUITE("renderer/transparency")
             TransparentScene scene(backend);
             REQUIRE(scene.gpu.device);
             const Color black{0, 0, 0};
-            auto far = scene.quad(8.0f, {1, 0, 0}, 0.0f, -6.0f, "far");     // rouge, le plus loin
-            auto mid = scene.quad(8.0f, {0, 1, 0}, 0.0f, -4.5f, "mid");     // vert
-            auto near = scene.quad(8.0f, {0, 0, 1}, 0.0f, -3.0f, "near");    // bleu, le plus proche
+            auto far = scene.quad(8.0f, {1, 0, 0}, 0.0f, -6.0f, "far");   // rouge, le plus loin
+            auto mid = scene.quad(8.0f, {0, 1, 0}, 0.0f, -4.5f, "mid");   // vert
+            auto near = scene.quad(8.0f, {0, 0, 1}, 0.0f, -3.0f, "near"); // bleu, le plus proche
             const rd::TransparentMaterial half{.mode = rd::BlendMode::kBlend, .alpha = 0.5f};
 
             // Déposés dans le désordre (proche, loin, milieu) : dessinés loin, milieu, proche.
@@ -293,7 +307,8 @@ TEST_SUITE("renderer/transparency")
 
             // Les additifs passent après les mélangés, même plus loin que ceux-ci et déposés avant.
             auto glow = scene.quad(8.0f, {0, 1, 0}, 0.0f, -8.0f, "glow");
-            const TextureHandle mixed = scene.render(black, {{&glow, {.mode = rd::BlendMode::kAdditive, .alpha = 0.5f}}, {&near, {.mode = rd::BlendMode::kBlend, .alpha = 0.5f}}});
+            const TextureHandle mixed = scene.render(black, {{&glow, {.mode = rd::BlendMode::kAdditive, .alpha = 0.5f}},
+                                                             {&near, {.mode = rd::BlendMode::kBlend, .alpha = 0.5f}}});
             CHECK(scene.feature->drawOrder() == std::vector<std::uint32_t>{1, 0});
             CHECK(close(scene.at(mixed, 4, 4), byte(0.0f, 0.5f, 0.5f)));
             CHECK(scene.feature->stats().additive == 1);
@@ -313,8 +328,8 @@ TEST_SUITE("renderer/transparency")
             auto front = scene.quad(8.0f, {0, 0, 1}, 0.0f, -2.0f, "front");
             const rd::TransparentMaterial half{.mode = rd::BlendMode::kBlend, .alpha = 0.5f};
             const TextureHandle out = scene.render({0, 0, 0}, {{&behind, half}}, {&wall});
-            CHECK(close(scene.at(out, 1, 1), byte(0, 1, 0)));       // derrière le mur : invisible
-            CHECK(close(scene.at(out, 6, 1), byte(0.5f, 0, 0)));    // à côté du mur : visible sur le fond
+            CHECK(close(scene.at(out, 1, 1), byte(0, 1, 0)));    // derrière le mur : invisible
+            CHECK(close(scene.at(out, 6, 1), byte(0.5f, 0, 0))); // à côté du mur : visible sur le fond
             const TextureHandle through = scene.render({0, 0, 0}, {{&front, half}}, {&wall});
             CHECK(close(scene.at(through, 1, 1), byte(0, 0.5f, 0.5f))); // devant le mur : le mur se voit à travers
             CHECK(close(scene.at(through, 6, 1), byte(0, 0, 0.5f)));
@@ -373,6 +388,103 @@ TEST_SUITE("renderer/transparency")
             CHECK(close(scene.at(next, 5, 4), byte(0, 0, 0))); // le dépôt de l'image ratée n'est pas dessiné
             CHECK(scene.feature->stats().submitted == 0);
             scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1465 deposits of one frame: each follows the camera's origin of its moment")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            TransparentScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            scene.renderer->setCameraRelative(true);
+            const rd::TransparentMaterial opaque{.mode = rd::BlendMode::kBlend, .alpha = 1.0f};
+            rd::Mesh first = scene.quad(2.0f, {1, 0, 0}, 0.0f, -5.0f, "first");
+            rd::Mesh second = scene.quad(2.0f, {0, 1, 0}, 100.0f, -5.0f, "second");
+            const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "output");
+            scene.gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                    scene.camera.setPosition({0.0f, 0.0f, 0.0f});
+                    REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                    REQUIRE(scene.feature->submit(*scene.renderer, first, opaque).has_value());
+                    scene.camera.setPosition({100.0f, 0.0f, 0.0f});
+                    REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                    REQUIRE(scene.feature->submit(*scene.renderer, second, opaque).has_value());
+                    REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSize, kSize}}).has_value());
+                });
+            CHECK(scene.at(out, 4, 4)[1] > 200); // devant la caméra d'aujourd'hui
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1465 the first area light arrives between two deposits of the same kind: the second one is lit by it")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            // `early` : la lampe est là dès le début de l'image ; sinon elle arrive entre les deux dépôts.
+            const auto picture = [&](bool early)
+            {
+                TransparentScene scene(backend);
+                REQUIRE(scene.gpu.device);
+                scene.lights.setAmbientLight({1, 1, 1}, 0.05f);
+                auto defaults = rd::PbrDefaults::create(*scene.gpu.device);
+                REQUIRE(defaults.has_value());
+                rd::PbrMaterialDesc desc;
+                desc.blend = rd::BlendMode::kBlend;
+                desc.params.metallic = 0.0f;
+                auto material = rd::PbrMaterial::create(*scene.gpu.device, desc, *defaults);
+                REQUIRE(material.has_value());
+                std::vector<rd::Mesh> quads;
+                for (const float x : {-2.0f, 2.0f})
+                {
+                    auto data = rd::MeshBuilder(rd::MeshLayout::kPbr).addBox({1.0f, 1.0f, 0.1f}, {1, 1, 1, 1}).build();
+                    REQUIRE(data.has_value());
+                    auto mesh = rd::Mesh::create(*scene.gpu.device, *data);
+                    REQUIRE(mesh.has_value());
+                    mesh->setMaterial(*material);
+                    mesh->setPosition({x, 0.0f, -5.0f});
+                    quads.push_back(std::move(*mesh));
+                }
+                const auto lamp = [&]
+                {
+                    scene.lights.addLight(rd::rectLight({.position = {0, 0, -1},
+                                                         .direction = {0, 0, -1},
+                                                         .width = 6.0f,
+                                                         .height = 6.0f,
+                                                         .intensity = 2.0f,
+                                                         .range = 20.0f}));
+                    REQUIRE(scene.lights.upload().has_value());
+                };
+                REQUIRE(scene.lights.upload().has_value());
+                if (early)
+                {
+                    lamp();
+                }
+                const rd::TransparentMaterial blend{.mode = rd::BlendMode::kBlend, .alpha = 1.0f};
+                const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "output");
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                        REQUIRE(scene.feature->submit(*scene.renderer, quads[0], blend).has_value());
+                        if (!early)
+                        {
+                            lamp();
+                        }
+                        REQUIRE(scene.feature->submit(*scene.renderer, quads[1], blend).has_value());
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSize, kSize}}).has_value());
+                    });
+                scene.gpu.expectNoValidationErrors();
+                return std::pair{scene.at(out, 1, 4), scene.at(out, 6, 4)};
+            };
+            const auto [firstEarly, secondEarly] = picture(true);
+            const auto [firstLate, secondLate] = picture(false);
+            CHECK(secondEarly[0] > 60);
+            CHECK(firstLate[0] < firstEarly[0]); // déposé avant elle : il la voit à l'image suivante (G1420)
+            CHECK(secondLate == secondEarly);
         }
     }
 }
