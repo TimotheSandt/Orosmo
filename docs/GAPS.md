@@ -2040,6 +2040,7 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | ID | Sujet | Détail | Quand |
 | --- | --- | --- | --- |
 | G1511 | Dessins d'un addon : invisibles pour l'éclairage global | Les sondes ne capturent que les maillages de `SceneRenderer::drawMesh` (`FrameResources::geometry`) : un `drawCustom` reçoit l'éclairage global mais n'y participe pas, ne teinte pas ce qui l'entoure et ne lui fait pas d'ombre. Il faudrait une source de géométrie, comme `ShadowCasterSource` pour les ombres. L'exemple `render-addon` ne projette pas non plus d'ombre, pour rester court ; l'accroche existe (`ShadowFeature::addSourceCaster`). | avec les voxels de l'auteur |
+| G1512 | Dernier addon retiré : encore dans le programme | **Corrigé** (`fix/M11-retrait-addon`) : `make` ne refait le programme que si un fichier est plus récent ; retirer le dernier addon raccourcit seulement la liste des objets, et le jeu gardait l'addon jusqu'à la modification suivante. `ENGINE_ADDON_DEPS` (`tools/engine-sdk/engine.mk`) ajoute au lien une liste réécrite seulement quand elle change, et les archives précompilées des addons. `make e2e-init` retire les deux addons de `graingame` et retrouve l'image de départ. | fait |
 
 ## M11 lot L8 : vitesse d'un addon (`feat/M11-L8-vitesse`) (G1510)
 
