@@ -291,11 +291,16 @@ $(ENGINE_ADDON_OBJ_DIR)/%.c.o: $(ENGINE_ADDONS_DIR)/%.c
 # What the program links from the addons, written only when it changes: removing the last addon makes no file newer, the program would
 # keep it (G1512). A pattern rule: never the default goal of a Makefile that includes this file.
 ENGINE_ADDON_DEPS := $(ENGINE_ADDON_OBJ_DIR)/linked.list $(_ENG_ADDON_ARCHIVES)
+# Compared here rather than in the recipe: when nothing changed, `make -n` (the plan of the progress bar) announces no link either.
+_ENG_ADDON_LINKED := $(strip $(ENGINE_ADDON_OBJS) $(_ENG_ADDON_ARCHIVES))
+_ENG_ADDON_RELIST :=
+ifneq ($(strip $(shell cat "$(ENGINE_ADDON_OBJ_DIR)/linked.list" 2>/dev/null)),$(_ENG_ADDON_LINKED))
+    _ENG_ADDON_RELIST := _eng_always
+endif
 .PHONY: _eng_always
-$(ENGINE_ADDON_OBJ_DIR)/%.list: _eng_always
+$(ENGINE_ADDON_OBJ_DIR)/%.list: $(_ENG_ADDON_RELIST)
 	@mkdir -p "$(dir $@)"
-	@printf '%s\n' $(ENGINE_ADDON_OBJS) $(_ENG_ADDON_ARCHIVES) "" > "$@.new"
-	@if cmp -s "$@.new" "$@"; then rm -f "$@.new"; else mv -f "$@.new" "$@"; fi
+	@printf '%s\n' $(_ENG_ADDON_LINKED) "" > "$@"
 
 # ADDON_COPIES: words <addon>:<shader|res>:<folder under addons/>. engine_clean_addons goes BEFORE the copy of the resources of the
 # game: in release, nothing of a removed addon ships with the game, and a game that has its own res/addons/ gets it back whole. Nothing

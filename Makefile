@@ -555,6 +555,8 @@ e2e-init:
 	    echo "e2e-init : un addon retiré est encore dans le programme"; exit 1; fi
 	@cp -p $(E2E_RUN)/graingame/bin/debug/main$(E2E_EXE) $(E2E_RUN)/grain-removed && cd $(E2E_RUN)/graingame && $(E2E_ENV) $(MAKE) debug \
 	    && { test ! bin/debug/main$(E2E_EXE) -nt ../grain-removed || { echo "e2e-init : programme refait sans raison"; exit 1; }; }
+	@if (cd $(E2E_RUN)/graingame && $(E2E_ENV) ORS_PROGRESS=1 $(MAKE) -n debug) | grep '@@ors begin'; then \
+	    echo "e2e-init : la barre de progression annonce du travail sur un projet à jour"; exit 1; fi
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    (cd $(E2E_RUN)/graingame && ./bin/debug/main$(E2E_EXE) --api opengl --headless --capture "$(abspath $(E2E_RUN))/grain-removed-image" \
 	        --capture-frames 5) && python3 tools/compare_png.py $(E2E_RUN)/grain-off/scene.png $(E2E_RUN)/grain-removed-image/scene.png --tolerance 0; \
