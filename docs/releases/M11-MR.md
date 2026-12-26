@@ -62,7 +62,7 @@ Avec la limite normale de 5 s, `make e2e-init` échoue sur cette machine : un pr
 ## Non prouvé
 
 Un seul GPU (Intel Arc, Mesa) et Mesa 25.2.8 en CI ; Windows et macOS par la CI seulement ; téléchargement d'un addon essayé à la main sur une vraie adresse, pas
-en CI (G1509). Liste complète : `docs/GAPS.md`, G1500 à G1511.
+en CI (G1509). Liste complète : `docs/GAPS.md`, G1500 à G1512.
 
 ## À décider
 

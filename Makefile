@@ -548,6 +548,17 @@ e2e-init:
 	    out=$$(python3 tools/compare_png.py $(E2E_RUN)/grain-on-1/scene.png $(E2E_RUN)/blocks-1/scene.png); rc=$$?; \
 	    if [ $$rc -ne 1 ] || ! printf '%s\n' "$$out" | grep -q '^DIFFERENT'; then echo "e2e-init : render-addon ne change pas l'image ($$out)"; exit 1; fi; \
 	  fi
+	@# G1512 : le dernier addon retiré, le programme est refait sans lui et retrouve l'image de départ ; rien à refaire ensuite.
+	cd $(E2E_RUN)/graingame && grep -aq block_field bin/debug/main$(E2E_EXE) && $(E2E_SH) orosmo addon remove film-grain \
+	    && $(E2E_SH) orosmo addon remove block-field && $(E2E_ENV) $(MAKE) debug
+	@if grep -aq -e block_field -e film_grain $(E2E_RUN)/graingame/bin/debug/main$(E2E_EXE); then \
+	    echo "e2e-init : un addon retiré est encore dans le programme"; exit 1; fi
+	@cp -p $(E2E_RUN)/graingame/bin/debug/main$(E2E_EXE) $(E2E_RUN)/grain-removed && cd $(E2E_RUN)/graingame && $(E2E_ENV) $(MAKE) debug \
+	    && { test ! bin/debug/main$(E2E_EXE) -nt ../grain-removed || { echo "e2e-init : programme refait sans raison"; exit 1; }; }
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    (cd $(E2E_RUN)/graingame && ./bin/debug/main$(E2E_EXE) --api opengl --headless --capture "$(abspath $(E2E_RUN))/grain-removed-image" \
+	        --capture-frames 5) && python3 tools/compare_png.py $(E2E_RUN)/grain-off/scene.png $(E2E_RUN)/grain-removed-image/scene.png --tolerance 0; \
+	  fi
 	@# M10 L7b : `orosmo bake` sur un projet --simple à trois scènes (tools/e2e/bake/src) : deux fichiers d'éclairage cuits, mêmes
 	@# octets au second bake, scène inconnue et scène sans fichier refusées (tools/e2e_bake.py ; aussi `make e2e-bake`).
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \

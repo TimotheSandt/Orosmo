@@ -419,7 +419,7 @@ run:
 	fi
 
 # ── Link ──────────────────────────────────────────────────────────────────────
-$(TARGET): $(ALL_OBJS) $(ENGINE_LIBS) | $(BIN_DIR) copy_res $(COPY_EXTRA)
+$(TARGET): $(ALL_OBJS) $(ENGINE_LIBS) $(ENGINE_ADDON_DEPS) | $(BIN_DIR) copy_res $(COPY_EXTRA)
 	$(call ors_link,LD)
 	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(ALL_OBJS) \
 	    $(ENGINE_ADDON_LIBS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(GAME_LDFLAGS) $(if $(GAME_MODULE),$(call engine_host_ldflags,$@)) -o $@
@@ -505,7 +505,7 @@ test: $(TEST_TARGET) $(TEST_MODULE) $(TEST_GAMES) $(TEST_SCENES) $(TEST_VIEW_LIB
 
 # L'exécutable des tests exporte le moteur (engine_host_ldflags) : la bibliothèque de test s'y relie au chargement. Nombre de
 # symboles exportés affiché : un exécutable PE (Windows) en exporte au plus 65 535.
-$(TEST_TARGET): $(TEST_OBJS) $(ENGINE_LIBS) | bin/tests
+$(TEST_TARGET): $(TEST_OBJS) $(ENGINE_LIBS) $(ENGINE_ADDON_DEPS) | bin/tests
 	$(call ors_link,LD)
 	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(TEST_OBJS) $(ENGINE_ADDON_LIBS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(call engine_host_ldflags,$@) -o $@
 	$(ors_end)

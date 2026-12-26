@@ -27,6 +27,7 @@
 #                          ENGINE_INCLUDES). Nothing is ever written under ENGINE_DIR: one installed engine serves every project.
 #   ENGINE_ADDON_OBJS    — objects of the addons of the project (addons/, `orosmo addon add`): compiled by the rules below, to link
 #                          with the program like its own objects. Empty without addons.
+#   ENGINE_ADDON_DEPS    — prerequisites of the link: a list that changes when an addon comes or goes, and the prebuilt archives
 #   ENGINE_ADDON_LIBS    — link flags of their prebuilt archives, for this platform and BUILD_TYPE
 #   engine_copy_addons   — $(call engine_copy_addons,<res dir>): commands that copy their shaders and resources to
 #                          <res dir>/addons/<name>/shader and <res dir>/addons/<name>/res ; $(call engine_clean_addons,<res dir>)
@@ -286,6 +287,15 @@ $(ENGINE_ADDON_OBJ_DIR)/%.c.o: $(ENGINE_ADDONS_DIR)/%.c
 	$(ors_end)
 
 -include $(wildcard $(ENGINE_ADDON_OBJS:.o=.d))
+
+# What the program links from the addons, written only when it changes: removing the last addon makes no file newer, the program would
+# keep it (G1512). A pattern rule: never the default goal of a Makefile that includes this file.
+ENGINE_ADDON_DEPS := $(ENGINE_ADDON_OBJ_DIR)/linked.list $(_ENG_ADDON_ARCHIVES)
+.PHONY: _eng_always
+$(ENGINE_ADDON_OBJ_DIR)/%.list: _eng_always
+	@mkdir -p "$(dir $@)"
+	@printf '%s\n' $(ENGINE_ADDON_OBJS) $(_ENG_ADDON_ARCHIVES) "" > "$@.new"
+	@if cmp -s "$@.new" "$@"; then rm -f "$@.new"; else mv -f "$@.new" "$@"; fi
 
 # ADDON_COPIES: words <addon>:<shader|res>:<folder under addons/>. engine_clean_addons goes BEFORE the copy of the resources of the
 # game: in release, nothing of a removed addon ships with the game, and a game that has its own res/addons/ gets it back whole. Nothing
