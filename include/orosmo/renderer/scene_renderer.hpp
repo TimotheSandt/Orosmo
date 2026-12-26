@@ -285,7 +285,8 @@ class SceneRenderer
     const glm::vec3 &cameraOrigin() const noexcept { return cameraOrigin_; }
 
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
-    // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
+    // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement (les plugins qui
+    // répondent vrai à `staysAfterOthers` passent après tous les autres). Refusé
     // (kUnsupported) si `supports` est faux, (kAlreadyExists) si un plugin du même nom existe, (kBusy) pendant une image (entre
     // beginFrame et la fin d'endFrame). Renvoie le plugin (non possédé).
     core::Result<RenderFeature *> addFeature(std::unique_ptr<RenderFeature> feature);
@@ -293,6 +294,9 @@ class SceneRenderer
     // définitions de shader et ses liaisons du groupe 0 restent cohérentes avec les dessins déjà enregistrés.
     void removeFeature(const std::string &name);
     std::vector<std::string> featureNames() const;
+    // Plugin enregistré sous ce nom ; nul s'il n'y en a pas. Pour un rappel qui règle son plugin à chaque image : `removeFeature` peut
+    // l'avoir détruit depuis, un pointeur gardé ne vaudrait plus rien.
+    RenderFeature *findFeature(std::string_view name) const noexcept;
     // G1400 : un plugin enregistré dessine des ombres en temps réel (à donner à `LightManager::setRealtimeShadows`).
     bool drawsRealtimeShadows() const noexcept;
 

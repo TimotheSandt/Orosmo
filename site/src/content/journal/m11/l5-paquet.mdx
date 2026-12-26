@@ -1,0 +1,46 @@
+---
+title: "M11 · L5 : partager un addon"
+description: "Lot L5 du jalon M11 : orosmo addon pack écrit une archive à partager, des modules peuvent être livrés avec le moteur et ajoutés par leur nom, et une installation qui échoue ne change rien."
+jalon: M11
+lot: L5
+libelle: "L5 · Partager un addon"
+ordre: 5
+etat: fusionné
+maj: 2026-12-24
+---
+
+Ce lot (`feat/M11-L5-paquet`) donne aux modules leurs deux façons d'arriver dans un jeu. Il ne touche pas au moteur : aucune image ne change.
+
+## Une archive à partager
+
+```bash
+orosmo addon pack fog -o dist
+```
+
+La commande vérifie le module, puis écrit `orosmo-addon-fog-1.0.0.zip` avec ses fichiers et rien d'autre : ni essais, ni dépôt git. Comme un addon
+contient des sources, une seule archive sert à toutes les plateformes. Elle donne aussi l'empreinte SHA-256, toujours la même pour les mêmes
+fichiers.
+
+## Des modules livrés avec le moteur
+
+```bash
+orosmo addon list --available
+orosmo addon add film-grain
+```
+
+Un module rangé dans le dépôt du moteur part avec chaque version. Le jeu qui le veut l'ajoute par son nom ; un projet neuf reste sans aucun
+module. Quand vous changez de moteur, `orosmo update` met ces modules à jour, sauf ceux que vous avez modifiés.
+
+Le premier est un [grain de film](/journal/m11/l7-pilote/).
+
+## Une installation qui échoue ne change rien
+
+Les anciens dossiers sont mis de côté, et ne sont effacés qu'une fois tout en place. Un disque plein ou un fichier ouvert au mauvais moment
+remet donc l'addon précédent et `orosmo.lock` comme avant.
+
+La protection de votre travail va aussi plus loin. Un fichier que vous avez ajouté dans un addon compte maintenant comme un changement : ni une
+mise à jour ni un retrait ne l'efface sans `--force`.
+
+## Vérifié
+
+74 tests de l'outil, dont 4 pour ce lot. L'un provoque une panne au dernier moment et vérifie que chaque fichier est revenu à sa place.

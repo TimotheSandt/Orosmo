@@ -56,7 +56,7 @@ après chaque changement de `docs/02` ; la CI le vérifie.
 | `src/content/i18n/fr.json` | textes de l'interface de Starlight remplacés |
 | `scripts/check-links.mjs`, `scripts/check-anchors.mjs` | vérification des liens internes et de leurs ancres |
 | `scripts/etat.mjs` | totaux Fait / Partiel / Absent de `docs/02` vers `src/data/etat.json` |
-| `scripts/check-extraits.mjs` | chaque ligne des extraits de l'accueil existe dans l'exemple complet, dans l'ordre ; chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple |
+| `scripts/check-extraits.mjs` | chaque ligne des extraits de l'accueil existe dans l'exemple complet, dans l'ordre ; chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple ; de même pour les blocs du guide « Écrire un addon de rendu » et l'exemple `render-addon` |
 | `scripts/reduire-webp-anime.py` | allège un WebP animé (Pillow) |
 | `scripts/journal-images.mjs` | captures PNG du journal → WebP (`sharp`, qualité 90, ou `--sans-perte`), refuse une image de plus de 150 Ko |
 | `Dockerfile`, `nginx.conf`, `.dockerignore` | image de production |

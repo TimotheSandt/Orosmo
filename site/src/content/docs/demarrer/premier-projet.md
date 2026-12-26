@@ -24,9 +24,12 @@ Le projet de démarrage ouvre une fenêtre avec un cube coloré, une lumière et
 compilation sans vcpkg, lancement sans fenêtre) est vérifié par `make e2e-init` en CI Linux.
 
 Pour un programme de départ plus court, en scènes ([API simple](/guides/application/api-simple/)) :
-`orosmo init mygame --simple`. Ses scènes sont listées dans `src/game/scenes.cpp` : en debug, une scène modifiée est
+`orosmo init mygame --template simple` (ou `--simple`). Ses scènes sont listées dans `src/game/scenes.cpp` : en debug, une scène modifiée est
 recompilée et rechargée sans fermer le jeu (F5, ou `--reload auto` à chaque enregistrement ; voir
 [Modifier les scènes en direct](/guides/application/api-simple/#modifier-les-scènes-en-direct)).
+
+Deux autres modèles existent : `--template minimal`, une scène dans un seul fichier, et `--template demo`, un jeu complet à lire et à
+modifier. Vous pouvez aussi partir d'un de vos projets : voir [`orosmo template`](/reference/commande-orosmo/#template).
 
 `orosmo init` sans nom initialise le dossier courant, qui donne son nom au projet. Quand un nom est donné, le dossier ne doit
 pas exister. Avec `-C dossier` (même écriture que `orosmo build -C`, sens de `git -C` et `make -C`), le projet est créé ou
@@ -66,14 +69,14 @@ repli), `--headless`, `--size <L>x<H>`, `--frames <N>`, `--capture <dossier>`, `
 Le projet nomme sa version du moteur dans `config.mk` :
 
 ```makefile title="config.mk"
-OROSMO_VERSION := 0.10.0
+OROSMO_VERSION := 0.11.0
 ```
 
-Le `Makefile` demande son chemin à l'outil (`orosmo path 0.10.0`). Si cette version n'est pas installée, il s'arrête avec la
+Le `Makefile` demande son chemin à l'outil (`orosmo path 0.11.0`). Si cette version n'est pas installée, il s'arrête avec la
 commande à lancer :
 
 ```text
-Orosmo 0.10.0 is not installed: run "orosmo install 0.10.0" (or pass ENGINE_DIR=/path/to/engine)
+Orosmo 0.11.0 is not installed: run "orosmo install 0.11.0" (or pass ENGINE_DIR=/path/to/engine)
 ```
 
 Deux projets peuvent utiliser deux versions différentes : chacune est installée une fois dans `~/.orosmo/engines/`. Pour
@@ -144,7 +147,7 @@ utilisez `find_package(Orosmo)` avec CMake : voir [Compiler avec Make ou CMake](
 - Les versions sont `0.MINEUR.CORRECTIF` : tant que la majeure vaut 0, un changement mineur peut casser l'API (la liste est
   dans `docs/releases/` du dépôt) ; un correctif ne la casse pas.
 - Seul Linux est vérifié ; Windows et macOS sont construits par la CI mais pas essayés.
-- Pas de système de modules ni d'addons pour l'instant.
+- Un addon s'installe et se compile avec le jeu ([`orosmo addon`](/reference/commande-orosmo/#addon)), mais pas encore dans un projet CMake.
 
 Toutes les commandes et options de l'outil : [Commande orosmo](/reference/commande-orosmo/). Détails :
 [État du moteur](/projet/etat/).

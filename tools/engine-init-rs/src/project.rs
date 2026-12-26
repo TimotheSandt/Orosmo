@@ -40,6 +40,25 @@ pub fn read_orosmo_version(content: &str) -> Option<String> {
     read_var(content, "OROSMO_VERSION").filter(|v| !v.contains("{{") && !v.contains("$("))
 }
 
+/// Donne `value` à `var` dans toutes ses affectations (opérateur et alignement gardés, commentaire de fin de ligne retiré).
+pub fn set_existing_var(content: &str, var: &str, value: &str) -> String {
+    let lines = content.lines().map(|line| match assignment(line, var) {
+        Some((_, old)) if !line.trim_start().starts_with('#') => format!("{} {value}", &line[..line.len() - old.len()]),
+        _ => line.to_string(),
+    });
+    lines.map(|l| l + "\n").collect()
+}
+
+/// Comme `set_existing_var`, et ajoute la ligne à la fin si `var` n'est affectée nulle part.
+pub fn set_var(content: &str, var: &str, value: &str) -> String {
+    let found = content.lines().any(|l| !l.trim_start().starts_with('#') && assignment(l, var).is_some());
+    let mut out = set_existing_var(content, var, value);
+    if !found {
+        out += &format!("{var} ?= {value}\n");
+    }
+    out
+}
+
 /// Remplace la valeur de `OROSMO_VERSION` (toutes ses affectations, opérateur conservé), ou ajoute la ligne à la fin.
 pub fn set_orosmo_version(content: &str, version: &str) -> String {
     let mut found = false;

@@ -62,7 +62,7 @@ if (!added) { /* added.error().code == kUnsupported ou kAlreadyExists */ }
 La passe est déclarée dans `declarePasses`, pas à l'enregistrement : le graphe est reconstruit à chaque image. Le pipeline se
 crée comme dans [Écrire et recharger des shaders](/guides/avance/shaders/), avec le format de la sortie de `endFrame`.
 `addFeature` renvoie un `RenderFeature *` non possédé (le renderer garde le plugin) ; `static_cast` vers le type concret pour
-l'utiliser ensuite.
+l'utiliser ensuite. Si le plugin peut être retiré entre-temps, cherchez-le à chaque fois : `findFeature(nom)` rend nul quand il n'est plus là.
 
 ## Les méthodes à surcharger
 
@@ -76,6 +76,7 @@ l'utiliser ensuite.
 | `samplesSceneDepth()` | `false` | Vrai : le plugin lit la profondeur de la scène dans un shader ; elle devient échantillonnable, comme avec `setDepthAsTextureEnabled(true)`. |
 | `wantsJitter()` | `false` | Vrai : caméra décalée d'un sous-pixel à chaque image (TAA). |
 | `postProcessesScene()` | `false` | Vrai : le plugin modifie ou échantillonne la couleur de scène après la passe de scène. |
+| `staysAfterOthers()` | `false` | Vrai : le plugin travaille sur l'image affichée ; il reste après tous les autres, même enregistrés plus tard. |
 | `passSignature()` | aucune | Résumé de ce que `declarePasses` déclarerait à cette image (voir ci-dessous). Sans signature, le graphe est reconstruit à chaque image. |
 | `refreshPasses(graph)` | rien | Appelée à la place de `declarePasses` quand le graphe est gardé : y remettre ses textures importées qui changent d'une image à l'autre (`graph.setImportedTexture`). |
 | `frameEnded()` | rien | Fin de chaque `endFrame`, réussi ou non : oublier ce qui ne valait que pour l'image. |
@@ -129,9 +130,13 @@ règles de dépendance complètes sont dans [Renderer et graphe de passes](/inte
 
 ## Ordre d'enregistrement
 
-L'ordre des passes est l'ordre des appels d'`addFeature`, il n'est pas déclaré. Ordre recommandé : plugins de la scène (ombres,
+L'ordre des passes est l'ordre des appels d'`addFeature` ; seul `staysAfterOthers()` place un plugin après tous les autres. Ordre recommandé : plugins de la scène (ombres,
 transparents, 2D du monde), puis post-traitements, puis superpositions, puis interface et présentation. Réenregistrez les plugins
 d'interface après les autres (`removeFeature`, puis `addFeature`), comme le fait la démo.
+
+Cet ordre ne compte qu'entre deux passes qui touchent la même ressource. Une interface écrit la sortie : elle passe donc après un effet
+`staysAfterOthers()`, qui écrit la couleur de la scène, même si elle est avant lui dans la liste. Un plugin ordinaire qui **lit** la couleur de
+la scène la voit sans cet effet.
 
 ## Lire FrameData dans un shader
 
@@ -147,12 +152,13 @@ ne les suppose jamais. C'est ce que font `GpuDrivenFeature::supportedBy` et `Cro
 
 ## Limites
 
-- Il n'existe pas encore de plugin voxel ni de tracé de rayons ; ils s'écriraient avec le mécanisme de cette page, en addon
-  (l'auteur prévoit de les écrire lui-même).
+- Il n'existe pas encore de plugin voxel : il s'écrirait en addon (l'auteur prévoit de l'écrire lui-même). La marche à suivre est dans
+  [Écrire un addon de rendu](/guides/avance/addon-de-rendu/).
 - Détail : [État du moteur](/projet/etat/).
 
 ## Voir aussi
 
+- [Écrire un addon de rendu](/guides/avance/addon-de-rendu/) : un exemple complet, du calcul au dessin indirect
 - [Calcul sur le GPU depuis l'API simple](/guides/application/calcul-gpu/) : un effet sur l'image sans écrire de plugin (`addEffect`)
 - [Renderer et graphe de passes](/interne/renderer/)
 - [Écrire et recharger des shaders](/guides/avance/shaders/)

@@ -23,6 +23,7 @@ archives release du moteur.
 | `make demo-test SANITIZE=address,undefined` | Sous ASan et UBSan ; partir d'un arbre propre (`make fclean`). |
 | `make cui-test` | Compilateur `.cui` : `cargo test`, entrées invalides, erreurs C++ ramenées au `.cui`. Les tests de l'outil `orosmo` (`cargo test -p orosmo`) en font partie, dont ceux de `orosmo bake` avec un faux jeu (Unix). |
 | `make e2e-bake` | M10 L7b : `orosmo bake` de bout en bout sur `tools/e2e/bake/` (projet `--simple` à trois scènes, `tools/e2e_bake.py`) : deux fichiers cuits, mêmes octets au second bake, scène inconnue et scène sans fichier refusées. `make e2e-bake-build` (sous le verrou de compilation), puis `make e2e-bake-run` ; `make e2e-init` fait la même vérification en OpenGL. |
+| `make addon-cost` | M11 L8 : le bloom du moteur recopié dans un addon (`tools/addon_cost.py`, projet `build/addon-cost/projet`) ; image, instructions et temps comparés. Demande un GPU que rien d'autre n'occupe ; environ deux minutes après la construction. `ADDON_COST_ARGS="--api vulkan --runs 8"` |
 | `python3 -m unittest discover -s tests/tools` | Outils Python (`compare_png.py`, barre de progression...). |
 
 Les suites GPU sont listées dans `GPU_TEST_SUITES` du `Makefile` : `rhi/opengl*`, `rhi/vulkan*`, `rhi/backend*`,

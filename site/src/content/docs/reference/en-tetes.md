@@ -172,6 +172,7 @@ Namespace `orosmo::audio` (`src/audio/README.md`). Un jeu passe plutôt par les 
 | `application.hpp` | `Application`, `ApplicationSettings`, `FrameTime`, `RenderFrame`, `GameSource` | [La façade app::Application](/guides/application/facade/) |
 | `render_components.hpp`, `scene_render_system.hpp`, `resource_pool.hpp` | `MeshRenderer`, `LightComponent`, `CameraComponent`, `AnimatedModelComponent`, `DrawMode`, `SceneRenderSystem`, `ResourcePool<T>` | [La façade app::Application](/guides/application/facade/#entités-et-composants-de-rendu) |
 | `default_game.hpp` | `defaultGame`, `defaultViews`, `defaultSettings` (un seul fichier du programme l'inclut) | [La façade app::Application](/guides/application/facade/) |
+| `module.hpp` | `ModuleContext`, `ModuleEntry`, `projectModules` | [module.json](/reference/manifeste-module/#se-brancher-au-démarrage) |
 | `game_api.hpp`, `game_context.hpp`, `game_module.hpp` | `OrosmoGameApi`, `OROSMO_GAME_EXPORT`, `GameContext`, `GameModule` | [Logique de jeu rechargeable](/guides/scene/logique-rechargeable/) |
 | `params_host.hpp` | `ParamsFile`, `ParamsHost<T>`, `Params<T>` | [Logique de jeu rechargeable](/guides/scene/logique-rechargeable/#paramètres-json) |
 | `view_host.hpp` | `ViewHost`, `ViewHostSettings` | [Vues rechargées à chaud](/guides/interface/rechargement-vues/) |

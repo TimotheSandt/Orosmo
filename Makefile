@@ -31,6 +31,7 @@
 # ── Simple API example (tools/engine-sdk/examples/complet) ─────────────────────────
 #   make exemple               build it as a user project (build/exemple/projet), only what changed ; EXEMPLE_TYPE=release
 #   make exemple-run           same, then run it : ARGS="--api opengl"
+#   make addon-cost            MOD-10: the same effect in the engine and as an addon: picture, instructions and time compared (GPU)
 #
 # ── Architecture checks (docs/03 §8) — all blocking since M2: layers, API isolation (graphics APIs, GLFW, <windows.h>),
 #    self-contained headers. Each script exits 1 on a violation (same commands as the CI). ──
@@ -423,13 +424,12 @@ e2e-init:
 	cd $(E2E_RUN)/mygame && $(E2E_ENV) $(MAKE) debug
 	test -n "$$(find $(E2E_RUN)/mygame/Generated -name '*.gen.cpp')"   # sortie de cui dans le projet
 	@# API-07 : l'exemple complet de l'API simple, livré dans le paquet, se construit comme un projet (et se lance avec un GPU).
-	cd $(E2E_RUN) && $(E2E_SH) orosmo init exemple
-	rm -rf $(E2E_RUN)/exemple/src && cp -r "$(E2E_ENGINE)/examples/complet/src" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/src
-	@# API-17 : les sons de l'exemple (res/sons) ; un `res/` de projet remplace celui du paquet : on y remet la police et les thèmes.
-	cp -r "$(E2E_ENGINE)/examples/complet/res" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/res && cp -rn "$(E2E_ENGINE)/res/." $(E2E_RUN)/exemple/res/ && chmod -R u+w $(E2E_RUN)/exemple/res
+	@# MOD-09 : `--template demo` prend cet exemple dans le moteur : src/, assets/ (API-22) et res/ (ses sons, API-17, et la police et les
+	@# thèmes du moteur), modifiables même si le moteur est en lecture seule.
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init exemple --template demo
+	test -w $(E2E_RUN)/exemple/src/main.cpp && test -d $(E2E_RUN)/exemple/res/fonts && test -d $(E2E_RUN)/exemple/res/themes
 	test -s $(E2E_RUN)/exemple/res/sons/rebond.ogg && test -s $(E2E_RUN)/exemple/res/sons/menu.ogg
 	@# API-22 : les objets et le groupe de l'exemple (assets/) ; `make release` les compile, le programme final lit les `.asset`.
-	cp -r "$(E2E_ENGINE)/examples/complet/assets" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/assets
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
 	cd $(E2E_RUN)/exemple && test -s bin/release/assets/rochers.asset && test -s bin/release/assets/props/rocher.asset && test -s bin/release/assets/props/borne.asset
 	@# API-33, API-36 : `make release` a joué les scènes jamais analysées (debug, sans fenêtre) avant la version finale : un fichier
@@ -476,6 +476,77 @@ e2e-init:
 	    cd $(E2E_RUN)/simplegame && ./bin/release/simplegame$(E2E_EXE) --api opengl --headless \
 	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-simple/ui.png"; \
+	  fi
+	@# MOD-09 : modèle `minimal`, puis ce projet enregistré comme modèle par défaut : un projet neuf en part, sans les sorties de
+	@# compilation, et se construit.
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init minimalgame --template minimal
+	cd $(E2E_RUN)/minimalgame && $(E2E_ENV) $(MAKE) debug
+	cd $(E2E_RUN) && $(E2E_SH) orosmo template add mine minimalgame && $(E2E_SH) orosmo template set-default mine && $(E2E_SH) orosmo template list
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init frommine && test ! -e frommine/bin && test ! -e frommine/obj \
+	    && grep -q "^PROJECT_NAME  *?= frommine$$" frommine/config.mk
+	cd $(E2E_RUN)/frommine && $(E2E_ENV) $(MAKE) debug
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/frommine && ./bin/debug/main$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/capture-frommine" --capture-frames 5 \
+	      && test -s "$(abspath $(E2E_RUN))/capture-frommine/scene.png"; \
+	  fi
+	cd $(E2E_RUN) && $(E2E_SH) orosmo template remove mine
+	@# MOD-03 (M11 L3) : deux addons (tools/e2e/addon : sources C++ et C, shaders, ressources ; archive précompilée) installés puis
+	@# compilés et liés sans toucher au Makefile du projet ; appelés par le programme et par la bibliothèque de jeu rechargeable. Un
+	@# addon retiré ne laisse rien dans la version finale.
+	cp -r tools/e2e/addon $(E2E_RUN)/addon && mkdir -p $(E2E_RUN)/addon/closed/lib
+	cd $(E2E_RUN)/addon/closed && $(CXX) -std=c++23 -O1 -fPIC -Iinclude -c closed.cpp -o closed.o && $(AR) rcs lib/libclosed.a closed.o \
+	    && sed -e "s/@ENGINE@/$$(cat "$(E2E_ENGINE)/VERSION")/" -e "s/@PLATFORM@/$(E2E_PLATFORM)/" module.json.in > module.json
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init addongame --template simple && $(E2E_SH) orosmo addon add -C addongame addon/closed addon/tint
+	cp $(E2E_RUN)/addon/game/main.cpp $(E2E_RUN)/addongame/src/ && cp $(E2E_RUN)/addon/game/scenes/level.hpp $(E2E_RUN)/addongame/src/scenes/
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) debug && ./bin/debug/main$(E2E_EXE) | grep -q "program: tint 42" \
+	    && test -s bin/debug/res/addons/tint/shader/tint.frag && test -s bin/debug/res/addons/tint/res/tint.txt
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/addongame && ./bin/debug/main$(E2E_EXE) --api opengl --headless --capture "$(abspath $(E2E_RUN))/capture-addon" \
+	        --capture-frames 2 > ../addon-run.txt 2>&1 && grep -q "module: tint started" ../addon-run.txt \
+	      && grep -q "game: tint 7, closed 5" ../addon-run.txt; \
+	  fi
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && ./bin/release/addongame$(E2E_EXE) | grep -q "program: tint 42" \
+	    && test -d bin/release/res/addons/tint
+	cd $(E2E_RUN)/addongame && { ! $(E2E_SH) orosmo addon remove tint 2>/dev/null; } && $(E2E_SH) orosmo addon remove closed && $(E2E_SH) orosmo addon remove tint \
+	    && test ! -e addons && test ! -e orosmo.lock
+	cp $(E2E_RUN)/simplegame/src/main.cpp $(E2E_RUN)/addongame/src/ && cp $(E2E_RUN)/simplegame/src/scenes/level.hpp $(E2E_RUN)/addongame/src/scenes/
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && test ! -e bin/release/res/addons
+	@# Un jeu qui a son propre res/addons/ le garde dans la version finale (revue de #220).
+	cp -r "$(E2E_ENGINE)/res" $(E2E_RUN)/addongame/res && chmod -R u+w $(E2E_RUN)/addongame/res && mkdir -p $(E2E_RUN)/addongame/res/addons \
+	    && echo mine > $(E2E_RUN)/addongame/res/addons/mine.txt
+	cd $(E2E_RUN)/addongame && $(E2E_ENV) $(MAKE) release OROSMO_PRELOAD=learn && test -s bin/release/res/addons/mine.txt
+	@# MOD-04 (M11 L7) : le module pilote, film-grain, dans un projet générique. Sans lui, aucun module ; ajouté par son nom (mode livré
+	@# avec le moteur), l'image change et reste la même d'un lancement à l'autre ; empaqueté puis installé depuis l'archive (mode addon),
+	@# ce sont les mêmes fichiers.
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init graingame --template minimal && test ! -e graingame/addons
+	cd $(E2E_RUN)/graingame && $(E2E_SH) orosmo addon list --available | grep -q "film-grain"
+	cd $(E2E_RUN)/graingame && $(E2E_ENV) $(MAKE) debug
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/graingame && ./bin/debug/main$(E2E_EXE) --api opengl --headless --capture "$(abspath $(E2E_RUN))/grain-off" --capture-frames 5; \
+	  fi
+	cd $(E2E_RUN)/graingame && $(E2E_SH) orosmo addon add film-grain && $(E2E_ENV) $(MAKE) debug && test -s bin/debug/res/addons/film-grain/res/grain.png
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    for i in 1 2; do (cd $(E2E_RUN)/graingame && ./bin/debug/main$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/grain-on-$$i" --capture-frames 5) || exit 1; done; \
+	    python3 tools/compare_png.py $(E2E_RUN)/grain-on-1/scene.png $(E2E_RUN)/grain-on-2/scene.png --tolerance 0 || exit 1; \
+	    out=$$(python3 tools/compare_png.py $(E2E_RUN)/grain-off/scene.png $(E2E_RUN)/grain-on-1/scene.png); rc=$$?; \
+	    if [ $$rc -ne 1 ] || ! printf '%s\n' "$$out" | grep -q '^DIFFERENT'; then echo "e2e-init : film-grain ne change pas l'image ($$out)"; exit 1; fi; \
+	  fi
+	cp $(E2E_RUN)/graingame/orosmo.lock $(E2E_RUN)/grain-bundled.lock
+	cd $(E2E_RUN) && $(E2E_SH) orosmo addon pack "$(CURDIR)/modules/film-grain" -o packed && $(E2E_SH) orosmo addon add -C graingame packed/orosmo-addon-film-grain-*.zip
+	@test "$$(grep sha256 $(E2E_RUN)/grain-bundled.lock)" = "$$(grep sha256 $(E2E_RUN)/graingame/orosmo.lock)" \
+	    || { echo "e2e-init : le module empaqueté n'est pas celui du moteur"; exit 1; }
+	@# MOD-11 (M11 L10) : l'exemple d'addon de rendu du guide (calcul, tampons gardés, culling et dessin indirect), pris dans le paquet, avec
+	@# film-grain : construit, il change l'image, qui est la même d'un lancement à l'autre.
+	cd $(E2E_RUN)/graingame && $(E2E_SH) orosmo addon add "$(E2E_ENGINE)/examples/render-addon" && $(E2E_ENV) $(MAKE) debug \
+	    && test -s bin/debug/res/addons/block-field/shader/cull.comp
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    for i in 1 2; do (cd $(E2E_RUN)/graingame && ./bin/debug/main$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/blocks-$$i" --capture-frames 5) || exit 1; done; \
+	    python3 tools/compare_png.py $(E2E_RUN)/blocks-1/scene.png $(E2E_RUN)/blocks-2/scene.png --tolerance 0 || exit 1; \
+	    out=$$(python3 tools/compare_png.py $(E2E_RUN)/grain-on-1/scene.png $(E2E_RUN)/blocks-1/scene.png); rc=$$?; \
+	    if [ $$rc -ne 1 ] || ! printf '%s\n' "$$out" | grep -q '^DIFFERENT'; then echo "e2e-init : render-addon ne change pas l'image ($$out)"; exit 1; fi; \
 	  fi
 	@# M10 L7b : `orosmo bake` sur un projet --simple à trois scènes (tools/e2e/bake/src) : deux fichiers d'éclairage cuits, mêmes
 	@# octets au second bake, scène inconnue et scène sans fichier refusées (tools/e2e_bake.py ; aussi `make e2e-bake`).
@@ -623,6 +694,40 @@ exemple:
 
 exemple-run: exemple
 	cd "$(EXEMPLE_PROJECT)" && ./$(EXEMPLE_BIN) $(ARGS)
+
+# ── MOD-10 (M11 L8) : un addon est-il aussi rapide que le moteur ? ──────────
+#   make addon-cost      moteur release recopié dans un OROSMO_HOME stable (build/addon-cost/home), projet créé une fois par `orosmo
+#                        init --template minimal`, où tools/addon_cost.py recopie le bloom du moteur dans un addon ; construit en
+#                        release, puis image, instructions et temps comparés : le même effet dans le moteur et en addon. Il faut un GPU ;
+#                        rien d'autre ne doit l'occuper. ADDON_COST_ARGS="--api vulkan --runs 12 --out FICHIER.json".
+#   make addon-cost-build / make addon-cost-run : l'un puis l'autre.
+ADDON_COST_DIR     := build/addon-cost
+ADDON_COST_HOME     = $(abspath $(ADDON_COST_DIR))/home
+ADDON_COST_PROJECT  = $(abspath $(ADDON_COST_DIR))/projet
+ADDON_COST_SH       = env -u ENGINE_DIR -u MAKEFLAGS -u MFLAGS -u MAKELEVEL OROSMO_HOME="$(ADDON_COST_HOME)" \
+                      OROSMO_DOWNLOAD_BASE="$(abspath $(ADDON_COST_DIR))/release"
+ADDON_COST_ARGS    ?=
+.PHONY: addon-cost addon-cost-build addon-cost-run
+addon-cost: addon-cost-build
+	$(MAKE) addon-cost-run
+
+addon-cost-build:
+	$(MAKE) -f $(ENGINE_MK) dist DIST_TYPES=release
+	$(MAKE) -f $(ENGINE_MK) "dist/orosmo-$(E2E_PLATFORM)$(E2E_EXE)"
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && python3 tools/sync_tree.py --keep lib "$(ADDON_COST_HOME)/engines/$$v" "$(EXEMPLE_STAGING)"
+	@mkdir -p "$(ADDON_COST_DIR)/release"
+	@if [ ! -f "$(ADDON_COST_PROJECT)/Makefile" ]; then \
+	    test ! -e "$(ADDON_COST_PROJECT)" || { echo "addon-cost : $(ADDON_COST_PROJECT) existe sans Makefile : l'effacer"; exit 1; }; \
+	    cd "$(ADDON_COST_DIR)" && $(ADDON_COST_SH) "$(EXEMPLE_TOOL)" init projet --template minimal || exit 1; fi
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && printf 'ENGINE_DIR := %s\n' "$(ADDON_COST_HOME)/engines/$$v" > "$(ADDON_COST_DIR)/config.local.mk" \
+	    && { cmp -s "$(ADDON_COST_DIR)/config.local.mk" "$(ADDON_COST_PROJECT)/config.local.mk" || cp "$(ADDON_COST_DIR)/config.local.mk" "$(ADDON_COST_PROJECT)/config.local.mk"; }
+	python3 tools/addon_cost.py copy --project "$(ADDON_COST_PROJECT)"
+	cd "$(ADDON_COST_PROJECT)" && $(ADDON_COST_SH) "$(EXEMPLE_TOOL)" addon sync && $(ADDON_COST_SH) $(MAKE) release OROSMO_PRELOAD=learn
+
+addon-cost-run:
+	@# L'archive comparée est celle liée dans le programme : ENGINE_DIR de config.local.mk, écrit par addon-cost-build.
+	e=$$(sed -n 's/^ENGINE_DIR := //p' "$(ADDON_COST_PROJECT)/config.local.mk") && python3 tools/addon_cost.py measure \
+	    --exe "$(ADDON_COST_PROJECT)/bin/release/projet$(E2E_EXE)" --project "$(ADDON_COST_PROJECT)" --library "$$e/lib/release/librenderer.a" $(ADDON_COST_ARGS)
 
 # ── M10 L7b : `orosmo bake` de bout en bout, vite refait ─────────────────────
 #   make e2e-bake        comme `make exemple` (moteur debug recopié dans un OROSMO_HOME stable, build/e2e-bake/home ; projet créé

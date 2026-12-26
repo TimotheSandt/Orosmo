@@ -1,0 +1,54 @@
+---
+title: "M11 · L8 : aussi rapide que le moteur"
+description: "Lot L8 du jalon M11 : le bloom du moteur recopié dans un addon donne la même image, les mêmes instructions et le même temps, sous OpenGL et sous Vulkan."
+jalon: M11
+lot: L8
+libelle: "L8 · Vitesse mesurée"
+ordre: 8
+etat: fusionné
+maj: 2026-12-24
+---
+
+Ce lot (`feat/M11-L8-vitesse`) ne change rien au moteur. Il répond à une question : un effet coûte-t-il plus cher dans un addon que dans le
+moteur ? Non.
+
+## L'expérience
+
+Un outil recopie le bloom du moteur (le halo autour de ce qui brille) dans un addon, et le compile comme n'importe quel addon. Le programme de mesure
+contient alors les deux versions, et les fait travailler sur la même image, chacune son tour, par blocs de 16 images.
+
+Les mesurer dans la même exécution compte : la fréquence d'une carte graphique change d'un lancement à l'autre, et cet écart-là
+dépassait largement ce qu'on cherche.
+
+## Le résultat
+
+Dix passes de rendu, en 1920×1080, sur une Intel Arc intégrée :
+
+| Mesure | API | Dans le moteur | En addon | Écart |
+| --- | --- | ---: | ---: | ---: |
+| Carte graphique | Vulkan | 0,670 ms | 0,680 ms | −0,005 ± 0,037 |
+| | OpenGL | 0,674 ms | 0,671 ms | −0,012 ± 0,057 |
+| Processeur | Vulkan | 0,035 ms | 0,035 ms | −0,0005 ± 0,0012 |
+| | OpenGL | 0,029 ms | 0,029 ms | −0,0001 ± 0,0007 |
+
+L'écart est la moyenne des différences de six lancements, avec son intervalle à 95 %. Zéro est dedans à chaque fois : la différence n'est pas
+mesurable.
+
+La raison se vérifie aussi sans chronomètre. Les 15 fonctions de l'effet ont **les mêmes instructions** dans le moteur et dans l'addon, et l'image est la
+même, octet pour octet.
+
+## Ce que coûte un addon
+
+Seulement l'appel de ses fonctions, une fois par image. Un test le compte : avec 1 ou 100 objets à l'écran, quatre images donnent quatre
+appels.
+
+## Essayer
+
+```bash
+make addon-cost      # dans le dépôt du moteur, avec un GPU que rien d'autre n'occupe
+```
+
+## Limites
+
+La mesure a été faite sur une seule machine, sous Linux (G1510). Elle porte sur un addon en sources : une archive déjà compilée garde les options
+choisies par son auteur.

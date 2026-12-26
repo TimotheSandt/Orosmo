@@ -161,6 +161,8 @@ _ADD_DEP_VCPKG_LIBDIR = $(_VCPKG_ROOT)/$(ENGINE_VCPKG_TRIPLET)/lib
 
 GAME_CXXFLAGS = $(EXTRA_CXXFLAGS) \
     $(if $(wildcard $(_GAME_VCPKG_DIR)/include),-isystem $(_GAME_VCPKG_DIR)/include)
+# Addons of the project (addons/, `orosmo addon`): compiled by engine.mk, with the packages of the game at hand.
+ENGINE_ADDON_CXXFLAGS = $(EXTRA_CXXFLAGS) $(if $(wildcard $(_GAME_VCPKG_DIR)/include),-isystem $(_GAME_VCPKG_DIR)/include)
 GAME_LDFLAGS  = \
     $(if $(wildcard $(_GAME_VCPKG_DIR)/lib),-L$(_GAME_VCPKG_DIR)/lib) \
     $(EXTRA_LDLIBS)
@@ -224,7 +226,7 @@ OBJS_C   := $(SRCS_C:$(SRC_DIR)/%.c=$(OBJ_DIR)/src/%.o)
 GEN_OBJS := $(GEN_CPP_SOURCES:$(ENGINE_GEN_DIR)/%.gen.cpp=$(OBJ_DIR)/gen/%.o)
 # Vues dans la bibliothèque de jeu : les mêmes objets sont aussi liés dans l'exécutable (un src/main.cpp qui appelle
 # cui::build<Vue> directement marche encore, sans rechargement ; la structure de la vue est cachée, chaque binaire garde la sienne).
-ALL_OBJS := $(OBJS_CPP) $(OBJS_C) $(if $(GAME_VIEW_OBJS),$(GAME_VIEW_OBJS),$(GEN_OBJS))
+ALL_OBJS := $(OBJS_CPP) $(OBJS_C) $(if $(GAME_VIEW_OBJS),$(GAME_VIEW_OBJS),$(GEN_OBJS)) $(ENGINE_ADDON_OBJS)
 TEST_GAME_OBJS := $(filter-out $(OBJ_DIR)/src/main.o $(GAME_MODULE_SRCS:$(SRC_DIR)/%.cpp=$(OBJ_DIR)/src/%.o),$(OBJS_CPP) $(OBJS_C))
 
 # CUI_IN_GAME change les options (-DOROSMO_CUI_RELOADABLE) et les objets liés : une estampille par valeur, recréée quand la valeur
@@ -254,7 +256,7 @@ TEST_SRCS   := $(shell find $(TEST_DIR) -type f -name "*.cpp" -not -path "*/test
 TEST_CUI_SRCS := $(shell find $(TEST_DIR) -type f -name "*.cui" -not -path "*/cui_errors/*" -not -path "*/view_module/*" 2>/dev/null)
 TEST_GEN_CPP  := $(patsubst $(TEST_DIR)/%.cui,$(ENGINE_GEN_DIR)/tests/%.gen.cpp,$(TEST_CUI_SRCS))
 TEST_GEN_OBJS := $(TEST_GEN_CPP:$(ENGINE_GEN_DIR)/%.gen.cpp=$(OBJ_DIR)/gen/%.o)
-TEST_OBJS   := $(TEST_SRCS:$(TEST_DIR)/%.cpp=$(OBJ_DIR)/tests/%.o) $(TEST_GAME_OBJS) $(GEN_OBJS) $(TEST_GEN_OBJS)
+TEST_OBJS   := $(TEST_SRCS:$(TEST_DIR)/%.cpp=$(OBJ_DIR)/tests/%.o) $(TEST_GAME_OBJS) $(GEN_OBJS) $(TEST_GEN_OBJS) $(ENGINE_ADDON_OBJS)
 TEST_TARGET := bin/tests/tests$(ENGINE_EXE_EXT)
 # A79 L1 : bibliothèque de test chargée par tests/platform/dynamic_library_tests.cpp ; elle n'est liée à aucune archive du
 # moteur et utilise celui de l'exécutable des tests (engine_host_ldflags / engine_module_ldflags, tools/engine-sdk/engine.mk).
@@ -420,7 +422,7 @@ run:
 $(TARGET): $(ALL_OBJS) $(ENGINE_LIBS) | $(BIN_DIR) copy_res $(COPY_EXTRA)
 	$(call ors_link,LD)
 	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(ALL_OBJS) \
-	    $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(GAME_LDFLAGS) $(if $(GAME_MODULE),$(call engine_host_ldflags,$@)) -o $@
+	    $(ENGINE_ADDON_LIBS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(GAME_LDFLAGS) $(if $(GAME_MODULE),$(call engine_host_ldflags,$@)) -o $@
 	$(ors_end)
 	@echo "Compiled: $@"
 
@@ -505,7 +507,7 @@ test: $(TEST_TARGET) $(TEST_MODULE) $(TEST_GAMES) $(TEST_SCENES) $(TEST_VIEW_LIB
 # symboles exportés affiché : un exécutable PE (Windows) en exporte au plus 65 535.
 $(TEST_TARGET): $(TEST_OBJS) $(ENGINE_LIBS) | bin/tests
 	$(call ors_link,LD)
-	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(TEST_OBJS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(call engine_host_ldflags,$@) -o $@
+	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(TEST_OBJS) $(ENGINE_ADDON_LIBS) $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) $(call engine_host_ldflags,$@) -o $@
 	$(ors_end)
 	$(if $(engine_count_exports),@echo "  exported symbols in $@: $$($(call engine_count_exports,$@)) (PE limit 65535)")
 
@@ -640,6 +642,7 @@ $(OBJ_DIR)/benchmark/%.o: $(BENCH_DIR)/%.cpp
 .PHONY: copy_res copy_libs
 
 copy_res: | $(BIN_DIR)
+	@$(call engine_clean_addons,$(BIN_DIR)/res)
 ifeq ($(ENGINE_OS),Windows)
 	@if [ -d "$(RES_DIR)" ]; then mkdir -p "$(BIN_DIR)/res"; powershell -NoProfile -Command "Copy-Item -Path '$(RES_DIR)/*' -Destination '$(BIN_DIR)/res' -Recurse -Force"; fi
 	@if [ -n "$(SHADER_DIR)" ] && [ -d "$(SHADER_DIR)" ]; then mkdir -p "$(BIN_DIR)/res/shader"; powershell -NoProfile -Command "Copy-Item -Path '$(SHADER_DIR)/*' -Destination '$(BIN_DIR)/res/shader' -Recurse -Force"; fi
@@ -649,6 +652,7 @@ else
 	@if [ -d "$(RES_DIR)" ]; then mkdir -p "$(BIN_DIR)/res" && cp -r "$(RES_DIR)/." "$(BIN_DIR)/res/" && chmod -R u+w "$(BIN_DIR)/res"; fi
 	@if [ -n "$(SHADER_DIR)" ] && [ -d "$(SHADER_DIR)" ]; then mkdir -p "$(BIN_DIR)/res/shader" && cp -r "$(SHADER_DIR)/." "$(BIN_DIR)/res/shader/" && chmod -R u+w "$(BIN_DIR)/res/shader"; fi
 endif
+	@$(call engine_copy_addons,$(BIN_DIR)/res)
 
 copy_libs: | $(BIN_DIR)
 	@$(if $(ENGINE_DEPS_DIR),set -- "$(ENGINE_DEPS_DIR)/bin"/*.dll; \
@@ -691,6 +695,24 @@ ifeq ($(firstword $(MAKECMDGOALS)),search)
   endif
 endif
 
+# One package, `name` or `name[feature,feature]`, into vcpkg.json: a new entry, or the missing features into the entry already there
+# (a string or an object). With jq, else Python. n, f: name and features of an entry; $n, $w: those asked for.
+_DEP_JQ = def n: if type=="string" then . else .name end; \
+  def f: if type=="string" then [] else [.features[]? | n] end; \
+  ($$d|sub("\\[.*";"")) as $$n | \
+  (if ($$d|contains("[")) then ($$d|sub("^[^\\[]*\\[";"")|sub("\\]$$";"")|split(",")) else [] end) as $$w |
+_DEP_JQ_ADD = if any(.dependencies[]?; n==$$n) \
+  then .dependencies |= map(if n==$$n and ($$w - f)!=[] \
+    then ($$w - f) as $$m | (if type=="string" then {name: .} else . end) | .features = ((.features // []) + $$m) else . end) \
+  else .dependencies += [if $$w==[] then $$n else {name: $$n, features: $$w} end] end
+_DEP_PY = import json,os; d=json.load(open('vcpkg.json')); deps=d.setdefault('dependencies',[]); \
+  name,_,w=os.environ['DEP'].rstrip(']').partition('['); w=[x for x in w.split(',') if x]; \
+  n=lambda e: e if isinstance(e,str) else e.get('name',''); f=lambda e: [] if isinstance(e,str) else e.get('features',[]); \
+  add=lambda e: [x for x in w if x not in map(n,f(e))]; \
+  new=[dict({} if isinstance(e,str) else e,name=name,features=f(e)+add(e)) if n(e)==name and add(e) else e for e in deps]; \
+  d['dependencies']=new if any(n(e)==name for e in deps) else deps+[{'name':name,'features':w} if w else name]; \
+  open('vcpkg.json','w').write(json.dumps(d,indent=2))
+
 .PHONY: i install install-deps add-dep search search-dep
 
 install install-deps add-dep:
@@ -706,16 +728,16 @@ install install-deps add-dep:
 	else \
 	    [ -f vcpkg.json ] || printf '{\n  "name": "game",\n  "version": "0.1.0",\n  "dependencies": []\n}\n' > vcpkg.json; \
 	    LIBDIR="$(_ADD_DEP_VCPKG_LIBDIR)"; \
-	    for dep in $(_INSTALL_ARGS); do \
+	    for dep in $(foreach d,$(_INSTALL_ARGS),'$(d)'); do \
 	        if command -v jq >/dev/null 2>&1; then \
-	            if jq --arg d "$$dep" -e '.dependencies[] | select((type=="string" and .==$$d) or (.name?==$$d))' vcpkg.json >/dev/null 2>&1; then \
+	            if jq --arg d "$$dep" -e '$(_DEP_JQ) any(.dependencies[]?; n==$$n and ($$w - f)==[])' vcpkg.json >/dev/null 2>&1; then \
 	                printf "  [vcpkg.json] %s already listed\n" "$$dep"; \
 	            else \
-	                tmp=$$(mktemp); jq --arg d "$$dep" '.dependencies += [$$d]' vcpkg.json > "$$tmp" && mv "$$tmp" vcpkg.json; \
+	                tmp=$$(mktemp); jq --arg d "$$dep" '$(_DEP_JQ) $(_DEP_JQ_ADD)' vcpkg.json > "$$tmp" && mv "$$tmp" vcpkg.json; \
 	                printf "  [vcpkg.json] Added %s\n" "$$dep"; \
 	            fi; \
 	        elif command -v python3 >/dev/null 2>&1; then \
-	            DEP="$$dep" python3 -c "import json,os; dep=os.environ['DEP']; d=json.load(open('vcpkg.json')); deps=d.setdefault('dependencies',[]); n=[x if isinstance(x,str) else x.get('name','') for x in deps]; deps.append(dep) if dep not in n else None; open('vcpkg.json','w').write(json.dumps(d,indent=2))"; \
+	            DEP="$$dep" python3 -c "$(_DEP_PY)"; \
 	            printf "  [vcpkg.json] Updated (%s)\n" "$$dep"; \
 	        else \
 	            printf "Error: jq or python3 required to edit vcpkg.json\n"; exit 1; \

@@ -417,6 +417,10 @@ class RenderFeature
     // qui répond faux (défaut, prudent : une superposition, par exemple) les garde séparés, sinon le second corrigerait aussi ce qu'il
     // dessine.
     virtual bool leavesOutput() const noexcept { return false; }
+    // M11 : vrai si ce plugin travaille sur l'image affichée (grain, incrustation) : il passe après tous ceux qui répondent faux, même
+    // enregistrés plus tard (bloom et tonemapping refaits par `Application`). Lu à l'enregistrement. Faux par défaut : ordre
+    // d'enregistrement.
+    virtual bool staysAfterOthers() const noexcept { return false; }
     // G1450 : ce que la pré-passe de profondeur de cette image donne aux plugins, avant `prepare`. Rien par défaut.
     virtual void observePrepass(const PrepassContent &content) noexcept { (void)content; }
     // Données de l'image (caméra, temps, lumière principale), avant `declarePasses`. Un plugin peut y lire ce qu'il prépare

@@ -1,0 +1,56 @@
+---
+title: "M11 · L7 : un premier module, le grain de film"
+description: "Lot L7 du jalon M11 : film-grain, premier module livré avec le moteur, prouve toute la chaîne de bout en bout : ajouté par une commande, compilé avec le jeu, branché tout seul, même image à chaque lancement."
+jalon: M11
+lot: L7
+libelle: "L7 · Module pilote"
+ordre: 7
+etat: fusionné
+maj: 2026-12-24
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import grainAvant from '../../../assets/journal/m11/l7-grain-avant.webp';
+import grainApres from '../../../assets/journal/m11/l7-grain-apres.webp';
+
+Ce lot (`feat/M11-L7-pilote`) fait passer un vrai effet par toute la chaîne des lots précédents. Un projet neuf reste sans aucun module.
+
+## Une commande
+
+```bash
+orosmo addon add film-grain
+```
+
+À la construction suivante, l'image du jeu a un grain de film. Aucune ligne du jeu n'a changé, aucun fichier du moteur non plus.
+
+<Comparaison
+  avant={grainAvant}
+  apres={grainApres}
+  altAvant="Un cube orange sur un fond bleu nuit, faces unies."
+  altApres="Le même cube : un grain fin et irrégulier couvre ses faces et le fond."
+  avantNom="Projet neuf"
+  apresNom="Avec film-grain"
+>
+  Projet créé par `orosmo init --template minimal`, extrait agrandi quatre fois (Vulkan, 1280 × 720).
+</Comparaison>
+
+## Petit, mais complet
+
+Le module sert aussi d'exemple à copier. Il tient en un fichier C++ de cent cinquante lignes, et emploie tout ce qu'un addon peut apporter :
+
+- **un effet** plein écran, en une seule passe, sans copie de l'image ;
+- **un shader** et **une texture**, rangés dans ses propres dossiers ;
+- **un composant**, `film_grain.FilmGrain`, pour régler l'intensité et la taille du grain depuis le jeu ;
+- **un rappel** par image, qui lit ce composant.
+
+À une intensité de 0, l'effet ne coûte rien : aucune passe n'est ajoutée.
+
+## La même image à chaque lancement
+
+Le grain change à chaque image, mais il ne dépend que de son numéro. Deux lancements donnent les mêmes images à l'octet, et OpenGL et Vulkan aussi.
+C'est la règle du moteur pour tout ce qui ressemble à du hasard.
+
+## Vérifié
+
+L'essai de bout en bout de la CI crée un projet, le capture, ajoute le module, vérifie que l'image a changé et qu'elle est la même deux fois de
+suite. Il empaquette ensuite le module, l'installe depuis l'archive et vérifie que ce sont les mêmes fichiers.

@@ -1,0 +1,54 @@
+---
+title: "M11 · L3 : compiler un addon avec le jeu"
+description: "Lot L3 du jalon M11 : un addon installé est compilé avec les options du moteur et lié dans le programme, ses shaders et ses ressources sont copiés, sans rien éditer dans le Makefile du projet."
+jalon: M11
+lot: L3
+libelle: "L3 · Compiler un addon"
+ordre: 3
+etat: fusionné
+maj: 2026-12-24
+---
+
+Avec ce lot (`feat/M11-L3-build`), un addon installé fait partie du jeu dès la construction suivante. Le moteur lui-même ne change pas : aucune
+image ne change.
+
+## Ce qui change
+
+```bash
+orosmo addon add ../fog
+orosmo build
+```
+
+```cpp
+#include <fog/fog.hpp>
+```
+
+Il n'y a rien d'autre à écrire : ni chemin d'inclusion, ni bibliothèque à lier, ni copie de shaders.
+
+## Aucune frontière avec le jeu
+
+Un addon est compilé avec les mêmes options que le moteur, puis ses objets sont liés dans le programme. Il n'y a donc pas de bibliothèque
+dynamique à traverser à chaque appel : c'est la condition pour qu'un addon soit aussi rapide que le code du moteur. La mesure viendra avec
+l'addon pilote.
+
+En développement, une partie du jeu est rechargée pendant qu'il tourne. Elle peut appeler un addon, même une fonction que le reste du
+programme n'utilise pas.
+
+## Des fichiers rangés par addon
+
+Les shaders et les ressources vont dans `res/addons/<nom>/`. Deux addons peuvent donc avoir chacun un `noise.png`. Dans la version finale, ce
+dossier est vidé avant chaque copie : un addon retiré ne part pas avec votre jeu.
+
+## Les avertissements n'arrêtent pas votre jeu
+
+Le code de votre jeu se compile avec les avertissements traités en erreurs. Pas celui d'un addon : écrit par quelqu'un d'autre, avec un autre
+compilateur, il ne doit pas bloquer votre construction. Ses avertissements restent affichés.
+
+## Vérifié
+
+L'essai de bout en bout crée un jeu avec deux addons, l'un en C++ et en C avec un shader et une ressource, l'autre déjà compilé. Il les appelle
+depuis le programme et depuis la partie rechargeable, en debug et en version finale, puis les retire.
+
+## Limites
+
+Un projet CMake ne compile pas encore ses addons tout seul (G1503). Un addon ne peut pas apporter de vue `.cui` (G1504).

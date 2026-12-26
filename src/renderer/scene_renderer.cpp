@@ -435,9 +435,12 @@ core::Result<RenderFeature *> SceneRenderer::addFeature(std::unique_ptr<RenderFe
                                                       " color attachments, the device has " +
                                                       std::to_string(device_.capabilities().maxColorAttachments));
     }
-    features_.push_back(std::move(feature));
+    RenderFeature *const added = feature.get();
+    const auto last = feature->staysAfterOthers() ? features_.end()
+                                                  : std::ranges::find_if(features_, [](const auto &f) { return f->staysAfterOthers(); });
+    features_.insert(last, std::move(feature));
     ++pluginsRevision_; // A61 C : nouveau plugin, graphe reconstruit
-    return features_.back().get();
+    return added;
 }
 
 void SceneRenderer::removeFeature(const std::string &name)
@@ -457,6 +460,12 @@ void SceneRenderer::removeFeature(const std::string &name)
         graphFrameBindings_.clear();
     }
     featureFrameBindings_.clear(); // les liaisons d'un plugin retiré ne doivent plus entrer dans le groupe 0 (redéclarées à chaque image)
+}
+
+RenderFeature *SceneRenderer::findFeature(std::string_view name) const noexcept
+{
+    const auto found = std::ranges::find_if(features_, [&](const auto &feature) { return feature->name() == name; });
+    return found == features_.end() ? nullptr : found->get();
 }
 
 std::vector<std::string> SceneRenderer::featureNames() const

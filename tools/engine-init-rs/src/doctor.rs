@@ -282,7 +282,7 @@ fn check_engine_dir(sdk_dir: &Path, repair: &str) -> Vec<CheckResult> {
 
 /// `ENGINE_DIR` imposé au Makefile du gabarit : `config.local.mk`, puis `config.mk`, puis l'environnement (une affectation dans
 /// un fichier inclus l'emporte sur l'environnement). Une valeur calculée (`$(…)`) n'est pas interprétée. Chemin relatif : au projet.
-fn engine_dir_override(project_dir: &Path) -> Option<(std::path::PathBuf, &'static str)> {
+pub(crate) fn engine_dir_override(project_dir: &Path) -> Option<(std::path::PathBuf, &'static str)> {
     // Ordre du gabarit : environnement, puis `-include config.mk`, puis `-include config.local.mk`, avec un état partagé.
     let config = std::fs::read_to_string(project_dir.join("config.mk")).unwrap_or_default();
     let local = std::fs::read_to_string(project_dir.join("config.local.mk")).unwrap_or_default();

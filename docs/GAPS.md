@@ -396,7 +396,7 @@ code). Chemins de M2 ; depuis M3, `src/UI/` est `src/ui/legacy/`. À traiter sur
 | G111 | ~~Thème : constantes~~ | **Fermé (`fix/M10bis-theme-constants`)** : les quatre constantes sont lues par `Theme::numberToken` (`include/orosmo/ui/theme.hpp`, `src/ui/theme.cpp`) avec défauts identiques aux anciennes valeurs, déclarées dans `res/themes/base.json` (héritées par `dark`, `light`, `framed`, `hud`, `argile`) sauf celles de `Plot` : `textField.minChars` (10, `src/ui/widgets.cpp`), `plot.width` / `plot.height` (optionnels, absents des thèmes livrés : défaut `style.width × 6` / `× 3`, qui suit `control.size` ou `widgets.plot.width`, `src/ui/widgets.cpp`), `scroll.stepLines` (3, `src/ui/layout.cpp` et `src/ui/controls.cpp`), `tooltip.offsetX` / `tooltip.offsetY` (12 / 18, `src/ui/ui.cpp`). Tests : `tests/ui/{theme,widgets,layout,controls}_tests.cpp`. Proportions secondaires hors G111 : G1282. Avant : **Police traitée** (section `fonts`, propriété `font`). Reste : quelques constantes de comportement dans le code (décalage de l'infobulle, pas de défilement = 3 lignes du thème, largeur minimale d'un champ = 10 caractères) | M10 bis (fermé) |
 | G112 | Deux modules d'interface | **En partie traité (2026-11-20)** : l'interface héritée `UI::` et la cible `UI::View` du langage sont supprimées, la démo utilise `orosmo::ui` (`apps/demo/src/demo_game/game.cpp`, `tests/apps/demo_performance_tests.cpp`). Reste : `once` n'est pas figé par la cible `orosmo/ui` ; les erreurs d'argument sont placées sur l'élément ou le modificateur | M5 |
 | G113 | Cache du code généré | **Corrigé en v0.4.1** (le hachage inclut l'empreinte du compilateur `cui`, `cui --version`). Ancien état : le hachage en tête des `.gen.h` couvre le source et `OUTPUT_FORMAT_VERSION`, pas la version du compilateur `cui` : changer le générateur sans incrémenter cette constante garde d'anciens fichiers | M4 |
-| G114 | Projet d'`orosmo init` | **Traité en partie (M4)** : modèle générique en place ; `examples/minimal` déplacé dans `tools/engine-sdk/examples/minimal/`. Reste : choix entre plusieurs modèles, suivi par `MOD-09` | M11 |
+| G114 | Projet d'`orosmo init` | **Traité** : modèle générique en place (M4) ; `examples/minimal` déplacé dans `tools/engine-sdk/examples/minimal/` ; choix entre plusieurs modèles (M11 L9, `MOD-09`) | fait |
 | G115 | Correction de `InputManager` | `glfwGetCursorPos` écrivait des `double` dans les `float` de `MouseMoveData` (position fausse, `delta.x` écrasé) : corrigé en M3 (lot E) ; aucun test automatisé (pas de souris simulée, comme G95) | — |
 | G116 | Revue CodeRabbit de M3 (PR #8) : performances | **`src/world/lod.cpp` archivé (A37).** Restent, sans effet sur le résultat : `Font::caretIndex` remesure chaque préfixe, et la coupure d'une très longue ligne sans espace dans `TextArea` devient quadratique ou pire (`src/ui/font.cpp`) ; l'éditeur de courbe et de dégradé recalcule l'interpolation pour chaque colonne (`src/ui/color.cpp`) | M5 |
 | G117 | Revue de M3 : corrections sans test automatisé | Parties visualiseur et `TerrainRenderer::setLayers` archivées (A37), galerie `ui_gallery` retirée. Restent, vérifiées à la main ou par lecture : `Mesh::swap` échange l'origine envoyée ; préréglage écrit par remplacement atomique ; `.NOTPARALLEL` du Makefile | M4 |
@@ -1448,7 +1448,7 @@ la profondeur derrière la surface (`ssrThicknessFade` : plus de marches au bord
 | G1130 | CI : base d'une PR changée après coup | Le déclencheur `pull_request` de `ci.yml` ne couvre que `opened`, `synchronize` et `reopened` : une PR ouverte vers un jalon (arm64 sauté) puis redirigée vers `dev` ou `main` sans nouveau commit garde ce résultat sauté, compté comme réussi par le contrôle requis. Ajouter `edited` relancerait toute la CI à chaque modification du titre (et un run de modification aux jobs sautés écraserait les résultats du commit). Procédure : après un changement de base vers `dev` ou `main`, **fermer puis rouvrir la PR** (événement `reopened`, nouvelle base lue). Cas rare dans le flux du projet (les PR vers `dev` viennent du jalon ou d'une branche `fix/`). | Procédure |
 | G1131 | CI : cache de shaders lu sur un autre CPU | llvmpipe et lavapipe gardent dans `~/.cache/mesa_shader_cache*` du code machine compilé à la volée pour le CPU du runner qui l'a écrit ; relu sur un runner sans les mêmes instructions (écrit avec AVX-512, lu en AVX2), il tue les tests (SIGILL, code 132 : PR #126, partie « simple API 1 », 2026-12-11, cas M10-L7 `--bake-lighting`). **Traité** : la clé des caches de shaders (`gpu-shaders-…`) porte un hachage des drapeaux du CPU (`/proc/cpuinfo` : ligne `flags` sur x86-64, `Features` sur arm64 ; étape « CPU identity » de `ci.yml`, qui échoue si aucune des deux n'est trouvée). Reste : une entrée par type de CPU rencontré (quelques-unes), les anciennes clés partent à l'éviction. **Revenu les 2026-12-14 et 2026-12-15** (dev et PR #186, même cas) : l'EPYC 9V74 et l'EPYC 7763 des runners montrent les mêmes drapeaux, donc la même clé, mais le code est compilé pour le modèle exact ; écrit sur le premier, relu sur le second, SIGILL. La clé porte maintenant aussi le modèle du CPU, et un job en échec n'enregistre plus ses caches. | Traité |
 | G1150 | CI : dépôt apt Microsoft du runner | Le dépôt `packages.microsoft.com` préinstallé sur l'image Ubuntu des runners a répondu 403 (« no longer signed ») le 2026-12-11 (PR #129 TSan, PR #132 « simple API 1 ») : `apt-get update` échouait (code 100) avant toute compilation. **Traité** (`fix/M10-ci-apt-microsoft`) : l'action `linux-deps` (et `build-engine.yml`) retire `/etc/apt/sources.list.d/microsoft*` et `azure-cli*` avant `apt-get update`  (aucun paquet de `.github/apt-packages.txt` n'en vient). | Traité |
-| G1151 | Version préparée mais pas encore publiée | `v0.9.0` publiée le 2026-12-13. Même chose pour `v0.10.0` (`docs/M10bis-release`) : numéro et pages du site à jour ; restent la PR `dev` → `main`, le tag `v0.10.0` et la release par l'auteur. D'ici là, `orosmo install 0.10.0` et l'exemple `--version 0.10.0` de la page Installation ne trouvent rien. | Auteur |
+| G1151 | Version préparée mais pas encore publiée | `v0.9.0` publiée le 2026-12-13. Même chose pour `v0.10.0` (`docs/M10bis-release`) : numéro et pages du site à jour ; restent la PR `dev` → `main`, le tag `v0.10.0` et la release par l'auteur. Même chose ensuite pour `v0.11.0` (`docs/M11-release`), préparée sur `milestone/M11` : elle n'entre dans `dev` qu'après `v0.10.0`. D'ici là, `orosmo install 0.10.0` et l'exemple `--version 0.10.0` de la page Installation ne trouvent rien. | Auteur |
 | G1088 | CI : cache apt jamais rafraîchi | La clé des `.deb` est le hachage de `.github/apt-packages.txt` : quand l'image `ubuntu-24.04` passe à des paquets plus récents, les `.deb` en cache ne servent plus et sont retéléchargés à chaque run, sans nouvelle sauvegarde, tant que la liste ne change pas. | Plus tard |
 | G1089 | CI : archives vcpkg d'anciennes versions | Quand la clé exacte manque (nouvelle baseline, nouveau port), les archives de la version précédente sont restaurées (`restore-keys`) puis sauvées avec les nouvelles : le dossier grossit à chaque montée de version (rien ne retire les archives inutilisées). Vider en supprimant l'entrée (`gh cache delete`) si elle dépasse ~500 Mo. | Plus tard |
 | G1120 | CI : sauvegarde ccache interrompue | `.github/actions/ccache-save` supprime l'entrée de la branche puis sauve `.ccache` sous la même clé (une entrée de cache GitHub ne se remplace pas). Depuis la revue revuo de la PR #94, la sauvegarde ne tourne plus après une annulation (un push plus récent annule le run : `concurrency`) ni après une compilation ratée : `success()` dans `cache-warmup.yml` ; dans `ci.yml`, `!cancelled()` et l'étape de compilation (`id: build`) réussie, les tests ratés sauvent encore (compilation et tests séparés en deux étapes pour arm64, TSan, Windows et macOS). **Reste** : une annulation qui tombe pendant l'étape de sauvegarde elle-même, entre la suppression et la fin d'`actions/cache/save`, laisse la branche sans entrée jusqu'au run suivant (repli sur l'entrée de la branche de base). Remède possible : clés suffixées par le run (`restore-keys` sur le préfixe) et suppression des anciennes après une sauvegarde réussie. Depuis la revue revuo de la PR #126 : un dossier absent ou vide (compilation tombée très tôt) ne déclenche ni la suppression ni la sauvegarde, l'ancienne entrée est gardée. | Plus tard |
@@ -2028,6 +2028,58 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | G1423 | Lampes de surface en forward+ : ni boucle à part ni demi-résolution | **Corrigé** : la liste d'un cluster suit l'ordre de la chaîne des lumières (surfaces à la fin, celles sans ombre en dernier), avec deux bits par entrée (`kClusterAreaBit`, `kClusterUnshadowedBit`) ; `mesh.frag` et `mesh_pbr.frag` ont la même boucle à part qu'en forward, et « area.half » ne parcourt que la liste du cluster. Au-delà de `maxLightsPerCluster`, ce sont maintenant les lumières de surface qui manquent en premier, plus les dernières ajoutées. | fait |
 | G1424 | Choisir le forward+ tout seul au-delà d'un nombre de lumières | **Proposé, non appliqué** (il change le comportement par défaut : pré-passe, passe de calcul, un seul `LightManager` par image). Le forward+ gagne dès quatre lumières de 6 m de portée quand la pré-passe tourne déjà : −0,15 ms à 8, −0,30 à 16, −0,65 à 32, −1,4 à 100. Sans pré-passe, elle coûte 0,12 ms : seuil proposé à 16 lumières ponctuelles ou projecteurs, avec la même marge que G1422. **Décision de l'auteur (2026-12-23, A165)** : laissé de côté ; depuis G1470, forward et forward+ se valent jusqu'à 100 lumières. | plus tard |
 | G1425 | Première lumière de surface en cours de partie | Conséquence de G1420 : les programmes de maillage sont recompilés à l'image où elle apparaît, une fois par lancement. Mesuré (Intel, Vulkan, une pièce) : une image de 190 à 320 ms la toute première fois sur une machine, 1,2 ms ensuite (caches de shaders du moteur et du pilote sur le disque). Un jeu dont le premier objet lumineux naît en pleine action appelle `SceneRenderer::keepAreaLights()` avant la première image ; l'API simple ne l'expose pas encore. | plus tard |
+
+## M11 lot L9 : modèles de départ (`feat/M11-L9-modeles`) (G1505)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1505 | Modèle de l'utilisateur : fichiers écartés par une liste fixe | `orosmo template add` ne lit pas le `.gitignore` du projet : seules les sorties connues du gabarit sont écartées (`NOT_COPIED`, `tools/engine-init-rs/src/template.rs`). Un gros dossier que le projet ignore lui-même (données, captures) entre dans le modèle ; le nombre de fichiers affiché le montre. | plus tard |
+
+## M11 lot L10 : guide d'un addon de rendu (`feat/M11-L10-guide`) (G1511)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1511 | Dessins d'un addon : invisibles pour l'éclairage global | Les sondes ne capturent que les maillages de `SceneRenderer::drawMesh` (`FrameResources::geometry`) : un `drawCustom` reçoit l'éclairage global mais n'y participe pas, ne teinte pas ce qui l'entoure et ne lui fait pas d'ombre. Il faudrait une source de géométrie, comme `ShadowCasterSource` pour les ombres. L'exemple `render-addon` ne projette pas non plus d'ombre, pour rester court ; l'accroche existe (`ShadowFeature::addSourceCaster`). | avec les voxels de l'auteur |
+
+## M11 lot L8 : vitesse d'un addon (`feat/M11-L8-vitesse`) (G1510)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1510 | Vitesse d'un addon : mesurée sur une machine | `make addon-cost` demande un vrai GPU : il n'est pas lancé en CI, qui ne vérifie que la copie de l'effet et le nombre d'appels. Mesuré sous Linux (g++ 13.3, Intel Arc) ; sous Windows et macOS, seule la règle est la même (mêmes options, liaison statique). Sans `objdump` ou `ar`, les instructions ne sont pas comparées. | plus tard |
+
+## M11 lot L6 : adresses et mises à jour (`feat/M11-L6-internet`) (G1508, G1509)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1508 | Paquets vcpkg d'un addon : options de liaison devinées | `make add-dep` trouve les bibliothèques à lier en comparant `lib/` avant et après l'installation : un paquet déjà installé pour une autre raison ne donne aucune option. `LIBS=` les donne à la main. | plus tard |
+| G1509 | Téléchargement d'un addon : pas essayé en CI | Le téléchargement est remplacé dans les tests (`Download`) ; seule la réponse d'une vraie adresse `https` a été essayée à la main. | M12 |
+
+## M11 lot L4 : points d'accroche (`feat/M11-L4-accroche`) (G1506, G1507)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1506 | Module qui échoue à moitié | Une fonction d'entrée qui ajoute un plugin puis rend `kUnsupported` laisse ce plugin en place : le moteur ne défait pas ce que le module a enregistré. À lui de vérifier `Capabilities` d'abord. | plus tard |
+| G1507 | Arrêter un module en cours de jeu | Pas d'inverse de `startModule` : un module se désactive par ses propres réglages. | plus tard |
+
+## M11 lot L3 : compiler les addons avec le jeu (`feat/M11-L3-build`) (G1503, G1504)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1503 | Projet CMake : addons non compilés | `tools/engine-sdk/cmake/OrosmoConfig.cmake` ne lit ni `addons/addons.mk` ni les `module.json` : un projet CMake ajoute lui-même les sources et les en-têtes de ses addons. | plus tard |
+| G1504 | Vues `.cui` d'un addon | Le précompilateur ne parcourt que `src/` du jeu : un addon ne peut pas apporter de vue `.cui` (son C++ peut construire des widgets). | plus tard |
+
+## M11 lot L2 : installation d'un addon (`feat/M11-L2-installer`) (G1501, G1502)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1501 | Archive d'un addon : taille non bornée | **Corrigé (L6)** : 256 Mio téléchargés, 1 Gio et 20 000 fichiers extraits au plus (`MODULE_LIMITS`, `download_module`). | fait |
+| G1502 | Empreinte : deux lancements d'`orosmo addon` en même temps | Aucun verrou entre processus : deux `add` lancés ensemble dans un projet peuvent écrire `orosmo.lock` l'un après l'autre et perdre une ligne ; `orosmo addon sync` la remet. | plus tard |
+
+## M11 lot L1 : format de `module.json` (`feat/M11-L1-manifeste`) (G1500)
+
+| ID | Sujet | Détail | Quand |
+| --- | --- | --- | --- |
+| G1500 | `module.json` : clé écrite deux fois | La seconde valeur gagne sans avertissement : `serde_json` ne signale pas les doublons d'un objet. Un doublon dans une liste est refusé. | plus tard |
 
 ## Fin de M10 bis : vérification depuis un clone propre (`docs/M10bis-release`) (G1497)
 

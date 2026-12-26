@@ -1,6 +1,6 @@
 # STATUS
 
-Mis à jour pour la fin du jalon M10 bis (`v0.10.0` préparée, 2026-12-24), pour les corrections de validation de M10 bis (2026-12-14, section « M10 bis, corrections de validation (2026-12-13 et 2026-12-14) »), pour la passe de confirmation de M10 bis (lot L19, 2026-12-13, section « M10 bis lot L19 »), pour la fin du jalon M10 (éclairage avancé, `milestone/M10` fusionné dans `dev` par la PR #142, `v0.9.0` préparée, 2026-12-11), pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M15-site`, mis à jour depuis `dev` le 2026-12-08), pour la fin du jalon API simple (fusionné dans `main` par la PR #74, `v0.8.0` préparée, 2026-12-08), après la fin de M8 (`v0.7.0`, 2026-11-29), après la distribution du SDK (`v0.6.2`, A76, 2026-11-25), après le jalon M14 (site vitrine et wiki, 2026-11-24, intégré à `dev` le 2026-11-25), après M6 (`v0.6.0`, 2026-11-24), après M5 (`v0.5.0`, 2026-11-22), après la `v0.4.1` (2026-11-21), après la fin de M4, après M3 (2026-11-19) et le nettoyage « Orosmo » (2026-11-20). États détaillés et preuves de l'audit : [AUDIT_REPORT.md](AUDIT_REPORT.md) (instantané du 2026-11-17, non régénéré). Liste de travail : [GAPS.md](GAPS.md).
+Mis à jour pour la fin du jalon M11 (`v0.11.0` préparée sur `milestone/M11`, 2026-12-24), pour la fin du jalon M10 bis (`v0.10.0` préparée, 2026-12-24), pour les corrections de validation de M10 bis (2026-12-14, section « M10 bis, corrections de validation (2026-12-13 et 2026-12-14) »), pour la passe de confirmation de M10 bis (lot L19, 2026-12-13, section « M10 bis lot L19 »), pour la fin du jalon M10 (éclairage avancé, `milestone/M10` fusionné dans `dev` par la PR #142, `v0.9.0` préparée, 2026-12-11), pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M15-site`, mis à jour depuis `dev` le 2026-12-08), pour la fin du jalon API simple (fusionné dans `main` par la PR #74, `v0.8.0` préparée, 2026-12-08), après la fin de M8 (`v0.7.0`, 2026-11-29), après la distribution du SDK (`v0.6.2`, A76, 2026-11-25), après le jalon M14 (site vitrine et wiki, 2026-11-24, intégré à `dev` le 2026-11-25), après M6 (`v0.6.0`, 2026-11-24), après M5 (`v0.5.0`, 2026-11-22), après la `v0.4.1` (2026-11-21), après la fin de M4, après M3 (2026-11-19) et le nettoyage « Orosmo » (2026-11-20). États détaillés et preuves de l'audit : [AUDIT_REPORT.md](AUDIT_REPORT.md) (instantané du 2026-11-17, non régénéré). Liste de travail : [GAPS.md](GAPS.md).
 
 ## Jalons
 
@@ -30,8 +30,174 @@ Mis à jour pour la fin du jalon M10 bis (`v0.10.0` préparée, 2026-12-24), pou
 | **API simple** (jeux en scènes, `oro::` ; A100, hors des jalons de `docs/05`) | **Fusionné dans `main` (PR #74, 2026-12-08) ; `v0.8.0` préparée, tag et release par l'auteur** ; aucun son écouté, aucun essai en fenêtre | `docs/releases/API.md`, `docs/releases/API-MR.md` |
 | **M10 Éclairage avancé** | **Livré côté code sur `milestone/M10` (lots L1 à L9, PR #81 à #141), fusionné dans `dev` (PR #142, 2026-12-11), correctifs #143 et #144 ; publié en `v0.9.0` (2026-12-13)** ; REN-15, REN-16 et REN-43 à valider par l'auteur (A166) | `docs/releases/M10.md`, `docs/releases/M10-MR.md` ; sections « M10 lot … » ci-dessous ; en fin de M10 : REN-42 Fait, REN-43 Fait (pas encore essayé par l'auteur à ce moment), REN-09, REN-15, REN-16 Partiel (REN-09 passe à « Fait, limite justifiée » en M10 bis L17) |
 | **M10 bis Finition** | **Tous les lots fusionnés dans `milestone/M10bis`** (L1 à L21 et L4b, PR #96 à #158), jalon fusionné dans `dev` (PR #159) et validé par l'auteur ; corrections de validation (PR #161 à #185, A157 point 7, A159 à A164) et performances (PR #186 à #212, A165) dans `dev` ; `v0.10.0` préparée, tag et release par l'auteur | Sections « M10 bis, corrections de validation … » et « M10 bis lot … » ci-dessous ; `docs/releases/M10bis.md`, `docs/releases/M10bis-MR.md` ; totaux de `docs/02` : Fait 105, Partiel 19, Absent 33 (au lot L19 : Fait 84, Partiel 39, Absent 33) |
+| **M11 Modules et addons** | **Livré côté code sur `milestone/M11`** (L1 à L11, PR #215 à #227), `v0.11.0` préparée ; à fusionner dans `dev` après la publication de `v0.10.0`, puis à essayer par l'auteur : lots L1 (format de `module.json`), L2 (installation), L3 (compilation avec le jeu), L4 (branchement au démarrage), L5 (empaquetage), L6 (adresses et mises à jour), L7 (module pilote), L8 (vitesse mesurée), L9 (modèles de départ) et L10 (guide d'un addon de rendu) ; A167 décidée | `docs/releases/M11.md`, `docs/releases/M11-MR.md` ; sections « M11 lot … » ci-dessous ; totaux de `docs/02` : Fait 112, Partiel 19, Absent 28 |
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
+
+## M11 lot L11 : passe de confirmation, version 0.11.0 (`docs/M11-release`)
+
+Branche `docs/M11-release` (2026-12-24), vers `milestone/M11`.
+
+- **Confirmation** : les sept lignes MOD-01 à MOD-04 et MOD-09 à MOD-11 relues contre le code ; fichiers, symboles et tests cités existent. MOD-05 à MOD-08
+  (registre) sont pour M12.
+- **Version 0.11.0** : `mk/config.mk`, `vcpkg.json`, `tools/cui-rs/Cargo.toml`, `tools/engine-init-rs/Cargo.toml`, `tools/Cargo.lock`,
+  `tools/vscode-cui/package.json`, pages du site. `film-grain` et `render-addon` demandent `^0.11` : ils emploient des fonctions neuves de cette version.
+- **Notes** : `docs/releases/M11.md`, `docs/releases/M11-MR.md`.
+- **Clone propre** : 0 avertissement ; 843 cas sans GPU et 951 cas graphiques réussis ; parité OpenGL et Vulkan ; `make e2e-init` avec une limite de 60 s
+  (6,8 s pour recharger un projet `--simple`, G1497) ; `make addon-cost` mesuré une seconde fois, dans le bruit.
+
+## M11 lot L10 : guide d'un addon de rendu (`feat/M11-L10-guide`, MOD-11)
+
+Branche `feat/M11-L10-guide` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur : un guide et son exemple.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Guide « Écrire un addon de rendu » | Fait | `site/src/content/docs/guides/avance/addon-de-rendu.mdx` : un monde de voxels étape par étape (génération, tampons, culling, dessin, éclairage, ombres), règles de vitesse, coût mesuré ; rien de voxel n'est implémenté |
+| Exemple livré avec le moteur | Fait | `tools/engine-sdk/examples/render-addon` (addon `block-field`), copié dans le paquet (`mk/engine.mk` `dist`) |
+| Exemple construit et lancé | Fait | `make e2e-init` : installé depuis le paquet, image changée et identique d'un lancement à l'autre (OpenGL) |
+| Extraits du guide à jour | Fait | `npm run check-extraits` : chaque ligne des blocs du guide existe dans l'exemple |
+
+- **Vérifié à la main** : debug avec validations, OpenGL et Vulkan, ombres, éclairage global et TAAU : aucun message ; images des deux API égales à 10 pixels
+  près sur 921 600. Mesuré : un million de colonnes, 0,34 ms de processeur par image (Intel Arc, Vulkan, 1920×1080).
+- **Limite** : G1511. MOD-11 passe à Fait. Totaux de `docs/02` : Fait 112, Partiel 19, Absent 28.
+
+## M11 lot L8 : aussi rapide que le moteur (`feat/M11-L8-vitesse`, MOD-10)
+
+Branche `feat/M11-L8-vitesse` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur : une mesure et un test.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Le même effet dans le moteur et en addon | Fait | `make addon-cost` : `tools/addon_cost.py` recopie `src/renderer/post/bloom.cpp`, sa déclaration et ses shaders dans un addon ; `tools/e2e/addon/speed` (module et jeu de mesure) |
+| Même image, mêmes instructions | Fait | octets de `scene.png` égaux ; `objdump` : 15 fonctions sur 15 identiques (`create`, qui charge les shaders d'ailleurs, à part) |
+| Même temps | Fait | tableau de `docs/MODULES_AND_ADDONS.md`, « Vitesse » : tous les écarts dans le bruit, OpenGL et Vulkan |
+| Appels par image, jamais par objet | Fait | `tests/app/module_tests.cpp` : 4 images, 4 appels de chaque rappel et de chaque passe, avec 1 puis 100 objets |
+
+- **Tests** : `M11*` : 9 cas, 334 vérifications ; `tests/tools/test_addon_cost.py` : 6 cas, dont la copie du bloom actuel du moteur.
+- **Revue de #225**, sur les lots déjà fusionnés : rappels des modules libérés avant le périphérique, `setView` trop tôt refusé, `SceneRenderer::findFeature`,
+  retour arrière complet d'`orosmo addon` (verrou compris), modules du moteur mis à jour ensemble, `ENGINE_DIR` suivi ; 81 tests de l'outil.
+- **Limite** : G1510. MOD-10 passe à Fait. Totaux de `docs/02` : Fait 111, Partiel 19, Absent 29.
+
+## M11 lot L6 : adresses, mises à jour, paquets vcpkg (`feat/M11-L6-internet`, MOD-03)
+
+Branche `feat/M11-L6-internet` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| `orosmo addon add https://… [--sha256 …]` | Fait | `tools/engine-init-rs/src/addon_set.rs` (`Source`, `check_url`), `main.rs` (`download_module`) : `https` seulement, sans mot de passe, taille bornée |
+| `orosmo addon update [nom…]` | Fait | `update` : à l'adresse ou au moteur du projet ; fichiers identiques non réécrits |
+| Paquets vcpkg d'un addon | Fait | `missing_packages`, `make add-dep` ; un paquet avec des fonctions est écrit en objet dans `vcpkg.json` |
+| Archive bornée (G1501) | Fait | `install.rs` (`Limits`, `MODULE_LIMITS`) |
+
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` : 79 cas, dont 4 nouveaux (adresse et mise à jour, empreinte, paquets, archive
+  piégée). `make add-dep` essayé à la main avec un faux `vcpkg`, avec `jq` puis avec Python.
+- **Limites** : G1508, G1509. MOD-03 passe à Fait. Totaux de `docs/02` : Fait 110, Partiel 19, Absent 30.
+
+## M11 lot L7 : module pilote (`feat/M11-L7-pilote`, MOD-04, MOD-02)
+
+Branche `feat/M11-L7-pilote` (2026-12-24), vers `milestone/M11`. Aucun changement du code du moteur ; un projet neuf reste générique.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| `modules/film-grain` | Fait | grain de film : `src/film_grain.cpp` (plugin `PostEffect`, composant `film_grain.FilmGrain`), shader, texture écrite par `tools/film_grain_texture.py` ; README |
+| Preuve de bout en bout | Fait | `make e2e-init` : projet sans module, puis avec, image changée et déterministe ; mêmes empreintes par nom et par archive |
+| Modules du dépôt vérifiés | Fait | `the_modules_of_the_repository_are_ready_to_ship` (`cargo test -p orosmo`) : valides, et acceptent la version du moteur ; formatés comme le reste (`tools/format_sources.sh`) |
+
+- **Essai local** (Intel Arc, Mesa 26.1.6) : OpenGL et Vulkan donnent la même image à l'octet avec le module, et deux lancements aussi ; aucun
+  message de validation.
+- Totaux de `docs/02` : Fait 109, Partiel 20, Absent 30.
+
+## M11 lot L5 : empaqueter un module, modules du moteur (`feat/M11-L5-paquet`, MOD-02)
+
+Branche `feat/M11-L5-paquet` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| `orosmo addon pack [dossier] [-o dossier]` | Fait | `tools/engine-init-rs/src/addon_set.rs` (`pack`) : fichiers du module, mêmes octets à chaque fois |
+| Modules livrés avec le moteur | Mécanisme fait, aucun module encore | `modules/` copié par `mk/engine.mk` (`dist`) ; `orosmo addon add <nom>`, `list --available` ; `orosmo update` les fait suivre |
+| Installation et retrait tout ou rien | Fait | `commit`, `Swap` : une panne remet les dossiers et le verrou comme avant (revue de #219) |
+| Changements à la main protégés | Fait | `inventory`, `fingerprint` : fichier ajouté, dépôt git ou manifeste effacé compris (revue de #219) |
+
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` : 74 cas, dont 4 nouveaux.
+- Totaux de `docs/02` : Fait 107, Partiel 21, Absent 31.
+
+## M11 lot L4 : points d'accroche (`feat/M11-L4-accroche`, MOD-01)
+
+Branche `feat/M11-L4-accroche` (2026-12-24), vers `milestone/M11`. Sans addon, aucun changement d'image ni de comportement.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Fonction d'entrée appelée au démarrage | Fait | `include/orosmo/app/module.hpp`, `src/app/module.cpp`, `Application::startProjectModules` (`src/app/application.cpp`) ; liste écrite par `orosmo addon` dans `addons/addons.cpp` |
+| Démarrage à la main | Fait | `ApplicationSettings::manualModules`, `Application::startModule`, `moduleStarted` |
+| Rappels à côté de ceux du programme | Fait | `ModuleContext::onUpdate`, `onRender`, `onExit` |
+| Effet avant le bloom et le tonemapping | Fait | `Application::addSceneFeature` |
+| Shaders d'un addon qui incluent ceux du moteur | Fait | `ShaderLibraryConfig::includeRoots` de l'application : `shader/rhi` et `shader/include`, après le dossier du fichier |
+
+- **Tests** : `cd apps/demo && ./bin/tests/tests -tc="M11*"` : 5 cas, OpenGL et Vulkan (ordre et rappels, démarrage à la main, capacité absente et
+  erreurs, fichiers et shaders, place de l'effet) ; `cargo test -p orosmo` : 70 cas ; `make e2e-init` vérifie que l'addon `tint` démarre.
+- **Limites** : G1506, G1507. MOD-01 passe à Fait. Totaux de `docs/02` : Fait 107, Partiel 20, Absent 32.
+
+## M11 lot L3 : compiler les addons avec le jeu (`feat/M11-L3-build`, MOD-03)
+
+Branche `feat/M11-L3-build` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur : règles de construction et outil seulement.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Sources, archives, en-têtes | Fait | `tools/engine-sdk/engine.mk` (« Addons of the project ») ; `apps/demo/Makefile`, modèle des projets, lie `ENGINE_ADDON_OBJS` et `ENGINE_ADDON_LIBS` |
+| Shaders et ressources | Fait | `engine_copy_addons` : `bin/<type>/res/addons/<nom>/shader` et `res/` |
+| `addons/addons.mk` | Fait | `addon_set.rs` (`make_text`, `refresh_make`) : écrit par `add`, `remove`, `sync`, relu avant `orosmo build` et `run` ; écart signalé par `make` |
+| `compile_commands.json` | Fait | `tools/gen_compile_commands.py` (`read_addons`) |
+
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` : 69 cas ; `python3 -m unittest discover -s tests/tools` : 70 ; `make e2e-init`
+  construit un jeu avec deux addons (`tools/e2e/addon`), en debug et en release, puis les retire.
+- **Essai local** : installation et construction debug et release de ces deux addons, programme et bibliothèque de jeu lancés. L'essai complet
+  avec le retrait est fait par la CI.
+- **Limites** : G1503, G1504.
+
+## M11 lot L2 : installer un addon (`feat/M11-L2-installer`, MOD-03)
+
+Branche `feat/M11-L2-installer` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur ; un addon installé n'est pas encore compilé (L3).
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| `orosmo addon add <dossier\|archive>…` | Fait | `tools/engine-init-rs/src/addon_set.rs` (`add`) : tout ou rien, fichiers du module seulement, version du moteur, dépendances, conflits et plateforme vérifiés, `--force` |
+| `orosmo addon list [--json]`, `remove` | Fait | addon modifié ou ajouté à la main signalé ; `remove` refuse si un autre en dépend |
+| `orosmo.lock`, `orosmo addon sync` | Fait | `fingerprint` (fins de ligne ignorées), `read_lock`, `write_lock`, `sync` ; aucun chemin de la machine dans le verrou |
+
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` : 68 cas, dont 4 nouveaux (vie d'un addon, archives, dépendances et refus,
+  changements à la main).
+- **Limites** : G1501, G1502. Totaux de `docs/02` : Fait 106, Partiel 21, Absent 32.
+
+## M11 lot L9 : modèles de départ (`feat/M11-L9-modeles`, MOD-09)
+
+Branche `feat/M11-L9-modeles` (2026-12-24), vers `milestone/M11`. Aucun changement du moteur.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| `orosmo init --template minimal\|starter\|simple\|demo` | Fait | `tools/engine-init-rs/src/template.rs` (`resolve`, `create_demo`), `tools/engine-sdk/template-minimal/` ; un modèle inconnu est refusé avant de créer ou de télécharger quoi que ce soit |
+| Projet enregistré : `orosmo template add`, `remove`, `list` | Fait | `create_from_user` : sorties de compilation écartées, nom et version du moteur mis dans `config.mk`, jamais par-dessus un fichier existant |
+| Modèle par défaut : `orosmo template set-default` | Fait | `$OROSMO_HOME/templates/default` ; retiré avec son modèle |
+
+- **Choix** : `demo` est l'exemple complet du moteur **du projet** (`examples/complet`), pas `apps/demo`, qui a besoin des règles de construction du
+  dépôt. Un projet enregistré garde sa version du moteur : c'est avec elle qu'il se construit.
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` : 64 cas, dont 5 nouveaux ; `make e2e-init` construit `demo`, `minimal`, puis un
+  projet parti d'un modèle enregistré.
+- **Limite** : G1505. Totaux de `docs/02` : Fait 106, Partiel 20, Absent 33.
+
+## M11 lot L1 : format de `module.json` et vérification (`feat/M11-L1-manifeste`, MOD-01)
+
+Branche `feat/M11-L1-manifeste` (2026-12-24), vers `milestone/M11`. Découpage du jalon : `docs/05` ; questions : A167.
+
+| Élément | État | Preuve |
+| --- | --- | --- |
+| Format, `schema` 1 | Fait | `docs/MODULES_AND_ADDONS.md` ; `tools/engine-init-rs/src/manifest.rs` (`parse`) : toutes les erreurs d'un coup, clé inconnue refusée avec la plus proche |
+| Manifeste comparé aux fichiers | Fait | `check_files` : dossiers absents ou vides, liens symboliques, noms que `make` découperait, noms égaux à la casse près |
+| `orosmo addon check [dossier] [--json]` | Fait | `tools/engine-init-rs/src/addon.rs` ; code 0 ou 1 |
+| Points d'accroche (`entry`, `provides`) | Déclarés seulement | branchés au lot L4, après A167 point 3 |
+
+- **Tests** : `cargo test --manifest-path tools/Cargo.toml -p orosmo` (aussi dans `make cui-test`) : 59 cas, dont 12 pour le manifeste et 2 pour la
+  commande ; les exemples de la documentation sont relus par un test.
+- **Dépendance** : crate `semver` 1 (versions et contraintes, règles de Cargo ; MIT ou Apache-2.0, sans dépendance), dans l'outil seulement.
+- **Limite** : G1500. Totaux de `docs/02` : Fait 105, Partiel 20, Absent 34 sur 159 lignes suivies (177 identifiants, avec MOD-10 et MOD-11).
 
 ## M10 bis, fin du jalon : version 0.10.0 (`docs/M10bis-release`, A166)
 

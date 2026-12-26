@@ -55,6 +55,7 @@ l'application, appelle la fonction de préparation, puis tourne jusqu'à la ferm
 | `ui`, `font`, `fontSize`, `theme` | oui, Roboto 48, `themes/dark.json` | interface |
 | `simulation` | 60 Hz | `sim::SimulationSettings` ([Simulation](/guides/scene/simulation/)) |
 | `game`, `views` | aucun | logique de jeu et vues rechargeables (`defaultSettings` les remplit) |
+| `manualModules` | aucun | [addons](/reference/manifeste-module/#se-brancher-au-démarrage) que le programme démarre lui-même (`startModule`) ; les autres démarrent tout seuls |
 | `logFile` | vide | journal de `main` ; vide : fichier horodaté du dossier de données de l'application |
 | `maxFrameDelta`, `clock` | 250 ms, horloge système | borne du delta d'image ; horloge (`ManualClock` dans un test) |
 | `frames`, `captureDirectory`, `captureFrames` | 0, vide, 3 | arrêt après N images ; capture de `scene.png` et `ui.png` puis arrêt |

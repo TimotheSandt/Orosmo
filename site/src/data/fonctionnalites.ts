@@ -1,6 +1,6 @@
 // Page « Fonctionnalités » de la vitrine. Une fonction n'est marquée « Fait » que si elle l'est dans docs/02 avec sa
-// preuve dans docs/STATUS.md ; « Partiel » de même. « Nouveau en 0.10.0 » : la finition du rendu de M10 bis (REN-12, REN-20,
-// REN-38, REN-40 ; docs/STATUS.md, « M10 bis lot … »). L'API simple (lots API-01 à API-42, publiée en 0.8.0,
+// preuve dans docs/STATUS.md ; « Partiel » de même. « Nouveau en 0.11.0 » : les modules et addons de M11 (MOD-01 à MOD-04,
+// MOD-09 à MOD-11 ; docs/STATUS.md, « M11 lot … »). L'API simple (lots API-01 à API-42, publiée en 0.8.0,
 // sans ligne à elle dans docs/02) est marquée « Fait » : développée et testée (docs/STATUS.md, « API simple »). Contenu repris de la maquette Argile v3 et
 // de la page de documentation qui listait les mêmes fonctions (site/src/content/docs/projet/fonctionnalites.md, avant M15),
 // avec le lien de chaque guide.
@@ -70,11 +70,11 @@ export const DOMAINES: Domaine[] = [
       { html: 'Lumières de surface (rectangle, disque) et objets lumineux qui éclairent leurs voisins', etat: 'fait', guide: '/guides/rendu-3d/lumieres/' },
       { html: 'Réflexions écran ; éclairage global par sondes, mises à jour au changement, et sondes de reflet (à valider par l’auteur)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-global/' },
       { html: 'Éclairage précalculé : sondes cuites, lightmaps (UV2, traceur de rayons, rebonds, débruitage), <code>orosmo bake</code>, lumière cuite le long d’un chemin (à valider par l’auteur)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-precalcule/' },
-      { html: 'Verre qui réfracte, vernis et reflet de tissu (extensions glTF) ; relief simulé (fichiers d’objet)', etat: 'nouveau', guide: '/guides/rendu-3d/materiaux-pbr/' },
-      { html: 'Profondeur de champ et flou de mouvement par objet', etat: 'nouveau', guide: '/guides/rendu-3d/post-traitement/' },
-      { html: 'Résolution dynamique et agrandissement de l’image : FSR1 ou TAAU ; SMAA complet', etat: 'nouveau', guide: '/guides/rendu-3d/anticrenelage/' },
-      { html: 'Transparence indépendante de l’ordre (OIT)', etat: 'nouveau', guide: '/guides/rendu-3d/transparence/' },
-      { html: 'Coût mesuré de chaque effet ; ombres, éclairage global et lampes calculés à demi-résolution', etat: 'nouveau', guide: '/guides/rendu-3d/cout-des-effets/' },
+      { html: 'Verre qui réfracte, vernis et reflet de tissu (extensions glTF) ; relief simulé (fichiers d’objet)', etat: 'fait', guide: '/guides/rendu-3d/materiaux-pbr/' },
+      { html: 'Profondeur de champ et flou de mouvement par objet', etat: 'fait', guide: '/guides/rendu-3d/post-traitement/' },
+      { html: 'Résolution dynamique et agrandissement de l’image : FSR1 ou TAAU ; SMAA complet', etat: 'fait', guide: '/guides/rendu-3d/anticrenelage/' },
+      { html: 'Transparence indépendante de l’ordre (OIT)', etat: 'fait', guide: '/guides/rendu-3d/transparence/' },
+      { html: 'Coût mesuré de chaque effet ; ombres, éclairage global et lampes calculés à demi-résolution', etat: 'fait', guide: '/guides/rendu-3d/cout-des-effets/' },
     ],
   },
   {
@@ -138,6 +138,18 @@ export const DOMAINES: Domaine[] = [
     ],
   },
   {
+    id: 'addons',
+    titre: 'Modules et addons',
+    icone: '<rect x="4" y="13" width="15" height="15" rx="3"/><path d="M11 13v-2a3 3 0 0 1 6 0v2M19 18h2a3 3 0 0 1 0 6h-2"/>',
+    fonctions: [
+      { html: 'Ajouter une fonction à un jeu en une commande : <code>orosmo addon add</code>, depuis un dossier, une archive ou une adresse', etat: 'nouveau', guide: '/reference/commande-orosmo/' },
+      { html: 'Un addon se compile avec le jeu et se branche tout seul au démarrage, aussi rapide que le code du moteur', etat: 'nouveau', guide: '/reference/manifeste-module/' },
+      { html: 'Écrire son propre rendu en addon : calcul, culling et dessin indirect sur la carte graphique', etat: 'nouveau', guide: '/guides/avance/addon-de-rendu/' },
+      { html: 'Un premier module livré avec le moteur : un grain de film', etat: 'nouveau', guide: '/reference/commande-orosmo/' },
+      { html: 'Plusieurs modèles de départ pour un nouveau jeu, dont vos propres projets', etat: 'nouveau', guide: '/demarrer/premier-projet/' },
+    ],
+  },
+  {
     id: 'outils',
     titre: 'Outils et SDK',
     icone: '<rect x="4" y="7" width="24" height="18" rx="4"/><path d="M10 13l3 2.5-3 2.5M15.5 18h5"/>',
@@ -153,13 +165,13 @@ export const DOMAINES: Domaine[] = [
 export const ETATS: Record<Etat, { nom: string; pill: string }> = {
   fait: { nom: 'Fait', pill: 'pill--fait' },
   partiel: { nom: 'Partiel', pill: 'pill--partiel' },
-  nouveau: { nom: 'Nouveau en 0.10.0', pill: 'pill--nouveau' },
+  nouveau: { nom: 'Nouveau en 0.11.0', pill: 'pill--nouveau' },
 };
 
 /** Prévu (docs/05-PLAN_PAR_JALONS.md). */
 export const PREVU = [
   { m: 'M9', texte: 'Validation sur macOS et backend Metal.' },
-  { m: 'M11 · M12', texte: 'Modules et addons, aussi rapides que le code du moteur, puis registre d’addons.' },
+  { m: 'M12', texte: 'Registre d’addons : chercher, publier et installer un addon par son nom.' },
   { m: 'M13', texte: 'Effets livrés comme modules : brouillard, particules, occlusion ambiante, eau, réfraction.' },
   { m: 'M16', texte: 'Un éditeur de scènes, en fin de plan.' },
   { m: 'plus tard', texte: 'Manettes au-delà de la navigation de l’interface (vibrations, remappage).' },

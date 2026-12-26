@@ -105,7 +105,8 @@ rendu ni `glm` complet. Un en-tête partagé avec `src/main.cpp` (`src/game/spin
 | `orosmo install [version\|latest] [--force]` | télécharge le paquet, vérifie `SHA256SUMS`, l'extrait dans `engines/<version>` (dossier temporaire puis renommage) |
 | `orosmo list` / `orosmo remove <version>` | versions installées (celle du projet courant marquée) / suppression |
 | `orosmo path <version>` | chemin du moteur ; code 1 s'il n'est pas installé (utilisé par le `Makefile`) |
-| `orosmo init [nom] [--vendor] [--simple]` | crée un projet (dossier courant sans nom) ; `--vendor` copie le moteur dans `orosmo/` (ancien mode) ; `--simple` : programme de départ en scènes (API simple, sans logique rechargée à chaud) |
+| `orosmo init [nom] [--vendor] [--template modèle] [--simple]` | crée un projet (dossier courant sans nom) ; `--vendor` copie le moteur dans `orosmo/` (ancien mode) ; `--template` : `minimal`, `starter` (défaut), `simple`, `demo` ou un modèle enregistré ; `--simple` : `--template simple` |
+| `orosmo template list\|add\|remove\|set-default` | modèles de départ ; `add <nom> [projet]` enregistre un projet, `set-default <nom>` choisit celui d'`init` sans `--template` |
 | `orosmo update [chemin]` | (projet Orosmo : `orosmo/`, `OROSMO_VERSION` dans `config.mk` ou `Makefile` d'`orosmo init`) passe le projet à la dernière version (`OROSMO_VERSION`), met à jour `Makefile` et `.gitignore` s'ils sont intacts (sinon confirmation `y/N`), ajoute à `config.mk` les champs nouveaux |
 | `orosmo migrate [chemin]` | ancien projet avec `orosmo/` → moteur partagé ; `orosmo/` renommé `orosmo.old/`, supprimé seulement si le build (avec le moteur installé) réussit, sinon la migration est annulée |
 | `orosmo build [--release] [--json] [--name nom] [-C dir]` | `make -jN debug` (ou `release`) ; `--json` : une ligne JSON par événement ; si `config.mk` garde `{{PROJECT_NAME}}` (modèle copié à la main), demande d'abord le nom du jeu (ou `--name`, obligatoire hors terminal) et le remplace dans `config.mk` et `src/`, comme `orosmo init` |
@@ -238,8 +239,8 @@ Résultat : `{"data":{"name":"minimal","sum":524800,"tasksCompleted":1024},"vers
 
 Le projet créé par `orosmo init` fournit un squelette complet avec fenêtre, rendu 3D RHI (`SceneRenderer`, `Mesh`,
 `LightManager`) et superposition `.cui`. Dans le dépôt du moteur, la démo unique `apps/demo/` rassemble la vitrine complète
-d'`orosmo::ui` et des fonctionnalités du moteur (un sélecteur de modèles de démarrage `minimal`/`starter`/`demo` + modèle
-utilisateur par défaut est prévu en M11, `MOD-09`).
+d'`orosmo::ui` et des fonctionnalités du moteur. `orosmo init --template` choisit un autre
+modèle (`minimal`, `simple`, `demo`, ou un projet enregistré ; MOD-09).
 
 > La génération procédurale (`orosmo::world`, `TerrainRenderer`, `terrain-gen`, `terrain-viewer`) a été archivée dans la
 > branche `archive/procedural-world` (décision A37) et n'est pas incluse dans la release générique. Un système de

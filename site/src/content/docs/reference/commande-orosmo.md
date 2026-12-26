@@ -17,8 +17,13 @@ Moteurs
   orosmo remove <version>                        supprime une version installée
   orosmo path <version>                          chemin du moteur (code 1 s'il n'est pas installé)
 Projets
-  orosmo init [nom] [-C dossier] [--vendor] [--simple]   crée un projet (dossier/<nom>, ou le dossier lui-même sans nom) ;
-                                                         installe le moteur au besoin (--simple : API simple)
+  orosmo init [nom] [-C dossier] [--vendor] [--template modèle] [--simple]
+                                                 crée un projet (dossier/<nom>, ou le dossier lui-même sans nom) ;
+                                                 installe le moteur au besoin
+  orosmo template list                           modèles de départ ; * : celui d'init sans --template
+  orosmo template add <nom> [projet] [--force]   enregistre un projet comme modèle
+  orosmo template remove <nom>                   supprime un de vos modèles
+  orosmo template set-default <nom>              modèle d'init sans --template
   orosmo update [chemin]                         passe le projet à la dernière version du moteur
   orosmo migrate [chemin]                        ancien projet avec orosmo/ -> moteur installé
   orosmo build [--release] [--json] [-C dossier] compile avec make (debug par défaut)
@@ -28,6 +33,17 @@ Projets
   orosmo bake [scène…] [--quality q] [--api a] [--lightmapper l] [-C dossier]
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
+Addons
+  orosmo addon add <dossier|zip|adresse|nom>… [-C projet] [--force] [--sha256 empreinte]
+                                                 installe des modules dans addons/ du projet, tous ou aucun ;
+                                                 un nom prend un module livré avec le moteur
+  orosmo addon list [--available] [-C projet] [--json]
+                                                 addons du projet, ou modules livrés avec son moteur
+  orosmo addon update [nom…] [-C projet] [--force]   reprend les addons au moteur ou à leur adresse
+  orosmo addon remove <nom> [-C projet] [--force]
+  orosmo addon sync [-C projet]                  accorde orosmo.lock à addons/ après un changement à la main
+  orosmo addon pack [dossier] [-o dossier]       écrit orosmo-addon-<nom>-<version>.zip, pour partager un module
+  orosmo addon check [dossier] [--json]          vérifie le module.json d'un module et ses fichiers
 Outil
   orosmo self-update [--force]                   remplace l'outil par celui de la dernière release
   orosmo doctor [--json] [--fix] [chemin]        contrôle de l'environnement
@@ -95,18 +111,84 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$(orosmo path 0.6.2)"
 | `nom` | texte | nom du dossier courant, ou du dossier `-C` | nom du projet ; le dossier `<cible>/<nom>` est créé et ne doit pas exister. Sans `nom`, le dossier cible est initialisé et donne son nom au projet. |
 | `-C dossier` | chemin | dossier courant | crée ou initialise le projet dans `dossier`, comme si la commande y était lancée (sens de `git -C` et `make -C`). Le dossier est créé s'il manque, avec ses parents ; un chemin qui existe sans être un dossier est refusé. |
 | `--vendor` | drapeau | absent | copie le moteur dans `orosmo/` du projet au lieu d'utiliser le moteur installé (mode d'avant la `v0.6.2`) |
+| `--template` | nom | `starter`, ou celui de `orosmo template set-default` | modèle de départ, voir ci-dessous |
+| `--simple` | drapeau | absent | raccourci de `--template simple` |
 | `--package` | chemin | absent | paquet local au lieu de la dernière release |
+
+| Modèle | Contenu |
+|---|---|
+| `minimal` | une scène dans un seul fichier, avec l'[API simple](/guides/application/api-simple/) |
+| `starter` | fenêtre, renderer et logique de jeu rechargée, avec [`app::Application`](/guides/application/facade/) |
+| `simple` | des scènes de l'API simple, un fichier chacune, rechargées pendant le jeu |
+| `demo` | un jeu complet : menu, scènes, réglages, sons, objets en fichiers. C'est l'exemple `examples/complet` du moteur installé |
+| le vôtre | un projet enregistré avec `orosmo template add` |
 
 Le nom ne peut pas contenir `/ \ : * ? " < > |`. Le moteur est préparé d'abord (dernière version, installée si elle manque ;
 hors ligne, la plus récente déjà installée) : un échec ne laisse pas de projet à moitié créé.
 
 | Créé | Écrit à nouveau par `update` ? |
 |---|---|
-| `src/` (projet de démarrage) | non |
+| `src/` (modèle de départ ; `demo` : aussi `assets/` et `res/`) | non |
 | `Makefile`, `.gitignore` | oui, s'ils sont intacts ; sinon confirmation `y/N` |
 | `config.mk` (avec `OROSMO_VERSION`) | `OROSMO_VERSION` et nouveaux champs seulement |
 | `config.local.mk` | non (écrit une fois) |
 | `orosmo/` (avec `--vendor` seulement) | oui, écrit par-dessus |
+
+## template
+
+`orosmo template add <nom> [projet]` (défaut : le dossier courant) copie un projet dans `$OROSMO_HOME/templates/<nom>/`. La copie prend
+les sources, les ressources et les réglages, pas ce que la compilation produit (`bin/`, `obj/`, `build/`, `Generated/`,
+`vcpkg_installed/`), ni `.git`, `config.local.mk` ou un moteur copié dans `orosmo/`. Modifier le projet ensuite ne change pas le modèle :
+`--force` l'enregistre de nouveau. Un lien symbolique est refusé.
+
+```bash
+orosmo template add base ~/jeux/MonJeu     # enregistre MonJeu sous le nom « base »
+orosmo template set-default base           # `orosmo init` part maintenant de lui
+orosmo init NouveauJeu
+```
+
+Le nouveau projet reçoit son nom dans `config.mk` (`PROJECT_NAME`, `PACKAGE`) et garde **la version du moteur du modèle**, avec laquelle il
+se compile ; `orosmo update` le fait avancer. Vos sources ne sont pas modifiées, sauf un texte qui contient `{{PROJECT_NAME}}`,
+remplacé par le nom. Dans un dossier qui a déjà un des fichiers du modèle, `init` refuse et n'écrit rien (de même pour `demo`).
+
+Supprimer le modèle par défaut remet `starter`. Un nom suit les mêmes règles que celui d'un
+[module](/reference/manifeste-module/#les-clés).
+
+## addon
+
+`orosmo addon add` copie un ou plusieurs [modules](/reference/manifeste-module/) dans `addons/<nom>/`, depuis un dossier ou une archive
+`.zip`. Gardez `addons/` et `orosmo.lock` dans le dépôt de votre jeu.
+
+```bash
+orosmo addon add ../fog noise-1.2.0.zip
+orosmo addon list
+orosmo addon remove fog
+```
+
+Certains modules sont livrés avec le moteur : `orosmo addon list --available` les montre, `orosmo addon add <nom>` en ajoute un.
+`orosmo update` les fait suivre au nouveau moteur.
+
+Un module est refusé si la version du moteur ne lui convient pas, s'il lui manque une dépendance, s'il apporte un plugin de rendu ou un
+composant déjà apporté par un autre, ou s'il remplacerait un addon que vous avez modifié. Toutes les raisons sont données d'un coup, et rien
+n'est installé. `--force` passe outre, sauf si le module lui-même est fautif.
+
+L'addon est compilé avec le jeu à la prochaine construction ; il suffit d'inclure son en-tête. Un projet créé avant la 0.11 a d'abord besoin
+d'`orosmo self-update`, puis d'`orosmo update`. Celui-ci demande avant de remplacer le `Makefile` et le garde par défaut : répondez `y`. Tout le fichier
+est remplacé : si vous l'avez modifié, gardez-en une copie et remettez vos changements ensuite.
+
+Un addon s'installe aussi depuis une adresse `https://`, écrite dans `orosmo.lock`. `--sha256` vérifie l'archive avec l'empreinte donnée par son
+auteur. `orosmo addon update` reprend chaque addon à sa provenance.
+
+```bash
+orosmo addon add https://example.org/orosmo-addon-fog-1.0.0.zip --sha256 03f404…
+orosmo addon update
+```
+
+Le code d'un addon tourne dans votre jeu avec tous ses droits : n'installez que ce dont vous connaissez l'auteur.
+
+Pour partager un module, `orosmo addon pack fog` écrit une archive que `orosmo addon add` sait installer, et donne son empreinte SHA-256.
+
+Vous pouvez modifier un addon, ou en écrire un directement dans `addons/` : `orosmo addon sync` met ensuite `orosmo.lock` d'accord.
 
 ## update
 
@@ -300,5 +382,5 @@ exemple de forme.
 
 ## Limites
 
-Pas de gestion de modules ni d'addons (`orosmo addon …`) pour l'instant. Windows et macOS ne sont pas vérifiés (G216 dans
+Il n'y a pas encore de registre d'addons à parcourir (jalon M12). Windows et macOS ne sont pas vérifiés (G216 dans
 [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Voir [État du moteur](/projet/etat/).

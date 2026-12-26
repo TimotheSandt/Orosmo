@@ -277,13 +277,31 @@ Objectif : garder une release cœur 100 % générique par défaut, tout en renda
 - **MOD-02 — Deux modes de distribution (`bundled` ou `addon`)** :
   - *Intégré (`bundled`)* : un module présent dans le dépôt peut être inclus dans la release via une simple déclaration de packaging, sans duplication manuelle dans `mk/engine.mk` ni `tools/engine-sdk/engine.mk`.
   - *Addon externe (`addon`)* : un module peut être empaqueté séparément (`orosmo-addon-<nom>-<plateforme>.zip`), depuis ce dépôt ou un dépôt externe, contre une release du moteur.
-- **MOD-03 — Intégration CLI et build (`orosmo` + `engine.mk`)** : commandes `orosmo addon list|add|remove|update`, où `add` accepte un **fichier local, un dossier ou une URL** (le nom d'un registre vient en M12) ; installation dans `orosmo/addons/<nom>/` ; découverte et liaison automatiques par `engine.mk` (chemins `-I`, archives `.a`, copie des shaders/ressources, dépendances vcpkg propres au module) ; verrou des versions installées (`orosmo.lock`).
+- **MOD-03 — Intégration CLI et build (`orosmo` + `engine.mk`)** : commandes `orosmo addon list|add|remove|update`, où `add` accepte un **fichier local, un dossier ou une URL** (le nom d'un registre vient en M12) ; installation dans `addons/<nom>/` (A167 point 1) ; découverte et liaison automatiques par `engine.mk` (chemins `-I`, archives `.a`, copie des shaders/ressources, dépendances vcpkg propres au module) ; verrou des versions installées (`orosmo.lock`).
 - **MOD-04 — Preuve de bout en bout (module pilote)** : empaqueter un module pilote via `MOD-01..03` et prouver en CI qu'un projet créé avec `orosmo init` reste 100 % générique par défaut, puis compile et s'exécute avec le module après `orosmo addon add`, sans modifier le cœur du moteur. Candidat naturel : le monde procédural retiré du cœur (branche `archive/procedural-world`), qui devient ainsi le premier addon.
 
 - **MOD-09 — Modèles de démarrage multiples** (A40) : `orosmo init --template minimal|starter|demo|<nom>` ; l'utilisateur peut enregistrer un de ses projets comme modèle par défaut.
 
 - **MOD-10 — Aussi rapide que le code natif** (exigence de l'auteur, 2026-12-06) : un addon est compilé et lié statiquement avec le jeu, comme le code du moteur (mêmes options d'optimisation) ; aucune frontière dynamique dans les chemins chauds ; le seul coût propre à l'addon est l'appel de ses points d'accroche (par passe ou par image, jamais par objet ni par voxel). Vérifié par une mesure : le même travail écrit dans le moteur et en addon, écart dans le bruit de mesure.
 - **MOD-11 — Guide d'écriture d'un addon de rendu** (demande de l'auteur, 2026-12-06) : documentation claire des points d'accroche (plugin du graphe de passes, compute, dessin indirect, tampons persistants, culling GPU, `Capabilities`) et des règles d'optimisation, avec les voxels de l'auteur comme fil conducteur, sans les implémenter.
+
+### Découpage de M11 en lots (proposé par l'IA le 2026-12-24, `docs/QUESTIONS.md` A167 ; même portée, ordre explicite)
+
+Un lot par PR vers `milestone/M11`. Version prévue : `v0.11.0`. Les questions d'A167 sont tranchées (« oui pour tout », 2026-12-24) ; la dernière colonne dit quel point chaque lot applique.
+
+| Lot | ID | Contenu | Dépend de | Points d'A167 |
+| --- | --- | --- | --- | --- |
+| L1 | MOD-01 | Format de `module.json`, lecture et vérification, `orosmo addon check [dossier]`, `docs/MODULES_AND_ADDONS.md` | | points 2, 3, 4 |
+| L2 | MOD-03 | `orosmo addon add` (dossier, archive), `list`, `remove` ; `orosmo.lock` avec empreintes SHA-256 ; dépendances entre addons déjà fournis ; version du moteur vérifiée | L1 | points 1, 2, 4 |
+| L3 | MOD-03 | Build : `engine.mk` et le Makefile des projets compilent et lient les addons, copient shaders et ressources, sans rien éditer | L2 | points 1, 2 |
+| L4 | MOD-01 | Points d'accroche : fonction d'entrée de l'addon appelée au démarrage (plugins du renderer, composants, systèmes), API simple comprise | L3 | point 3 |
+| L5 | MOD-02 | `orosmo addon pack` ; modules livrés avec le moteur (`bundled`), activés par le projet | L3 | |
+| L6 | MOD-03 | `add` depuis une URL, `update`, dépendances vcpkg d'un addon | L2, L3 | |
+| L7 | MOD-04 | Addon pilote et preuve de bout en bout en CI : projet générique, puis avec l'addon, puis sans | L4, L5 | point 5 |
+| L8 | MOD-10 | Mesure : le même effet écrit dans le moteur et en addon, écart dans le bruit (`make addon-cost`) | L7 | |
+| L9 | MOD-09 | `orosmo init --template minimal\|starter\|demo\|<nom>`, modèle par défaut de l'utilisateur | | |
+| L10 | MOD-11 | Guide d'écriture d'un addon de rendu, avec les voxels comme fil conducteur ; exemple `render-addon` | L4 | |
+| L11 | | Passe de confirmation, version 0.11.0, notes de version (`docs/releases/M11.md`), clone propre | tous | |
 
 **Démo** : `orosmo init mygame` produit un projet générique ; `orosmo addon add ./mon-addon.zip` installe le module, `make debug` lie automatiquement ses archives, shaders et ressources sans édition manuelle du `Makefile`.
 **Terminé** : manifeste spécifié et validé par tests, les deux modes (`bundled` et `addon`) vérifiés en CI de bout en bout, guide `docs/MODULES_AND_ADDONS.md` écrit, zéro régression sur la release cœur générique.

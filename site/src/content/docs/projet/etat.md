@@ -5,8 +5,8 @@ sidebar:
   order: 3
 ---
 
-Cette page résume l'état du moteur à la version 0.10.0 (jalon M10 bis, finition du rendu). La passe de confirmation du
-lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune ligne « Fait » sans preuve. Les réponses de l'auteur
+Cette page résume l'état du moteur à la version 0.11.0 (jalon M11, modules et addons). La passe de confirmation de M10 bis
+(lot L19, 2026-12-13) a relu chaque ligne contre le code, et celle de M11 les lignes des modules : aucune ligne « Fait » sans preuve. Les réponses de l'auteur
 (A162 à A164) sont appliquées ; les réflexions et l'éclairage global (REN-15), l'éclairage précalculé (REN-16) et les objets
 lumineux (REN-43) attendent encore son essai. La référence est le dépôt :
 
@@ -25,7 +25,7 @@ rechargeable (livré en `v0.7.0`) ; M9, macOS et Metal ; M10, l'éclairage avanc
 
 ## Décompte par section
 
-175 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
+177 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
 sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (existe mais viole l'architecture). Une ligne
 « Fait, limite justifiée » compte comme Fait : une partie du critère est écartée exprès, avec sa raison et son renvoi à
 `docs/GAPS.md` (voir [Limites justifiées](#limites-justifiées)).
@@ -44,9 +44,9 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
-| M. Modules et addons | 9 | 0 | 0 | 9 | |
+| M. Modules et addons | 11 | 7 | 0 | 4 | |
 | N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 175 | 105 | 19 | 33 | 11 archivés, 7 hors moteur |
+| Total | 177 | 112 | 19 | 28 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -65,6 +65,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | API simple | jeux écrits en scènes avec `oro::Game` et `oro::Scene` : formes, lumières et lueur, ombres, actions, son, objets et groupes en fichiers, préparation et chargement en arrière-plan, scènes modifiées en direct, animations, calcul sur le GPU (lots API-01 à API-42) | `v0.8.0` |
 | M10 | éclairage avancé : ombres des lumières ponctuelles et des projecteurs larges, pénombre variable, ombres dédiées sous toutes les lumières et ombres des foules, lumières de surface, objets lumineux qui éclairent, réflexions écran, éclairage global par sondes et sondes de reflet, éclairage précalculé (sondes cuites, lightmaps, `orosmo bake`), démo `--scene lighting` et coût GPU par passe | `v0.9.0` |
 | M10 bis | finition du rendu : ray tracing matériel accessible depuis le RHI, verre, vernis, tissu et relief, profondeur de champ, flou de mouvement, résolution dynamique, FSR1, TAAU, SMAA complet, transparence indépendante de l'ordre, plusieurs grilles de sondes, lightmaps sur le GPU, LOD animé, démo à télécharger ; [coût de chaque effet](/guides/rendu-3d/cout-des-effets/) mesuré et réduit | `v0.10.0` |
+| M11 | modules et addons : `module.json`, `orosmo addon add`, `update`, `remove`, `pack`, compilation et branchement automatiques, module `film-grain`, modèles de départ `minimal`, `starter`, `demo` et les vôtres, [guide d'un addon de rendu](/guides/avance/addon-de-rendu/) | `v0.11.0` |
 
 Notes détaillées de chaque jalon : `docs/releases/`. Le jalon M7 a été supprimé (le moteur reste générique) et son numéro
 n'est pas réattribué.
@@ -88,6 +89,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Logique de jeu : bibliothèque rechargée sans perte d'état, migration des composants, gestionnaires par nom, paramètres
   JSON, construction incrémentale, version finale statique (GAME-01 à GAME-07). Façade `app::Application`.
 - Outillage : installeurs, `orosmo install`, `init`, `update`, `migrate`, `build`, `run`, `doctor`, paquet avec `deps/`, `engine.mk` et `OrosmoConfig.cmake` (`make e2e-init`). Windows et macOS non essayés (G216).
+- Modules et addons : [format d'un module](/reference/manifeste-module/), installation, compilation avec le jeu, branchement au démarrage, mise à jour (MOD-01 à MOD-04), modèles de départ (MOD-09), même vitesse que le moteur (MOD-10, [mesurée](/journal/m11/l8-vitesse/)), [guide d'un addon de rendu](/guides/avance/addon-de-rendu/) (MOD-11).
 
 ## Partiel
 
@@ -113,7 +115,7 @@ Chaque ligne cite l'identifiant de la checklist.
   en ray tracing comme addons. L'accès au ray tracing est fait (EXT-03, M10 bis L1 et L7) : structures d'accélération et ray
   queries matérielles sous Vulkan, tracé logiciel en compute ailleurs
   ([RHI](/interne/rhi/#ray-queries-et-structures-daccélération), [Tracé de rayons](/guides/avance/trace-de-rayons/)).
-- Modules, addons et registre (MOD-01 à MOD-09).
+- Registre d'addons (MOD-05 à MOD-08).
 
 Le réseau est hors périmètre pour l'instant. Un éditeur de scènes est prévu en fin de plan (jalon M16). Le son existe dans
 l'API simple (fichiers WAV, MP3, FLAC et OGG, sons 3D, musique), sans ligne de la checklist et pas encore écouté en fenêtre.

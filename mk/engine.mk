@@ -224,7 +224,7 @@ TOOLS_MANIFESTS   := $(wildcard tools/Cargo.lock tools/*/Cargo.toml)
 TOOLS_RS_SRCS     := $(shell find tools/cui-rs/src tools/engine-init-rs/src -type f -name "*.rs" 2>/dev/null) $(TOOLS_BUILD_RS)
 # Project templates (`orosmo init`, `orosmo init --simple`) embedded in the orosmo tool by its build.rs: a change must rebuild it.
 TOOLS_TEMPLATE    := $(wildcard apps/demo/Makefile apps/demo/config.mk apps/demo/.gitignore) \
-                     $(shell find tools/engine-sdk/template/src tools/engine-sdk/template-simple/src -type f 2>/dev/null)
+                     $(shell find tools/engine-sdk/template/src tools/engine-sdk/template-simple/src tools/engine-sdk/template-minimal/src -type f 2>/dev/null)
 CARGO_TARGET_DIR  ?= build/cargo-tools
 
 ifeq ($(DETECTED_OS),Windows)
@@ -445,9 +445,11 @@ ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/dist-README.md' -Destination '$(DIST_PKG_DIR)/README.md' -Force"
 	@mkdir -p "$(DIST_PKG_DIR)/res" "$(DIST_PKG_DIR)/examples/minimal"
 	@powershell -NoProfile -Command "Copy-Item -Path 'shaders' -Destination '$(DIST_PKG_DIR)/shaders' -Recurse -Force"
+	@if [ -d modules ]; then powershell -NoProfile -Command "Copy-Item -Path 'modules' -Destination '$(DIST_PKG_DIR)/modules' -Recurse -Force"; fi
 	@powershell -NoProfile -Command "Copy-Item -Path 'res/fonts','res/themes' -Destination '$(DIST_PKG_DIR)/res' -Recurse -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/examples/minimal/main.cpp','tools/engine-sdk/examples/minimal/Makefile' -Destination '$(DIST_PKG_DIR)/examples/minimal' -Force"
 	@powershell -NoProfile -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '$(DIST_PKG_DIR)/examples/complet'; Copy-Item -Path 'tools/engine-sdk/examples/complet' -Destination '$(DIST_PKG_DIR)/examples' -Recurse -Force"
+	@powershell -NoProfile -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '$(DIST_PKG_DIR)/examples/render-addon'; Copy-Item -Path 'tools/engine-sdk/examples/render-addon' -Destination '$(DIST_PKG_DIR)/examples' -Recurse -Force"
 else
 	@rm -rf "$(_DIST_STAGING)"
 	@mkdir -p "$(DIST_PKG_DIR)/includes" "$(DIST_PKG_DIR)/lib/debug" "$(DIST_PKG_DIR)/lib/release" \
@@ -469,10 +471,13 @@ else
 	@cp tools/engine-sdk/dist-README.md "$(DIST_PKG_DIR)/README.md"
 	@# Shaders du RHI, police et thèmes ; exemple minimal compilable depuis le paquet (BLD-02).
 	@cp -r shaders "$(DIST_PKG_DIR)/shaders"
+	@# Modules livrés avec le moteur (M11 L5, MOD-02) : `orosmo addon add <nom>` les prend ici.
+	@if [ -d modules ]; then cp -r modules "$(DIST_PKG_DIR)/modules"; fi
 	@mkdir -p "$(DIST_PKG_DIR)/res" "$(DIST_PKG_DIR)/examples/minimal"
 	@cp -r res/fonts res/themes "$(DIST_PKG_DIR)/res/"
 	@cp tools/engine-sdk/examples/minimal/main.cpp tools/engine-sdk/examples/minimal/Makefile "$(DIST_PKG_DIR)/examples/minimal/"
 	@rm -rf "$(DIST_PKG_DIR)/examples/complet" && cp -r tools/engine-sdk/examples/complet "$(DIST_PKG_DIR)/examples/complet"
+	@rm -rf "$(DIST_PKG_DIR)/examples/render-addon" && cp -r tools/engine-sdk/examples/render-addon "$(DIST_PKG_DIR)/examples/render-addon"
 endif
 	@# deps/ : bibliothèques tierces du moteur (celles de ce build), statiques, sans chargeur Vulkan ni OpenGL (contrat A76).
 	@sh tools/package-deps.sh "$(VCPKG_INSTALLED_DIR)" "$(DIST_PKG_DIR)/deps"

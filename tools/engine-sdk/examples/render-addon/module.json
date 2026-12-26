@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "name": "block-field",
+  "version": "1.0.0",
+  "engine": "^0.11",
+  "title": "Block field",
+  "description": "Example of a rendering addon: a landscape of columns made, culled and drawn by the GPU.",
+  "authors": ["Orosmo"],
+  "license": "Apache-2.0",
+  "entry": "block_field::registerModule",
+  "include": ["include"],
+  "sources": ["src"],
+  "shaders": ["shaders"],
+  "provides": { "renderFeatures": ["block-field"], "components": ["block_field.Field"] }
+}

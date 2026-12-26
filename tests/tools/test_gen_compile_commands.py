@@ -42,6 +42,24 @@ class GenCompileCommandsTests(unittest.TestCase):
                 self.assertIn(f"-I{(root / 'Generated').resolve()}", args)
                 self.assertIn(str((root / "orosmo" / "deps" / "include").resolve()), args)
 
+    def test_project_mode_reads_the_addons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            for folder in ("orosmo/includes/orosmo", "src", "addons/fog/src/deep", "addons/fog/include", "addons/unlisted/src"):
+                (root / folder).mkdir(parents=True)
+            for source in ("src/main.cpp", "addons/fog/src/fog.cpp", "addons/fog/src/deep/noise.c", "addons/unlisted/src/x.cpp"):
+                (root / source).write_text("// x\n", encoding="utf-8")
+            (root / "addons" / "addons.mk").write_text(
+                "# Written by `orosmo addon`\nADDONS := fog\nADDON_INCLUDE_DIRS := fog/include\nADDON_SOURCE_DIRS := fog/src\n", encoding="utf-8")
+            out = root / "compile_commands.json"
+            self.assertEqual(gccdb.main(["--root", str(root), "--mode", "project", "--triplet", "x64-linux", "--out", str(out)]), 0)
+            entries = {pathlib.Path(e["file"]).name: e["arguments"] for e in json.loads(out.read_text(encoding="utf-8"))}
+            self.assertEqual(set(entries), {"main.cpp", "fog.cpp", "noise.c"})
+            for name, args in entries.items():
+                self.assertIn(f"-I{(root / 'addons' / 'fog' / 'include').resolve()}", args)
+                self.assertEqual("-Werror" in args, name == "main.cpp") # warnings of an addon never stop a game
+            self.assertEqual(entries["fog.cpp"][-1], str((root / "obj/debug/addons/fog/src/fog.cpp.o").resolve()))
+
     def test_repo_mode_generates_entries_for_engine_demo_and_tests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

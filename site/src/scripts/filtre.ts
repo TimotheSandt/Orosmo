@@ -1,4 +1,4 @@
-/* Filtre de la page Fonctionnalités (porté de la maquette Argile v3) : Tout, Fait, Partiel, Nouveau en 0.10.0.
+/* Filtre de la page Fonctionnalités (porté de la maquette Argile v3) : Tout, Fait, Partiel, Nouveau en 0.11.0.
    Sans JavaScript, le filtre reste masqué et toutes les fonctions sont listées. */
 const filtre = document.querySelector<HTMLElement>('[data-filter]');
 if (filtre) {

@@ -1,0 +1,45 @@
+---
+title: "M11 · L6 : depuis une adresse, et à jour"
+description: "Lot L6 du jalon M11 : un addon s'installe depuis une adresse https, se vérifie avec son empreinte, se met à jour par une commande, et apporte ses paquets vcpkg."
+jalon: M11
+lot: L6
+libelle: "L6 · Adresses et mises à jour"
+ordre: 6
+etat: fusionné
+maj: 2026-12-24
+---
+
+Ce lot (`feat/M11-L6-internet`) complète l'installation des addons. Il ne touche pas au moteur : aucune image ne change.
+
+## Ce qui change
+
+```bash
+orosmo addon add https://example.org/orosmo-addon-fog-1.0.0.zip --sha256 03f404…
+orosmo addon update
+```
+
+L'adresse est gardée dans `orosmo.lock`. `update` y reprend l'addon, ou au moteur pour un module livré avec lui. Si les fichiers sont les mêmes, rien
+n'est réécrit, donc rien n'est recompilé.
+
+## Télécharger sans se mettre en danger
+
+- **L'empreinte** publiée par l'auteur se vérifie avec `--sha256` ; une archive changée en route est refusée.
+- **Les tailles** sont bornées. Une petite archive peut cacher des gigaoctets de zéros : l'outil compte ce qu'il écrit, pas ce que l'archive
+  annonce.
+- **Les adresses** avec un mot de passe sont refusées, car le fichier qui les garde est publié avec le jeu.
+
+Reste l'essentiel : un addon est du code, et il a les mêmes droits que votre jeu. N'installez que ce dont vous connaissez l'auteur.
+
+## Les bibliothèques d'un addon
+
+Un addon peut demander des paquets vcpkg. Ils sont ajoutés au jeu à l'installation, avec leurs options de liaison. Si vcpkg manque, l'addon reste
+en place et l'outil donne la commande à relancer.
+
+## Vérifié
+
+79 tests de l'outil, dont 4 pour ce lot : installation et mise à jour depuis une adresse, empreinte fausse, réseau coupé, archive piégée.
+
+## Limites
+
+Les bibliothèques à lier sont devinées en comparant le dossier avant et après l'installation (G1508). Les tests remplacent le réseau ; une vraie
+adresse n'a été essayée qu'à la main (G1509).

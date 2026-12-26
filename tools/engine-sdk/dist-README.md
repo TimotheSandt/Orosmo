@@ -31,6 +31,7 @@ orosmo-pkg-<platform>/
   examples/
     minimal/         — the smallest program linked to the engine (orosmo::core tasks + reflection, no window): copy the folder
                        out of the package, then make ENGINE_DIR=/path/to/this/package
+    render-addon/    — a rendering addon: `orosmo addon add` takes this folder
   VERSION            — engine version (x.y.z)
   vcpkg.json         — the vcpkg manifest deps/ was built from (reference only)
   .gitignore, README.md
@@ -178,6 +179,8 @@ Recommended workflows:
   `make -f mk/engine.mk dist` locally. Keep the `dist/` output gitignored.
 
 ## Examples and resources
+
+`examples/render-addon` is a complete rendering addon (compute, culling and indirect draw on the GPU): `orosmo addon add <package>/examples/render-addon` in a project.
 
 The `examples/minimal` example builds from this package alone (`ENGINE_DIR` defaults to the package root when it sits in `examples/`). For a full 3D + UI showcase, see `apps/demo/` in the Orosmo repository.
 A program that renders needs the RHI shaders and, for `orosmo::ui`, a font and a theme at run time: the examples copy

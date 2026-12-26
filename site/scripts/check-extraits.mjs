@@ -6,6 +6,8 @@
 //   2. Chaque nom coloré comme fonction (tok-fn) dans un bloc C++ existe dans les en-têtes de l'API simple ou dans
 //      l'exemple (ou est un nom de la bibliothèque standard listé ici).
 //   3. Chaque renvoi (data-pre, data-lines) désigne des lignes qui existent dans son bloc.
+//   4. Guide « Écrire un addon de rendu » : chaque ligne d'un bloc ```langage title="fichier" existe dans ce fichier de l'exemple
+//      tools/engine-sdk/examples/render-addon/, dans le même ordre (« // … » : lignes omises).
 // Usage : npm run check-extraits (depuis un clone complet : l'image Docker ne contient que site/).
 import { readFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -94,9 +96,30 @@ for (const [, pre, ns] of html.matchAll(/data-pre="([^"]+)" data-lines="([^"]+)"
   else for (const k of ns.split(',').map(Number)) if (!(k >= 1 && k <= n)) erreurs.push(`renvoi ${pre}:${k} : ligne hors du bloc (${n} lignes)`);
 }
 
+const guide = fileURLToPath(new URL('../src/content/docs/guides/avance/addon-de-rendu.mdx', import.meta.url));
+const addon = `${racine}tools/engine-sdk/examples/render-addon/`;
+const blocsAddon = [...readFileSync(guide, 'utf8').matchAll(/^```\w+ title="([^"]+)"\n([\s\S]*?)^```$/gm)];
+let lignesAddon = 0;
+for (const [, chemin, code] of blocsAddon) {
+  if (!existsSync(addon + chemin)) {
+    erreurs.push(`addon-de-rendu : fichier ${chemin} absent de l'exemple render-addon`);
+    continue;
+  }
+  const fichier = readFileSync(addon + chemin, 'utf8').split('\n').map((l) => l.trim());
+  let depuis = 0;
+  for (const l of code.split('\n').map((c) => c.trim())) {
+    if (l === '' || omise(l)) continue;
+    lignesAddon++;
+    const i = fichier.indexOf(l, depuis);
+    if (i < 0) erreurs.push(`addon-de-rendu (${chemin}) : ligne introuvable ou hors d’ordre : ${l}`);
+    else depuis = i + 1;
+  }
+}
+if (blocsAddon.length === 0) erreurs.push('aucun bloc avec un fichier dans guides/avance/addon-de-rendu.mdx');
+
 if (blocs.length === 0) erreurs.push('aucun bloc trouvé dans src/data/code-etapes.html');
 if (erreurs.length > 0) {
   console.error(`check-extraits : ${erreurs.length} problème(s) :\n  ${erreurs.join('\n  ')}`);
   process.exit(1);
 }
-console.log(`check-extraits : ${blocs.length} blocs, ${lignes} lignes et ${noms} noms vérifiés contre l'exemple complet et l'API simple`);
+console.log(`check-extraits : ${blocs.length} blocs, ${lignes} lignes et ${noms} noms vérifiés contre l'exemple complet et l'API simple ; guide d'addon : ${blocsAddon.length} blocs, ${lignesAddon} lignes`);

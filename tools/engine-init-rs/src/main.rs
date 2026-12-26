@@ -1,9 +1,13 @@
+mod addon;
+mod addon_set;
 mod bake;
 mod doctor;
 mod home;
 mod install;
 mod makerun;
+mod manifest;
 mod project;
+mod template;
 
 use std::fs;
 use std::io::{self, Cursor, Read};
@@ -13,6 +17,7 @@ use zip::ZipArchive;
 use home::{engine_path, is_newer, list_versions, normalize_version, orosmo_home, path_for_make};
 use install::{Checksum, install_tree_atomic, verify_checksum, zip_version};
 use makerun::Output;
+use template::Template;
 
 thread_local! {
     static LOCAL_PACKAGE: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
@@ -23,6 +28,7 @@ thread_local! {
 
 const TPL_SRC_ZIP:   &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/templates/src.zip"));
 const TPL_SIMPLE_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/templates/simple.zip"));
+const TPL_MINIMAL_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/templates/minimal.zip"));
 const TPL_MAKEFILE:  &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/Makefile"));
 const TPL_CONFIG_MK: &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/config.mk"));
 const TPL_GITIGNORE: &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/gitignore"));
@@ -165,12 +171,14 @@ fn run() -> Result<i32, String> {
         "remove"        => ok(cmd_remove(rest)),
         "path"          => ok(cmd_path(rest)),
         "init"          => ok(cmd_init(rest)),
+        "template"      => ok(template::cmd_template(rest)),
         "update"        => ok(cmd_update(rest)),
         "migrate"       => cmd_migrate(rest),
         "build"         => cmd_build(rest),
         "build-assets"  => cmd_build_assets(rest),
         "run"           => cmd_run(rest),
         "bake"          => bake::cmd_bake(rest, &|dir| program_path(dir, false)),
+        "addon"         => addon::cmd_addon(rest, ENGINE_VERSION, platform()),
         "clean"         => cmd_clean(rest),
         "self-update"   => ok(cmd_self_update(rest)),
         "doctor"        => ok(doctor::cmd_doctor(rest, ENGINE_VERSION, platform())),
@@ -354,24 +362,40 @@ fn latest_engine(home: &Path) -> Result<(String, PathBuf), String> {
     }
 }
 
-// ── orosmo init [project-name] [-C dir] [--vendor] [--simple] ─────────────────────────────
+// ── orosmo init [project-name] [-C dir] [--vendor] [--template name] [--simple] ───────────
 
 fn cmd_init(args: &[String]) -> Result<(), String> {
     let mut args = args.to_vec();
     let vendor = take_flag(&mut args, "--vendor");
     let simple = take_flag(&mut args, "--simple");
+    let template = take_value(&mut args, "--template", "a template name (see `orosmo template list`)")?;
     let dir_arg = take_value(&mut args, "-C", "a project directory")?;
     reject_unknown_options(&args, "init")?;
-    // Résolu seulement pour un moteur partagé : `init --vendor --package` marche sans OROSMO_HOME ni HOME.
-    let home = if vendor { None } else { Some(orosmo_home()?) };
-    init_project(home.as_deref(), args.first().map(String::as_str), dir_arg.as_deref(), vendor, simple)
+    if simple && template.as_deref().is_some_and(|t| t != template::SIMPLE) {
+        return Err("--simple is --template simple: give only one of them".to_string());
+    }
+    let template = if simple { Some(template::SIMPLE.to_string()) } else { template };
+    // Exigé seulement pour un moteur partagé : `init --vendor --package` marche sans OROSMO_HOME ni HOME.
+    let home = if vendor { orosmo_home().ok() } else { Some(orosmo_home()?) };
+    init_project(home.as_deref(), args.first().map(String::as_str), dir_arg.as_deref(), vendor, template.as_deref())
 }
 
-/// Corps d'`init` (`home` : dossier des moteurs, utilisé sans `--vendor` seulement). `init <nom> [-C dossier]` crée
+fn embedded_template(name: &str) -> &'static [u8] {
+    match name {
+        "minimal" => TPL_MINIMAL_ZIP,
+        template::SIMPLE => TPL_SIMPLE_ZIP,
+        _ => TPL_SRC_ZIP,
+    }
+}
+
+/// Corps d'`init` (`home` : dossier des moteurs et des modèles ; peut manquer avec `--vendor`). `template` : modèle de départ, celui
+/// par défaut sans nom. `init <nom> [-C dossier]` crée
 /// `dossier/<nom>` (comme si la commande était lancée dans `dossier`, sens de `git -C` et `make -C`) ; sans nom, le dossier
 /// donné par `-C` est initialisé et donne son nom au projet (sans `-C` : le dossier courant, comportement inchangé). Le
 /// dossier de `-C` est créé s'il manque, avec ses parents.
-fn init_project(home: Option<&Path>, given: Option<&str>, dir_arg: Option<&str>, vendor: bool, simple: bool) -> Result<(), String> {
+fn init_project(home: Option<&Path>, given: Option<&str>, dir_arg: Option<&str>, vendor: bool, template: Option<&str>) -> Result<(), String> {
+    // Avant tout le reste : un modèle inconnu ne crée rien et ne télécharge rien.
+    let (template_name, template) = template::resolve(home, template, embedded_template)?;
     let (name, dir, in_place) = match given {
         Some(n) => {
             validate_name(n)?;
@@ -424,30 +448,51 @@ fn init_project(home: Option<&Path>, given: Option<&str>, dir_arg: Option<&str>,
     println!("Initializing project '{name}'...");
 
     // Le moteur d'abord : un échec ne laisse pas de projet à moitié créé.
-    let (version, label) = if vendor {
+    let (version, label, engine) = if vendor {
         let release = fetch_release_or_warn();
         fs::create_dir_all(&dir).map_err(|e| format!("failed to create project directory: {e}"))?;
         // Échec d'acquisition : le premier dossier créé par cet appel est retiré — le dossier du projet, ou le premier
         // parent absent créé par `-C` avec lui (jamais un dossier qui existait déjà, `init` sur place).
         let cleanup = created_root.or_else(|| (!dir_pre_existed).then(|| dir.clone()));
-        let v = remove_dir_on_error(cleanup.as_deref(), extract_engine(&dir, release.as_ref()))?;
-        (v.clone(), format!("{v}, vendored in orosmo/"))
+        let extracted = extract_engine(&dir, release.as_ref()).and_then(|v| match template {
+            Template::Demo => template::check_demo(&dir.join("orosmo")).map(|()| v),
+            _ => Ok(v),
+        });
+        let v = remove_dir_on_error(cleanup.as_deref(), extracted)?;
+        (v.clone(), format!("{v}, vendored in orosmo/"), dir.join("orosmo"))
     } else {
         let home = home.map_or_else(orosmo_home, |h| Ok(h.to_path_buf()))?;
-        let (v, p) = latest_engine(&home)?;
+        // Un projet enregistré garde le moteur avec lequel il se construit ; `orosmo update` le fait avancer.
+        let pinned = match &template {
+            Template::User(t) => template::engine_version(t),
+            _ => None,
+        };
+        let (v, p) = match pinned {
+            Some(v) => install_version(&home, Some(&v), false)?,
+            None => latest_engine(&home)?,
+        };
+        if template == Template::Demo {
+            template::check_demo(&p)?; // avant de créer le dossier du projet
+        }
         fs::create_dir_all(&dir).map_err(|e| format!("failed to create project directory: {e}"))?;
-        (v.clone(), format!("{v}, {}", p.display()))
+        (v.clone(), format!("{v}, {}", p.display()), p)
     };
 
-    create_sources(&dir, &name, if simple { TPL_SIMPLE_ZIP } else { TPL_SRC_ZIP })?;
-    write_tracked_file(&dir.join("Makefile"),     &render(TPL_MAKEFILE,  &name), TPL_MAKEFILE)?;
-    write_tracked_file(&dir.join(".gitignore"),   &render(TPL_GITIGNORE, &name), TPL_GITIGNORE)?;
-    let config = project::set_orosmo_version(&render_version(TPL_CONFIG_MK, &name, &version), &version);
-    write_once_file(&dir.join("config.mk"),       &config)?;
+    match &template {
+        Template::User(source) => template::create_from_user(source, &dir, &name, &version)?,
+        Template::Demo => template::create_demo(&engine, &dir)?,
+        Template::Embedded(zip) => create_sources(&dir, &name, zip)?,
+    }
+    if !matches!(template, Template::User(_)) {
+        write_tracked_file(&dir.join("Makefile"),     &render(TPL_MAKEFILE,  &name), TPL_MAKEFILE)?;
+        write_tracked_file(&dir.join(".gitignore"),   &render(TPL_GITIGNORE, &name), TPL_GITIGNORE)?;
+        let config = project::set_orosmo_version(&render_version(TPL_CONFIG_MK, &name, &version), &version);
+        write_once_file(&dir.join("config.mk"),       &config)?;
+    }
     write_once_file(&dir.join("config.local.mk"), TPL_CONFIG_LOCAL_MK)?;
 
     println!();
-    println!("Project '{name}' ready (engine {label}).");
+    println!("Project '{name}' ready (template {template_name}, engine {label}).");
     if !in_place {
         let cd = match dir_arg {
             Some(c) => Path::new(c).join(&name).display().to_string(),
@@ -571,6 +616,20 @@ fn update_template_files(project_dir: &Path) -> Result<(), String> {
 
 /// Projet Orosmo : moteur vendorisé (`orosmo/` avec `make/engine.mk` ou `VERSION`), `OROSMO_VERSION` dans `config.mk`, ou
 /// `Makefile` écrit par `orosmo init` (ligne d'empreinte du gabarit). Un simple `config.mk` ne suffit pas.
+/// Dossier du moteur d'un projet, dans l'ordre de son Makefile : `ENGINE_DIR` (`config.local.mk`, `config.mk`, environnement), celui
+/// copié dans `orosmo/`, sinon le moteur installé que nomme `config.mk`.
+fn project_engine_dir(project_dir: &Path) -> Option<PathBuf> {
+    if let Some((dir, _)) = doctor::engine_dir_override(project_dir) {
+        return dir.join("make").join("engine.mk").is_file().then_some(dir);
+    }
+    let vendored = project_dir.join("orosmo");
+    if vendored.join("make").join("engine.mk").is_file() {
+        return Some(vendored);
+    }
+    let version = project::read_orosmo_version(&fs::read_to_string(project_dir.join("config.mk")).ok()?)?;
+    engine_path(&orosmo_home().ok()?, &version)
+}
+
 fn is_orosmo_project(dir: &Path) -> bool {
     let vendored = dir.join("orosmo");
     if vendored.join("make").join("engine.mk").is_file() || vendored.join("VERSION").is_file() {
@@ -605,6 +664,7 @@ fn cmd_update(args: &[String]) -> Result<(), String> {
         update_template_files(&project_dir)?;
         write_project_version(&project_dir, &version)?;
         update_tool_binary(&project_dir, release.as_ref())?;
+        addon_set::after_engine_update(&project_dir, &project_dir.join("orosmo"), platform())?.iter().for_each(|l| println!("  {l}"));
         println!("Done. This project vendors the engine in orosmo/; `orosmo migrate` switches it to the shared engines in OROSMO_HOME.");
         return Ok(());
     }
@@ -613,6 +673,7 @@ fn cmd_update(args: &[String]) -> Result<(), String> {
     let (version, path) = latest_engine(&home)?;
     update_template_files(&project_dir)?;
     let old = write_project_version(&project_dir, &version)?;
+    addon_set::after_engine_update(&project_dir, &path, platform())?.iter().for_each(|l| println!("  {l}"));
     match old {
         Some(o) if o != version => println!("Done: engine {o} -> {version} ({})", path.display()),
         _ => println!("Done: engine {version} ({})", path.display()),
@@ -845,6 +906,7 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
         return Err("build takes no program arguments (see `orosmo run -- …`)".to_string());
     }
     ensure_project_name(&o.dir, o.name.as_deref())?;
+    addon_set::refresh_make(&o.dir)?;
     let goals = if o.game { make_goals("game") } else { build_goals(o.release) };
     makerun::run_make(&o.dir, &goals, if o.json { Output::Json } else { Output::Human })
 }
@@ -862,6 +924,7 @@ fn cmd_build_assets(args: &[String]) -> Result<i32, String> {
 fn cmd_run(args: &[String]) -> Result<i32, String> {
     let o = parse_build_options(args, "run", false)?;
     ensure_project_name(&o.dir, o.name.as_deref())?;
+    addon_set::refresh_make(&o.dir)?;
     let code = makerun::run_make(&o.dir, &build_goals(o.release), Output::Human)?;
     if code != 0 {
         return Ok(code);
@@ -1189,6 +1252,34 @@ fn download_bytes(url: &str, label: &str) -> Result<Vec<u8>, String> {
     download_optional(url, label)?.ok_or_else(|| format!("download of {label} failed: not found (HTTP 404)"))
 }
 
+/// Archive d'un module : l'adresse vient de n'importe qui, sa taille est bornée.
+fn download_module(url: &str) -> Result<Vec<u8>, String> {
+    const MAX: u64 = 256 << 20;
+    println!("  Downloading {url}...");
+    let answer = http_agent().get(url).set("User-Agent", &format!("{ENGINE_NAME}/{ENGINE_VERSION}")).call();
+    let mut bytes = Vec::new();
+    answer.map_err(|e| format!("download failed: {e}"))?.into_reader().take(MAX + 1).read_to_end(&mut bytes).map_err(|e| format!("failed to read {url}: {e}"))?;
+    if bytes.len() as u64 > MAX {
+        return Err(format!("{url}: more than {} MiB, refused", MAX >> 20));
+    }
+    Ok(bytes)
+}
+
+/// Ajoute au jeu les paquets vcpkg que ses addons demandent (`make add-dep` : vcpkg.json, installation, options de liaison). Un échec
+/// (vcpkg absent, pas de réseau) laisse les addons en place et dit quoi faire.
+fn add_packages(project: &Path) {
+    let packages = match addon_set::missing_packages(project) {
+        Ok(p) if p.is_empty() => return,
+        Ok(p) => p.join(" "),
+        Err(e) => return eprintln!("warning: {e}"),
+    };
+    println!("vcpkg packages needed by the addons: {packages}");
+    let done = makerun::run_make(project, &["add-dep".to_string(), format!("DEP={packages}")], Output::Human);
+    if done != Ok(0) {
+        eprintln!("warning: they are not installed: the game will not build before `make add-dep DEP=\"{packages}\"` succeeds");
+    }
+}
+
 /// `Ok(None)` pour une réponse 404 seulement.
 fn download_optional(url: &str, label: &str) -> Result<Option<Vec<u8>>, String> {
     let resp = match http_agent().get(url).set("User-Agent", &format!("{ENGINE_NAME}/{ENGINE_VERSION}")).call() {
@@ -1494,8 +1585,13 @@ fn print_usage() {
     eprintln!("  orosmo path <version>             print the engine directory (exit code 1 if not installed)");
     eprintln!();
     eprintln!("Projects:");
-    eprintln!("  orosmo init [name] [-C dir] [--vendor] [--simple]  create a project (-C dir: as if run from dir; no name: init dir)");
-    eprintln!("                                             --simple: scenes with the simple API");
+    eprintln!("  orosmo init [name] [-C dir] [--vendor] [--template t] [--simple]");
+    eprintln!("                                             create a project (-C dir: as if run from dir; no name: init dir)");
+    eprintln!("                                             --template: minimal, starter (default), simple, demo, or one of yours;");
+    eprintln!("                                             --simple: --template simple");
+    eprintln!("  orosmo template list              starting templates; * marks the one of `orosmo init` without --template");
+    eprintln!("  orosmo template add <name> [dir] [--force]   save a project as a template (sources and settings, not the build)");
+    eprintln!("  orosmo template remove <name> | set-default <name>");
     eprintln!("  orosmo update [path]              move the project to the latest engine, refresh Makefile and .gitignore");
     eprintln!("  orosmo migrate [path]             old project with orosmo/ -> shared engine (orosmo/ removed after a successful build)");
     eprintln!("  orosmo build [--release] [--json] [--name name] [-C dir]   build with make (debug by default); a config.mk still");
@@ -1508,6 +1604,17 @@ fn print_usage() {
     eprintln!("                                    (Scene::bakedLighting), one run of the game each; exit code 1 if one fails;");
     eprintln!("                                    --lightmapper: lightmaps on the CPU (default) or the GPU (falls back to the CPU)");
     eprintln!("  orosmo clean [-C dir]             make clean");
+    eprintln!();
+    eprintln!("Addons:");
+    eprintln!("  orosmo addon add <folder|zip|https address|name>... [-C dir] [--force] [--sha256 hex]");
+    eprintln!("                                    install modules into addons/ of the project (all or none); a name takes a module");
+    eprintln!("                                    that comes with the engine; --sha256 checks the archive");
+    eprintln!("  orosmo addon update [name...] [-C dir] [--force]   take the addons again from the engine or their address");
+    eprintln!("  orosmo addon list [--available] [-C dir] [--json]   addons of the project, or the modules of its engine");
+    eprintln!("  orosmo addon remove <name> [-C dir] [--force]");
+    eprintln!("  orosmo addon sync [-C dir]        match orosmo.lock with addons/ after a change by hand");
+    eprintln!("  orosmo addon pack [dir] [-o folder]   write orosmo-addon-<name>-<version>.zip, to share a module");
+    eprintln!("  orosmo addon check [dir] [--json] check the module.json of a module and its files (docs/MODULES_AND_ADDONS.md)");
     eprintln!();
     eprintln!("Tool:");
     eprintln!("  orosmo self-update [--force]      replace this tool with the one of the latest release");
@@ -1529,6 +1636,24 @@ fn print_usage() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_of_a_project_is_the_one_its_makefile_uses() {
+        let root = std::env::temp_dir().join(format!("orosmo_project_engine_{}", std::process::id()));
+        let (project, engine) = (root.join("game"), root.join("engine"));
+        fs::create_dir_all(&project).unwrap();
+        fs::create_dir_all(engine.join("make")).unwrap();
+        fs::write(engine.join("make/engine.mk"), "").unwrap();
+        fs::write(engine.join("VERSION"), "0.12.3\n").unwrap();
+        fs::write(project.join("config.mk"), "OROSMO_VERSION := 0.1.0\n").unwrap();
+        let version = || addon_set::project_engine(&project).unwrap().to_string();
+        assert_eq!((project_engine_dir(&project), version()), (None, "0.1.0".to_string())); // pas installé
+        fs::write(project.join("config.local.mk"), format!("ENGINE_DIR := {}\n", engine.display())).unwrap();
+        assert_eq!((project_engine_dir(&project), version()), (Some(engine.clone()), "0.12.3".to_string()));
+        fs::write(project.join("config.local.mk"), "ENGINE_DIR := ../nowhere\n").unwrap();
+        assert_eq!(project_engine_dir(&project), None);
+        fs::remove_dir_all(&root).unwrap();
+    }
 
     #[test]
     fn build_game_option() {
@@ -1721,6 +1846,36 @@ mod tests {
     }
 
     #[test]
+    fn init_starts_from_the_chosen_template() {
+        // MOD-09 : modèle inconnu refusé avant tout, modèles de l'outil, projet enregistré avec le moteur qu'il nomme.
+        let root = home::tests::temp_dir("init-template");
+        let home = root.join("home");
+        let zip = root.join("pkg.zip");
+        fs::write(&zip, package(Some("0.7.0"))).unwrap();
+        LOCAL_PACKAGE.with(|p| *p.borrow_mut() = Some(zip));
+        let base = root.display().to_string();
+        let init = |name: &str, template: Option<&str>| init_project(Some(&home), Some(name), Some(&base), false, template);
+
+        assert!(init("Bad", Some("nope")).unwrap_err().contains("unknown template"));
+        assert!(!root.join("Bad").exists() && !home.join("engines").exists());
+        init("One", Some("minimal")).unwrap();
+        let main = fs::read_to_string(root.join("One/src/main.cpp")).unwrap();
+        assert!(main.contains("oro::Game game(\"One\"") && !root.join("One/src/game").exists(), "{main}");
+        init("Two", Some("simple")).unwrap();
+        assert!(root.join("Two/src/game/scenes.cpp").is_file());
+        init("Three", None).unwrap();
+        assert!(root.join("Three/src/game/game.cpp").is_file());
+        // Le paquet d'essai n'a pas d'exemple complet : refusé sans laisser de dossier.
+        assert!(init("Four", Some("demo")).unwrap_err().contains("no complete example"));
+        assert!(!root.join("Four").exists());
+        assert!(init_project(Some(&home), Some("Five"), Some(&base), true, Some("demo")).unwrap_err().contains("no complete example"));
+        assert!(!root.join("Five").exists());
+        let both = ["--simple", "--template", "minimal"].map(String::from);
+        assert!(cmd_init(&both).unwrap_err().contains("only one"));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn init_uses_the_directory_given_by_c() {
         // A161 point 4 : `-C dossier` (même écriture que `build -C`) ; le dossier est créé s'il manque, avec ses parents.
         let root = home::tests::temp_dir("initc");
@@ -1732,7 +1887,7 @@ mod tests {
         // Avec un nom : le projet est `dossier/<nom>`, parents compris ; config.mk porte le nom et la version du moteur.
         let base = root.join("jeux").join("profond");
         let base_arg = base.display().to_string();
-        init_project(Some(&home), Some("MonJeu"), Some(&base_arg), false, false).unwrap();
+        init_project(Some(&home), Some("MonJeu"), Some(&base_arg), false, None).unwrap();
         let proj = base.join("MonJeu");
         let cfg = fs::read_to_string(proj.join("config.mk")).unwrap();
         assert!(cfg.contains("PROJECT_NAME        ?= MonJeu"), "{cfg}");
@@ -1740,30 +1895,30 @@ mod tests {
         assert!(proj.join("Makefile").is_file() && proj.join("src").is_dir());
         assert!(fs::read_to_string(proj.join("Makefile")).unwrap().starts_with(HASH_TAG));
         // Une deuxième fois : refus clair, le projet existant n'est pas touché.
-        let e = init_project(Some(&home), Some("MonJeu"), Some(&base_arg), false, false).unwrap_err();
+        let e = init_project(Some(&home), Some("MonJeu"), Some(&base_arg), false, None).unwrap_err();
         assert!(e.contains("already exists"), "{e}");
         assert!(proj.join("config.mk").is_file());
 
         // Sans nom : le dossier de `-C` (ici déjà existant) est initialisé sur place, il donne son nom au projet.
         let target = root.join("jeux").join("Astro");
         fs::create_dir_all(&target).unwrap();
-        init_project(Some(&home), None, Some(&target.display().to_string()), false, false).unwrap();
+        init_project(Some(&home), None, Some(&target.display().to_string()), false, None).unwrap();
         let cfg = fs::read_to_string(target.join("config.mk")).unwrap();
         assert!(cfg.contains("PROJECT_NAME        ?= Astro"), "{cfg}");
 
         // Sans nom et dossier de `-C` absent : créé, puis initialisé.
         let fresh = root.join("jeux").join("Neuf");
-        init_project(Some(&home), None, Some(&fresh.display().to_string()), false, false).unwrap();
+        init_project(Some(&home), None, Some(&fresh.display().to_string()), false, None).unwrap();
         assert!(fresh.join("config.mk").is_file());
 
         // Le chemin de `-C` est un fichier : refus clair, rien de créé.
         fs::write(root.join("fichier"), b"x").unwrap();
-        let e = init_project(Some(&home), Some("X"), Some(&root.join("fichier").display().to_string()), false, false).unwrap_err();
+        let e = init_project(Some(&home), Some("X"), Some(&root.join("fichier").display().to_string()), false, None).unwrap_err();
         assert!(e.contains("not a directory"), "{e}");
         assert!(!root.join("fichier").join("X").exists());
 
         // Nom indéducible (`/`, `..`) : refus qui donne l'option.
-        let e = init_project(Some(&home), None, Some("/"), false, false).unwrap_err();
+        let e = init_project(Some(&home), None, Some("/"), false, None).unwrap_err();
         assert!(e.contains("cannot derive a project name"), "{e}");
         let e = init_name_from_dir(Path::new("..")).unwrap_err();
         assert!(e.contains("cannot derive a project name"), "{e}");
@@ -1771,14 +1926,14 @@ mod tests {
         // Nom déduit de `-C` non valable (`"` interdit, comme pour un nom donné) : refus avant toute création.
         let bad = root.join("a\"b");
         fs::create_dir_all(&bad).unwrap();
-        let e = init_project(Some(&home), None, Some(&bad.display().to_string()), false, false).unwrap_err();
+        let e = init_project(Some(&home), None, Some(&bad.display().to_string()), false, None).unwrap_err();
         assert!(e.contains("invalid character in project name"), "{e}");
         assert!(fs::read_to_string(bad.join("config.mk")).is_err());
 
         // `init --vendor` sans dossier des moteurs résolu (pas d'OROSMO_HOME ni HOME) : le paquet local suffit.
         let vendored = root.join("Vendored");
         LOCAL_PACKAGE.with(|p| *p.borrow_mut() = Some(root.join("pkg.zip")));
-        init_project(None, Some("V"), Some(&vendored.display().to_string()), true, false).unwrap();
+        init_project(None, Some("V"), Some(&vendored.display().to_string()), true, None).unwrap();
         assert!(vendored.join("V").join("orosmo").is_dir() && vendored.join("V").join("config.mk").is_file());
 
         // Échec vendor avec `-C` créant des parents : le premier parent absent est retiré avec le projet.
@@ -1786,12 +1941,12 @@ mod tests {
         fs::write(&bad_pkg, b"not a zip").unwrap();
         LOCAL_PACKAGE.with(|p| *p.borrow_mut() = Some(bad_pkg));
         let deep = root.join("crees").join("Echec");
-        assert!(init_project(None, None, Some(&deep.display().to_string()), true, false).is_err());
+        assert!(init_project(None, None, Some(&deep.display().to_string()), true, None).is_err());
         assert!(!root.join("crees").exists(), "parents created by -C are removed on failure");
         // Un dossier de `-C` qui existait n'est pas touché (seul le projet créé dedans est retiré).
         let existing = root.join("existant");
         fs::create_dir_all(&existing).unwrap();
-        assert!(init_project(Some(&home), Some("X"), Some(&existing.display().to_string()), true, false).is_err());
+        assert!(init_project(Some(&home), Some("X"), Some(&existing.display().to_string()), true, None).is_err());
         assert!(existing.exists());
 
         LOCAL_PACKAGE.with(|p| *p.borrow_mut() = None);
