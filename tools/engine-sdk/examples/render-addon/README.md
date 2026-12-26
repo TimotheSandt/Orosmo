@@ -8,6 +8,9 @@ draws with one indirect call. The site explains it step by step, with a voxel wo
 orosmo addon add <engine>/examples/render-addon     # in a project; the landscape is there at the next build
 ```
 
+The columns rise up to 24 metres around the origin: put the camera above them, or it is inside a column and the picture is plain. In a project of the
+`minimal` template: `placeCamera({60.0f, 45.0f, 60.0f}, {0.0f, 10.0f, 0.0f});`.
+
 | File | What it shows |
 | --- | --- |
 | `src/block_field.cpp` | capabilities asked first, kept buffers, compute pass before the scene, graph kept between frames, indirect draw, lights and shadows of the engine |

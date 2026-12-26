@@ -34,6 +34,7 @@ change. Notes complètes : `docs/releases/M11.md`.
 orosmo init monjeu --template minimal && cd monjeu
 orosmo addon add film-grain
 orosmo addon add "$(orosmo path 0.11.0)/examples/render-addon"
+# src/main.cpp : placeCamera({60.0f, 45.0f, 60.0f}, {0.0f, 10.0f, 0.0f});   au-dessus du relief
 make debug && make run
 ```
 

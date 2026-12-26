@@ -23,6 +23,10 @@ orosmo addon add "$(orosmo path 0.11.0)/examples/render-addon"
 orosmo run
 ```
 
+Le relief monte jusqu'à 24 mètres autour de l'origine : placez la caméra au-dessus, sinon elle est dans une colonne et l'image est unie. Dans un
+projet du modèle `minimal`, remplacez la ligne `placeCamera` de `src/main.cpp` par
+`placeCamera({60.0f, 45.0f, 60.0f}, {0.0f, 10.0f, 0.0f});`.
+
 À lire avant : [Plugin de rendu](/guides/avance/plugin-de-rendu/) (déclarer des passes), [Shaders](/guides/avance/shaders/) et
 [module.json](/reference/manifeste-module/) (les fichiers d'un addon).
 
