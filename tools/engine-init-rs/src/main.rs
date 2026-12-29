@@ -3,10 +3,12 @@ mod addon_set;
 mod bake;
 mod doctor;
 mod home;
+mod index;
 mod install;
 mod makerun;
 mod manifest;
 mod project;
+mod registry;
 mod template;
 
 use std::fs;
@@ -179,6 +181,7 @@ fn run() -> Result<i32, String> {
         "run"           => cmd_run(rest),
         "bake"          => bake::cmd_bake(rest, &|dir| program_path(dir, false)),
         "addon"         => addon::cmd_addon(rest, ENGINE_VERSION, platform()),
+        "registry"      => registry::cmd_registry(rest),
         "clean"         => cmd_clean(rest),
         "self-update"   => ok(cmd_self_update(rest)),
         "doctor"        => ok(doctor::cmd_doctor(rest, ENGINE_VERSION, platform())),
@@ -1615,6 +1618,9 @@ fn print_usage() {
     eprintln!("  orosmo addon sync [-C dir]        match orosmo.lock with addons/ after a change by hand");
     eprintln!("  orosmo addon pack [dir] [-o folder]   write orosmo-addon-<name>-<version>.zip, to share a module");
     eprintln!("  orosmo addon check [dir] [--json] check the module.json of a module and its files (docs/MODULES_AND_ADDONS.md)");
+    eprintln!("  orosmo registry add <name> <address> (--key ed25519:<hex> | --no-signature) [--default] [--no-check]   know an addon registry");
+    eprintln!("  orosmo registry list [--json] | remove <name> | default <name|--none>   registries of this machine");
+    eprintln!("  orosmo registry check [name] [--archives] [--json]   read an index, verify its signature (and, with --archives, every archive)");
     eprintln!();
     eprintln!("Tool:");
     eprintln!("  orosmo self-update [--force]      replace this tool with the one of the latest release");
