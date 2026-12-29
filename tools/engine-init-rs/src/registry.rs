@@ -328,6 +328,7 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
         _ => return Err(USAGE.to_string()),
     };
     let mut failed = false;
+    let mut advanced = false; // un numéro de série a avancé : le seul cas où le fichier est réécrit
     let mut out = String::new();
     let mut report = Vec::new();
     for name in names {
@@ -335,7 +336,10 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
         let registry = config.registries[position].clone();
         match check_one(&registry, archives) {
             Ok(s) => {
-                config.registries[position].serial = config.registries[position].serial.max(s.serial);
+                if s.serial > config.registries[position].serial {
+                    config.registries[position].serial = s.serial;
+                    advanced = true;
+                }
                 out += &format!(
                     "{name}: ok, index \"{}\", serial {}, updated {}, {} addons, {} versions ({} withdrawn), {}{}\n",
                     s.index_name, s.serial, s.updated, s.addons, s.versions, s.yanked,
@@ -351,7 +355,10 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
             }
         }
     }
-    save_config(home, &config)?; // les numéros de série vus
+    // Un dossier en lecture seule ne doit pas cacher le rapport : le numéro de série vu n'est pas retenu, et c'est dit.
+    if advanced && let Err(e) = save_config(home, &config) {
+        eprintln!("warning: the serials seen are not remembered: {e}");
+    }
     if json_mode {
         let o: Map<String, Value> = [("registries".to_string(), Value::Array(report))].into_iter().collect();
         out = serde_json::to_string_pretty(&Value::Object(o)).unwrap_or_default() + "\n";
@@ -461,6 +468,23 @@ mod tests {
         assert!(say(&home, "list").unwrap().1.contains("NOT SIGNED"));
         let report = say(&home, "check").unwrap().1;
         assert!(report.contains("NOT SIGNED") && !report.contains("signature verified"), "{report}");
+    }
+
+    #[test]
+    fn check_reports_even_when_the_serial_cannot_be_written() {
+        let home = temp_dir("registry-readonly");
+        let folder = Folder::new("registry-readonly-index", 5, 7);
+        assert_eq!(say(&home, &format!("add local {} --key {}", folder.address(), folder.key())).unwrap().0, 0);
+        folder.publish(8);
+        // Un dossier à la place du fichier temporaire : l'écriture échoue, même pour root.
+        let blocker = home.join(format!("{FILE}.tmp{}", std::process::id()));
+        fs::create_dir(&blocker).unwrap();
+        let blocked = say(&home, "check").unwrap();
+        assert!(blocked.0 == 0 && blocked.1.contains("serial 8"), "{}", blocked.1);
+        assert_eq!(load_config(&home).unwrap().registries[0].serial, 7);
+        fs::remove_dir(&blocker).unwrap();
+        assert_eq!(say(&home, "check").unwrap().0, 0);
+        assert_eq!(load_config(&home).unwrap().registries[0].serial, 8);
     }
 
     #[test]
