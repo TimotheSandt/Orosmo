@@ -318,6 +318,23 @@ Objectif : un **service et une interface à part**, pas du moteur : héberger de
 **Démo** : l'application du gestionnaire affiche le registre ; on installe l'addon pilote dans un projet `orosmo init`, le projet compile avec lui, puis on le retire.
 **Terminé** : index et archives vérifiés (empreinte altérée → refus, testé), installation et retrait de bout en bout en CI contre un registre de test, publication d'au moins un addon réel (le pilote de M11), `docs/ADDON_REGISTRY.md` (format de l'index, publication, sécurité) écrit, zéro régression sur la release cœur.
 
+### Découpage de M12 en lots (proposé par l'IA le 2026-12-29, `docs/QUESTIONS.md` A168 ; même portée, ordre explicite)
+
+Un lot par PR vers `milestone/M12`. Version prévue : `v0.12.0`. Les choix d'A168 sont des **propositions** : les lots L1 à L5 les suivent, et se
+reprennent si l'auteur en change un. La dernière colonne dit quel point d'A168 chaque lot applique.
+
+| Lot | ID | Contenu | Dépend de | Points d'A168 |
+| --- | --- | --- | --- | --- |
+| L1 | MOD-05 | Format de l'index (`index.json`), lecture et vérification : empreinte SHA-256 de chaque archive, signature Ed25519 de l'index, numéro de série qui ne recule pas ; `orosmo registry add / list / remove / default` ; registre en dossier ou en `https` | | points 1, 2, 3, 6 |
+| L2 | MOD-07 | `orosmo addon search`, `info`, `add <nom>[@version]` : versions compatibles avec le moteur du projet, dépendances entre addons, versions retirées, `orosmo.lock` (registre, version, empreinte) ; `--json` | L1 | points 4, 6 |
+| L3 | MOD-06 | `orosmo addon publish` et `yank` : valider, empaqueter, calculer l'empreinte, écrire l'entrée dans l'index d'un dépôt de registre ; règles de nommage et de versions ; workflow CI modèle qui signe et publie | L1 | points 2, 5 |
+| L4 | MOD-05 à MOD-07 | Registre de test de bout en bout en CI : le pilote `film-grain` publié dans un registre local signé, puis `search`, `add`, compilation, `remove`, `update` ; archive altérée, index altéré, signature fausse, série reculée : refus testés | L2, L3 | tous |
+| L5 | MOD-08 | Gestionnaire d'addons : application `orosmo::ui` qui appelle `orosmo … --json` (aucune logique propre) ; liste, détails, état du projet, installer / mettre à jour / retirer, registres multiples ; capture en CI | L2 | point 7 |
+| L6 | doc | `docs/ADDON_REGISTRY.md` (format de l'index, publication, sécurité), guides du site, journal du site, `docs/STATUS.md`, `docs/GAPS.md` | L1 à L5 | |
+| L7 | fin | Publication du pilote dans le registre officiel (attend le dépôt et la clé de l'auteur, point 8), passe de confirmation de MOD-05 à MOD-08, version `0.12.0`, notes de jalon | L6 | point 8 |
+
+L2 et L3 sont indépendants ; L5 peut avancer dès que L2 est fait.
+
 ## M13 · Modules d'effets préinstallés (décidé par l'auteur le 2026-11-21, A39)
 
 Les effets de rendu retirés de M7 deviennent des **modules** au format de M11, **livrés avec le moteur et préinstallés** (mode `bundled`), activables ou non par le projet. Chacun s'ajoute comme plugin du renderer (`REN-01`), **sans modifier le cœur ni les backends** ; c'est aussi la preuve que le système de modules tient avec des modules « de la maison ». Dépend de M5 (graphe de passes, post-traitement, HDR) et de M11. Indépendant du registre de M12 : l'ordre des deux est libre.
