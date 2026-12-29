@@ -34,6 +34,16 @@ Mis à jour pour la fin du jalon M11 (`v0.11.0` préparée sur `milestone/M11`, 
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M12 lot L1 : index et registres (`feat/M12-L1-index`, MOD-05)
+
+Branche `feat/M12-L1-index` (2026-12-29), vers `milestone/M12`. MOD-05 passe à Partiel. Rien ne change dans le moteur ni dans un projet.
+- **Index** : `tools/engine-init-rs/src/index.rs`, lecture stricte d'`index.json`, signature Ed25519 vérifiée avant la lecture, archives comparées à leur
+  taille et à leur empreinte.
+- **Registres** : `registry.rs`, `orosmo registry add / list / remove / default / check`, `$OROSMO_HOME/registries.json`, série qui ne recule pas.
+- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 95 / 95 (14 nouveaux) ; à la main, un registre local signé par OpenSSL
+  avec `film-grain` : accepté, puis refusé après un mot changé dans l'index. Aucun registre en `https` essayé (G1522).
+- **Doc** : `docs/ADDON_REGISTRY.md`.
+
 ## M12 : registre d'addons et gestionnaire (`milestone/M12`, A168)
 
 Branche `docs/M12-plan` (2026-12-29), vers `milestone/M12` (depuis `dev` à `5dd4fb0b`). **Plan et propositions seulement : aucun code.**

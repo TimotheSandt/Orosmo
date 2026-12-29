@@ -44,6 +44,13 @@ Addons
   orosmo addon sync [-C projet]                  accorde orosmo.lock à addons/ après un changement à la main
   orosmo addon pack [dossier] [-o dossier]       écrit orosmo-addon-<nom>-<version>.zip, pour partager un module
   orosmo addon check [dossier] [--json]          vérifie le module.json d'un module et ses fichiers
+Registres d'addons
+  orosmo registry add <nom> <adresse> --key ed25519:<hex> [--default] [--no-check]
+                                                 connaît un registre (--no-signature au lieu de --key : non signé)
+  orosmo registry list [--json]                  registres de cette machine
+  orosmo registry check [nom] [--archives] [--json]   vérifie l'index et sa signature, et chaque archive avec --archives
+  orosmo registry default <nom> | --none         registre préféré
+  orosmo registry remove <nom>
 Outil
   orosmo self-update [--force]                   remplace l'outil par celui de la dernière release
   orosmo doctor [--json] [--fix] [chemin]        contrôle de l'environnement
@@ -189,6 +196,14 @@ Le code d'un addon tourne dans votre jeu avec tous ses droits : n'installez que 
 Pour partager un module, `orosmo addon pack fog` écrit une archive que `orosmo addon add` sait installer, et donne son empreinte SHA-256.
 
 Vous pouvez modifier un addon, ou en écrire un directement dans `addons/` : `orosmo addon sync` met ensuite `orosmo.lock` d'accord.
+
+## registry
+
+Un registre est un dossier ou une adresse `https://` qui sert une liste signée d'addons. `orosmo registry add` lit cette liste et vérifie sa signature avec la clé
+publique donnée ; un index changé, signé par une autre clé, ou plus ancien que le dernier vu est refusé. `check` recommence ces vérifications et sort avec le code 1
+en cas de refus. La liste des registres est dans `$OROSMO_HOME/registries.json`.
+
+Chercher et installer un addon par son nom depuis un registre n'est pas encore possible, et il n'y a pas de registre officiel.
 
 ## update
 
