@@ -39,8 +39,9 @@ Mis à jour pour la fin du jalon M11 (`v0.11.0` préparée sur `milestone/M11`, 
 Branche `feat/M12-L1-index` (2026-12-29), vers `milestone/M12`. MOD-05 passe à Partiel. Rien ne change dans le moteur ni dans un projet.
 - **Index** : `tools/engine-init-rs/src/index.rs`, lecture stricte d'`index.json`, signature Ed25519 vérifiée avant la lecture, archives comparées à leur
   taille et à leur empreinte.
-- **Registres** : `registry.rs`, `orosmo registry add / list / remove / default / check`, `$OROSMO_HOME/registries.json`, série qui ne recule pas.
-- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 95 / 95 (14 nouveaux) ; à la main, un registre local signé par OpenSSL
+- **Registres** : `registry.rs`, `orosmo registry add / list / remove / default / check`, `$OROSMO_HOME/registries.json`, série qui ne recule pas
+  (sauf si le registre est retiré puis ajouté, G1521, ou si le fichier ne peut pas être écrit : un avertissement le dit).
+- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 98 / 98 (17 nouveaux) ; à la main, un registre local signé par OpenSSL
   avec `film-grain` : accepté, puis refusé après un mot changé dans l'index. Aucun registre en `https` essayé (G1522).
 - **Doc** : `docs/ADDON_REGISTRY.md`.
 
