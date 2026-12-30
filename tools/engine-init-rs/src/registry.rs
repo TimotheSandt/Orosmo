@@ -282,9 +282,11 @@ fn check_serial(registry: &Registry, index: &Index) -> Result<(), String> {
     Ok(())
 }
 
-fn check_one(registry: &Registry, archives: bool) -> Result<Summary, String> {
+/// `seen` reçoit la série dès que l'index est vérifié : une archive fausse ne doit pas la faire oublier.
+fn check_one(registry: &Registry, archives: bool, seen: &mut Option<u64>) -> Result<Summary, String> {
     let loaded = index::load(&registry.address, registry.key.as_ref())?;
     check_serial(registry, &loaded.index)?;
+    *seen = Some(loaded.index.serial);
     let index = loaded.index;
     let all: Vec<_> = index.addons.iter().flat_map(|(name, a)| a.versions.iter().map(move |v| (name, v))).collect();
     let mut checked = None;
@@ -316,10 +318,25 @@ fn check_one(registry: &Registry, archives: bool) -> Result<Summary, String> {
     })
 }
 
+/// Retient les séries vues. La liste est relue : les téléchargements ont pu durer, et une autre commande l'a peut-être changée. Le
+/// fichier n'est réécrit que si une série avance.
+fn remember_serials(home: &Path, serials: &[(Registry, u64)]) -> Result<(), String> {
+    let mut config = load_config(home)?;
+    let mut advanced = false;
+    for (checked, serial) in serials {
+        let same = |r: &&mut Registry| r.name == checked.name && r.address == checked.address && r.key == checked.key;
+        if let Some(r) = config.registries.iter_mut().find(same).filter(|r| r.serial < *serial) {
+            r.serial = *serial;
+            advanced = true;
+        }
+    }
+    if advanced { save_config(home, &config) } else { Ok(()) }
+}
+
 fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, String), String> {
     let archives = crate::take_flag(&mut args, "--archives");
     crate::reject_unknown_options(&args, "registry check")?;
-    let mut config = load_config(home)?;
+    let config = load_config(home)?;
     let names: Vec<String> = match args.as_slice() {
         [] if config.registries.is_empty() => return Err("no registry (orosmo registry add <name> <address> --key ed25519:<hex>)".to_string()),
         [] => config.registries.iter().map(|r| r.name.clone()).collect(),
@@ -328,18 +345,17 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
         _ => return Err(USAGE.to_string()),
     };
     let mut failed = false;
-    let mut advanced = false; // un numéro de série a avancé : le seul cas où le fichier est réécrit
+    let mut serials = Vec::new();
     let mut out = String::new();
     let mut report = Vec::new();
     for name in names {
         let Some(position) = config.registries.iter().position(|r| r.name == name) else { continue };
         let registry = config.registries[position].clone();
-        match check_one(&registry, archives) {
+        let mut seen = None;
+        let result = check_one(&registry, archives, &mut seen);
+        serials.extend(seen.map(|serial| (registry, serial)));
+        match result {
             Ok(s) => {
-                if s.serial > config.registries[position].serial {
-                    config.registries[position].serial = s.serial;
-                    advanced = true;
-                }
                 out += &format!(
                     "{name}: ok, index \"{}\", serial {}, updated {}, {} addons, {} versions ({} withdrawn), {}{}\n",
                     s.index_name, s.serial, s.updated, s.addons, s.versions, s.yanked,
@@ -356,7 +372,7 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
         }
     }
     // Un dossier en lecture seule ne doit pas cacher le rapport : le numéro de série vu n'est pas retenu, et c'est dit.
-    if advanced && let Err(e) = save_config(home, &config) {
+    if let Err(e) = remember_serials(home, &serials) {
         eprintln!("warning: the serials seen are not remembered: {e}");
     }
     if json_mode {
@@ -485,6 +501,36 @@ mod tests {
         fs::remove_dir(&blocker).unwrap();
         assert_eq!(say(&home, "check").unwrap().0, 0);
         assert_eq!(load_config(&home).unwrap().registries[0].serial, 8);
+    }
+
+    #[test]
+    fn a_wrong_archive_does_not_hide_the_serial_seen() {
+        let home = temp_dir("registry-serial");
+        let folder = Folder::new("registry-serial-index", 6, 10);
+        say(&home, &format!("add local {} --key {}", folder.address(), folder.key())).unwrap();
+        folder.publish(11);
+        for entry in fs::read_dir(folder.dir.join("archives")).unwrap() {
+            fs::write(entry.unwrap().path(), b"changed").unwrap();
+        }
+        assert_eq!(say(&home, "check --archives").unwrap().0, 1);
+        assert_eq!(load_config(&home).unwrap().registries[0].serial, 11);
+        folder.publish(10);
+        assert_eq!(say(&home, "check").unwrap().0, 1, "l'ancien index est refusé");
+    }
+
+    #[test]
+    fn a_serial_is_kept_only_for_the_registry_that_was_checked() {
+        let home = temp_dir("registry-race");
+        let folder = Folder::new("registry-race-index", 7, 5);
+        say(&home, &format!("add local {} --key {}", folder.address(), folder.key())).unwrap();
+        let checked = load_config(&home).unwrap().registries[0].clone();
+        // Pendant le contrôle : une autre commande voit la série 12.
+        remember_serials(&home, &[(checked.clone(), 12)]).unwrap();
+        remember_serials(&home, &[(checked.clone(), 11)]).unwrap();
+        assert_eq!(load_config(&home).unwrap().registries[0].serial, 12, "elle ne recule pas");
+        let other = Registry { address: "https://example.org/other".to_string(), ..checked };
+        remember_serials(&home, &[(other, 99)]).unwrap();
+        assert_eq!(load_config(&home).unwrap().registries[0].serial, 12);
     }
 
     #[test]

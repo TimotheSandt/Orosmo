@@ -452,8 +452,15 @@ fn is_timestamp(s: &str) -> bool {
         return false;
     }
     let field = |from: usize, to: usize| s.get(from..to).filter(|t| t.bytes().all(|c| c.is_ascii_digit())).and_then(|t| t.parse::<u32>().ok());
-    matches!((field(0, 4), field(5, 7), field(8, 10), field(11, 13), field(14, 16), field(17, 19)),
-        (Some(_), Some(1..=12), Some(1..=31), Some(0..=23), Some(0..=59), Some(0..=59)))
+    let (Some(year), Some(month), Some(day)) = (field(0, 4), field(5, 7), field(8, 10)) else { return false };
+    let days = match month {
+        2 if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return false,
+    };
+    (1..=days).contains(&day) && matches!((field(11, 13), field(14, 16), field(17, 19)), (Some(0..=23), Some(0..=59), Some(0..=59)))
 }
 
 // ── Archives ──────────────────────────────────────────────────────────────────
@@ -667,7 +674,7 @@ pub mod tests {
         let pair = key_pair(1);
         let key = public_key(&pair);
         assert_eq!(PublicKey::parse(&key.to_text()).expect("clé"), key);
-        for bad in ["", "ed25519:", "ed25519:zz", &format!("rsa:{}", "00".repeat(32)), &format!("ed25519:{}", "00".repeat(31)), &"00".repeat(32)] {
+        for bad in ["2026-02-29T12:00:00Z", "2026-04-31T12:00:00Z", "1900-02-29T12:00:00Z", "", "ed25519:", "ed25519:zz", &format!("rsa:{}", "00".repeat(32)), &format!("ed25519:{}", "00".repeat(31)), &"00".repeat(32)] {
             assert!(PublicKey::parse(bad).is_err(), "{bad:?} devrait être refusée");
         }
         let index = index_text(3);
@@ -698,10 +705,10 @@ pub mod tests {
 
     #[test]
     fn timestamps_are_strict() {
-        for good in ["2026-12-29T12:00:00Z", "1999-01-01T00:00:00Z"] {
+        for good in ["2024-02-29T12:00:00Z", "2000-02-29T12:00:00Z", "2026-12-29T12:00:00Z", "1999-01-01T00:00:00Z"] {
             assert!(is_timestamp(good), "{good}");
         }
-        for bad in ["", "2026-12-29", "2026-12-29 12:00:00Z", "2026-13-29T12:00:00Z", "2026-12-29T24:00:00Z", "2026-12-29T12:00:00+01:00", "2026-1x-29T12:00:00Z"] {
+        for bad in ["2026-02-29T12:00:00Z", "2026-04-31T12:00:00Z", "1900-02-29T12:00:00Z", "", "2026-12-29", "2026-12-29 12:00:00Z", "2026-13-29T12:00:00Z", "2026-12-29T24:00:00Z", "2026-12-29T12:00:00+01:00", "2026-1x-29T12:00:00Z"] {
             assert!(!is_timestamp(bad), "{bad}");
         }
     }
