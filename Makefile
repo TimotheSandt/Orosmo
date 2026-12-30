@@ -549,6 +549,8 @@ e2e-init:
 	    if [ $$rc -ne 1 ] || ! printf '%s\n' "$$out" | grep -q '^DIFFERENT'; then echo "e2e-init : render-addon ne change pas l'image ($$out)"; exit 1; fi; \
 	  fi
 	@# G1512 : le dernier addon retiré, le programme est refait sans lui et retrouve l'image de départ ; rien à refaire ensuite.
+	@# La date du programme est mise dans le futur : il est refait même si aucun fichier n'est plus récent (make 3.81 de macOS, dates à la seconde).
+	touch -t 203001010000 $(E2E_RUN)/graingame/bin/debug/main$(E2E_EXE)
 	cd $(E2E_RUN)/graingame && grep -aq block_field bin/debug/main$(E2E_EXE) && $(E2E_SH) orosmo addon remove film-grain \
 	    && $(E2E_SH) orosmo addon remove block-field && $(E2E_ENV) $(MAKE) debug
 	@if grep -aq -e block_field -e film_grain $(E2E_RUN)/graingame/bin/debug/main$(E2E_EXE); then \
