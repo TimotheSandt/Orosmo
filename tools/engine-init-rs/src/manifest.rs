@@ -72,13 +72,13 @@ pub struct Manifest {
 }
 
 #[derive(Default)]
-struct Problems(Vec<Problem>);
+pub(crate) struct Problems(pub(crate) Vec<Problem>);
 
 impl Problems {
-    fn error(&mut self, place: impl Into<String>, message: impl Into<String>) {
+    pub(crate) fn error(&mut self, place: impl Into<String>, message: impl Into<String>) {
         self.0.push(Problem { level: Level::Error, place: place.into(), message: message.into() });
     }
-    fn warning(&mut self, place: impl Into<String>, message: impl Into<String>) {
+    pub(crate) fn warning(&mut self, place: impl Into<String>, message: impl Into<String>) {
         self.0.push(Problem { level: Level::Warning, place: place.into(), message: message.into() });
     }
 }
@@ -109,7 +109,7 @@ pub fn valid_name(name: &str) -> Result<(), String> {
 
 /// Chemin écrit dans le manifeste ou fichier du module : relatif, avec `/`, sans `..`, et sans caractère que make ou le shell
 /// découperait (espace, `$`, `#`, `:`…).
-fn valid_path(path: &str) -> Result<(), String> {
+pub(crate) fn valid_path(path: &str) -> Result<(), String> {
     if path.is_empty() {
         return Err("empty path".to_string());
     }
@@ -126,7 +126,7 @@ fn valid_identifier(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn kind(v: &Value) -> &'static str {
+pub(crate) fn kind(v: &Value) -> &'static str {
     match v {
         Value::Null => "null",
         Value::Bool(_) => "a boolean",
@@ -138,7 +138,7 @@ fn kind(v: &Value) -> &'static str {
 }
 
 /// Distance de Levenshtein : lettres à ajouter, retirer ou changer pour passer de `a` à `b` (`licence` et `license` : 1).
-fn distance(a: &str, b: &str) -> usize {
+pub(crate) fn distance(a: &str, b: &str) -> usize {
     let mut row: Vec<usize> = (0..=b.chars().count()).collect();
     for (i, ca) in a.chars().enumerate() {
         let mut diagonal = row[0];
@@ -217,7 +217,7 @@ fn archive_path(s: &str) -> Result<(), String> {
 }
 
 /// Paquet vcpkg, avec ses fonctions éventuelles : `fmt`, `imgui[docking-experimental]`.
-fn vcpkg_port(s: &str) -> Result<(), String> {
+pub(crate) fn vcpkg_port(s: &str) -> Result<(), String> {
     let word = |w: &str| !w.is_empty() && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     let (name, features) = match s.split_once('[') {
         None => (s, None),
@@ -230,7 +230,7 @@ fn vcpkg_port(s: &str) -> Result<(), String> {
     }
 }
 
-fn requirement(text: &str) -> Result<VersionReq, String> {
+pub(crate) fn requirement(text: &str) -> Result<VersionReq, String> {
     VersionReq::parse(text).map_err(|e| format!("\"{text}\": {e} (expected a version requirement, like \"^0.11\" or \">=0.11, <0.13\")"))
 }
 

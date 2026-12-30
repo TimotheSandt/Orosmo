@@ -297,6 +297,9 @@ _ENG_ADDON_RELIST :=
 ifneq ($(strip $(shell cat "$(ENGINE_ADDON_OBJ_DIR)/linked.list" 2>/dev/null)),$(_ENG_ADDON_LINKED))
     _ENG_ADDON_RELIST := _eng_always
 endif
+# The program waits for the phony target too, only when the list changes: with dates in whole seconds (make 3.81, the one of macOS), a
+# list rewritten in the second of the last link is not newer than the program, which would keep the addon.
+ENGINE_ADDON_DEPS += $(_ENG_ADDON_RELIST)
 .PHONY: _eng_always
 $(ENGINE_ADDON_OBJ_DIR)/%.list: $(_ENG_ADDON_RELIST)
 	@mkdir -p "$(dir $@)"
