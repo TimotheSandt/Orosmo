@@ -2156,7 +2156,7 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
-| G1525 | Registre officiel sans adresse | `OFFICIAL` (`registry.rs`) est vide : il faut le domaine et la clé publique de l'auteur. D'ici là, `orosmo addon add <nom>` ne trouve que les modules du moteur et les registres ajoutés à la main. | M12 L7 |
+| G1525 | Registre officiel sans adresse | Les variables `OROSMO_REGISTRY` et `OROSMO_REGISTRY_KEY` du dépôt GitHub sont à remplir par l'auteur, avec son domaine et sa clé publique. D'ici là, `orosmo addon add <nom>` ne trouve que les modules du moteur et les registres ajoutés à la main. | M12 L7 |
 | G1526 | Choix des versions sans retour en arrière | La plus haute version de chaque addon est prise ; si elle entre en conflit alors qu'une plus ancienne irait, l'outil refuse et nomme le conflit au lieu de chercher. Demander `nom@version` règle le cas. | Sur demande |
 | G1527 | Utilisateur absent pendant un déménagement | Qui n'a lancé aucune commande tant que l'ancien domaine répondait ne connaît pas la nouvelle adresse : il doit mettre l'outil à jour (registre officiel) ou ajouter le registre de nouveau. | Limite assumée |
 

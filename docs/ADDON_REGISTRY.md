@@ -4,7 +4,11 @@ Un **registre** sert une liste signée d'addons : leurs versions, les moteurs qu
 choix proposés : `docs/QUESTIONS.md`, A168. Format d'un addon : `docs/MODULES_AND_ADDONS.md`.
 
 **État** : l'outil connaît des registres et vérifie leur index (L1) ; il cherche et installe un addon par son nom (L2). Publier vient avec L3. Le registre
-officiel n'est pas encore en ligne (L7) : son adresse et sa clé manquent dans l'outil (`OFFICIAL`, `registry.rs`, G1525).
+officiel n'est pas encore en ligne (L7, G1525).
+
+**Adresse du registre officiel** : donnée à la compilation de l'outil par `OROSMO_REGISTRY` (`https://…/registry`) et `OROSMO_REGISTRY_KEY`
+(`ed25519:…`), deux variables du dépôt GitHub (Settings, Secrets and variables, Actions, Variables). Vides : aucun registre officiel. Fausses : la
+compilation s'arrête. Changer de domaine se fait donc sans toucher au code, et les outils déjà installés suivent l'annonce du registre.
 
 ## Installer par nom
 

@@ -19,6 +19,9 @@ permissions:
   contents: read
 
 env:
+  # Registre officiel d'addons, connu de l'outil publié (docs/ADDON_REGISTRY.md). Publics ; vides : aucun.
+  OROSMO_REGISTRY: ${{ vars.OROSMO_REGISTRY }}
+  OROSMO_REGISTRY_KEY: ${{ vars.OROSMO_REGISTRY_KEY }}
   # Same binary cache directory and keys as ci.yml: both workflows read and write the same vcpkg archives.
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-archives
 

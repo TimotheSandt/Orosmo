@@ -21,9 +21,44 @@ const FILE: &str = "registries.json";
 const SCHEMA: u64 = 1;
 /// Nom du registre officiel, réservé.
 pub const OFFICIAL_NAME: &str = "official";
-/// Adresse et clé publique du registre officiel. Absentes tant qu'il n'est pas en ligne (M12 L7, G1525). Une version de l'outil qui donne
-/// une autre adresse la fait essayer à côté de celle que l'utilisateur a déjà, comme un déménagement annoncé.
-const OFFICIAL: Option<(&str, &str)> = None;
+/// Adresse et clé publique du registre officiel, données à la compilation par `OROSMO_REGISTRY` et `OROSMO_REGISTRY_KEY` (variables du
+/// dépôt GitHub, lues par `build-engine.yml`) : changer de domaine ne demande aucun changement de code. Absentes ou vides : aucun registre
+/// officiel (G1525). Une version de l'outil qui donne une autre adresse la fait essayer à côté de celle que l'utilisateur a déjà, comme un
+/// déménagement annoncé.
+const OFFICIAL: Option<(&str, &str)> = official(option_env!("OROSMO_REGISTRY"), option_env!("OROSMO_REGISTRY_KEY"));
+
+/// Une valeur fausse arrête la compilation : elle bloquerait chaque commande chez tous les utilisateurs.
+const fn official(address: Option<&'static str>, key: Option<&'static str>) -> Option<(&'static str, &'static str)> {
+    let (address, key) = match (address, key) {
+        (Some(a), Some(k)) => (a, k),
+        (Some(a), None) => (a, ""),
+        (None, Some(k)) => ("", k),
+        (None, None) => return None,
+    };
+    if address.is_empty() && key.is_empty() {
+        return None;
+    }
+    let (a, k) = (address.as_bytes(), key.as_bytes());
+    assert!(starts_with(a, b"https://") && a.len() > 8 && a[a.len() - 1] != b'/', "OROSMO_REGISTRY: expected https://host/registry, without a final /");
+    assert!(starts_with(k, b"ed25519:") && k.len() == 72, "OROSMO_REGISTRY_KEY: expected ed25519:<64 hexadecimal digits>");
+    let mut i = 8;
+    while i < k.len() {
+        assert!(k[i].is_ascii_digit() || (k[i] >= b'a' && k[i] <= b'f'), "OROSMO_REGISTRY_KEY: expected ed25519:<64 hexadecimal digits>");
+        i += 1;
+    }
+    Some((address, key))
+}
+
+const fn starts_with(text: &[u8], start: &[u8]) -> bool {
+    let mut i = 0;
+    while i < start.len() {
+        if i >= text.len() || text[i] != start[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
 
 pub const NO_REGISTRY: &str = "no registry (orosmo registry add <name> <address> --key ed25519:<hex>)";
 
@@ -1049,6 +1084,19 @@ mod tests {
         remember(&home, &[(start.clone(), failed.clone())]).unwrap();
         remember(&home, &[(start, slow)]).unwrap();
         assert_eq!(load_config(&home).unwrap().registries[0], Registry { serial: 6, ..failed });
+    }
+
+    #[test]
+    fn the_official_registry_comes_from_the_build() {
+        const KEY: &str = "ed25519:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        const ADDRESS: &str = "https://addons.example.org/registry";
+        assert_eq!(official(Some(ADDRESS), Some(KEY)), Some((ADDRESS, KEY)));
+        for none in [(None, None), (Some(""), Some("")), (Some(""), None)] {
+            assert_eq!(official(none.0, none.1), None, "variables absentes ou vides");
+        }
+        for bad in [(Some(ADDRESS), None), (None, Some(KEY)), (Some("http://a.fr"), Some(KEY)), (Some("https://a.fr/"), Some(KEY)), (Some(ADDRESS), Some("ed25519:00")), (Some(ADDRESS), Some(&KEY[..71]))] {
+            assert!(std::panic::catch_unwind(|| official(bad.0, bad.1)).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
