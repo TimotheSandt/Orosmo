@@ -162,7 +162,7 @@ struct AddonMonitor : Monitor
                 std::this_thread::sleep_for(std::chrono::milliseconds(200)); // still running at the reload
                 return 7;
             })
-            .then([this](int value) { thens += value; });
+            .then([](int value) { thens += value; });
     }
     void update(float) override { ++ticks; }
 };
