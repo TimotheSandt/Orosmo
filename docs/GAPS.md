@@ -2144,3 +2144,11 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | G1520 | Index figé non détecté | Un hébergeur malveillant peut servir sans fin le dernier index vu : signature et série sont bonnes, et une version retirée depuis reste proposée. `updated` est montré par `registry check`, mais aucune durée de validité n'est imposée (elle obligerait à resigner régulièrement un registre inactif). | À décider avec A168 point 3 |
 | G1521 | Série oubliée avec le registre | Le dernier numéro vu est dans `registries.json` : `registry remove` puis `add`, ou `--no-check`, repart de zéro. Pas de remplacement de clé : retirer puis ajouter le registre avec la nouvelle. | M12 L3 |
 | G1522 | Registre en `https` non essayé | Les tests et l'essai à la main lisent un dossier. Le téléchargement suit le même chemin que `addon add https://…` (M11), mais aucun registre distant n'existe encore. | M12 L4, L7 |
+
+## M12 lot L2 : installer par nom (`feat/M12-L2-par-nom`) (G1525 à G1527)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1525 | Registre officiel sans adresse | `OFFICIAL` (`registry.rs`) est vide : il faut le domaine et la clé publique de l'auteur. D'ici là, `orosmo addon add <nom>` ne trouve que les modules du moteur et les registres ajoutés à la main. | M12 L7 |
+| G1526 | Choix des versions sans retour en arrière | La plus haute version de chaque addon est prise ; si elle entre en conflit alors qu'une plus ancienne irait, l'outil refuse et nomme le conflit au lieu de chercher. Demander `nom@version` règle le cas. | Sur demande |
+| G1527 | Utilisateur absent pendant un déménagement | Qui n'a lancé aucune commande tant que l'ancien domaine répondait ne connaît pas la nouvelle adresse : il doit mettre l'outil à jour (registre officiel) ou ajouter le registre de nouveau. | Limite assumée |

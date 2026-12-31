@@ -1306,3 +1306,8 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   8. **Registre officiel : où et par qui ?** **Reco : un dépôt public `orosmo-registry` de votre compte, servi par GitHub Pages ou Cloudflare Pages (comme le site), avec une paire de clés Ed25519 créée par vous.** Je ne crée ni dépôt, ni clé, ni hébergement : c'est la seule étape de M12 qui attend votre action (lot L7). D'ici là, tout est testé contre un registre local signé avec une clé de test, et le pilote `film-grain` y est publié en CI.
 
   **Limite à connaître** : un addon est du code qui tourne avec les droits du jeu. L'empreinte et la signature disent que l'archive est celle que le registre a publiée, pas qu'elle est sûre. `orosmo addon info` montre l'auteur, le registre et l'empreinte avant l'installation, et `add` rappelle l'avertissement de M11.
+
+- **A171. M12 L2 : adresse par défaut et changement de domaine (2026-12-30 ; décidé).** Demande de l'auteur : une adresse par défaut pour installer par le seul nom, une adresse complète possible pour un autre registre, plusieurs registres ; et, si le domaine change, un registre qui annonce le nouveau, un outil qui essaie les deux, puis oublie l'ancien quand le nouveau marche « depuis suffisamment longtemps » ou quand l'ancien ne marche plus. Choix d'écriture :
+  - (a) **L'annonce est dans l'index signé** (`moved_to`), pas dans une réponse du serveur : sinon, celui qui reprend l'ancien domaine enverrait les joueurs chez lui.
+  - (b) **30 jours** de bon fonctionnement de la nouvelle adresse, ou **7 jours** de silence de l'ancienne. Pas dès le premier échec : une panne d'une heure ne doit pas faire oublier une adresse.
+  - (c) **Rien n'est suivi sans signature.**

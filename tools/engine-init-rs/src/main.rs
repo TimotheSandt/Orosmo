@@ -9,6 +9,7 @@ mod makerun;
 mod manifest;
 mod project;
 mod registry;
+mod resolve;
 mod template;
 
 use std::fs;
@@ -1609,10 +1610,13 @@ fn print_usage() {
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
     eprintln!("Addons:");
-    eprintln!("  orosmo addon add <folder|zip|https address|name>... [-C dir] [--force] [--sha256 hex]");
-    eprintln!("                                    install modules into addons/ of the project (all or none); a name takes a module");
-    eprintln!("                                    that comes with the engine; --sha256 checks the archive");
-    eprintln!("  orosmo addon update [name...] [-C dir] [--force]   take the addons again from the engine or their address");
+    eprintln!("  orosmo addon search [words] [--registry r] [--json]   addons of the registries");
+    eprintln!("  orosmo addon info <[registry/]name[@version]> [--json]   its versions, licence and authors");
+    eprintln!("  orosmo addon add <[registry/]name[@version]>... [-C dir] [--force] [--registry <name|https address> [--key k]]");
+    eprintln!("                                    install addons into addons/ of the project, with what they need (all or none):");
+    eprintln!("                                    a module that comes with the engine, else from a registry");
+    eprintln!("  orosmo addon add <folder|zip|https address>... [--sha256 hex]   the same, from elsewhere; --sha256 checks the archive");
+    eprintln!("  orosmo addon update [name...] [-C dir] [--force]   take the addons again from the engine, their registry or address");
     eprintln!("  orosmo addon list [--available] [-C dir] [--json]   addons of the project, or the modules of its engine");
     eprintln!("  orosmo addon remove <name> [-C dir] [--force]");
     eprintln!("  orosmo addon sync [-C dir]        match orosmo.lock with addons/ after a change by hand");

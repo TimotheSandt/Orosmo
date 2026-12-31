@@ -2,19 +2,38 @@
 //! qui sert `index.json` et `index.json.sig` (`index.rs`). La liste est dans `$OROSMO_HOME/registries.json`, avec pour chaque registre la clé
 //! publique qui signe son index et le dernier numéro de série vu.
 //!
-//! Aucun registre n'est livré avec l'outil tant que le registre officiel n'existe pas (M12 L7) : `registry list` est vide au départ.
+//! Le registre officiel est connu d'office (`OFFICIAL`) : `orosmo addon add <nom>` marche sans rien ajouter. Il se retire et se remet.
+//!
+//! Changement de domaine : l'index signé annonce la nouvelle adresse (`moved_to`). L'outil retient les deux et les lit toutes les deux à
+//! chaque fois (`open`), puis oublie l'ancienne quand la nouvelle a fait ses preuves. La clé ne change pas : celui qui reprend un ancien
+//! domaine ne peut donc envoyer personne ailleurs.
 
 use std::fs;
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use crate::index::{self, Index, PublicKey};
+use crate::index::{self, Index, Loaded, PublicKey};
 use crate::manifest;
 
 const FILE: &str = "registries.json";
 const SCHEMA: u64 = 1;
-const USAGE: &str = "usage: orosmo registry add <name> <address> (--key ed25519:<hex> | --no-signature) [--default] [--no-check] | list [--json] | remove <name> | default <name> | default --none | check [name] [--archives] [--json]";
+/// Nom du registre officiel, réservé.
+pub const OFFICIAL_NAME: &str = "official";
+/// Adresse et clé publique du registre officiel. Absentes tant qu'il n'est pas en ligne (M12 L7, G1525). Une version de l'outil qui donne
+/// une autre adresse la fait essayer à côté de celle que l'utilisateur a déjà, comme un déménagement annoncé.
+const OFFICIAL: Option<(&str, &str)> = None;
+
+pub const NO_REGISTRY: &str = "no registry (orosmo registry add <name> <address> --key ed25519:<hex>)";
+
+const DAY: u64 = 24 * 60 * 60;
+/// La nouvelle adresse marche depuis ce temps, sans échec vu : l'ancienne est oubliée.
+const TRUSTED_AFTER: u64 = 30 * DAY;
+/// L'ancienne ne répond plus depuis ce temps, alors que la nouvelle marche : oubliée aussi. Pas dès le premier échec, qui peut être une panne.
+const GONE_AFTER: u64 = 7 * DAY;
+
+const USAGE: &str = "usage: orosmo registry add <name> <address> (--key ed25519:<hex> | --no-signature) [--default] [--no-check] | add official | list [--json] | remove <name> | default <name> | default --none | check [name] [--archives] [--json]";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registry {
@@ -25,18 +44,77 @@ pub struct Registry {
     pub key: Option<PublicKey>,
     /// Plus grand numéro de série vu : un index plus ancien est refusé.
     pub serial: u64,
+    /// Changement d'adresse en cours.
+    pub moving: Option<Moving>,
+    /// Adresses quittées : `orosmo.lock` d'un jeu peut encore en nommer une.
+    pub former: Vec<String>,
+    /// Registre officiel : adresse que l'outil donnait la dernière fois, pour voir qu'une nouvelle version en donne une autre.
+    pub builtin: Option<String>,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Moving {
+    pub address: String,
+    /// Secondes depuis 1970. Première réponse valable de la nouvelle adresse depuis son dernier échec.
+    pub working_since: Option<u64>,
+    /// Premier échec de l'ancienne depuis sa dernière réponse valable.
+    pub old_down_since: Option<u64>,
+}
+
+impl Registry {
+    pub fn new(name: &str, address: String, key: Option<PublicKey>) -> Self {
+        Registry { name: name.to_string(), address, key, serial: 0, moving: None, former: Vec::new(), builtin: None }
+    }
+
+    pub fn has_address(&self, address: &str) -> bool {
+        self.address == address || self.moving.as_ref().is_some_and(|m| m.address == address) || self.former.iter().any(|f| f == address)
+    }
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Config {
     pub registries: Vec<Registry>,
     /// Registre préféré quand un nom d'addon existe dans plusieurs. Sans lui, `registre/nom` est demandé.
     pub default: Option<String>,
+    /// L'utilisateur n'en veut aucun (`default --none`) ; sinon le registre officiel est préféré.
+    pub no_default: bool,
+    /// Registre officiel retiré par l'utilisateur.
+    pub official_off: bool,
 }
 
 // ── Fichier de configuration ──────────────────────────────────────────────────
 
 pub fn load_config(home: &Path) -> Result<Config, String> {
+    let mut config = read_config(home)?;
+    if let Some((address, key)) = OFFICIAL {
+        with_official(&mut config, address, &PublicKey::parse(key)?);
+    }
+    Ok(config)
+}
+
+/// Ajoute le registre officiel de l'outil, ou suit la nouvelle adresse qu'il donne.
+fn with_official(config: &mut Config, address: &str, key: &PublicKey) {
+    if config.official_off {
+        return;
+    }
+    match config.registries.iter_mut().find(|r| r.name == OFFICIAL_NAME) {
+        None => config.registries.insert(0, Registry { builtin: Some(address.to_string()), ..Registry::new(OFFICIAL_NAME, address.to_string(), Some(key.clone())) }),
+        // Inconnue aussi quand un essai a été annulé (nouvelle adresse pas encore en ligne) : elle est essayée de nouveau.
+        Some(r) if r.builtin.as_deref() != Some(address) || !r.has_address(address) => {
+            r.builtin = Some(address.to_string());
+            r.key = Some(key.clone());
+            if r.address != address {
+                r.moving = Some(Moving { address: address.to_string(), working_since: None, old_down_since: None });
+            }
+        }
+        Some(_) => {}
+    }
+    if config.default.is_none() && !config.no_default {
+        config.default = Some(OFFICIAL_NAME.to_string());
+    }
+}
+
+fn read_config(home: &Path) -> Result<Config, String> {
     let path = home.join(FILE);
     let text = match fs::read_to_string(&path) {
         Ok(t) => t,
@@ -50,7 +128,7 @@ fn parse_config(text: &str) -> Result<Config, String> {
     let Value::Object(o) = serde_json::from_str::<Value>(text).map_err(|e| format!("not valid JSON: {e}"))? else {
         return Err("expected an object".to_string());
     };
-    if let Some(key) = o.keys().find(|k| !["schema", "default", "registries"].contains(&k.as_str())) {
+    if let Some(key) = o.keys().find(|k| !["schema", "default", "official", "registries"].contains(&k.as_str())) {
         return Err(format!("unknown key \"{key}\""));
     }
     match o.get("schema").and_then(Value::as_u64) {
@@ -62,7 +140,7 @@ fn parse_config(text: &str) -> Result<Config, String> {
     for (i, item) in o.get("registries").and_then(Value::as_array).ok_or("expected a \"registries\" array")?.iter().enumerate() {
         let at = format!("registries[{i}]");
         let Value::Object(r) = item else { return Err(format!("{at}: expected an object")) };
-        if let Some(key) = r.keys().find(|k| !["name", "address", "key", "serial"].contains(&k.as_str())) {
+        if let Some(key) = r.keys().find(|k| !["name", "address", "key", "serial", "movingTo", "former", "builtin"].contains(&k.as_str())) {
             return Err(format!("{at}: unknown key \"{key}\""));
         }
         let text = |key: &str| r.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("{at}.{key}: expected a string"));
@@ -77,10 +155,22 @@ fn parse_config(text: &str) -> Result<Config, String> {
             Some(_) => return Err(format!("{at}.key: expected a string or null")),
         };
         let serial = r.get("serial").and_then(Value::as_u64).ok_or_else(|| format!("{at}.serial: expected a whole number"))?;
-        config.registries.push(Registry { name, address: text("address")?, key, serial });
+        let moving = match r.get("movingTo") {
+            None => None,
+            Some(m) => Some(Moving {
+                address: m["address"].as_str().ok_or_else(|| format!("{at}.movingTo.address: expected a string"))?.to_string(),
+                working_since: m["workingSince"].as_u64(),
+                old_down_since: m["oldDownSince"].as_u64(),
+            }),
+        };
+        let former = r.get("former").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+        let builtin = r.get("builtin").and_then(Value::as_str).map(str::to_string);
+        config.registries.push(Registry { name, address: text("address")?, key, serial, moving, former, builtin });
     }
+    config.official_off = o.get("official") == Some(&Value::Bool(false));
+    config.no_default = o.get("default") == Some(&Value::Bool(false));
     config.default = match o.get("default") {
-        Some(Value::Null) | None => None,
+        Some(Value::Null | Value::Bool(false)) | None => None,
         Some(Value::String(d)) if config.registries.iter().any(|r| &r.name == d) => Some(d.clone()),
         Some(Value::String(d)) => return Err(format!("default: no registry named \"{d}\"")),
         Some(_) => return Err("default: expected a string or null".to_string()),
@@ -89,13 +179,25 @@ fn parse_config(text: &str) -> Result<Config, String> {
 }
 
 fn config_json(config: &Config) -> Value {
-    json!({
-        "schema": SCHEMA,
-        "default": config.default,
-        "registries": config.registries.iter().map(|r| json!({
-            "name": r.name, "address": r.address, "key": r.key.as_ref().map(PublicKey::to_text), "serial": r.serial,
-        })).collect::<Vec<_>>(),
-    })
+    let registry = |r: &Registry| {
+        let mut o = json!({"name": r.name, "address": r.address, "key": r.key.as_ref().map(PublicKey::to_text), "serial": r.serial});
+        if let Some(m) = &r.moving {
+            o["movingTo"] = json!({"address": m.address, "workingSince": m.working_since, "oldDownSince": m.old_down_since});
+        }
+        if !r.former.is_empty() {
+            o["former"] = json!(r.former);
+        }
+        if let Some(builtin) = &r.builtin {
+            o["builtin"] = json!(builtin);
+        }
+        o
+    };
+    let default = if config.no_default { json!(false) } else { json!(config.default) };
+    let mut o = json!({"schema": SCHEMA, "default": default, "registries": config.registries.iter().map(registry).collect::<Vec<_>>()});
+    if config.official_off {
+        o["official"] = json!(false);
+    }
+    o
 }
 
 /// Écrit dans un fichier voisin puis renomme : une panne en route laisse l'ancienne liste intacte.
@@ -112,14 +214,10 @@ pub fn save_config(home: &Path, config: &Config) -> Result<(), String> {
 
 // ── Adresse ───────────────────────────────────────────────────────────────────
 
-/// `https://hôte/chemin` sans identifiants ni paramètres, ou un dossier existant (rendu absolu).
-fn normalize_address(address: &str) -> Result<String, String> {
+/// Une adresse `https://` (`index::base_address`), ou un dossier existant (rendu absolu).
+pub fn normalize_address(address: &str) -> Result<String, String> {
     if index::is_https(address) {
-        let host = address["https://".len()..].split('/').next().unwrap_or("");
-        if host.is_empty() || host.contains('@') || address.contains(['?', '#']) || address.chars().any(|c| c.is_whitespace() || c.is_control()) {
-            return Err(format!("\"{address}\": expected https://host/path, without a user name, a password, or parameters"));
-        }
-        return Ok(address.trim_end_matches('/').to_string());
+        return index::base_address(address);
     }
     if address.contains("://") {
         return Err(format!("\"{address}\": only https:// addresses are accepted, or a folder on this machine"));
@@ -171,7 +269,13 @@ fn add(home: &Path, mut args: Vec<String>) -> Result<String, String> {
     let make_default = crate::take_flag(&mut args, "--default");
     let no_check = crate::take_flag(&mut args, "--no-check");
     crate::reject_unknown_options(&args, "registry add")?;
+    if args == [OFFICIAL_NAME] && key.is_none() && !unsigned {
+        return restore_official(home);
+    }
     let [name, address] = args.as_slice() else { return Err(USAGE.to_string()) };
+    if name == OFFICIAL_NAME {
+        return Err(format!("\"{OFFICIAL_NAME}\" is the registry of Orosmo itself: choose another name"));
+    }
     manifest::valid_name(name).map_err(|e| format!("registry name {e}"))?;
     let key = match (key, unsigned) {
         (Some(k), false) => Some(PublicKey::parse(&k)?),
@@ -181,25 +285,37 @@ fn add(home: &Path, mut args: Vec<String>) -> Result<String, String> {
     };
     let address = normalize_address(address)?;
     let mut config = load_config(home)?;
-    if let Some(same) = config.registries.iter().find(|r| &r.name == name || r.address == address) {
+    if let Some(same) = config.registries.iter().find(|r| &r.name == name || r.has_address(&address)) {
         return Err(format!("registry \"{}\" ({}) is already known: `orosmo registry remove {}` first", same.name, same.address, same.name));
     }
-    let mut serial = 0;
+    let mut registry = Registry::new(name, address, key);
     let mut summary = String::new();
     if !no_check {
-        let loaded = index::load(&address, key.as_ref()).map_err(|e| format!("{address}: {e}\nthe registry was not added (--no-check adds it without looking)"))?;
-        serial = loaded.index.serial;
-        summary = format!(" (serial {serial}, {} addons)", loaded.index.addons.len());
+        let opened = open(&registry, now(), &index::load).map_err(|e| format!("{}: {e}\nthe registry was not added (--no-check adds it without looking)", registry.address))?;
+        opened.notes.iter().for_each(|n| eprintln!("{n}"));
+        summary = format!(" (serial {}, {} addons)", opened.index.serial, opened.index.addons.len());
+        registry = opened.registry;
     }
-    if key.is_none() {
+    if registry.key.is_none() {
         eprintln!("warning: registry \"{name}\" has no signature: nothing proves its index is its author's; an addon is code that runs with all the rights of your game");
     }
-    config.registries.push(Registry { name: name.clone(), address, key, serial });
+    config.registries.push(registry);
     if make_default {
         config.default = Some(name.clone());
+        config.no_default = false;
     }
     save_config(home, &config)?;
     Ok(format!("registry {name} added{summary}{}\n", if make_default { ", default" } else { "" }))
+}
+
+fn restore_official(home: &Path) -> Result<String, String> {
+    if OFFICIAL.is_none() {
+        return Err("this version of orosmo knows no official registry yet".to_string());
+    }
+    let mut config = read_config(home)?;
+    config.official_off = false;
+    save_config(home, &config)?;
+    Ok("the official registry is used again\n".to_string())
 }
 
 fn remove(home: &Path, args: &[String]) -> Result<String, String> {
@@ -214,8 +330,10 @@ fn remove(home: &Path, args: &[String]) -> Result<String, String> {
     if config.default.as_ref() == Some(name) {
         config.default = None;
     }
+    config.official_off |= name == OFFICIAL_NAME;
     save_config(home, &config)?;
-    Ok(format!("registry {name} removed (the addons already installed stay in their projects)\n"))
+    let back = if name == OFFICIAL_NAME { "; `orosmo registry add official` brings it back" } else { "" };
+    Ok(format!("registry {name} removed (the addons already installed stay in their projects{back})\n"))
 }
 
 fn set_default(home: &Path, mut args: Vec<String>) -> Result<String, String> {
@@ -228,6 +346,7 @@ fn set_default(home: &Path, mut args: Vec<String>) -> Result<String, String> {
         (false, [name]) => return Err(format!("no registry named \"{name}\" (orosmo registry list)")),
         _ => return Err(USAGE.to_string()),
     }
+    config.no_default = none;
     save_config(home, &config)?;
     Ok(match &config.default {
         Some(name) => format!("default registry: {name}\n"),
@@ -240,12 +359,12 @@ fn list(config: &Config, json_mode: bool) -> String {
         let list: Vec<_> = config
             .registries
             .iter()
-            .map(|r| json!({"name": r.name, "address": r.address, "signed": r.key.is_some(), "key": r.key.as_ref().map(PublicKey::to_text), "default": config.default.as_ref() == Some(&r.name), "serial": r.serial}))
+            .map(|r| json!({"name": r.name, "address": r.address, "signed": r.key.is_some(), "key": r.key.as_ref().map(PublicKey::to_text), "default": config.default.as_ref() == Some(&r.name), "serial": r.serial, "movingTo": r.moving.as_ref().map(|m| &m.address)}))
             .collect();
         return serde_json::to_string_pretty(&json!({"registries": list})).unwrap_or_default() + "\n";
     }
     if config.registries.is_empty() {
-        return "no registry (orosmo registry add <name> <address> --key ed25519:<hex>)\n".to_string();
+        return format!("{NO_REGISTRY}\n");
     }
     let width = config.registries.iter().map(|r| r.name.len()).max().unwrap_or(0);
     let mut out = String::new();
@@ -253,6 +372,9 @@ fn list(config: &Config, json_mode: bool) -> String {
         let mark = if config.default.as_ref() == Some(&r.name) { '*' } else { ' ' };
         let signature = r.key.as_ref().map_or_else(|| "NOT SIGNED".to_string(), PublicKey::to_text);
         out += &format!("{mark} {:width$}  {}  {signature}  serial {}\n", r.name, r.address, r.serial);
+        if let Some(m) = &r.moving {
+            out += &format!("  {:width$}  moving to {}: both addresses are used\n", "", m.address);
+        }
     }
     out + "* : default registry\n"
 }
@@ -282,12 +404,90 @@ fn check_serial(registry: &Registry, index: &Index) -> Result<(), String> {
     Ok(())
 }
 
-/// `seen` reçoit la série dès que l'index est vérifié : une archive fausse ne doit pas la faire oublier.
-fn check_one(registry: &Registry, archives: bool, seen: &mut Option<u64>) -> Result<Summary, String> {
-    let loaded = index::load(&registry.address, registry.key.as_ref())?;
-    check_serial(registry, &loaded.index)?;
-    *seen = Some(loaded.index.serial);
-    let index = loaded.index;
+// ── Ouverture : une adresse, ou deux pendant un déménagement ──────────────────
+
+/// Lit et vérifie l'index d'une adresse (`index::load`, ou celui d'un test).
+pub type Load<'a> = &'a dyn Fn(&str, Option<&PublicKey>) -> Result<Loaded, String>;
+
+pub struct Opened {
+    /// Le registre tel qu'il est à retenir (`remember`).
+    pub registry: Registry,
+    pub index: Index,
+    pub signed: bool,
+    /// Adresses qui viennent de répondre, celle de `index` d'abord.
+    pub bases: Vec<String>,
+    /// À montrer à l'utilisateur.
+    pub notes: Vec<String>,
+}
+
+pub fn now() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// Lit l'index du registre. Pendant un déménagement, les deux adresses sont lues à chaque fois et l'index le plus récent sert.
+pub fn open(registry: &Registry, now: u64, load: Load) -> Result<Opened, String> {
+    let mut r = registry.clone();
+    let mut notes = Vec::new();
+    let attempt = |address: &str| {
+        let loaded = load(address, registry.key.as_ref())?;
+        check_serial(registry, &loaded.index)?;
+        Ok::<Loaded, String>(loaded)
+    };
+    let old = attempt(&r.address);
+    if let Ok(Loaded { index: Index { moved_to: Some(to), .. }, .. }) = &old && *to != r.address {
+        if r.key.is_none() {
+            notes.push(format!("warning: registry {} announces a new address, {to}, but it has no signature: not followed. If you trust it, remove the registry and add it again there", r.name));
+        } else if r.moving.as_ref().is_none_or(|m| m.address != *to) {
+            notes.push(format!("registry {} is moving to {to}: both addresses are used until the new one has proved itself", r.name));
+            r.moving = Some(Moving { address: to.clone(), working_since: None, old_down_since: None });
+        }
+    }
+    let Some(moving) = r.moving.clone() else {
+        let loaded = old?;
+        r.serial = loaded.index.serial;
+        return Ok(Opened { bases: vec![r.address.clone()], registry: r, index: loaded.index, signed: loaded.signed, notes });
+    };
+    let (old, new) = match (old, attempt(&moving.address)) {
+        // Rien ne répond : sans doute le réseau d'ici. Les dates ne bougent pas.
+        (Err(old), Err(new)) => return Err(format!("{old}\n  and its new address: {new}")),
+        (old, new) => (old.ok(), new.ok()),
+    };
+    let announced = |l: &Option<Loaded>| l.as_ref().and_then(|l| l.index.moved_to.clone());
+    match (&old, &new) {
+        // L'ancienne adresse n'annonce plus rien et la nouvelle ne marche pas : le déménagement est annulé.
+        (Some(_), None) if announced(&old).is_none_or(|to| to == r.address) => r.moving = None,
+        (Some(_), None) => r.moving = Some(Moving { working_since: None, old_down_since: None, ..moving.clone() }),
+        (_, Some(_)) => {
+            let since = moving.working_since.unwrap_or(now);
+            let down = if old.is_some() { None } else { Some(moving.old_down_since.unwrap_or(now)) };
+            let next = announced(&new).filter(|to| *to != moving.address && *to != r.address);
+            let proven = now.saturating_sub(since) >= TRUSTED_AFTER || down.is_some_and(|d| now.saturating_sub(d) >= GONE_AFTER);
+            // Un second déménagement annoncé pendant le premier : la nouvelle adresse, qui marche, devient la première si l'autre est muette.
+            if proven || (next.is_some() && old.is_none()) {
+                notes.push(format!("registry {} is now at {} ({} is forgotten)", r.name, moving.address, r.address));
+                r.former.retain(|f| *f != moving.address);
+                r.former.push(std::mem::replace(&mut r.address, moving.address.clone()));
+                r.moving = None;
+            } else {
+                r.moving = Some(Moving { address: moving.address.clone(), working_since: Some(since), old_down_since: down });
+            }
+            if let Some(to) = next {
+                r.moving = Some(Moving { address: to, working_since: None, old_down_since: None });
+            }
+        }
+        (None, None) => {}
+    }
+    // Le plus récent des deux ; à égalité, la nouvelle adresse.
+    let mut answers: Vec<(String, Loaded)> = new.map(|l| (moving.address, l)).into_iter().chain(old.map(|l| (registry.address.clone(), l))).collect();
+    answers.sort_by_key(|(_, l)| std::cmp::Reverse(l.index.serial));
+    let bases = answers.iter().map(|(a, _)| a.clone()).collect();
+    let (_, best) = answers.swap_remove(0);
+    r.serial = best.index.serial;
+    Ok(Opened { registry: r, index: best.index, signed: best.signed, bases, notes })
+}
+
+fn check_one(opened: &Opened, archives: bool) -> Result<Summary, String> {
+    let index = &opened.index;
     let all: Vec<_> = index.addons.iter().flat_map(|(name, a)| a.versions.iter().map(move |v| (name, v))).collect();
     let mut checked = None;
     if archives {
@@ -296,7 +496,7 @@ fn check_one(registry: &Registry, archives: bool, seen: &mut Option<u64>) -> Res
         for (name, version) in &all {
             for archive in &version.archives {
                 count += 1;
-                if let Err(e) = index::fetch_archive(&registry.address, archive) {
+                if let Err(e) = index::fetch_archive(&opened.bases, archive) {
                     problems.push(format!("  {name} {}: {e}", version.version));
                 }
             }
@@ -313,24 +513,25 @@ fn check_one(registry: &Registry, archives: bool, seen: &mut Option<u64>) -> Res
         addons: index.addons.len(),
         versions: all.len(),
         yanked: all.iter().filter(|(_, v)| v.yanked).count(),
-        signed: loaded.signed,
+        signed: opened.signed,
         archives: checked,
     })
 }
 
-/// Retient les séries vues. La liste est relue : les téléchargements ont pu durer, et une autre commande l'a peut-être changée. Le
-/// fichier n'est réécrit que si une série avance.
-fn remember_serials(home: &Path, serials: &[(Registry, u64)]) -> Result<(), String> {
+/// Retient les séries vues et les changements d'adresse. La liste est relue : les téléchargements ont pu durer, et une autre commande l'a
+/// peut-être changée. Le fichier n'est réécrit que si quelque chose change.
+pub fn remember(home: &Path, opened: &[(Registry, Registry)]) -> Result<(), String> {
     let mut config = load_config(home)?;
-    let mut advanced = false;
-    for (checked, serial) in serials {
-        let same = |r: &&mut Registry| r.name == checked.name && r.address == checked.address && r.key == checked.key;
-        if let Some(r) = config.registries.iter_mut().find(same).filter(|r| r.serial < *serial) {
-            r.serial = *serial;
-            advanced = true;
+    let mut changed = false;
+    for (before, after) in opened {
+        let same = |r: &&mut Registry| r.name == before.name && r.address == before.address && r.key == before.key;
+        if let Some(r) = config.registries.iter_mut().find(same) {
+            let new = Registry { serial: r.serial.max(after.serial), ..after.clone() };
+            changed |= *r != new;
+            *r = new;
         }
     }
-    if advanced { save_config(home, &config) } else { Ok(()) }
+    if changed { save_config(home, &config) } else { Ok(()) }
 }
 
 fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, String), String> {
@@ -338,7 +539,7 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
     crate::reject_unknown_options(&args, "registry check")?;
     let config = load_config(home)?;
     let names: Vec<String> = match args.as_slice() {
-        [] if config.registries.is_empty() => return Err("no registry (orosmo registry add <name> <address> --key ed25519:<hex>)".to_string()),
+        [] if config.registries.is_empty() => return Err(NO_REGISTRY.to_string()),
         [] => config.registries.iter().map(|r| r.name.clone()).collect(),
         [name] if config.registries.iter().any(|r| &r.name == name) => vec![name.clone()],
         [name] => return Err(format!("no registry named \"{name}\" (orosmo registry list)")),
@@ -351,9 +552,12 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
     for name in names {
         let Some(position) = config.registries.iter().position(|r| r.name == name) else { continue };
         let registry = config.registries[position].clone();
-        let mut seen = None;
-        let result = check_one(&registry, archives, &mut seen);
-        serials.extend(seen.map(|serial| (registry, serial)));
+        // Retenu dès que l'index est vérifié : une archive fausse ne doit pas faire oublier la série.
+        let result = open(&registry, now(), &index::load).and_then(|opened| {
+            opened.notes.iter().for_each(|n| eprintln!("{n}"));
+            serials.push((registry, opened.registry.clone()));
+            check_one(&opened, archives)
+        });
         match result {
             Ok(s) => {
                 out += &format!(
@@ -372,7 +576,7 @@ fn check(home: &Path, mut args: Vec<String>, json_mode: bool) -> Result<(i32, St
         }
     }
     // Un dossier en lecture seule ne doit pas cacher le rapport : le numéro de série vu n'est pas retenu, et c'est dit.
-    if let Err(e) = remember_serials(home, &serials) {
+    if let Err(e) = remember(home, &serials) {
         eprintln!("warning: the serials seen are not remembered: {e}");
     }
     if json_mode {
@@ -525,11 +729,12 @@ mod tests {
         say(&home, &format!("add local {} --key {}", folder.address(), folder.key())).unwrap();
         let checked = load_config(&home).unwrap().registries[0].clone();
         // Pendant le contrôle : une autre commande voit la série 12.
-        remember_serials(&home, &[(checked.clone(), 12)]).unwrap();
-        remember_serials(&home, &[(checked.clone(), 11)]).unwrap();
+        let seen = |r: &Registry, serial: u64| (r.clone(), Registry { serial, ..r.clone() });
+        remember(&home, &[seen(&checked, 12)]).unwrap();
+        remember(&home, &[seen(&checked, 11)]).unwrap();
         assert_eq!(load_config(&home).unwrap().registries[0].serial, 12, "elle ne recule pas");
         let other = Registry { address: "https://example.org/other".to_string(), ..checked };
-        remember_serials(&home, &[(other, 99)]).unwrap();
+        remember(&home, &[seen(&other, 99)]).unwrap();
         assert_eq!(load_config(&home).unwrap().registries[0].serial, 12);
     }
 
@@ -628,5 +833,134 @@ mod tests {
         assert!(say(&home, "list extra").is_err());
         assert!(say(&home, "add a b --json").unwrap_err().contains("does not apply"));
         assert!(say(&home, "check").unwrap_err().contains("no registry"));
+    }
+
+    // ── Changement de domaine ─────────────────────────────────────────────────
+
+    const OLD: &str = "https://old.example.org/registry";
+    const NEW: &str = "https://new.example.org/registry";
+
+    /// Index servi à une adresse : sa série, et la nouvelle adresse qu'il annonce.
+    type Site<'a> = (&'a str, u64, Option<&'a str>);
+
+    /// Ouvre `r` le jour `day`, avec ces adresses en ligne et aucune autre.
+    fn visit(r: &Registry, day: u64, online: &[Site]) -> Result<Opened, String> {
+        open(r, day * DAY, &|address, key| {
+            let (_, serial, to) = online.iter().find(|(a, ..)| *a == address).ok_or_else(|| format!("{address} is silent"))?;
+            let text = to.map_or(index_text(*serial), |to| index_text(*serial).replacen("\"addons\"", &format!("\"moved_to\": \"{to}\", \"addons\""), 1));
+            Ok(Loaded { index: index::parse(&text).unwrap(), signed: key.is_some() })
+        })
+    }
+
+    fn at_old() -> Registry {
+        Registry::new("site", OLD.to_string(), Some(public_key(&key_pair(1))))
+    }
+
+    #[test]
+    fn a_registry_that_moves_is_read_at_both_addresses_then_only_at_the_new_one() {
+        let both: &[Site] = &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))];
+        let first = visit(&at_old(), 100, both).unwrap();
+        assert!(first.notes[0].contains("is moving to"), "{:?}", first.notes);
+        assert_eq!((first.registry.address.as_str(), first.bases.as_slice()), (OLD, [NEW.to_string(), OLD.to_string()].as_slice()));
+        let later = visit(&first.registry, 129, both).unwrap();
+        assert_eq!((later.registry.address.as_str(), later.notes.len()), (OLD, 0));
+        let done = visit(&later.registry, 130, both).unwrap();
+        assert_eq!((done.registry.address.as_str(), &done.registry.moving), (NEW, &None));
+        assert!(done.registry.has_address(OLD), "un verrou peut encore la nommer");
+        // L'ancien domaine peut disparaître, ou être repris : il n'est plus lu.
+        let after = visit(&done.registry, 131, &[(NEW, 6, Some(NEW))]).unwrap();
+        assert_eq!((after.registry.address.as_str(), after.registry.serial, after.bases.len()), (NEW, 6, 1));
+    }
+
+    #[test]
+    fn the_old_address_is_forgotten_when_it_stays_silent_not_at_its_first_failure() {
+        let r = visit(&at_old(), 100, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        let r = visit(&r, 101, &[(NEW, 5, Some(NEW))]).unwrap().registry;
+        assert_eq!(r.address, OLD, "une panne d'un jour");
+        let r = visit(&r, 102, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        assert_eq!(r.moving.as_ref().unwrap().old_down_since, None, "elle répond de nouveau");
+        let r = visit(&r, 103, &[(NEW, 5, Some(NEW))]).unwrap().registry;
+        assert_eq!(visit(&r, 109, &[(NEW, 5, Some(NEW))]).unwrap().registry.address, OLD);
+        assert_eq!(visit(&r, 110, &[(NEW, 5, Some(NEW))]).unwrap().registry.address, NEW);
+        // Rien ne répond : le réseau d'ici, sans doute. Rien n'est retenu.
+        let e = visit(&r, 200, &[]).err().unwrap();
+        assert!(e.contains(OLD) && e.contains(NEW), "{e}");
+    }
+
+    #[test]
+    fn a_new_address_that_fails_starts_again_and_a_cancelled_move_is_dropped() {
+        let r = visit(&at_old(), 100, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        let r = visit(&r, 120, &[(OLD, 5, Some(NEW))]).unwrap().registry;
+        let r = visit(&r, 121, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        assert_eq!(visit(&r, 140, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry.address, OLD, "30 jours depuis le dernier échec");
+        assert_eq!(visit(&r, 151, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry.address, NEW);
+        let cancelled = visit(&r, 122, &[(OLD, 6, None)]).unwrap().registry;
+        assert_eq!((cancelled.address.as_str(), cancelled.moving), (OLD, None));
+    }
+
+    #[test]
+    fn the_most_recent_index_wins_and_an_old_one_is_no_answer() {
+        let r = visit(&at_old(), 100, &[(OLD, 5, Some(NEW)), (NEW, 7, Some(NEW))]).unwrap();
+        assert_eq!((r.index.serial, r.bases[0].as_str(), r.registry.serial), (7, NEW, 7));
+        let r = visit(&r.registry, 101, &[(OLD, 5, Some(NEW)), (NEW, 7, Some(NEW))]).unwrap();
+        assert_eq!(r.bases, [NEW], "l'ancienne adresse sert un index dépassé");
+        let third = "https://third.example.org/r";
+        let r = visit(&at_old(), 100, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        let r = visit(&r, 101, &[(NEW, 6, Some(third))]).unwrap().registry;
+        assert_eq!((r.address.as_str(), r.moving.unwrap().address.as_str()), (NEW, third), "un second déménagement ne perd pas l'adresse qui marche");
+    }
+
+    #[test]
+    fn without_a_signature_a_new_address_is_told_but_not_followed() {
+        let r = Registry { key: None, ..at_old() };
+        let seen = visit(&r, 100, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap();
+        assert!(seen.notes[0].contains("not followed"), "{:?}", seen.notes);
+        assert_eq!((seen.registry.moving, seen.bases), (None, vec![OLD.to_string()]));
+    }
+
+    #[test]
+    fn a_move_is_remembered_in_the_file() {
+        let home = temp_dir("registry-move");
+        save_config(&home, &Config { registries: vec![at_old()], ..Config::default() }).unwrap();
+        let before = load_config(&home).unwrap().registries[0].clone();
+        let after = visit(&before, 100, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        remember(&home, &[(before, after.clone())]).unwrap();
+        assert_eq!(load_config(&home).unwrap().registries[0], after);
+        assert!(say(&home, "list").unwrap().1.contains(&format!("moving to {NEW}")));
+        let done = visit(&after, 130, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        remember(&home, &[(after, done.clone())]).unwrap();
+        assert_eq!(load_config(&home).unwrap().registries[0], done);
+    }
+
+    #[test]
+    fn the_official_registry_is_known_preferred_and_follows_the_tool() {
+        let key = public_key(&key_pair(1));
+        let mut config = Config::default();
+        with_official(&mut config, OLD, &key);
+        assert_eq!((config.registries[0].name.as_str(), config.registries[0].address.as_str(), config.default.as_deref()), ("official", OLD, Some("official")));
+        let same = config.clone();
+        with_official(&mut config, OLD, &key);
+        assert_eq!(config, same);
+        // Une nouvelle version de l'outil donne une autre adresse : essayée à côté de celle qui marche.
+        with_official(&mut config, NEW, &key);
+        assert_eq!((config.registries[0].address.as_str(), config.registries[0].moving.as_ref().unwrap().address.as_str()), (OLD, NEW));
+        // Déménagement fini : un outil resté ancien ne fait pas revenir en arrière.
+        let mut moved = same.clone();
+        moved.registries[0].address = NEW.to_string();
+        moved.registries[0].former = vec![OLD.to_string()];
+        with_official(&mut moved, OLD, &key);
+        assert_eq!((moved.registries[0].address.as_str(), &moved.registries[0].moving), (NEW, &None));
+        // Retiré, ou sans préféré : le choix de l'utilisateur reste.
+        let mut off = Config { official_off: true, ..Config::default() };
+        with_official(&mut off, OLD, &key);
+        assert!(off.registries.is_empty() && off.default.is_none());
+        let mut none = Config { no_default: true, ..Config::default() };
+        with_official(&mut none, OLD, &key);
+        assert_eq!((none.registries.len(), none.default.clone()), (1, None));
+        for config in [same, off, none] {
+            assert_eq!(parse_config(&config_json(&config).to_string()).unwrap(), config);
+        }
+        let home = temp_dir("registry-official");
+        assert!(say(&home, "add official https://example.org/r --no-signature --no-check").unwrap_err().contains("another name"));
     }
 }

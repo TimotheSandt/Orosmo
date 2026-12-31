@@ -26,7 +26,7 @@ const MAX_SIGNATURE: u64 = 1 << 10;
 /// Même borne que le téléchargement d'un module (`download_module`, M11).
 pub const MAX_ARCHIVE: u64 = 256 << 20;
 
-const KEYS: [&str; 5] = ["schema", "name", "serial", "updated", "addons"];
+const KEYS: [&str; 6] = ["schema", "name", "serial", "updated", "moved_to", "addons"];
 const ADDON_KEYS: [&str; 7] = ["title", "description", "license", "homepage", "thumbnail", "authors", "versions"];
 const VERSION_KEYS: [&str; 6] = ["version", "engine", "archives", "dependencies", "vcpkg", "yanked"];
 const ARCHIVE_KEYS: [&str; 4] = ["platform", "url", "size", "sha256"];
@@ -82,11 +82,12 @@ pub struct Index {
     /// Augmente à chaque publication : un index plus ancien que le dernier vu est refusé (rejeu d'un vieil index).
     pub serial: u64,
     pub updated: String,
+    /// Le registre change d'adresse : la nouvelle, sous la même clé. Signée avec le reste, donc annoncée par son auteur seulement.
+    pub moved_to: Option<String>,
     pub addons: BTreeMap<String, AddonEntry>,
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // la fiche est vérifiée ici, montrée par `addon search` et `addon info` (M12 L2)
 pub struct AddonEntry {
     pub title: String,
     pub description: String,
@@ -99,7 +100,6 @@ pub struct AddonEntry {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // `engine`, `dependencies` et `vcpkg` servent au choix de la version (M12 L2)
 pub struct VersionEntry {
     pub version: Version,
     pub engine: VersionReq,
@@ -121,7 +121,6 @@ pub struct ArchiveEntry {
 }
 
 impl VersionEntry {
-    #[allow(dead_code)] // choix de l'archive à installer (M12 L2)
     /// L'archive de cette plateforme, sinon celle qui sert toutes les plateformes.
     pub fn archive_for(&self, platform: &str) -> Option<&ArchiveEntry> {
         self.archives.iter().find(|a| a.platform.as_deref() == Some(platform)).or_else(|| self.archives.iter().find(|a| a.platform.is_none()))
@@ -176,6 +175,14 @@ pub fn parse(source: &str) -> Result<Index, Vec<Problem>> {
     if !updated.is_empty() && !is_timestamp(&updated) {
         p.error("updated", format!("\"{updated}\": expected a date and time like 2026-12-29T12:00:00Z"));
     }
+    let moved_to = match o.get("moved_to") {
+        None => None,
+        Some(Value::String(to)) => base_address(to).map_err(|e| p.error("moved_to", e)).ok(),
+        Some(v) => {
+            p.error("moved_to", format!("expected an https:// address, found {}", manifest::kind(v)));
+            None
+        }
+    };
     let mut addons = BTreeMap::new();
     match o.get("addons") {
         Some(Value::Object(list)) => {
@@ -192,7 +199,7 @@ pub fn parse(source: &str) -> Result<Index, Vec<Problem>> {
         Some(v) => p.error("addons", format!("expected an object, found {}", manifest::kind(v))),
         None => p.error("addons", "missing"),
     }
-    if p.0.is_empty() { Ok(Index { name, serial, updated, addons }) } else { Err(p.0) }
+    if p.0.is_empty() { Ok(Index { name, serial, updated, moved_to, addons }) } else { Err(p.0) }
 }
 
 fn addon(value: &Value, at: &str, p: &mut Problems) -> Option<AddonEntry> {
@@ -479,6 +486,15 @@ pub fn verify_archive(bytes: &[u8], entry: &ArchiveEntry) -> Result<(), String> 
 
 // ── Lecture d'un registre ─────────────────────────────────────────────────────
 
+/// `https://hôte/chemin` sans identifiants ni paramètres, rendu sans `/` final.
+pub fn base_address(address: &str) -> Result<String, String> {
+    let host = address.strip_prefix("https://").unwrap_or("").split('/').next().unwrap_or("");
+    if host.is_empty() || host.contains('@') || address.contains(['?', '#']) || address.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!("\"{address}\": expected https://host/path, without a user name, a password, or parameters"));
+    }
+    Ok(address.trim_end_matches('/').to_string())
+}
+
 pub fn is_https(address: &str) -> bool {
     address.starts_with("https://")
 }
@@ -509,11 +525,21 @@ fn fetch_url(url: &str, max: u64) -> Result<Vec<u8>, String> {
     read_limited(response.into_reader(), max, url)
 }
 
-/// L'archive d'une version, avec les vérifications de `verify_archive`. Un `url` absolu est lu tel quel, un chemin sous `address`.
-pub fn fetch_archive(address: &str, entry: &ArchiveEntry) -> Result<Vec<u8>, String> {
-    let bytes = if is_https(&entry.url) { fetch_url(&entry.url, entry.size)? } else { fetch(address, &entry.url, entry.size)? };
-    verify_archive(&bytes, entry)?;
-    Ok(bytes)
+/// L'archive d'une version, avec les vérifications de `verify_archive`. Un `url` absolu est lu tel quel ; un chemin, sous la première
+/// adresse de `bases` qui le donne (un registre qui change de domaine en a deux).
+pub fn fetch_archive(bases: &[String], entry: &ArchiveEntry) -> Result<Vec<u8>, String> {
+    let checked = |bytes: Vec<u8>| verify_archive(&bytes, entry).map(|()| bytes);
+    if is_https(&entry.url) {
+        return checked(fetch_url(&entry.url, entry.size)?);
+    }
+    let mut errors = Vec::new();
+    for base in bases {
+        match fetch(base, &entry.url, entry.size).and_then(checked) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) => errors.push(e),
+        }
+    }
+    Err(errors.join("; "))
 }
 
 pub struct Loaded {
@@ -656,6 +682,15 @@ pub mod tests {
             assert_ne!(text, index_text(1), "le remplacement de {old} n'a rien changé");
             let problems = parse(&text).expect_err(place);
             assert!(places(&problems).iter().any(|p| p.contains(place)), "{place} manque dans {:?} pour {new}", places(&problems));
+        }
+    }
+
+    #[test]
+    fn a_new_address_is_https_and_carries_nothing_secret() {
+        let with = |to: &str| parse(&index_text(1).replacen("\"addons\"", &format!("\"moved_to\": {to}, \"addons\""), 1));
+        assert_eq!(with("\"https://new.example.org/r/\"").unwrap().moved_to.as_deref(), Some("https://new.example.org/r"));
+        for bad in ["\"http://new.example.org\"", "\"/a/folder\"", "\"https://me:pw@example.org\"", "\"https://\"", "3"] {
+            assert_eq!(places(&with(bad).unwrap_err()), ["moved_to"], "{bad}");
         }
     }
 
