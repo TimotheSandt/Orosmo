@@ -355,13 +355,13 @@ fn level_json(level: Option<Level>) -> serde_json::Value {
     level.map_or(serde_json::Value::Null, |l| json!(l.text()))
 }
 
-/// Addons dont le nom, le titre ou la description contient tous les mots de `words` (tous les addons sans mot).
+/// Addons dont le nom, le titre, la description ou les tags contiennent tous les mots de `words` (tous les addons sans mot).
 pub fn search(catalog: &Catalog, words: &[String], target: &Target, json_mode: bool) -> String {
     let words: Vec<String> = words.iter().flat_map(|w| w.split_whitespace()).map(str::to_lowercase).collect();
     let mut rows = Vec::new();
     for o in &catalog.opened {
         for (name, a) in &o.index.addons {
-            let text = format!("{name} {} {}", a.title, a.description).to_lowercase();
+            let text = format!("{name} {} {} {}", a.title, a.description, a.tags.join(" ")).to_lowercase();
             let (version, installable) = shown_version(a, target);
             if let Some(v) = version && words.iter().all(|w| text.contains(w)) {
                 rows.push((name, a, v, installable, &o.registry.name, level_of(o, name, v, target)));
@@ -371,7 +371,7 @@ pub fn search(catalog: &Catalog, words: &[String], target: &Target, json_mode: b
     if json_mode {
         let list: Vec<_> = rows
             .iter()
-            .map(|(name, a, v, installable, registry, level)| json!({"name": name, "registry": registry, "title": a.title, "description": a.description, "authors": a.authors, "license": a.license, "thumbnail": a.thumbnail, "version": v.version.to_string(), "installable": installable, "trust": level_json(*level)}))
+            .map(|(name, a, v, installable, registry, level)| json!({"name": name, "registry": registry, "title": a.title, "description": a.description, "authors": a.authors, "tags": a.tags, "license": a.license, "thumbnail": a.thumbnail, "version": v.version.to_string(), "installable": installable, "trust": level_json(*level)}))
             .collect();
         return serde_json::to_string_pretty(&json!({"addons": list, "failed": failures(catalog)})).unwrap_or_default() + "\n";
     }
@@ -405,12 +405,12 @@ pub fn info(catalog: &Catalog, request: &Request, target: &Target, json_mode: bo
             })
             .collect();
         let value = json!({"name": request.name, "registry": o.registry.name, "signed": o.signed, "title": a.title, "description": a.description,
-                           "authors": a.authors, "license": a.license, "homepage": a.homepage, "thumbnail": a.thumbnail, "versions": list});
+                           "authors": a.authors, "tags": a.tags, "license": a.license, "homepage": a.homepage, "thumbnail": a.thumbnail, "versions": list});
         return Ok(serde_json::to_string_pretty(&value).unwrap_or_default() + "\n");
     }
     let mut out = format!("{} ({})\n", request.name, if a.title.is_empty() { &request.name } else { &a.title });
-    let authors = a.authors.join(", ");
-    for (what, text) in [("", &a.description), ("authors  ", &authors), ("license  ", &a.license), ("homepage ", &a.homepage)] {
+    let (authors, tags) = (a.authors.join(", "), a.tags.join(", "));
+    for (what, text) in [("", &a.description), ("authors  ", &authors), ("tags     ", &tags), ("license  ", &a.license), ("homepage ", &a.homepage)] {
         if !text.is_empty() {
             out += &format!("  {what}{text}\n");
         }
@@ -572,6 +572,21 @@ mod tests {
         let text = format!(r#"{{"schema": 1, "serial": {serial}, "updated": "2026-12-30T00:00:00Z", "index_key": "{key}", {trust}}}"#);
         fs::write(site.dir.join(index::TRUST_FILE), &text).unwrap();
         fs::write(site.dir.join(index::TRUST_SIGNATURE_FILE), sign(&key_pair(site.seed), text.as_bytes())).unwrap();
+    }
+
+    #[test]
+    fn tags_help_to_find_an_addon() {
+        let root = temp_dir("resolve-tags");
+        let site = Site::new(&root, "site", 1, &[("fog", "1.0.0", "", ""), ("rain", "1.0.0", "", "")]);
+        serve(&site, 1, 9, &[("\"title\": \"The fog\"", "\"title\": \"The fog\", \"tags\": [\"weather\", \"brume\"]")], r#""verified": {}"#);
+        let c = catalog(&[("site", &site)], None);
+        let target = Target { engine: None, platform: PLATFORM };
+        let found = search(&c, &["Weather".to_string()], &target, false);
+        assert!(found.contains("fog") && !found.contains("rain"), "{found}");
+        assert!(info(&c, &ask(&["fog"])[0], &target, false).unwrap().contains("weather, brume"));
+        let all: serde_json::Value = serde_json::from_str(&search(&c, &[], &target, true)).unwrap();
+        assert_eq!((all["addons"][0]["tags"][1].as_str(), all["addons"][1]["tags"].as_array().map(Vec::len)), (Some("brume"), Some(0)));
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

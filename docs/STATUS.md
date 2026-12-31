@@ -42,8 +42,9 @@ Branche `feat/M12-L2b-confiance` (2026-12-30), vers `milestone/M12`. Rien ne cha
 - **Clé du serveur** : donnée par `trust.json`, elle signe l'index ; remplacée, la série repart (`registry.rs` `check_serial`).
 - **Clé d'auteur** : `orosmo addon key`, signature dans l'archive (`author.rs`), gardée dans `orosmo.lock` et exigée à la mise à jour, sauf
   `--force` ou version vérifiée par le registre (`addon_set.rs`).
-- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 123 / 123 (6 nouveaux : mentions, serveur piraté, changement d'auteur, clé,
-  dépendance ajoutée, séries).
+- **Tags** (lot L2c, `feat/M12-L2c-tags`) : clé `tags` de l'index, lue par `search` et `info`.
+- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 124 / 124 (7 nouveaux : mentions, serveur piraté, changement d'auteur, clé,
+  dépendance ajoutée, séries, tags).
 
 ## M12 lot L2 : installer par nom, changer de domaine (`feat/M12-L2-par-nom`, MOD-07, A171)
 

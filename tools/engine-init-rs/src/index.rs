@@ -30,7 +30,7 @@ const MAX_SIGNATURE: u64 = 1 << 10;
 pub const MAX_ARCHIVE: u64 = 256 << 20;
 
 const KEYS: [&str; 6] = ["schema", "name", "serial", "updated", "moved_to", "addons"];
-const ADDON_KEYS: [&str; 7] = ["title", "description", "license", "homepage", "thumbnail", "authors", "versions"];
+const ADDON_KEYS: [&str; 8] = ["title", "description", "license", "homepage", "thumbnail", "authors", "tags", "versions"];
 const TRUST_KEYS: [&str; 7] = ["schema", "serial", "updated", "index_key", "moved_to", "verified", "trusted_authors"];
 const VERSION_KEYS: [&str; 7] = ["version", "engine", "archives", "dependencies", "vcpkg", "yanked", "author_key"];
 const ARCHIVE_KEYS: [&str; 4] = ["platform", "url", "size", "sha256"];
@@ -98,6 +98,8 @@ pub struct AddonEntry {
     pub homepage: String,
     pub thumbnail: String,
     pub authors: Vec<String>,
+    /// Mots choisis par l'auteur pour qu'on le trouve.
+    pub tags: Vec<String>,
     /// De la plus récente à la plus ancienne.
     pub versions: Vec<VersionEntry>,
 }
@@ -336,6 +338,7 @@ fn addon(value: &Value, at: &str, p: &mut Problems) -> Option<AddonEntry> {
         }
     }
     let authors = strings(o, "authors", &place("authors"), p);
+    let tags = strings(o, "tags", &place("tags"), p);
     let mut versions: Vec<VersionEntry> = Vec::new();
     match o.get("versions") {
         Some(Value::Array(list)) if !list.is_empty() => {
@@ -354,7 +357,7 @@ fn addon(value: &Value, at: &str, p: &mut Problems) -> Option<AddonEntry> {
         None => p.error(place("versions"), "missing"),
     }
     versions.sort_by(|a, b| b.version.cmp(&a.version));
-    Some(AddonEntry { title, description, license, homepage, thumbnail, authors, versions })
+    Some(AddonEntry { title, description, license, homepage, thumbnail, authors, tags, versions })
 }
 
 fn version(value: &Value, at: &str, p: &mut Problems) -> Option<VersionEntry> {
@@ -753,7 +756,7 @@ pub mod tests {
   "schema": 1, "name": "test-registry", "serial": {serial}, "updated": "2026-12-29T12:00:00Z",
   "addons": {{
     "film-grain": {{
-      "title": "Film grain", "description": "Grain of a film.", "license": "MIT", "authors": ["A. Developer"],
+      "title": "Film grain", "description": "Grain of a film.", "license": "MIT", "authors": ["A. Developer"], "tags": ["cinema"],
       "homepage": "https://example.org/film-grain",
       "versions": [
         {{"version": "1.0.0", "engine": "^0.11", "archives": [{}]}},
