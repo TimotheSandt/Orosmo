@@ -1,0 +1,43 @@
+---
+title: "M11 · L12 : l'API simple dans un addon"
+description: "Un addon crée, lit et modifie les objets d'un jeu avec l'API simple, sans que le jeu écrive une ligne."
+jalon: M11
+lot: L12
+libelle: "L12 · API simple dans un addon"
+ordre: 12
+etat: en relecture
+maj: 2026-12-30
+---
+
+Un addon pouvait déjà tout faire, mais avec l'API complète du moteur : créer un cube demandait de fabriquer son maillage. L'API simple, elle, demandait
+une ligne au jeu.
+
+## Ce qui change
+
+L'addon donne un `Monitor`, l'objet de l'API simple qui accompagne toutes les scènes :
+
+```cpp
+struct Pluie : oro::Monitor
+{
+    oro::Entity goutte;
+    void start() override { goutte = sphere({.position = {0.0f, 5.0f, 0.0f}, .color = oro::Color::blue}); }
+    void update(float dt) override { position(goutte).y -= 2.0 * dt; }
+};
+
+namespace pluie
+{
+orosmo::core::Result<> registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+}
+```
+
+Installer l'addon suffit : la sphère est dans le jeu. L'addon voit aussi les objets de la scène en cours, avec `currentScene()->objects()`, et peut les
+déplacer.
+
+## Pourquoi un `Monitor`
+
+Un objet appartient à la scène qui l'a créé, et part avec elle. Un addon vit plus longtemps qu'une scène : il lui fallait une place à lui. Le `Monitor`
+existait déjà et fait tout ce que fait une scène. Rien de nouveau à apprendre.
+
+## Ce que ça coûte
+
+Rien pour un jeu sans addon. L'image et la vitesse des jeux existants ne changent pas.

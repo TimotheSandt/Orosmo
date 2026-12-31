@@ -26,6 +26,12 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
+
+namespace oro
+{
+class Game;
+} // namespace oro
 
 namespace orosmo::app
 {
@@ -55,8 +61,23 @@ class ModuleContext
     void onRender(RenderCallback callback);
     void onExit(std::function<void(Application &)> callback);
 
+    // API simple dans un addon (A169) : `M` dérive d'`oro::Monitor` et fait tout ce que fait une scène (`cube`, `model`, `pressed`,
+    // `showView`...), à côté de la scène en cours (`currentScene()`) et pendant tout le jeu. Rien à écrire dans le jeu :
+    //
+    //     struct Pluie : oro::Monitor { void start() override { cube({.color = oro::Color::blue}); } };
+    //     namespace pluie
+    //     {
+    //     orosmo::core::Result<> registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+    //     }
+    //
+    // Un `M` qui se construit avec un `ModuleContext &` le reçoit (`resourcePath` de ses modèles et sons). Il démarre après les moniteurs
+    // du jeu et avant la première scène, ou à l'image suivante si le jeu tourne déjà. Programme sans `oro::Game` : jamais démarré, avec
+    // un avertissement. Défini dans simple.hpp (`#include <orosmo/orosmo.hpp>`).
+    template <class M> core::Result<> addMonitor();
+
   private:
     friend class Application;
+    friend class oro::Game;
     Application &app_;
     std::string name_;
     std::filesystem::path directory_;
@@ -64,6 +85,10 @@ class ModuleContext
     std::shared_ptr<UpdateCallback> onUpdate_;
     std::shared_ptr<RenderCallback> onRender_;
     std::shared_ptr<std::function<void(Application &)>> onExit_;
+    // Ce que le module ajoute au jeu de l'API simple, dans l'ordre ; `gameSeen_` : un `oro::Game` les prend.
+    std::vector<std::function<void(oro::Game &)>> gameParts_;
+    bool gameSeen_ = false;
+    int unseenFrames_ = 0; // images passées sans lui : l'avertissement vient à la deuxième, une fois
 };
 
 // Module lié dans le programme : une ligne d'addons/addons.cpp, écrit par `orosmo addon`.
@@ -72,6 +97,9 @@ struct ModuleEntry
     const char *name;
     core::Result<> (*registerModule)(ModuleContext &);
     std::span<const char *const> dependencies{}; // modules de cette liste à démarrer avant lui
+    // `"deviceFeatures": ["rayQuery"]` : comme `ApplicationSettings::hardwareRayTracing`. Lu avant la création du périphérique, donc avant
+    // la fonction d'entrée, et même pour un module de `manualModules`.
+    bool rayQuery = false;
 };
 
 // Modules du projet, dans l'ordre de démarrage. Vide sans addon.

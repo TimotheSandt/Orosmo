@@ -34,6 +34,20 @@ Mis à jour pour la fin du jalon M11 (`v0.11.0` préparée sur `milestone/M11`, 
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M11 : l'API simple dans un addon (`feat/M11-addon-simple-api`, MOD-01, A169)
+
+Branche `feat/M11-addon-simple-api` (2026-12-30), vers `dev`, pendant la validation de M11 : demande de l'auteur, pour que la 0.11.0 l'ait. Rien ne change pour un jeu ou un addon existant.
+- **API** : `ModuleContext::addMonitor<M>()` (`include/orosmo/app/module.hpp`, défini dans `simple.hpp`) ; `Game::startAddonMonitors` (`src/app/simple.cpp`),
+  `Application::modules()`.
+- **Vérifié** (Linux, OpenGL et Vulkan) : `tests/app/addon_monitor_tests.cpp` (4 cas) et un cas de `simple_reload_tests.cpp` ; un addon d'essai installé
+  dans un projet. Totaux de `docs/02` inchangés.
+- **Limite** : G1523.
+
+Même branche, **demande de ray tracing matériel** (A170, EXT-03) : l'accès seulement, aucun effet.
+- **API** : `ApplicationSettings::hardwareRayTracing`, `oro::Game::enableHardwareRayTracing`, clé `deviceFeatures` de `module.json` (`manifest.rs`, écrite
+  dans `addons.cpp` par `addon_set.rs`, lue par `ModuleEntry::rayQuery`).
+- **Vérifié** (Linux) : `tests/app/module_tests.cpp` (2 cas A170 : qui demande, et le chemin pris sur OpenGL et Vulkan), `cargo test -p orosmo`.
+
 ## M11 lot L11 : passe de confirmation, version 0.11.0 (`docs/M11-release`)
 
 Branche `docs/M11-release` (2026-12-24), vers `milestone/M11`.

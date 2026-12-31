@@ -302,6 +302,8 @@ Un lot par PR vers `milestone/M11`. Version prévue : `v0.11.0`. Les questions d
 | L9 | MOD-09 | `orosmo init --template minimal\|starter\|demo\|<nom>`, modèle par défaut de l'utilisateur | | |
 | L10 | MOD-11 | Guide d'écriture d'un addon de rendu, avec les voxels comme fil conducteur ; exemple `render-addon` | L4 | |
 | L11 | | Passe de confirmation, version 0.11.0, notes de version (`docs/releases/M11.md`), clone propre | tous | |
+| L12 | MOD-01 | L'API simple dans un addon (`module.addMonitor`), demandé pendant la validation | L4 | A169 |
+| L13 | EXT-03 | Demander le ray tracing matériel depuis un jeu ou un addon, demandé pendant la validation | L1, L4 | A170 |
 
 **Démo** : `orosmo init mygame` produit un projet générique ; `orosmo addon add ./mon-addon.zip` installe le module, `make debug` lie automatiquement ses archives, shaders et ressources sans édition manuelle du `Makefile`.
 **Terminé** : manifeste spécifié et validé par tests, les deux modes (`bundled` et `addon`) vérifiés en CI de bout en bout, guide `docs/MODULES_AND_ADDONS.md` écrit, zéro régression sur la release cœur générique.
