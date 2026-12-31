@@ -9,7 +9,7 @@ officiel n'est pas encore en ligne (L7) : son adresse et sa clé manquent dans l
 ## Installer par nom
 
 ```bash
-orosmo addon search grain                 # tous les registres connus
+orosmo addon search grain                 # nom, titre, description et tags, dans tous les registres connus
 orosmo addon info film-grain              # versions, licence, auteurs, empreinte
 orosmo addon add film-grain               # la plus haute version qui va, avec ses dépendances
 orosmo addon add film-grain@1.2.0         # celle-là ; film-grain@1.2 : la plus haute 1.x à partir de 1.2
@@ -120,7 +120,7 @@ Aucun serveur particulier : tout hébergement de fichiers convient.
 | `serial` | oui | entier à partir de 1, **augmenté à chaque publication** |
 | `updated` | oui | date et heure UTC, `AAAA-MM-JJThh:mm:ssZ` |
 | `moved_to` | non | nouvelle adresse du registre, `https://…` ([Changer de domaine](#changer-de-domaine)). Ignorée quand il y a un `trust.json`, qui l'annonce à sa place |
-| `addons.<nom>` | oui | fiche (`title`, `description`, `license`, `authors`, `homepage`, `thumbnail`, facultatifs) et `versions` (une au moins) |
+| `addons.<nom>` | oui | fiche (`title`, `description`, `license`, `authors`, `tags`, `homepage`, `thumbnail`, facultatifs ; `tags` : des mots pour la recherche) et `versions` (une au moins) |
 | `version`, `engine` | oui | comme dans `module.json` |
 | `archives` | oui | une pour toutes les plateformes, et/ou une par `platform` (`linux-x64`…), qui l'emporte |
 | `url` | oui | `https://…`, ou un chemin dans le registre, sans `..` |
