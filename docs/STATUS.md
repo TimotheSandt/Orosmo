@@ -43,14 +43,15 @@ Branche `feat/M12-L2b-confiance` (2026-12-30), vers `milestone/M12`. Rien ne cha
 - **Clé d'auteur** : `orosmo addon key`, signature dans l'archive (`author.rs`), gardée dans `orosmo.lock` et exigée à la mise à jour, sauf
   `--force` ou version vérifiée par le registre (`addon_set.rs`).
 - **Tags** (lot L2c, `feat/M12-L2c-tags`) : clé `tags` de l'index, lue par `search` et `info`.
-- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 124 / 124 (7 nouveaux : mentions, serveur piraté, changement d'auteur, clé,
+- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 125 / 125 (8 nouveaux : mentions, serveur piraté, changement d'auteur, clé,
   dépendance ajoutée, séries, tags).
 
 ## M12 lot L2 : installer par nom, changer de domaine (`feat/M12-L2-par-nom`, MOD-07, A171)
 
 Branche `feat/M12-L2-par-nom` (2026-12-30), vers `milestone/M12`. MOD-07 passe à Partiel. Rien ne change dans le moteur.
 - **Par nom** : `resolve.rs`, `orosmo addon search / info / add <nom>[@version]`, `--registry <nom|adresse>`, `update` ; versions et dépendances choisies ensemble.
-- **Registre officiel** : connu d'office et préféré (`registry.rs` `with_official`), retirable ; plusieurs registres à côté. Son adresse reste à donner (G1525).
+- **Registre officiel** : connu d'office et préféré (`registry.rs` `with_official`), retirable ; plusieurs registres à côté. Son adresse vient de deux variables de compilation
+  (`OROSMO_REGISTRY`, `OROSMO_REGISTRY_KEY`), à remplir (G1525).
 - **Changement de domaine** : `moved_to` dans l'index signé ; `registry.rs` `open` lit les deux adresses et oublie l'ancienne après 30 jours de bon
   fonctionnement de la nouvelle, ou 7 jours de silence.
 - **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 115 / 115 (17 nouveaux) ; à la main, `film-grain` cherché, installé, mis à jour et
