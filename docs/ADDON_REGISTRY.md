@@ -35,7 +35,8 @@ qui reprend un ancien domaine ne peut envoyer personne ailleurs. La clé ne chan
 2. À sa prochaine commande, l'outil de chaque utilisateur retient la nouvelle adresse et le dit. Il lit ensuite **les deux à chaque fois** et prend l'index
    le plus récent.
 3. L'ancienne adresse est oubliée quand la nouvelle marche **depuis 30 jours** sans échec vu, ou quand l'ancienne est muette **depuis 7 jours** alors que la
-   nouvelle marche. Une panne d'un jour ne suffit donc pas.
+   nouvelle marche. Une panne d'un jour ne suffit donc pas. Un index plus ancien que le dernier vu compte comme un silence : gardez
+   les deux adresses à jour.
 4. Garder l'ancien domaine et l'annonce aussi longtemps que possible : un utilisateur qui n'a rien lancé pendant ce temps ne connaît que l'ancienne adresse.
    Pour le registre officiel, une nouvelle version de l'outil apporte aussi la nouvelle adresse.
 
@@ -140,5 +141,5 @@ orosmo registry add official              # remet le registre officiel s'il a é
 
 **La signature dit d'où vient un addon, pas qu'il est sûr.** Son code tourne dans le jeu avec tous ses droits. Limites : `docs/GAPS.md`, G1520 à G1522.
 
-Code : `tools/engine-init-rs/src/index.rs` (format, vérifications) `registry.rs` (registres, changement de domaine) et `resolve.rs` (choix des versions, `search`, `info`). Tests :
+Code : `tools/engine-init-rs/src/index.rs` (format, vérifications), `registry.rs` (registres, changement de domaine) et `resolve.rs` (choix des versions, `search`, `info`). Tests :
 `cargo test --manifest-path tools/Cargo.toml -p orosmo`.
