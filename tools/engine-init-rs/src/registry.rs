@@ -25,7 +25,8 @@ pub const OFFICIAL_NAME: &str = "official";
 /// dépôt GitHub, lues par `build-engine.yml`) : changer de domaine ne demande aucun changement de code. Absentes ou vides : aucun registre
 /// officiel (G1525). Une version de l'outil qui donne une autre adresse la fait essayer à côté de celle que l'utilisateur a déjà, comme un
 /// déménagement annoncé.
-const OFFICIAL: Option<(&str, &str)> = official(option_env!("OROSMO_REGISTRY"), option_env!("OROSMO_REGISTRY_KEY"));
+/// Les tests n'en ont aucun, quelles que soient ces variables.
+const OFFICIAL: Option<(&str, &str)> = if cfg!(test) { None } else { official(option_env!("OROSMO_REGISTRY"), option_env!("OROSMO_REGISTRY_KEY")) };
 
 /// Une valeur fausse arrête la compilation : elle bloquerait chaque commande chez tous les utilisateurs.
 const fn official(address: Option<&'static str>, key: Option<&'static str>) -> Option<(&'static str, &'static str)> {
@@ -39,7 +40,14 @@ const fn official(address: Option<&'static str>, key: Option<&'static str>) -> O
         return None;
     }
     let (a, k) = (address.as_bytes(), key.as_bytes());
-    assert!(starts_with(a, b"https://") && a.len() > 8 && a[a.len() - 1] != b'/', "OROSMO_REGISTRY: expected https://host/registry, without a final /");
+    // Comme `index::base_address`, en plus strict : ni identifiants, ni paramètres, ni rien d'autre qu'une adresse simple.
+    let mut plain = starts_with(a, b"https://") && a.len() > 8 && a[8].is_ascii_alphanumeric() && a[a.len() - 1] != b'/';
+    let mut j = 8;
+    while j < a.len() {
+        plain = plain && (a[j].is_ascii_alphanumeric() || matches!(a[j], b'.' | b'-' | b'/' | b':' | b'_' | b'~'));
+        j += 1;
+    }
+    assert!(plain, "OROSMO_REGISTRY: expected https://host/registry, without a final /");
     assert!(starts_with(k, b"ed25519:") && k.len() == 72, "OROSMO_REGISTRY_KEY: expected ed25519:<64 hexadecimal digits>");
     let mut i = 8;
     while i < k.len() {
@@ -1094,7 +1102,7 @@ mod tests {
         for none in [(None, None), (Some(""), Some("")), (Some(""), None)] {
             assert_eq!(official(none.0, none.1), None, "variables absentes ou vides");
         }
-        for bad in [(Some(ADDRESS), None), (None, Some(KEY)), (Some("http://a.fr"), Some(KEY)), (Some("https://a.fr/"), Some(KEY)), (Some(ADDRESS), Some("ed25519:00")), (Some(ADDRESS), Some(&KEY[..71]))] {
+        for bad in [(Some(ADDRESS), None), (None, Some(KEY)), (Some("http://a.fr"), Some(KEY)), (Some("https://a.fr/"), Some(KEY)), (Some("https:///registry"), Some(KEY)), (Some("https://a.fr/r?x=1"), Some(KEY)), (Some("https://me@a.fr/r"), Some(KEY)), (Some("https://a.fr/a b"), Some(KEY)), (Some(ADDRESS), Some("ed25519:00")), (Some(ADDRESS), Some(&KEY[..71]))] {
             assert!(std::panic::catch_unwind(|| official(bad.0, bad.1)).is_err(), "{bad:?}");
         }
     }

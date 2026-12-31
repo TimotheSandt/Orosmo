@@ -30,7 +30,7 @@ jobs:
   # Only for a tag. Finds the push run of this workflow on main for the same commit: a run still in progress is WAITED for
   # (up to 45 minutes: tagging right after the merge is the normal case); a successful run counts only if its five package
   # artifacts (one per platform of the matrix below) and its two demo artifacts (Linux x64, Windows x64) are still there
-  # (7-day retention). Empty output: build again.
+  # (7-day retention), and if the tool was built with the same official registry. Empty output: build again.
   reuse:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
@@ -63,8 +63,11 @@ jobs:
             artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/artifacts?per_page=100")
             n=$(echo "$artifacts" | jq '[.artifacts[] | select(.expired == false and (.name | startswith("orosmo-")))] | length')
             d=$(echo "$artifacts" | jq '[.artifacts[] | select(.expired == false and (.name | startswith("demo-")))] | length')
-            echo "run $run_id: $n/$PLATFORMS package artifacts, $d/$DEMOS demo artifacts available"
-            if [ "$n" -ne "$PLATFORMS" ] || [ "$d" -ne "$DEMOS" ]; then run_id=""; fi
+            # The tool holds the address of the official registry: built with other values, its packages are not those of today.
+            registry="registry-$(printf '%s %s' "$OROSMO_REGISTRY" "$OROSMO_REGISTRY_KEY" | sha256sum | cut -c1-16)"
+            r=$(echo "$artifacts" | jq --arg name "$registry" '[.artifacts[] | select(.expired == false and .name == $name)] | length')
+            echo "run $run_id: $n/$PLATFORMS package artifacts, $d/$DEMOS demo artifacts available, same official registry: $r"
+            if [ "$n" -ne "$PLATFORMS" ] || [ "$d" -ne "$DEMOS" ] || [ "$r" -eq 0 ]; then run_id=""; fi
           fi
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           if [ -n "$run_id" ]; then echo "Reusing the packages of main run $run_id"; else echo "No reusable main build: building"; fi
@@ -287,6 +290,20 @@ jobs:
           name: demo-${{ matrix.platform }}
           path: dist/orosmo-demo-${{ matrix.platform }}.*
           if-no-files-found: error
+          retention-days: 7
+
+      # Which official registry this run built into the tool: `reuse` compares its name (nothing secret, both values are public).
+      - name: Note the official registry
+        id: registry
+        if: matrix.platform == 'linux-x64'
+        run: |
+          printf '%s %s' "$OROSMO_REGISTRY" "$OROSMO_REGISTRY_KEY" > registry.txt
+          echo "name=registry-$(sha256sum registry.txt | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: matrix.platform == 'linux-x64'
+        with:
+          name: ${{ steps.registry.outputs.name }}
+          path: registry.txt
           retention-days: 7
 
       # ── Upload artifacts ───────────────────────────────────────────────────────
