@@ -1,0 +1,48 @@
+---
+title: "M12 · L2b : à qui faire confiance"
+description: "Lot L2b du jalon M12 : des addons publiés sans attendre, une mention « vérifié » qu'un site piraté ne peut pas écrire, et une clé pour chaque auteur, contrôlée à l'installation."
+jalon: M12
+lot: L2b
+libelle: "L2b · Confiance"
+ordre: 3
+etat: en relecture
+maj: 2026-12-30
+---
+
+Si une seule personne doit valider chaque addon, tout s'arrête quand elle est absente. Les addons sont donc publiés tout de suite, et l'outil dit ce qu'on
+en sait.
+
+## Ce qui change
+
+```text
+$ orosmo addon search
+fog                          1.0.0      Fog lit by the sun.  [verified]
+rain                         1.2.0      Rain on every scene.  [trusted author]
+sparks                       0.3.0      Sparks and embers.
+```
+
+- `verified` : le responsable du registre a vérifié cette version ;
+- `trusted author` : il fait confiance à l'auteur ;
+- rien : personne ne l'a vérifiée, et l'outil le dit avant d'installer.
+
+Un addon reste du code qui tourne avec tous les droits du jeu. Aucune mention ne remplace votre jugement.
+
+## Et si le site est piraté ?
+
+Pour publier seul, le site doit signer la liste, donc avoir une clé. Un pirate l'aurait aussi. Les mentions sont donc dans une seconde liste, signée par une
+clé qui n'est jamais sur le serveur. Le pirate peut ajouter un addon, mais pas le dire vérifié. S'il se fait passer pour un auteur de
+confiance, l'installation est refusée : il n'a pas sa clé.
+
+## Une clé pour chaque auteur
+
+```bash
+orosmo addon key new
+orosmo addon pack mon-addon
+```
+
+L'archive porte la signature de son auteur. L'outil la retient à la première installation, et refuse une mise à jour signée par quelqu'un d'autre. Voler le
+compte d'un auteur ne suffit plus pour piéger ses joueurs.
+
+## Ce qui manque
+
+À la toute première installation, une clé ne dit pas qui est derrière. Seule la mention « auteur de confiance » le dit.

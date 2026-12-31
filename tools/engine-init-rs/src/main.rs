@@ -1,5 +1,6 @@
 mod addon;
 mod addon_set;
+mod author;
 mod bake;
 mod doctor;
 mod home;

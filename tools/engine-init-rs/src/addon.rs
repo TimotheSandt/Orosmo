@@ -7,12 +7,13 @@ use semver::Version;
 use serde_json::json;
 
 use crate::addon_set::{self, Source, State};
+use crate::author;
 use crate::index;
 use crate::manifest::{self, FILE_NAME, Level, Manifest, Problem};
 use crate::registry;
 use crate::resolve::{self, Choice, Request, Target};
 
-const USAGE: &str = "usage: orosmo addon add <name[@version]|folder|zip|https address>... [--registry <name|address>] | search [words] | info <name> | update [name...] | list | remove <name> | sync [-C project] | check [dir] | pack [dir]";
+const USAGE: &str = "usage: orosmo addon add <name[@version]|folder|zip|https address>... [--registry <name|address>] | search [words] | info <name> | update [name...] | list | remove <name> | sync [-C project] | check [dir] | pack [dir] [--no-signature] | key [new]";
 
 pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Result<i32, String> {
     let Some((command, rest)) = args.split_first() else { return Err(USAGE.to_string()) };
@@ -21,6 +22,9 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
     }
     if command == "pack" {
         return cmd_pack(rest);
+    }
+    if command == "key" {
+        return author::cmd_key(&crate::orosmo_home()?, rest);
     }
     let mut args = rest.to_vec();
     let force = crate::take_flag(&mut args, "--force");
@@ -58,6 +62,9 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
             let engine = crate::project_engine_dir(project);
             let sources = gather(project, sources, &choice, engine.as_deref(), platform)?;
             check_sha256(&sources, expected.as_deref())?;
+            if sources.iter().any(|s| !s.is_of_engine()) {
+                eprintln!("An addon is code that runs with all the rights of your game: install only those you trust.");
+            }
             addon_set::add(project, &sources, platform, force)?.iter().for_each(|l| println!("{l}"));
             // Makefile d'un projet créé avant les addons : rien ne serait compilé, sans un mot.
             if std::fs::read_to_string(project.join("Makefile")).is_ok_and(|m| !m.contains("ENGINE_ADDON_OBJS")) {
@@ -175,13 +182,19 @@ fn check_sha256(sources: &[Source], expected: Option<&str>) -> Result<(), String
 fn cmd_pack(args: &[String]) -> Result<i32, String> {
     let mut args = args.to_vec();
     let out = crate::take_value(&mut args, "-o", "a folder")?.unwrap_or_else(|| ".".to_string());
+    let unsigned = crate::take_flag(&mut args, "--no-signature");
     crate::reject_unknown_options(&args, "addon pack")?;
     if args.len() > 1 {
-        return Err("usage: orosmo addon pack [dir] [-o folder]".to_string());
+        return Err("usage: orosmo addon pack [dir] [-o folder] [--no-signature]".to_string());
     }
-    let (path, sha256, files) = addon_set::pack(Path::new(args.first().map_or(".", String::as_str)), Path::new(&out))?;
+    let key = if unsigned { None } else { author::load(&crate::orosmo_home()?)? };
+    let (path, sha256, files) = addon_set::pack(Path::new(args.first().map_or(".", String::as_str)), Path::new(&out), key.as_ref())?;
     println!("{} ({files} files)", path.display());
     println!("sha256 {sha256}");
+    match &key {
+        Some(key) => println!("signed by {}", author::public(key).to_text()),
+        None => println!("not signed (`orosmo addon key new` creates your key: it proves that later versions come from you)"),
+    }
     Ok(0)
 }
 
@@ -258,6 +271,9 @@ pub fn check(root: &Path) -> (Option<Manifest>, Vec<Problem>) {
         Err(problems) => (None, problems),
         Ok((m, mut problems)) => {
             problems.extend(manifest::check_files(root, &m));
+            if !manifest::has_errors(&problems) && let Err(message) = author::verify(root, &m) {
+                problems.push(Problem { level: Level::Error, place: author::FILE.to_string(), message });
+            }
             (Some(m), problems)
         }
     }
@@ -279,7 +295,8 @@ fn cmd_check(args: &[String], engine_version: &str) -> Result<i32, String> {
     let ok = !manifest::has_errors(&problems);
     let compatible = found.as_ref().zip(Version::parse(engine_version).ok()).map(|(m, v)| m.engine.matches(&v));
     if json_mode {
-        println!("{}", report(ok, found.as_ref(), compatible, &problems));
+        let signer = found.as_ref().filter(|_| ok).and_then(|m| author::verify(root, m).ok().flatten());
+        println!("{}", report(ok, found.as_ref(), compatible, &problems, signer.as_ref()));
         return Ok(i32::from(!ok));
     }
     for p in &problems {
@@ -296,7 +313,7 @@ fn cmd_check(args: &[String], engine_version: &str) -> Result<i32, String> {
     Ok(i32::from(!ok))
 }
 
-fn report(ok: bool, m: Option<&Manifest>, compatible: Option<bool>, problems: &[Problem]) -> String {
+fn report(ok: bool, m: Option<&Manifest>, compatible: Option<bool>, problems: &[Problem], signer: Option<&index::PublicKey>) -> String {
     let problems: Vec<_> = problems
         .iter()
         .map(|p| json!({"level": if p.level == Level::Error { "error" } else { "warning" }, "place": p.place, "message": p.message}))
@@ -316,7 +333,7 @@ fn report(ok: bool, m: Option<&Manifest>, compatible: Option<bool>, problems: &[
             "provides": {"renderFeatures": m.render_features, "components": m.components},
         })
     });
-    let value = json!({"ok": ok, "module": module, "engineCompatible": compatible, "problems": problems});
+    let value = json!({"ok": ok, "module": module, "engineCompatible": compatible, "problems": problems, "authorKey": signer.map(index::PublicKey::to_text)});
     serde_json::to_string_pretty(&value).unwrap_or_default()
 }
 
@@ -346,7 +363,7 @@ mod tests {
         assert_eq!(cmd_addon(&args(&["check"]), "0.12.0", "linux-x64"), Ok(0));
 
         let (m, problems) = check(&root);
-        let json: serde_json::Value = serde_json::from_str(&report(true, m.as_ref(), Some(true), &problems)).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&report(true, m.as_ref(), Some(true), &problems, None)).unwrap();
         assert_eq!(json["module"]["name"], "fog");
         assert_eq!(json["module"]["dependencies"]["noise"], "^1.0");
         assert_eq!(json["problems"].as_array().unwrap().len(), 0);

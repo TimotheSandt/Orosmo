@@ -7,11 +7,14 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use semver::Version;
+use ring::signature::Ed25519KeyPair;
+use semver::{Version, VersionReq};
 use serde_json::{Value, json};
 
 use crate::addon;
+use crate::author;
 use crate::home::normalize_version;
+use crate::index::{PublicKey, VersionEntry};
 use crate::install::{MODULE_LIMITS, extract_module_zip, sha256_hex};
 use crate::manifest::{self, FILE_NAME, Level, Manifest};
 use crate::project;
@@ -219,6 +222,8 @@ pub struct Locked {
     /// verrou est publié avec le jeu).
     pub source: String,
     pub sha256: String,
+    /// Clé de l'auteur qui a signé l'archive (`author.rs`) : la suivante doit être signée par la même.
+    pub author: Option<String>,
 }
 
 pub type Lock = BTreeMap<String, Locked>;
@@ -241,15 +246,21 @@ pub fn read_lock(project: &Path) -> Result<Lock, String> {
     let mut out = Lock::new();
     for e in entries {
         let get = |k: &str| e[k].as_str().map(str::to_string).ok_or_else(|| bad(&format!("an addon has no \"{k}\"")));
-        out.insert(get("name")?, Locked { version: get("version")?, source: get("source")?, sha256: get("sha256")? });
+        out.insert(get("name")?, Locked { version: get("version")?, source: get("source")?, sha256: get("sha256")?, author: e["author"].as_str().map(str::to_string) });
     }
     Ok(out)
 }
 
 /// Contenu d'`orosmo.lock`. `None` : aucun addon, pas de fichier.
 fn lock_text(lock: &Lock) -> Option<String> {
-    let addons: Vec<Value> =
-        lock.iter().map(|(n, l)| json!({"name": n, "version": l.version, "source": l.source, "sha256": l.sha256})).collect();
+    let entry = |(n, l): (&String, &Locked)| {
+        let mut e = json!({"name": n, "version": l.version, "source": l.source, "sha256": l.sha256});
+        if let Some(author) = &l.author {
+            e["author"] = json!(author);
+        }
+        e
+    };
+    let addons: Vec<Value> = lock.iter().map(entry).collect();
     (!lock.is_empty()).then(|| format!("{:#}\n", json!({"schema": LOCK_SCHEMA, "addons": addons})))
 }
 
@@ -385,6 +396,11 @@ pub struct Source {
     expected: Option<String>,
     /// Version annoncée par l'index d'un registre : l'archive doit donner celle-là.
     version: Option<Version>,
+    /// Clé de l'auteur annoncée par ce même index, et si le propriétaire du registre a vérifié cette version.
+    author: Option<PublicKey>,
+    verified: bool,
+    /// Dépendances annoncées par l'index : celles que l'outil a choisi d'installer avec.
+    needs: Vec<(String, VersionReq)>,
 }
 
 /// Adresse d'une archive : `https` seulement, et sans mot de passe, puisque le verrou qui la garde est publié avec le jeu.
@@ -407,21 +423,23 @@ impl Source {
     pub fn local(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         let name = path.canonicalize().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-        Source { content: Content::Path(path), origin: format!("local:{name}"), expected: None, version: None }
+        Source { content: Content::Path(path), origin: format!("local:{name}"), expected: None, version: None, author: None, verified: false, needs: Vec::new() }
     }
 
     fn of_engine(path: PathBuf) -> Self {
-        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string(), expected: None, version: None }
+        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string(), expected: None, version: None, author: None, verified: false, needs: Vec::new() }
     }
 
     fn url(url: &str, download: Download) -> Result<Self, String> {
         check_url(url)?;
-        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string(), expected: None, version: None })
+        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string(), expected: None, version: None, author: None, verified: false, needs: Vec::new() })
     }
 
-    /// Archive d'un registre (`resolve.rs`), déjà vérifiée avec l'index signé.
-    pub fn of_registry(bytes: Vec<u8>, origin: String, name: &str, version: &Version) -> Self {
-        Source { content: Content::Archive(bytes), origin, expected: Some(name.to_string()), version: Some(version.clone()) }
+    /// Archive d'un registre (`resolve.rs`), déjà vérifiée avec l'index signé. `listed` : ce que l'index annonce ; `verified` : le
+    /// propriétaire du registre a vérifié cette version lui-même.
+    pub fn of_registry(bytes: Vec<u8>, origin: String, name: &str, listed: &VersionEntry, verified: bool) -> Self {
+        let (version, author, needs) = (Some(listed.version.clone()), listed.author_key.clone(), listed.dependencies.clone());
+        Source { content: Content::Archive(bytes), origin, expected: Some(name.to_string()), version, author, verified, needs }
     }
 
     /// Module `name` livré avec le moteur `engine`, s'il existe.
@@ -436,6 +454,10 @@ impl Source {
             Content::Path(p) if p.is_file() => fs::read(p).map(|b| Some(sha256_hex(&b))).map_err(|e| format!("cannot read {}: {e}", p.display())),
             Content::Path(_) => Ok(None),
         }
+    }
+
+    pub fn is_of_engine(&self) -> bool {
+        self.origin == FROM_ENGINE
     }
 
     /// Archive prise à une adresse, que rien n'a vérifiée.
@@ -473,6 +495,7 @@ struct Staged {
     manifest: Manifest,
     dir: PathBuf,
     source: String,
+    author: Option<PublicKey>,
 }
 
 /// Dossier temporaire retiré quoi qu'il arrive.
@@ -508,7 +531,8 @@ fn stage(from: &Source, tmp: &Path, index: usize) -> Result<Staged, String> {
         let data = fs::read(root.join(&rel)).map_err(|e| format!("cannot read {}: {e}", root.join(&rel).display()))?;
         fs::write(&dest, data).map_err(failed)?;
     }
-    Ok(Staged { manifest, dir, source: from.origin.clone() })
+    let author = author::verify(&root, &manifest).map_err(|e| format!("{shown}: {}: {e}", author::FILE))?;
+    Ok(Staged { manifest, dir, source: from.origin.clone(), author })
 }
 
 /// Dossiers et fichiers échangés, avec ce qu'il faut pour revenir en arrière si la suite échoue : seulement par des renommages, qui
@@ -650,6 +674,14 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
             Ok(s) if source.version.as_ref().is_some_and(|v| *v != s.manifest.version) => {
                 broken.push(format!("{}: the archive holds the version {}, not the one its registry announces", s.manifest.name, s.manifest.version));
             }
+            // Un index qui n'annonce pas de clé ne dit rien de l'auteur : la clé de l'archive est retenue comme les autres.
+            Ok(s) if source.author.is_some() && s.author != source.author => {
+                broken.push(format!("{} {}: the archive is not signed by the author its registry announces", s.manifest.name, s.manifest.version));
+            }
+            // Un serveur piraté pourrait ajouter la sienne à un addon honnête : seul le manifeste, signé par l'auteur, fait foi.
+            Ok(s) if source.needs.iter().any(|n| !s.manifest.dependencies.contains(n)) => {
+                broken.push(format!("{} {}: its registry announces dependencies that the addon does not ask for", s.manifest.name, s.manifest.version));
+            }
             Ok(s) if staged.iter().any(|o| o.manifest.name == s.manifest.name) => broken.push(format!("\"{}\" is given twice", s.manifest.name)),
             Ok(s) => staged.push(s),
             Err(e) => broken.push(e),
@@ -662,6 +694,12 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
     let mut after = before.0.clone();
     for s in &staged {
         let m = &s.manifest;
+        let known = before.1.get(&m.name).and_then(|l| l.author.as_ref());
+        let verified = sources.iter().any(|x| x.verified && x.expected.as_ref() == Some(&m.name));
+        if let Some(known) = known && s.author.as_ref().map(PublicKey::to_text).as_ref() != Some(known) && !verified {
+            let now = s.author.as_ref().map_or("is not signed".to_string(), |k| format!("is signed by {}", k.to_text()));
+            refused.push(format!("{}: the version installed is signed by {known}, {} {now}: someone may have taken the place of its author", m.name, m.version));
+        }
         match &engine {
             Some(v) if !m.engine.matches(v) => refused.push(format!("{} {} needs the engine {}: this project uses {v}", m.name, m.version, m.engine)),
             Some(_) => {}
@@ -702,12 +740,16 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
         let (name, version) = (s.manifest.name.clone(), s.manifest.version.to_string());
         let count = module_files(&s.dir, &s.manifest)?.len();
         let sha256 = fingerprint(&s.dir)?;
+        // Vérifiée sans être signée : cette version passe, mais la suivante devra toujours être signée par l'auteur connu.
+        let verified = sources.iter().any(|x| x.verified && x.expected.as_ref() == Some(&name));
+        let kept = before.1.get(&name).filter(|_| verified).and_then(|l| l.author.clone());
+        let author = s.author.as_ref().map(PublicKey::to_text).or(kept);
         // Les mêmes fichiers : rien à écrire, donc rien à recompiler.
         let same = before.1.get(&name).is_some_and(|l| l.sha256 == sha256)
             && before.0.get(&name).is_some_and(|m| state(project, m, before.1) == Ok(State::Ok));
         if same {
             done.push(format!("{name} {version}: up to date"));
-            lock.insert(name, Locked { version, source: s.source.clone(), sha256 });
+            lock.insert(name, Locked { version, source: s.source.clone(), sha256, author });
             continue;
         }
         placed.push(s);
@@ -716,7 +758,7 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
             Some(old) => format!("{name} {} -> {version} in {ADDONS_DIR}/{name} ({count} files)", old.version),
             None => format!("{name} {version}: installed in {ADDONS_DIR}/{name} ({count} files)"),
         });
-        lock.insert(name, Locked { version, source: s.source.clone(), sha256 });
+        lock.insert(name, Locked { version, source: s.source.clone(), sha256, author });
     }
     commit(project, tmp, (&after, &lock), |swap| placed.iter().try_for_each(|s| swap.place(Some(&s.dir), &addons.join(&s.manifest.name))))?;
     Ok(done)
@@ -838,7 +880,8 @@ pub fn missing_packages(project: &Path) -> Result<Vec<String>, String> {
 
 /// Écrit l'archive du module `root` dans `out` : `orosmo-addon-<nom>-<version>.zip`, ses fichiers sous un dossier de tête. Mêmes
 /// fichiers, mêmes octets : l'empreinte publiée avec l'archive se vérifie. Rend son chemin, son empreinte et le nombre de fichiers.
-pub fn pack(root: &Path, out: &Path) -> Result<(PathBuf, String, usize), String> {
+/// Avec `key`, l'archive porte la signature de son auteur.
+pub fn pack(root: &Path, out: &Path, key: Option<&Ed25519KeyPair>) -> Result<(PathBuf, String, usize), String> {
     let m = read_module(root)?;
     // Sans sources, l'archive ne vaut que pour les plateformes de ses `.a` : une seule, son nom le dit.
     let mut platforms: Vec<&str> = m.libs.iter().map(|l| l.platform.as_str()).collect();
@@ -855,6 +898,10 @@ pub fn pack(root: &Path, out: &Path) -> Result<(PathBuf, String, usize), String>
         let data = fs::read(root.join(rel)).map_err(|e| format!("cannot read {}: {e}", root.join(rel).display()))?;
         zip.start_file(format!("{head}/{rel}"), options).map_err(|e| format!("{rel}: {e}"))?;
         std::io::Write::write_all(&mut zip, &data).map_err(|e| format!("{rel}: {e}"))?;
+    }
+    if let Some(key) = key {
+        zip.start_file(format!("{head}/{}", author::FILE), options).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut zip, author::sign(root, &m, key)?.as_bytes()).map_err(|e| e.to_string())?;
     }
     let bytes = zip.finish().map_err(|e| format!("cannot finish the archive: {e}"))?.into_inner();
     let path = out.join(format!("orosmo-addon-{head}{suffix}.zip"));
@@ -911,7 +958,7 @@ pub fn sync(project: &Path) -> Result<Vec<String>, String> {
     for (name, m) in &set {
         let sha256 = fingerprint(&addons_dir(project).join(name))?;
         let source = old.get(name).map_or_else(|| "local:".to_string() + name, |l| l.source.clone());
-        let new = Locked { version: m.version.to_string(), source, sha256 };
+        let new = Locked { version: m.version.to_string(), source, sha256, author: old.get(name).and_then(|l| l.author.clone()) };
         match old.get(name) {
             None => changes.push(format!("{name} {}: added", m.version)),
             Some(l) if *l != new => changes.push(format!("{name} {}: updated", m.version)),
@@ -1122,7 +1169,7 @@ pub mod tests {
         let tmp = temporary(&project).unwrap();
         fs::create_dir_all(project.join(LOCK_NAME).join("full")).unwrap();
         let staged = stage(&Source::local(&wind), &tmp.0, 0).unwrap();
-        let lock = Lock::from([("wind".to_string(), Locked { version: "1.0.0".into(), source: "local:wind".into(), sha256: String::new() })]);
+        let lock = Lock::from([("wind".to_string(), Locked { version: "1.0.0".into(), source: "local:wind".into(), sha256: String::new(), author: None })]);
         let fog = project.join("addons/fog");
         let e = commit(&project, tmp, (&before, &lock), |swap| {
             swap.place(Some(&staged.dir), &project.join("addons/wind"))?;
@@ -1361,9 +1408,9 @@ pub mod tests {
         let root = temp_dir("addons-pack");
         let project = game(&root);
         let fog = module(&root, "fog", "1.0.0", "");
-        let (path, sha256, files) = pack(&fog, &root.join("dist")).unwrap();
+        let (path, sha256, files) = pack(&fog, &root.join("dist"), None).unwrap();
         assert_eq!((path.file_name().unwrap().to_str(), files), (Some("orosmo-addon-fog-1.0.0.zip"), 3));
-        assert_eq!(pack(&fog, &root.join("again")).unwrap().1, sha256);
+        assert_eq!(pack(&fog, &root.join("again"), None).unwrap().1, sha256);
         assert_eq!(sha256_hex(&fs::read(&path).unwrap()), sha256);
         add_local(&project, std::slice::from_ref(&fog), PLATFORM, false).unwrap();
         let from_folder = read_lock(&project).unwrap()["fog"].sha256.clone();
@@ -1375,8 +1422,8 @@ pub mod tests {
         write(&closed, "lib/a.a", "!<arch>");
         write(&closed, FILE_NAME, r#"{"schema": 1, "name": "closed", "version": "2.0.0", "engine": "=0.11.0", "libs": [
             {"platform": "linux-x64", "build": "release", "files": ["lib/a.a"]}, {"platform": "linux-x64", "build": "debug", "files": ["lib/a.a"]}]}"#);
-        assert!(pack(&closed, &root).unwrap().0.ends_with("orosmo-addon-closed-2.0.0-linux-x64.zip"));
-        assert!(pack(&root, &root).unwrap_err().contains("not a valid module"));
+        assert!(pack(&closed, &root, None).unwrap().0.ends_with("orosmo-addon-closed-2.0.0-linux-x64.zip"));
+        assert!(pack(&root, &root, None).unwrap_err().contains("not a valid module"));
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1385,7 +1432,7 @@ pub mod tests {
         let root = temp_dir("addons-url");
         let project = game(&root);
         let url = "https://example.org/fog/latest.zip";
-        let archive = |version: &str| fs::read(pack(&module(&root, "fog", version, ""), &root.join("dist")).unwrap().0).unwrap();
+        let archive = |version: &str| fs::read(pack(&module(&root, "fog", version, ""), &root.join("dist"), None).unwrap().0).unwrap();
         let (first, second) = (archive("1.0.0"), archive("1.1.0"));
         let serve = |bytes: &Vec<u8>| {
             let bytes = bytes.clone();
@@ -1408,7 +1455,7 @@ pub mod tests {
         assert_eq!(versions(&project), ["fog 1.1.0"]);
         assert!(update(&project, &["rain".to_string()], None, PLATFORM, false, &no_network, &no_registry).unwrap_err().contains("no addon \"rain\""));
         // L'adresse donne maintenant un autre module : rien n'est installé à sa place (revue de #225).
-        let rain = fs::read(pack(&module(&root, "rain", "2.0.0", ""), &root.join("dist")).unwrap().0).unwrap();
+        let rain = fs::read(pack(&module(&root, "rain", "2.0.0", ""), &root.join("dist"), None).unwrap().0).unwrap();
         let e = update(&project, &["fog".to_string()], None, PLATFORM, true, &serve(&rain), &no_registry).unwrap_err();
         assert!(e.contains(url) && e.contains("now gives the module \"rain\", not \"fog\""), "{e}");
         assert_eq!(versions(&project), ["fog 1.1.0"]);

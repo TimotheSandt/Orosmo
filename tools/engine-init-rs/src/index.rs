@@ -18,6 +18,9 @@ use crate::manifest::{self, PLATFORMS, Problem, Problems};
 
 pub const INDEX_FILE: &str = "index.json";
 pub const SIGNATURE_FILE: &str = "index.json.sig";
+/// Liste de confiance (facultative) : ce que le propriétaire du registre a vérifié lui-même, et la clé qui signe l'index à sa place.
+pub const TRUST_FILE: &str = "trust.json";
+pub const TRUST_SIGNATURE_FILE: &str = "trust.json.sig";
 /// Version du format. Augmentée seulement si un ancien outil lirait le nouveau format de travers.
 pub const SCHEMA: u64 = 1;
 
@@ -28,7 +31,8 @@ pub const MAX_ARCHIVE: u64 = 256 << 20;
 
 const KEYS: [&str; 6] = ["schema", "name", "serial", "updated", "moved_to", "addons"];
 const ADDON_KEYS: [&str; 7] = ["title", "description", "license", "homepage", "thumbnail", "authors", "versions"];
-const VERSION_KEYS: [&str; 6] = ["version", "engine", "archives", "dependencies", "vcpkg", "yanked"];
+const TRUST_KEYS: [&str; 7] = ["schema", "serial", "updated", "index_key", "moved_to", "verified", "trusted_authors"];
+const VERSION_KEYS: [&str; 7] = ["version", "engine", "archives", "dependencies", "vcpkg", "yanked", "author_key"];
 const ARCHIVE_KEYS: [&str; 4] = ["platform", "url", "size", "sha256"];
 
 // ── Clé publique et signature ─────────────────────────────────────────────────
@@ -48,30 +52,29 @@ impl PublicKey {
         format!("ed25519:{}", hex_encode(&self.0))
     }
 
-    #[cfg(test)]
     pub fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }
 }
 
-fn hex_encode(bytes: &[u8]) -> String {
+pub fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn hex_decode(text: &str) -> Option<Vec<u8>> {
+pub fn hex_decode(text: &str) -> Option<Vec<u8>> {
     if text.len() % 2 != 0 || !text.is_ascii() {
         return None;
     }
     (0..text.len()).step_by(2).map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok()).collect()
 }
 
-/// `signature` : le contenu de `index.json.sig`, 128 chiffres hexadécimaux (un retour à la ligne final est permis).
-pub fn verify_signature(index: &[u8], signature: &[u8], key: &PublicKey) -> Result<(), String> {
-    let text = std::str::from_utf8(signature).map_err(|_| format!("{SIGNATURE_FILE} is not text"))?;
-    let bytes = hex_decode(text.trim()).filter(|b| b.len() == 64).ok_or_else(|| format!("{SIGNATURE_FILE}: expected 128 hexadecimal digits"))?;
+/// `signature` : le contenu de `<file>.sig`, 128 chiffres hexadécimaux (un retour à la ligne final est permis).
+pub fn verify_signature(file: &str, content: &[u8], signature: &[u8], key: &PublicKey) -> Result<(), String> {
+    let text = std::str::from_utf8(signature).map_err(|_| format!("{file}.sig is not text"))?;
+    let bytes = hex_decode(text.trim()).filter(|b| b.len() == 64).ok_or_else(|| format!("{file}.sig: expected 128 hexadecimal digits"))?;
     UnparsedPublicKey::new(&signature::ED25519, &key.0)
-        .verify(index, &bytes)
-        .map_err(|_| format!("the signature of {INDEX_FILE} does not match the key of this registry: the index was changed, or it is not this registry's"))
+        .verify(content, &bytes)
+        .map_err(|_| format!("the signature of {file} does not match the key of this registry: it was changed, or it is not this registry's"))
 }
 
 // ── Index ─────────────────────────────────────────────────────────────────────
@@ -108,6 +111,8 @@ pub struct VersionEntry {
     pub vcpkg: Vec<String>,
     /// Retirée : jamais choisie d'elle-même (MOD-06).
     pub yanked: bool,
+    /// Clé de l'auteur qui a signé l'archive (`author.rs`), vérifiée quand elle est reçue.
+    pub author_key: Option<PublicKey>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,6 +205,111 @@ pub fn parse(source: &str) -> Result<Index, Vec<Problem>> {
         None => p.error("addons", "missing"),
     }
     if p.0.is_empty() { Ok(Index { name, serial, updated, moved_to, addons }) } else { Err(p.0) }
+}
+
+/// Liste de confiance, signée par la clé du registre, qui reste hors du serveur. Avec `index_key`, l'index est signé par cette autre clé,
+/// celle du serveur : un pirate du serveur peut alors publier un addon, mais ni le dire vérifié, ni annoncer une autre adresse.
+#[derive(Debug, Clone, Default)]
+pub struct Trust {
+    pub serial: u64,
+    pub index_key: Option<PublicKey>,
+    pub moved_to: Option<String>,
+    /// Addon, version : empreintes des archives vérifiées.
+    pub verified: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+    /// Nom et clé : c'est la clé qui compte, un pirate du serveur ne l'a pas.
+    pub trusted_authors: Vec<(String, PublicKey)>,
+}
+
+/// Ce que le propriétaire du registre dit d'une archive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Level {
+    /// Cette version a été vérifiée.
+    Verified,
+    /// Son auteur est de confiance ; cette version n'a pas été vérifiée.
+    TrustedAuthor,
+    Unchecked,
+}
+
+impl Level {
+    pub fn text(self) -> &'static str {
+        match self {
+            Level::Verified => "verified",
+            Level::TrustedAuthor => "trusted author",
+            Level::Unchecked => "not verified",
+        }
+    }
+}
+
+impl Trust {
+    pub fn level(&self, name: &str, version: &VersionEntry, archive: &ArchiveEntry) -> Level {
+        if self.verified.get(name).and_then(|v| v.get(&version.version.to_string())).is_some_and(|list| list.contains(&archive.sha256)) {
+            Level::Verified
+        } else if self.trusted_authors.iter().any(|(_, key)| version.author_key.as_ref() == Some(key)) {
+            Level::TrustedAuthor
+        } else {
+            Level::Unchecked
+        }
+    }
+}
+
+/// Lit `trust.json`. Aussi strict que l'index, mais s'arrête à la première erreur : le fichier est écrit par un programme.
+pub fn parse_trust(source: &str) -> Result<Trust, String> {
+    let bad = |e: String| format!("{TRUST_FILE} is not valid: {e}");
+    let Value::Object(o) = serde_json::from_str::<Value>(source).map_err(|e| bad(format!("not valid JSON: {e}")))? else {
+        return Err(bad("expected an object".to_string()));
+    };
+    match o.get("schema").and_then(Value::as_u64) {
+        Some(SCHEMA) => {}
+        Some(v) if v > SCHEMA => return Err(format!("{TRUST_FILE} is newer than this tool understands: run `orosmo self-update`")),
+        _ => return Err(bad(format!("schema: expected {SCHEMA}"))),
+    }
+    let mut p = Problems::default();
+    unknown_keys(&o, &TRUST_KEYS, "", &mut p);
+    let updated = text(&o, "updated", true, &mut p);
+    if !updated.is_empty() && !is_timestamp(&updated) {
+        p.error("updated", format!("\"{updated}\": expected a date and time like 2026-12-29T12:00:00Z"));
+    }
+    let serial = o.get("serial").and_then(Value::as_u64).filter(|s| *s >= 1);
+    if serial.is_none() {
+        p.error("serial", "expected a whole number, 1 or more");
+    }
+    let index_key = text(&o, "index_key", false, &mut p);
+    let index_key = (!index_key.is_empty()).then(|| PublicKey::parse(&index_key).map_err(|e| p.error("index_key", e)).ok()).flatten();
+    let moved_to = text(&o, "moved_to", false, &mut p);
+    let moved_to = (!moved_to.is_empty()).then(|| base_address(&moved_to).map_err(|e| p.error("moved_to", e)).ok()).flatten();
+    let mut trusted_authors = Vec::new();
+    match o.get("trusted_authors") {
+        None => {}
+        Some(Value::Object(authors)) => {
+            for (name, key) in authors {
+                match PublicKey::parse(key.as_str().unwrap_or("")) {
+                    Ok(key) => trusted_authors.push((name.clone(), key)),
+                    Err(e) => p.error(format!("trusted_authors.{name}"), e),
+                }
+            }
+        }
+        Some(_) => p.error("trusted_authors", "expected an object"),
+    }
+    let mut verified: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
+    match o.get("verified") {
+        None => {}
+        Some(Value::Object(addons)) => {
+            for (name, versions) in addons {
+                let at = format!("verified.{name}");
+                let Value::Object(versions) = versions else {
+                    p.error(at, "expected an object");
+                    continue;
+                };
+                let list = versions.keys().map(|v| (v.clone(), strings(versions, v, &format!("{at}.{v}"), &mut p))).collect();
+                verified.insert(name.clone(), list);
+            }
+        }
+        Some(_) => p.error("verified", "expected an object"),
+    }
+    match serial {
+        Some(serial) if p.0.is_empty() => Ok(Trust { serial, index_key, moved_to, verified, trusted_authors }),
+        _ => Err(format!("{TRUST_FILE} is not valid:\n{}", describe(TRUST_FILE, &p.0))),
+    }
 }
 
 fn addon(value: &Value, at: &str, p: &mut Problems) -> Option<AddonEntry> {
@@ -328,7 +438,15 @@ fn version(value: &Value, at: &str, p: &mut Problems) -> Option<VersionEntry> {
             false
         }
     };
-    Some(VersionEntry { version: number?, engine: engine?, archives, dependencies, vcpkg, yanked })
+    let author_key = match o.get("author_key") {
+        None => None,
+        Some(Value::String(k)) => PublicKey::parse(k).map_err(|e| p.error(place("author_key"), e)).ok(),
+        Some(v) => {
+            p.error(place("author_key"), format!("expected a string, found {}", manifest::kind(v)));
+            None
+        }
+    };
+    Some(VersionEntry { version: number?, engine: engine?, archives, dependencies, vcpkg, yanked, author_key })
 }
 
 fn archive(value: &Value, at: &str, p: &mut Problems) -> Option<ArchiveEntry> {
@@ -520,9 +638,26 @@ pub fn fetch(address: &str, relative: &str, max: u64) -> Result<Vec<u8>, String>
 }
 
 fn fetch_url(url: &str, max: u64) -> Result<Vec<u8>, String> {
-    let answer = crate::http_agent().get(url).set("User-Agent", &format!("{}/{}", crate::ENGINE_NAME, crate::ENGINE_VERSION)).call();
-    let response = answer.map_err(|e| format!("download of {url} failed: {e}"))?;
+    let response = get(url).map_err(|e| format!("download of {url} failed: {e}"))?;
     read_limited(response.into_reader(), max, url)
+}
+
+/// Comme `fetch`, mais un fichier que le registre n'a pas n'est pas une erreur. Une panne en est une : l'absence doit être sûre.
+fn fetch_optional(address: &str, relative: &str, max: u64) -> Result<Option<Vec<u8>>, String> {
+    if !is_https(address) {
+        return if Path::new(address).join(relative).exists() { fetch(address, relative, max).map(Some) } else { Ok(None) };
+    }
+    let url = format!("{}/{relative}", address.trim_end_matches('/'));
+    match get(&url) {
+        Ok(response) => read_limited(response.into_reader(), max, &url).map(Some),
+        // 403 : ce que répond un stockage de fichiers (S3) pour un fichier absent, quand il ne laisse pas lister.
+        Err(e) if matches!(*e, ureq::Error::Status(403 | 404, _)) => Ok(None),
+        Err(e) => Err(format!("download of {url} failed: {e}")),
+    }
+}
+
+fn get(url: &str) -> Result<ureq::Response, Box<ureq::Error>> {
+    crate::http_agent().get(url).set("User-Agent", &format!("{}/{}", crate::ENGINE_NAME, crate::ENGINE_VERSION)).call().map_err(Box::new)
 }
 
 /// L'archive d'une version, avec les vérifications de `verify_archive`. Un `url` absolu est lu tel quel ; un chemin, sous la première
@@ -545,19 +680,29 @@ pub fn fetch_archive(bases: &[String], entry: &ArchiveEntry) -> Result<Vec<u8>, 
 pub struct Loaded {
     pub index: Index,
     pub signed: bool,
+    pub trust: Option<Trust>,
 }
 
 /// Lit l'index d'un registre. Avec une clé, la signature est vérifiée avant tout. Sans clé (registre déclaré sans signature), rien ne prouve
-/// que l'index est celui de son auteur : `signed` est faux et l'appelant le dit.
+/// que l'index est celui de son auteur : `signed` est faux et l'appelant le dit. Une liste de confiance est lue d'abord : elle dit quelle clé
+/// signe l'index, et elle seule peut annoncer un changement d'adresse.
 pub fn load(address: &str, key: Option<&PublicKey>) -> Result<Loaded, String> {
     let raw = fetch(address, INDEX_FILE, MAX_INDEX)?;
+    let mut trust = None;
     if let Some(key) = key {
+        if let Some(raw) = fetch_optional(address, TRUST_FILE, MAX_INDEX)? {
+            verify_signature(TRUST_FILE, &raw, &fetch(address, TRUST_SIGNATURE_FILE, MAX_SIGNATURE)?, key)?;
+            trust = Some(parse_trust(&String::from_utf8(raw).map_err(|_| format!("{TRUST_FILE} is not UTF-8 text"))?)?);
+        }
         let signature = fetch(address, SIGNATURE_FILE, MAX_SIGNATURE)?;
-        verify_signature(&raw, &signature, key)?;
+        verify_signature(INDEX_FILE, &raw, &signature, trust.as_ref().and_then(|t| t.index_key.as_ref()).unwrap_or(key))?;
     }
     let source = String::from_utf8(raw).map_err(|_| format!("{INDEX_FILE} is not UTF-8 text"))?;
-    let index = parse(&source).map_err(|problems| format!("{INDEX_FILE} is not valid:\n{}", describe(INDEX_FILE, &problems)))?;
-    Ok(Loaded { index, signed: key.is_some() })
+    let mut index = parse(&source).map_err(|problems| format!("{INDEX_FILE} is not valid:\n{}", describe(INDEX_FILE, &problems)))?;
+    if let Some(t) = &trust {
+        index.moved_to = t.moved_to.clone();
+    }
+    Ok(Loaded { index, signed: key.is_some(), trust })
 }
 
 #[cfg(test)]
@@ -714,15 +859,15 @@ pub mod tests {
         }
         let index = index_text(3);
         let signature = sign(&pair, index.as_bytes());
-        assert!(verify_signature(index.as_bytes(), signature.as_bytes(), &key).is_ok());
-        assert!(verify_signature(index.as_bytes(), format!("{signature}\n").as_bytes(), &key).is_ok(), "retour à la ligne final");
+        assert!(verify_signature(INDEX_FILE, index.as_bytes(), signature.as_bytes(), &key).is_ok());
+        assert!(verify_signature(INDEX_FILE, index.as_bytes(), format!("{signature}\n").as_bytes(), &key).is_ok(), "retour à la ligne final");
         // Un seul octet changé, une autre clé, une signature tronquée ou qui n'est pas de l'hexadécimal : tout est refusé.
         let altered = index.replacen("\"serial\": 3", "\"serial\": 4", 1);
-        assert!(verify_signature(altered.as_bytes(), signature.as_bytes(), &key).unwrap_err().contains("does not match"));
-        assert!(verify_signature(index.as_bytes(), signature.as_bytes(), &public_key(&key_pair(2))).is_err());
-        assert!(verify_signature(index.as_bytes(), &signature.as_bytes()[..100], &key).unwrap_err().contains("128 hexadecimal"));
-        assert!(verify_signature(index.as_bytes(), "not hexadecimal".as_bytes(), &key).is_err());
-        assert!(verify_signature(index.as_bytes(), &[0xff, 0xfe], &key).is_err());
+        assert!(verify_signature(INDEX_FILE, altered.as_bytes(), signature.as_bytes(), &key).unwrap_err().contains("does not match"));
+        assert!(verify_signature(INDEX_FILE, index.as_bytes(), signature.as_bytes(), &public_key(&key_pair(2))).is_err());
+        assert!(verify_signature(INDEX_FILE, index.as_bytes(), &signature.as_bytes()[..100], &key).unwrap_err().contains("128 hexadecimal"));
+        assert!(verify_signature(INDEX_FILE, index.as_bytes(), "not hexadecimal".as_bytes(), &key).is_err());
+        assert!(verify_signature(INDEX_FILE, index.as_bytes(), &[0xff, 0xfe], &key).is_err());
     }
 
     #[test]

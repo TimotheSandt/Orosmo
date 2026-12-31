@@ -26,6 +26,31 @@ orosmo addon add film-grain --registry https://addons.example.org --key ed25519:
 - **`orosmo.lock`** garde la provenance : `registry:official`, ou `registry:<adresse>`. `orosmo addon update` y reprend la plus haute version. Un registre
   donné pour une seule commande doit être ajouté (`registry add`) avant un `update`.
 
+## Ce que valent un registre et un auteur
+
+**Un addon est du code qui tourne avec tous les droits du jeu : il faut avoir confiance.** L'outil le rappelle à chaque installation et dit ce qu'il sait :
+
+| Mention | Ce qu'elle veut dire |
+| --- | --- |
+| `verified` | le propriétaire du registre a vérifié **cette version** |
+| `trusted author` | il fait confiance à son auteur ; cette version-là n'a pas été vérifiée. `search` et `info` croient la clé annoncée par l'index ; l'installation contrôle la signature et refuse une fausse |
+| rien (`not verified`) | publiée sans que personne l'ait regardée : un avertissement le dit à l'installation |
+
+Un registre sans `trust.json` n'en dit rien. Les mentions sont aussi dans `search`, `info` et leur `--json` (`trust`).
+
+**Clé d'un auteur** (facultative, sauf pour être de confiance) :
+
+```bash
+orosmo addon key new      # une fois : écrit $OROSMO_HOME/author.key (secrète, à sauvegarder) et montre la clé publique
+orosmo addon pack fog     # l'archive porte alors votre signature (--no-signature : non)
+```
+
+- La signature (`signature.json`, dans l'archive) couvre le nom, la version et chaque fichier. Une archive changée ensuite est refusée.
+- L'outil garde la clé dans `orosmo.lock` à la première installation. La version suivante doit être signée **par la même** : sinon elle est refusée, même
+  si le registre est piraté. Exceptions : `--force`, ou une version vérifiée par le propriétaire du registre (un auteur qui a perdu sa clé).
+- Les dépendances annoncées par l'index doivent être dans le `module.json` signé : un serveur piraté ne peut pas en ajouter une à un addon honnête.
+- À la première installation, rien ne dit qui est derrière une clé, sauf si le registre la connaît (`trusted author`).
+
 ## Changer de domaine
 
 Le registre annonce sa nouvelle adresse dans l'index, avec `"moved_to": "https://nouveau.example.org"`. L'annonce est signée comme le reste : celui
@@ -50,6 +75,8 @@ Un dossier, ou une adresse `https://`, avec :
 ```
 index.json          la liste des addons
 index.json.sig      sa signature : 128 chiffres hexadécimaux
+trust.json          facultatif : ce que le propriétaire du registre a vérifié
+trust.json.sig      sa signature
 archives/…          les archives (ou ailleurs, à une adresse https://)
 ```
 
@@ -92,7 +119,7 @@ Aucun serveur particulier : tout hébergement de fichiers convient.
 | `name` | oui | nom que le registre se donne, mêmes règles que celui d'un module |
 | `serial` | oui | entier à partir de 1, **augmenté à chaque publication** |
 | `updated` | oui | date et heure UTC, `AAAA-MM-JJThh:mm:ssZ` |
-| `moved_to` | non | nouvelle adresse du registre, `https://…` ([Changer de domaine](#changer-de-domaine)) |
+| `moved_to` | non | nouvelle adresse du registre, `https://…` ([Changer de domaine](#changer-de-domaine)). Ignorée quand il y a un `trust.json`, qui l'annonce à sa place |
 | `addons.<nom>` | oui | fiche (`title`, `description`, `license`, `authors`, `homepage`, `thumbnail`, facultatifs) et `versions` (une au moins) |
 | `version`, `engine` | oui | comme dans `module.json` |
 | `archives` | oui | une pour toutes les plateformes, et/ou une par `platform` (`linux-x64`…), qui l'emporte |
@@ -100,8 +127,41 @@ Aucun serveur particulier : tout hébergement de fichiers convient.
 | `size`, `sha256` | oui | taille en octets (256 Mio au plus) et empreinte en minuscules |
 | `dependencies`, `vcpkg` | non | comme dans `module.json` |
 | `yanked` | non | `true` : version retirée |
+| `author_key` | non | clé de l'auteur qui a signé l'archive, `ed25519:…` ; une archive signée par une autre, ou par personne, est refusée |
 
 Une clé inconnue est une erreur. Toutes les erreurs sont données d'un coup, avec leur place.
+
+## `trust.json` : publier sans le propriétaire
+
+Pour qu'un site publie tout seul, son serveur doit signer l'index. Un pirate du serveur aurait alors cette clé. Il y en a donc **deux** :
+
+- la **clé du registre**, que les utilisateurs connaissent (`--key`), reste hors du serveur et signe `trust.json` ;
+- la **clé du serveur**, donnée par `trust.json`, signe `index.json` à chaque publication.
+
+```json
+{
+  "schema": 1,
+  "serial": 7,
+  "updated": "2026-12-30T12:00:00Z",
+  "index_key": "ed25519:9c01…",
+  "verified": { "fog": { "1.0.0": ["03f404…"] } },
+  "trusted_authors": { "ada": "ed25519:77ab…" }
+}
+```
+
+| Clé | Obligatoire | Valeur |
+| --- | --- | --- |
+| `schema`, `serial`, `updated` | oui | comme dans l'index ; ce `serial` a son propre compte |
+| `index_key` | non | clé qui signe `index.json` ; absente : la clé du registre |
+| `moved_to` | non | nouvelle adresse du registre |
+| `verified` | non | par addon et par version, les empreintes SHA-256 des archives vérifiées |
+| `trusted_authors` | non | nom et clé des auteurs de confiance ; c'est la clé qui est comparée |
+
+**Ce qu'un pirate du serveur peut faire** : publier un addon sans mention, retirer ou cacher une version. **Ce qu'il ne peut pas** : écrire `verified`,
+faire installer un addon comme venant d'un auteur de confiance, envoyer les utilisateurs à une autre adresse, mettre à jour un addon signé par son auteur. Pour le chasser : une nouvelle clé du serveur
+dans un `trust.json` plus récent ; la série de l'index repart alors, quel que soit le numéro qu'il avait donné.
+
+Un registre qui a eu un `trust.json` doit toujours le servir : l'outil refuse son absence.
 
 ## Signature
 
@@ -143,5 +203,5 @@ orosmo registry add official              # remet le registre officiel s'il a é
 
 **La signature dit d'où vient un addon, pas qu'il est sûr.** Son code tourne dans le jeu avec tous ses droits. Limites : `docs/GAPS.md`, G1520 à G1522.
 
-Code : `tools/engine-init-rs/src/index.rs` (format, vérifications), `registry.rs` (registres, changement de domaine) et `resolve.rs` (choix des versions, `search`, `info`). Tests :
+Code : `tools/engine-init-rs/src/index.rs` (format, vérifications), `registry.rs` (registres, changement de domaine), `resolve.rs` (choix des versions, `search`, `info`) et `author.rs` (clé d'un auteur). Tests :
 `cargo test --manifest-path tools/Cargo.toml -p orosmo`.

@@ -164,7 +164,8 @@ orosmo addon pack fog -o dist   # dist/orosmo-addon-fog-1.0.0.zip, et son emprei
 
 L'archive contient les fichiers du module sous un dossier de tête, et marche sur toutes les plateformes. Un module sans sources, qui n'a
 d'archives `.a` que pour une plateforme, la porte dans son nom (`-linux-x64`). Les mêmes fichiers donnent toujours les mêmes octets :
-l'empreinte publiée avec l'archive se vérifie. Un module fautif n'est pas empaqueté.
+l'empreinte publiée avec l'archive se vérifie. Un module fautif n'est pas empaqueté. Si vous avez une clé d'auteur (`orosmo addon key new`), l'archive
+est signée : `docs/ADDON_REGISTRY.md`.
 
 ## Modules livrés avec le moteur
 
