@@ -7,9 +7,12 @@ use semver::Version;
 use serde_json::json;
 
 use crate::addon_set::{self, Source, State};
+use crate::index;
 use crate::manifest::{self, FILE_NAME, Level, Manifest, Problem};
+use crate::registry;
+use crate::resolve::{self, Choice, Request, Target};
 
-const USAGE: &str = "usage: orosmo addon add <folder|zip|https address|name>... | update [name...] | list | remove <name> | sync [-C project] | check [dir] | pack [dir]";
+const USAGE: &str = "usage: orosmo addon add <name[@version]|folder|zip|https address>... [--registry <name|address>] | search [words] | info <name> | update [name...] | list | remove <name> | sync [-C project] | check [dir] | pack [dir]";
 
 pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Result<i32, String> {
     let Some((command, rest)) = args.split_first() else { return Err(USAGE.to_string()) };
@@ -25,8 +28,22 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
     let available = crate::take_flag(&mut args, "--available");
     let expected = crate::take_value(&mut args, "--sha256", "the fingerprint of the archive")?;
     let dir = crate::take_value(&mut args, "-C", "a project directory")?.unwrap_or_else(|| ".".to_string());
+    let choice = Choice {
+        registry: crate::take_value(&mut args, "--registry", "the name of a registry, or its https:// address")?,
+        key: crate::take_value(&mut args, "--key", "a key like ed25519:<64 hexadecimal digits>")?,
+        unsigned: crate::take_flag(&mut args, "--no-signature"),
+    };
     let project = Path::new(&dir);
     crate::reject_unknown_options(&args, "addon")?;
+    if ["search", "info"].contains(&command.as_str()) {
+        if force || available || expected.is_some() {
+            return Err(format!("this option does not apply to addon {command}"));
+        }
+        return look(command, &args, &choice, project, engine_version, platform, json_mode);
+    }
+    if !choice.is_empty() && command != "add" {
+        return Err(format!("this option does not apply to addon {command}"));
+    }
     if !["add", "update", "list", "remove", "sync"].contains(&command.as_str()) {
         return Err(format!("unknown addon command: {command}\n{USAGE}"));
     }
@@ -39,7 +56,7 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
     match (command.as_str(), args.as_slice()) {
         ("add", sources) if !sources.is_empty() => {
             let engine = crate::project_engine_dir(project);
-            let sources = sources.iter().map(|s| Source::from_argument(s, engine.as_deref(), &crate::download_module)).collect::<Result<Vec<_>, _>>()?;
+            let sources = gather(project, sources, &choice, engine.as_deref(), platform)?;
             check_sha256(&sources, expected.as_deref())?;
             addon_set::add(project, &sources, platform, force)?.iter().for_each(|l| println!("{l}"));
             // Makefile d'un projet créé avant les addons : rien ne serait compilé, sans un mot.
@@ -50,7 +67,7 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
         }
         ("update", names) => {
             let engine = crate::project_engine_dir(project);
-            let lines = addon_set::update(project, names, engine.as_deref(), platform, force, &crate::download_module)?;
+            let lines = addon_set::update(project, names, engine.as_deref(), platform, force, &crate::download_module, &|listed| from_registries(project, listed, engine.as_deref(), platform))?;
             lines.iter().for_each(|l| println!("{l}"));
             if lines.is_empty() {
                 println!("no addon to update");
@@ -71,6 +88,71 @@ pub fn cmd_addon(args: &[String], engine_version: &str, platform: &str) -> Resul
         _ => return Err(USAGE.to_string()),
     }
     Ok(0)
+}
+
+/// `addon search` et `addon info`, dans un projet ou non : sans projet, c'est le moteur de l'outil qui compte.
+fn look(command: &str, args: &[String], choice: &Choice, project: &Path, engine_version: &str, platform: &str, json_mode: bool) -> Result<i32, String> {
+    let request = match (command, args) {
+        ("search", _) => None,
+        (_, [name]) => Some(Request::parse(name)?),
+        _ => return Err(USAGE.to_string()),
+    };
+    let engine = addon_set::project_engine(project).or_else(|| Version::parse(engine_version).ok());
+    let target = Target { engine: engine.as_ref(), platform };
+    let catalog = resolve::open_registries(&crate::orosmo_home()?, choice, registry::now(), &index::load)?;
+    catalog.failed.iter().for_each(|(name, e)| eprintln!("warning: registry {name} could not be read: {e}"));
+    print!("{}", match &request {
+        Some(r) => resolve::info(&catalog, r, &target, json_mode)?,
+        None => resolve::search(&catalog, args, &target, json_mode),
+    });
+    Ok(i32::from(catalog.opened.is_empty()))
+}
+
+/// Les modules demandés à `addon add`. Un dossier, une archive ou une adresse d'abord, puis un module du moteur (sans réseau), puis les
+/// registres. `nom@version`, `registre/nom` et `--registry` vont droit aux registres.
+fn gather(project: &Path, arguments: &[String], choice: &Choice, engine: Option<&Path>, platform: &str) -> Result<Vec<Source>, String> {
+    let (mut sources, mut requests) = (Vec::new(), Vec::<Request>::new());
+    for argument in arguments {
+        let request = if argument.contains("://") || (choice.is_empty() && Path::new(argument).exists()) { None } else { Request::parse(argument).ok() };
+        let Some(request) = request else {
+            sources.push(Source::from_argument(argument, engine, &crate::download_module)?);
+            continue;
+        };
+        let plain = request.registry.is_none() && request.version.is_none() && choice.is_empty();
+        match engine.filter(|dir| plain && dir.join(addon_set::ENGINE_MODULES).join(&request.name).join(FILE_NAME).is_file()) {
+            Some(dir) => sources.push(Source::engine_module(dir, &request.name)),
+            None if requests.iter().any(|r| r.name == request.name) => return Err(format!("\"{}\" is given twice", request.name)),
+            None => requests.push(request),
+        }
+    }
+    if !requests.is_empty() {
+        let home = crate::orosmo_home()?;
+        let names = || requests.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", ");
+        let catalog = resolve::open_registries(&home, choice, registry::now(), &index::load).map_err(|e| {
+            let known: Vec<String> = engine.map(addon_set::engine_modules).unwrap_or_default().into_keys().collect();
+            let modules = if known.is_empty() { String::new() } else { format!("; modules of the engine: {}", known.join(", ")) };
+            format!("{}: no such folder, archive or module of the engine, and {e}{modules}", names())
+        })?;
+        let (found, lines) = resolve::install(project, &catalog, &requests, engine, platform)?;
+        lines.iter().for_each(|l| println!("{l}"));
+        sources.extend(found);
+    }
+    Ok(sources)
+}
+
+/// `addon update` : les addons (nom, provenance) venus d'un registre, repris au même.
+fn from_registries(project: &Path, listed: &[(String, String)], engine: Option<&Path>, platform: &str) -> Result<(Vec<Source>, Vec<String>), String> {
+    let home = crate::orosmo_home()?;
+    // Ouverts d'abord : l'un d'eux peut annoncer l'adresse, encore inconnue ici, que le verrou d'un collègue nomme.
+    let catalog = resolve::open_registries(&home, &Choice::default(), registry::now(), &index::load);
+    let mut known: Vec<registry::Registry> = catalog.iter().flat_map(|c| &c.opened).map(|o| o.registry.clone()).collect();
+    known.extend(registry::load_config(&home)?.registries);
+    let mut requests = Vec::new();
+    for (name, origin) in listed {
+        let registry = resolve::registry_of(origin, &known).map_err(|e| format!("{name}: {e}"))?;
+        requests.push(Request { registry: Some(registry), ..Request::parse(name)? });
+    }
+    resolve::install(project, &catalog?, &requests, engine, platform)
 }
 
 /// Empreinte donnée par l'auteur du module (`--sha256`) comparée à celle de l'archive ; montrée pour un téléchargement, à noter pour la

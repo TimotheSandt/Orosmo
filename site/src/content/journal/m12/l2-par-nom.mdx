@@ -1,0 +1,36 @@
+---
+title: "M12 · L2 : installer un addon par son nom"
+description: "Lot L2 du jalon M12 : chercher un addon, l'installer avec ses dépendances, connaître plusieurs registres, et suivre un registre qui change de domaine."
+jalon: M12
+lot: L2
+libelle: "L2 · Installer par nom"
+ordre: 2
+etat: en relecture
+maj: 2026-12-30
+---
+
+Installer un addon demandait son adresse complète et son empreinte. Son nom suffit maintenant.
+
+## Ce qui change
+
+```bash
+orosmo addon search grain
+orosmo addon add film-grain
+```
+
+L'outil prend la plus haute version qui va avec le moteur du jeu, et installe aussi les addons dont elle a besoin. Si deux addons demandent des versions
+incompatibles d'un troisième, il refuse et dit qui demande quoi.
+
+Le registre officiel sera connu d'office. On peut en ajouter autant qu'on veut, et en choisir un par `registre/nom`.
+
+## Quand un registre change de domaine
+
+Une adresse écrite dans un outil finit par changer. Le registre l'annonce donc lui-même, et l'outil essaie les deux adresses à chaque fois. L'ancienne est
+oubliée quand la nouvelle marche depuis 30 jours, ou quand l'ancienne se tait depuis 7 jours.
+
+L'annonce est dans la liste signée. C'est le point important : un domaine abandonné peut être racheté par n'importe qui. Sans la clé du registre, son nouveau
+propriétaire ne peut envoyer personne ailleurs.
+
+## Ce qui manque
+
+L'adresse du registre officiel : il n'est pas encore en ligne. Le changement de domaine n'a été essayé que dans les tests, avec des adresses simulées.

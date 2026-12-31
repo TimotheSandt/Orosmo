@@ -34,12 +34,15 @@ Projets
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
 Addons
-  orosmo addon add <dossier|zip|adresse|nom>… [-C projet] [--force] [--sha256 empreinte]
-                                                 installe des modules dans addons/ du projet, tous ou aucun ;
-                                                 un nom prend un module livré avec le moteur
+  orosmo addon search [mots] [--registry r] [--json]   addons des registres
+  orosmo addon info <[registre/]nom[@version]> [--json]   ses versions, sa licence, ses auteurs
+  orosmo addon add <[registre/]nom[@version]>… [-C projet] [--force] [--registry <nom|adresse> [--key clé]]
+                                                 installe des addons dans addons/ du projet, avec ce qu'ils demandent,
+                                                 tous ou aucun : module du moteur, sinon registre
+  orosmo addon add <dossier|zip|adresse>… [--sha256 empreinte]   de même, depuis ailleurs
   orosmo addon list [--available] [-C projet] [--json]
                                                  addons du projet, ou modules livrés avec son moteur
-  orosmo addon update [nom…] [-C projet] [--force]   reprend les addons au moteur ou à leur adresse
+  orosmo addon update [nom…] [-C projet] [--force]   reprend les addons au moteur, à leur registre ou à leur adresse
   orosmo addon remove <nom> [-C projet] [--force]
   orosmo addon sync [-C projet]                  accorde orosmo.lock à addons/ après un changement à la main
   orosmo addon pack [dossier] [-o dossier]       écrit orosmo-addon-<nom>-<version>.zip, pour partager un module
@@ -51,6 +54,7 @@ Registres d'addons
   orosmo registry check [nom] [--archives] [--json]   vérifie l'index et sa signature, et chaque archive avec --archives
   orosmo registry default <nom> | --none         registre préféré
   orosmo registry remove <nom>
+  orosmo registry add official                   remet le registre officiel s'il a été retiré
 Outil
   orosmo self-update [--force]                   remplace l'outil par celui de la dernière release
   orosmo doctor [--json] [--fix] [chemin]        contrôle de l'environnement
@@ -163,7 +167,16 @@ Supprimer le modèle par défaut remet `starter`. Un nom suit les mêmes règles
 
 ## addon
 
-`orosmo addon add` copie un ou plusieurs [modules](/reference/manifeste-module/) dans `addons/<nom>/`, depuis un dossier ou une archive
+Un addon d'un [registre](#registry) s'installe par son nom, avec ses dépendances :
+
+```bash
+orosmo addon search grain
+orosmo addon add film-grain          # la plus haute version qui va avec votre moteur
+orosmo addon add film-grain@1.2.0    # celle-là
+orosmo addon add mine/film-grain     # depuis le registre « mine »
+```
+
+`orosmo addon add` copie aussi un ou plusieurs [modules](/reference/manifeste-module/) dans `addons/<nom>/`, depuis un dossier ou une archive
 `.zip`. Gardez `addons/` et `orosmo.lock` dans le dépôt de votre jeu.
 
 ```bash
@@ -203,7 +216,11 @@ Un registre est un dossier ou une adresse `https://` qui sert une liste signée 
 publique donnée ; un index changé, signé par une autre clé, ou plus ancien que le dernier vu est refusé. `check` recommence ces vérifications et sort avec le code 1
 en cas de refus. La liste des registres est dans `$OROSMO_HOME/registries.json`.
 
-Chercher et installer un addon par son nom depuis un registre n'est pas encore possible, et il n'y a pas de registre officiel.
+Vous pouvez en connaître plusieurs. Le registre officiel sera connu d'office ; il n'est pas encore en ligne. Un nom présent dans plusieurs registres prend le
+registre préféré (`default`), ou s'écrit `registre/nom`. Pour une seule commande, `--registry https://…  --key ed25519:…` suffit.
+
+Un registre qui change de domaine l'annonce dans sa liste signée. L'outil essaie alors les deux adresses à chaque fois, puis oublie l'ancienne quand la nouvelle
+marche depuis 30 jours, ou quand l'ancienne ne répond plus depuis 7 jours. Vous n'avez rien à faire.
 
 ## update
 
@@ -397,5 +414,5 @@ exemple de forme.
 
 ## Limites
 
-Il n'y a pas encore de registre d'addons à parcourir (jalon M12). Windows et macOS ne sont pas vérifiés (G216 dans
+Le registre d'addons officiel n'est pas encore en ligne (jalon M12). Windows et macOS ne sont pas vérifiés (G216 dans
 [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Voir [État du moteur](/projet/etat/).

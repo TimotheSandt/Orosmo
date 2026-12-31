@@ -34,6 +34,16 @@ Mis à jour pour la fin du jalon M11 (`v0.11.0` préparée sur `milestone/M11`, 
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M12 lot L2 : installer par nom, changer de domaine (`feat/M12-L2-par-nom`, MOD-07, A171)
+
+Branche `feat/M12-L2-par-nom` (2026-12-30), vers `milestone/M12`. MOD-07 passe à Partiel. Rien ne change dans le moteur.
+- **Par nom** : `resolve.rs`, `orosmo addon search / info / add <nom>[@version]`, `--registry <nom|adresse>`, `update` ; versions et dépendances choisies ensemble.
+- **Registre officiel** : connu d'office et préféré (`registry.rs` `with_official`), retirable ; plusieurs registres à côté. Son adresse reste à donner (G1525).
+- **Changement de domaine** : `moved_to` dans l'index signé ; `registry.rs` `open` lit les deux adresses et oublie l'ancienne après 30 jours de bon
+  fonctionnement de la nouvelle, ou 7 jours de silence.
+- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 113 / 113 (15 nouveaux) ; à la main, `film-grain` cherché, installé, mis à jour et
+  retiré depuis un registre signé par OpenSSL. Le changement de domaine n'est essayé que par les tests, avec des adresses simulées.
+
 ## M12 lot L1 : index et registres (`feat/M12-L1-index`, MOD-05)
 
 Branche `feat/M12-L1-index` (2026-12-29), vers `milestone/M12`. MOD-05 passe à Partiel. Rien ne change dans le moteur ni dans un projet.

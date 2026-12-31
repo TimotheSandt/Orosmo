@@ -24,7 +24,7 @@ const MAKE_NAME: &str = "addons.mk";
 const CPP_NAME: &str = "addons.cpp";
 const LOCK_SCHEMA: u64 = 1;
 /// Dossier du moteur (paquet ou dépôt) qui contient les modules livrés avec lui.
-const ENGINE_MODULES: &str = "modules";
+pub const ENGINE_MODULES: &str = "modules";
 /// Provenance d'un module livré avec le moteur : `orosmo update` le remplace par celui du nouveau moteur.
 const FROM_ENGINE: &str = "engine";
 
@@ -215,7 +215,7 @@ pub fn project_engine(project: &Path) -> Option<Version> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Locked {
     pub version: String,
-    /// D'où il vient : `engine`, une adresse `https://`, ou `local:<nom du dossier ou de l'archive>` (jamais le chemin complet, le
+    /// D'où il vient : `engine`, `registry:official` ou `registry:<adresse>`, une adresse `https://`, ou `local:<nom du dossier ou de l'archive>` (jamais le chemin complet, le
     /// verrou est publié avec le jeu).
     pub source: String,
     pub sha256: String,
@@ -376,6 +376,8 @@ pub struct Source {
     origin: String,
     /// Module attendu, pour une mise à jour : une adresse qui en donne un autre est refusée.
     expected: Option<String>,
+    /// Version annoncée par l'index d'un registre : l'archive doit donner celle-là.
+    version: Option<Version>,
 }
 
 /// Adresse d'une archive : `https` seulement, et sans mot de passe, puisque le verrou qui la garde est publié avec le jeu.
@@ -398,16 +400,26 @@ impl Source {
     pub fn local(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         let name = path.canonicalize().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-        Source { content: Content::Path(path), origin: format!("local:{name}"), expected: None }
+        Source { content: Content::Path(path), origin: format!("local:{name}"), expected: None, version: None }
     }
 
     fn of_engine(path: PathBuf) -> Self {
-        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string(), expected: None }
+        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string(), expected: None, version: None }
     }
 
     fn url(url: &str, download: Download) -> Result<Self, String> {
         check_url(url)?;
-        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string(), expected: None })
+        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string(), expected: None, version: None })
+    }
+
+    /// Archive d'un registre (`resolve.rs`), déjà vérifiée avec l'index signé.
+    pub fn of_registry(bytes: Vec<u8>, origin: String, name: &str, version: &Version) -> Self {
+        Source { content: Content::Archive(bytes), origin, expected: Some(name.to_string()), version: Some(version.clone()) }
+    }
+
+    /// Module `name` livré avec le moteur `engine`, s'il existe.
+    pub fn engine_module(engine: &Path, name: &str) -> Self {
+        Self::of_engine(engine.join(ENGINE_MODULES).join(name))
     }
 
     /// Empreinte de l'archive ; `None` pour un dossier.
@@ -419,8 +431,9 @@ impl Source {
         }
     }
 
+    /// Archive prise à une adresse, que rien n'a vérifiée.
     pub fn is_download(&self) -> bool {
-        matches!(self.content, Content::Archive(_))
+        matches!(self.content, Content::Archive(_)) && self.version.is_none()
     }
 
     /// `argument` d'`addon add` : une adresse, un chemin qui existe, sinon le nom d'un module livré avec le moteur du projet.
@@ -627,6 +640,9 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
             Ok(s) if source.expected.as_ref().is_some_and(|n| *n != s.manifest.name) => {
                 broken.push(format!("{} now gives the module \"{}\", not \"{}\"", s.source, s.manifest.name, source.expected.as_deref().unwrap_or("")));
             }
+            Ok(s) if source.version.as_ref().is_some_and(|v| *v != s.manifest.version) => {
+                broken.push(format!("{}: the archive holds the version {}, not the one its registry announces", s.manifest.name, s.manifest.version));
+            }
             Ok(s) if staged.iter().any(|o| o.manifest.name == s.manifest.name) => broken.push(format!("\"{}\" is given twice", s.manifest.name)),
             Ok(s) => staged.push(s),
             Err(e) => broken.push(e),
@@ -735,13 +751,16 @@ pub fn after_engine_update(project: &Path, engine: &Path, platform: &str) -> Res
     Ok(out)
 }
 
-/// Reprend à leur provenance les addons `names` (tous, si vide) : le moteur du projet, ou leur adresse. Tous ou aucun.
-pub fn update(project: &Path, names: &[String], engine: Option<&Path>, platform: &str, force: bool, download: Download) -> Result<Vec<String>, String> {
+/// Donne les archives des addons (nom, provenance) venus d'un registre, dépendances nouvelles comprises, et des lignes à montrer.
+pub type FromRegistries<'a> = &'a dyn Fn(&[(String, String)]) -> Result<(Vec<Source>, Vec<String>), String>;
+
+/// Reprend à leur provenance les addons `names` (tous, si vide) : le moteur du projet, leur registre ou leur adresse. Tous ou aucun.
+pub fn update(project: &Path, names: &[String], engine: Option<&Path>, platform: &str, force: bool, download: Download, registries: FromRegistries) -> Result<Vec<String>, String> {
     let lock = read_lock(project)?;
     if let Some(unknown) = names.iter().find(|n| !lock.contains_key(*n)) {
         return Err(format!("no addon \"{unknown}\" in {LOCK_NAME}"));
     }
-    let (mut sources, mut out) = (Vec::new(), Vec::new());
+    let (mut sources, mut out, mut listed) = (Vec::new(), Vec::new(), Vec::new());
     for (name, locked) in lock.iter().filter(|(n, _)| names.is_empty() || names.contains(n)) {
         if locked.source == FROM_ENGINE {
             let engine = engine.ok_or("the engine of this project is not installed (`orosmo install`)")?;
@@ -751,11 +770,18 @@ pub fn update(project: &Path, names: &[String], engine: Option<&Path>, platform:
             } else {
                 out.push(format!("{name} {}: no longer a module of the engine, kept", locked.version));
             }
+        } else if locked.source.starts_with(crate::resolve::PREFIX) {
+            listed.push((name.clone(), locked.source.clone()));
         } else if locked.source.starts_with("https://") {
             sources.push(Source { expected: Some(name.clone()), ..Source::url(&locked.source, download)? });
         } else {
             out.push(format!("{name} {}: installed from a local file, `orosmo addon add` a newer one", locked.version));
         }
+    }
+    if !listed.is_empty() {
+        let (found, lines) = registries(&listed)?;
+        sources.extend(found);
+        out.extend(lines);
     }
     if !sources.is_empty() {
         out.extend(add(project, &sources, platform, force)?);
@@ -893,7 +919,7 @@ pub fn sync(project: &Path) -> Result<Vec<String>, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::home::tests::temp_dir;
     use std::io::Write;
@@ -907,7 +933,7 @@ mod tests {
     }
 
     /// Module `name` de `root/modules/<name>-<version>`, avec un fichier qui n'en fait pas partie. `more` : clés du manifeste.
-    fn module(root: &Path, name: &str, version: &str, more: &str) -> PathBuf {
+    pub fn module(root: &Path, name: &str, version: &str, more: &str) -> PathBuf {
         let dir = root.join("modules").join(format!("{name}-{version}"));
         write(&dir, FILE_NAME, &format!(r#"{{"schema": 1, "name": "{name}", "version": "{version}", "engine": "^0.11", "description": "d", "license": "MIT", "sources": ["src"]{more}}}"#));
         write(&dir, &format!("src/{name}.cpp"), "// one\r\n// two\r\n");
@@ -924,7 +950,11 @@ mod tests {
         Err(format!("{url}: no network in this test"))
     }
 
-    fn game(root: &Path) -> PathBuf {
+    fn no_registry(listed: &[(String, String)]) -> Result<(Vec<Source>, Vec<String>), String> {
+        Err(format!("{listed:?}: no registry in this test"))
+    }
+
+    pub fn game(root: &Path) -> PathBuf {
         let p = root.join("game");
         write(&p, "config.mk", "OROSMO_VERSION := 0.11.3\n");
         p
@@ -1350,22 +1380,22 @@ mod tests {
         // Rien de neuf : rien d'écrit, donc rien à recompiler.
         let date = |f: &str| fs::metadata(project.join(f)).unwrap().modified().unwrap();
         let before = date("addons/fog/src/fog.cpp");
-        assert_eq!(update(&project, &[], None, PLATFORM, false, &serve(&first)).unwrap(), ["fog 1.0.0: up to date"]);
+        assert_eq!(update(&project, &[], None, PLATFORM, false, &serve(&first), &no_registry).unwrap(), ["fog 1.0.0: up to date"]);
         assert_eq!(date("addons/fog/src/fog.cpp"), before);
-        assert_eq!(update(&project, &[], None, PLATFORM, false, &serve(&second)).unwrap(), ["fog 1.0.0 -> 1.1.0 in addons/fog (3 files)"]);
+        assert_eq!(update(&project, &[], None, PLATFORM, false, &serve(&second), &no_registry).unwrap(), ["fog 1.0.0 -> 1.1.0 in addons/fog (3 files)"]);
         // Réseau coupé, archive abîmée : l'addon reste.
-        assert!(update(&project, &[], None, PLATFORM, false, &no_network).unwrap_err().contains("no network"));
-        assert!(update(&project, &["fog".to_string()], None, PLATFORM, false, &serve(&first[..40].to_vec())).unwrap_err().contains(url));
+        assert!(update(&project, &[], None, PLATFORM, false, &no_network, &no_registry).unwrap_err().contains("no network"));
+        assert!(update(&project, &["fog".to_string()], None, PLATFORM, false, &serve(&first[..40].to_vec()), &no_registry).unwrap_err().contains(url));
         assert_eq!(versions(&project), ["fog 1.1.0"]);
-        assert!(update(&project, &["rain".to_string()], None, PLATFORM, false, &no_network).unwrap_err().contains("no addon \"rain\""));
+        assert!(update(&project, &["rain".to_string()], None, PLATFORM, false, &no_network, &no_registry).unwrap_err().contains("no addon \"rain\""));
         // L'adresse donne maintenant un autre module : rien n'est installé à sa place (revue de #225).
         let rain = fs::read(pack(&module(&root, "rain", "2.0.0", ""), &root.join("dist")).unwrap().0).unwrap();
-        let e = update(&project, &["fog".to_string()], None, PLATFORM, true, &serve(&rain)).unwrap_err();
+        let e = update(&project, &["fog".to_string()], None, PLATFORM, true, &serve(&rain), &no_registry).unwrap_err();
         assert!(e.contains(url) && e.contains("now gives the module \"rain\", not \"fog\""), "{e}");
         assert_eq!(versions(&project), ["fog 1.1.0"]);
 
         add_local(&project, &[module(&root, "wind", "1.0.0", "")], PLATFORM, false).unwrap();
-        let told = update(&project, &["wind".to_string()], None, PLATFORM, false, &no_network).unwrap();
+        let told = update(&project, &["wind".to_string()], None, PLATFORM, false, &no_network, &no_registry).unwrap();
         assert!(told.len() == 1 && told[0].contains("installed from a local file"), "{told:?}");
         for bad in ["http://example.org/a.zip", "ftp://example.org/a.zip", "https://", "https:///a.zip", "https://me:secret@example.org/a.zip"] {
             let e = Source::from_argument(bad, None, &|_| panic!("downloaded")).unwrap_err();
