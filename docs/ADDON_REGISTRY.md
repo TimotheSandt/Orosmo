@@ -125,6 +125,8 @@ orosmo registry add official              # remet le registre officiel s'il a é
 ```
 
 - **Plusieurs registres** : autant que voulu, à côté de l'officiel, qui est connu d'office et dont le nom est réservé.
+- **Registre illisible** : un nom que le préféré ou un registre muet pourrait aussi avoir n'est pas pris ailleurs en silence ; l'outil demande
+  d'écrire `registre/nom`.
 
 - `--no-signature` à la place de `--key` : registre non signé, signalé comme tel partout. `--no-check` : ajouter sans lire l'index.
 - `list` et `check` ont `--json`. `check` sort avec le code 1 si un registre est refusé.

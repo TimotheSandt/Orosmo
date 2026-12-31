@@ -103,7 +103,8 @@ fn with_official(config: &mut Config, address: &str, key: &PublicKey) {
         Some(r) if r.builtin.as_deref() != Some(address) || !r.has_address(address) => {
             r.builtin = Some(address.to_string());
             r.key = Some(key.clone());
-            if r.address != address {
+            // Déjà quittée : c'est l'outil qui est resté ancien.
+            if r.address != address && !r.former.iter().any(|f| f == address) {
                 r.moving = Some(Moving { address: address.to_string(), working_since: None, old_down_since: None });
             }
         }
@@ -460,10 +461,12 @@ pub fn open(registry: &Registry, now: u64, load: Load) -> Result<Opened, String>
         (_, Some(_)) => {
             let since = moving.working_since.unwrap_or(now);
             let down = if old.is_some() { None } else { Some(moving.old_down_since.unwrap_or(now)) };
-            let next = announced(&new).filter(|to| *to != moving.address && *to != r.address);
+            // Un second déménagement, annoncé par un index plus récent que celui de l'ancienne adresse : la nouvelle, qui marche, devient la
+            // première. L'ancienne, en retard, serait refusée dès la prochaine fois.
+            let behind = old.as_ref().is_none_or(|o| new.as_ref().is_some_and(|n| o.index.serial < n.index.serial));
+            let next = announced(&new).filter(|to| behind && *to != moving.address && *to != r.address);
             let proven = now.saturating_sub(since) >= TRUSTED_AFTER || down.is_some_and(|d| now.saturating_sub(d) >= GONE_AFTER);
-            // Un second déménagement annoncé pendant le premier : la nouvelle adresse, qui marche, devient la première si l'autre est muette.
-            if proven || (next.is_some() && old.is_none()) {
+            if proven || next.is_some() {
                 notes.push(format!("registry {} is now at {} ({} is forgotten)", r.name, moving.address, r.address));
                 r.former.retain(|f| *f != moving.address);
                 r.former.push(std::mem::replace(&mut r.address, moving.address.clone()));
@@ -526,7 +529,9 @@ pub fn remember(home: &Path, opened: &[(Registry, Registry)]) -> Result<(), Stri
     for (before, after) in opened {
         let same = |r: &&mut Registry| r.name == before.name && r.address == before.address && r.key == before.key;
         if let Some(r) = config.registries.iter_mut().find(same) {
-            let new = Registry { serial: r.serial.max(after.serial), ..after.clone() };
+            // Une autre commande a suivi le déménagement entre-temps : elle a pu voir un échec, son avis reste.
+            let known = if r.moving == before.moving { after } else { &*r };
+            let new = Registry { serial: r.serial.max(after.serial), ..known.clone() };
             changed |= *r != new;
             *r = new;
         }
@@ -908,6 +913,11 @@ mod tests {
         let r = visit(&at_old(), 100, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
         let r = visit(&r, 101, &[(NEW, 6, Some(third))]).unwrap().registry;
         assert_eq!((r.address.as_str(), r.moving.unwrap().address.as_str()), (NEW, third), "un second déménagement ne perd pas l'adresse qui marche");
+        // De même si l'ancienne répond encore, avec un index en retard.
+        let r = visit(&at_old(), 100, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
+        let r = visit(&r, 101, &[(OLD, 5, Some(NEW)), (NEW, 6, Some(third))]).unwrap().registry;
+        assert_eq!((r.address.as_str(), r.moving.as_ref().unwrap().address.as_str()), (NEW, third));
+        assert!(visit(&r, 102, &[(OLD, 5, Some(NEW)), (NEW, 6, Some(third))]).is_ok(), "la troisième n'est pas encore en ligne");
     }
 
     #[test]
@@ -933,6 +943,19 @@ mod tests {
     }
 
     #[test]
+    fn a_failure_seen_by_another_command_is_not_erased() {
+        let home = temp_dir("registry-move-twice");
+        let both: &[Site] = &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))];
+        let start = visit(&at_old(), 100, both).unwrap().registry;
+        save_config(&home, &Config { registries: vec![start.clone()], ..Config::default() }).unwrap();
+        let failed = visit(&start, 129, &[(OLD, 5, Some(NEW))]).unwrap().registry;
+        let slow = visit(&start, 130, &[(OLD, 6, Some(NEW)), (NEW, 6, Some(NEW))]).unwrap().registry;
+        remember(&home, &[(start.clone(), failed.clone())]).unwrap();
+        remember(&home, &[(start, slow)]).unwrap();
+        assert_eq!(load_config(&home).unwrap().registries[0], Registry { serial: 6, ..failed });
+    }
+
+    #[test]
     fn the_official_registry_is_known_preferred_and_follows_the_tool() {
         let key = public_key(&key_pair(1));
         let mut config = Config::default();
@@ -948,6 +971,9 @@ mod tests {
         let mut moved = same.clone();
         moved.registries[0].address = NEW.to_string();
         moved.registries[0].former = vec![OLD.to_string()];
+        with_official(&mut moved, OLD, &key);
+        assert_eq!((moved.registries[0].address.as_str(), &moved.registries[0].moving), (NEW, &None));
+        moved.registries[0].builtin = Some(NEW.to_string()); // un outil récent, puis l'ancien
         with_official(&mut moved, OLD, &key);
         assert_eq!((moved.registries[0].address.as_str(), &moved.registries[0].moving), (NEW, &None));
         // Retiré, ou sans préféré : le choix de l'utilisateur reste.

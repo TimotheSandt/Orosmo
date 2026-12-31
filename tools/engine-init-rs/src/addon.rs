@@ -143,14 +143,16 @@ fn gather(project: &Path, arguments: &[String], choice: &Choice, engine: Option<
 /// `addon update` : les addons (nom, provenance) venus d'un registre, repris au même.
 fn from_registries(project: &Path, listed: &[(String, String)], engine: Option<&Path>, platform: &str) -> Result<(Vec<Source>, Vec<String>), String> {
     let home = crate::orosmo_home()?;
-    let known = registry::load_config(&home)?.registries;
+    // Ouverts d'abord : l'un d'eux peut annoncer l'adresse, encore inconnue ici, que le verrou d'un collègue nomme.
+    let catalog = resolve::open_registries(&home, &Choice::default(), registry::now(), &index::load);
+    let mut known: Vec<registry::Registry> = catalog.iter().flat_map(|c| &c.opened).map(|o| o.registry.clone()).collect();
+    known.extend(registry::load_config(&home)?.registries);
     let mut requests = Vec::new();
     for (name, origin) in listed {
         let registry = resolve::registry_of(origin, &known).map_err(|e| format!("{name}: {e}"))?;
         requests.push(Request { registry: Some(registry), ..Request::parse(name)? });
     }
-    let catalog = resolve::open_registries(&home, &Choice::default(), registry::now(), &index::load)?;
-    resolve::install(project, &catalog, &requests, engine, platform)
+    resolve::install(project, &catalog?, &requests, engine, platform)
 }
 
 /// Empreinte donnée par l'auteur du module (`--sha256`) comparée à celle de l'archive ; montrée pour un téléchargement, à noter pour la

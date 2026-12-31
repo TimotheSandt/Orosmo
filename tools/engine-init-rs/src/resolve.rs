@@ -133,6 +133,12 @@ impl Catalog {
                 let hint = near.map_or(String::new(), |n| format!(": did you mean \"{n}\"?"));
                 Err(format!("{name}: in no registry{hint}{unread}"))
             }
+            // Un registre illisible a peut-être ce nom, et serait passé avant ou aurait fait demander le choix : rien n'est pris ailleurs
+            // sans le dire.
+            some if wanted.is_none() && !unread.is_empty() && !some.iter().any(|(i, _)| Some(*i) == near || Some(named(*i)) == self.default.as_deref()) => {
+                let names: Vec<String> = some.iter().map(|(i, _)| format!("{}/{name}", named(*i))).collect();
+                Err(format!("{name}: another registry may have it too{unread}\n  to take it anyway, write {}", names.join(" or ")))
+            }
             [one] => Ok(*one),
             several => several
                 .iter()
@@ -203,6 +209,7 @@ pub fn choose(catalog: &Catalog, requests: &[Request], installed: &Set, bundled:
     let asked: BTreeMap<&str, &Request> = requests.iter().map(|r| (r.name.as_str(), r)).collect();
     // Les demandes d'une version dépendent des versions choisies, et l'inverse : on recommence jusqu'à ce que rien ne bouge.
     let mut chosen: BTreeMap<String, Chosen> = BTreeMap::new();
+    let mut from_engine: Vec<String> = Vec::new();
     for _ in 0..50 {
         let mut needs: BTreeMap<String, Vec<Need>> = BTreeMap::new();
         let mut near: BTreeMap<String, usize> = BTreeMap::new();
@@ -221,6 +228,11 @@ pub fn choose(catalog: &Catalog, requests: &[Request], installed: &Set, bundled:
                 }
             }
         }
+        for name in &from_engine {
+            for (dep, req) in &bundled[name].dependencies {
+                needs.entry(dep.clone()).or_default().push(Need { by: format!("{name} {}", bundled[name].version), req: req.clone() });
+            }
+        }
         for c in chosen.values() {
             let entry = &catalog.opened[c.registry].index.addons[&c.name];
             let version = entry.versions.iter().find(|v| v.version == c.version).ok_or("a chosen version left its index")?;
@@ -230,7 +242,7 @@ pub fn choose(catalog: &Catalog, requests: &[Request], installed: &Set, bundled:
             }
         }
         let mut next = BTreeMap::new();
-        let mut from_engine = Vec::new();
+        let mut next_from_engine = Vec::new();
         for (name, needs) in &needs {
             let request = asked.get(name.as_str());
             let fits = |set: &Set| set.get(name).is_some_and(|m| needs.iter().all(|n| n.req.matches(&m.version)));
@@ -238,7 +250,7 @@ pub fn choose(catalog: &Catalog, requests: &[Request], installed: &Set, bundled:
                 continue;
             }
             if request.is_none() && fits(bundled) {
-                from_engine.push(name.clone());
+                next_from_engine.push(name.clone());
                 continue;
             }
             let who = |e: String| if request.is_some() { e } else { format!("{e}\n  ({})", needs_text(needs)) };
@@ -246,10 +258,11 @@ pub fn choose(catalog: &Catalog, requests: &[Request], installed: &Set, bundled:
             let (v, archive) = pick(name, entry, needs, request.is_some_and(|r| r.exact), target)?;
             next.insert(name.clone(), Chosen { name: name.clone(), version: v.version.clone(), registry, yanked: v.yanked, archive: archive.clone() });
         }
-        if next == chosen {
+        if next == chosen && next_from_engine == from_engine {
             return Ok((chosen.into_values().collect(), from_engine));
         }
         chosen = next;
+        from_engine = next_from_engine;
     }
     Err(format!("the versions asked by these addons never agree: {}", chosen.keys().cloned().collect::<Vec<_>>().join(", ")))
 }
@@ -514,6 +527,30 @@ mod tests {
         let c = catalog(&[("one", &a), ("two", &b)], Some("one"));
         assert_eq!(chosen(&c, &["fog"]).unwrap(), ["fog 1.0.0"]);
         assert_eq!(chosen(&c, &["rain"]).unwrap(), ["noise 1.5.0", "rain 1.0.0"]);
+        // Le préféré ne répond pas : l'addon du même nom d'un autre registre n'est pas pris à sa place.
+        let down = |default| Catalog { failed: vec![("one".to_string(), "silent".to_string())], ..catalog(&[("two", &b)], default) };
+        let e = chosen(&down(Some("one")), &["fog"]).unwrap_err();
+        assert!(e.contains("registry one could not be read: silent") && e.contains("write two/fog"), "{e}");
+        assert!(chosen(&down(None), &["fog"]).is_err(), "sans préféré, le choix aurait été demandé");
+        assert_eq!(chosen(&down(Some("one")), &["two/rain"]).unwrap(), ["noise 1.5.0", "rain 1.0.0"], "choisi, dépendances comprises");
+        assert_eq!(chosen(&down(Some("two")), &["fog"]).unwrap(), ["fog 2.0.0"], "le préféré répond");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_module_of_the_engine_brings_what_it_needs() {
+        let root = temp_dir("resolve-engine");
+        let site = Site::new(&root, "site", 1, &[("fog", "1.0.0", "", r#""dependencies": {"noise": "^1.0"},"#)]);
+        let modules = root.join("engine").join(addon_set::ENGINE_MODULES);
+        for (name, more) in [("noise", r#", "dependencies": {"maths": "^1.0"}"#), ("maths", "")] {
+            let made = module(&root, name, "1.0.0", more);
+            fs::create_dir_all(&modules).unwrap();
+            fs::rename(made, modules.join(name)).unwrap();
+        }
+        let bundled = addon_set::engine_modules(&root.join("engine"));
+        let target = Target { engine: None, platform: PLATFORM };
+        let (c, from_engine) = choose(&catalog(&[("site", &site)], None), &ask(&["fog"]), &Set::new(), &bundled, &target).unwrap();
+        assert_eq!((c.len(), from_engine), (1, vec!["maths".to_string(), "noise".to_string()]));
         fs::remove_dir_all(&root).unwrap();
     }
 
