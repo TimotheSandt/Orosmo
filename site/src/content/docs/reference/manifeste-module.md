@@ -82,6 +82,7 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 - `addSceneFeature` ajoute un [plugin de rendu](/guides/avance/plugin-de-rendu/) qui modifie l'image de la scène, avant le bloom et le
   tonemapping.
 - `module.onUpdate`, `onRender` et `onExit` ajoutent des rappels à côté de ceux du jeu.
+- `module.addMonitor<Pluie>()` branche un `oro::Monitor` : l'addon crée, lit et modifie des objets avec l'[API simple](/guides/application/api-simple/).
 - `module.shaderPath` et `resourcePath` donnent ses fichiers. Ses shaders peuvent inclure ceux du moteur.
 - Un module démarre après ceux dont il dépend. S'il lui manque une capacité de la carte graphique, il rend `kUnsupported` : le jeu tourne sans
   lui, avec un avertissement.

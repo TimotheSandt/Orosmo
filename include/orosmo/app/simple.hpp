@@ -45,6 +45,7 @@
 
 #include <orosmo/app/application.hpp>
 #include <orosmo/app/default_game.hpp>
+#include <orosmo/app/module.hpp>
 #include <orosmo/app/simple_audio.hpp>
 #include <orosmo/app/simple_compute.hpp>
 #include <orosmo/core/math_types.hpp>
@@ -2435,8 +2436,7 @@ class Game
     // A monitor, built when the game starts.
     template <class M> Game &addMonitor()
     {
-        monitorFactories_.push_back(
-            {[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>(), declaredSounds<M>()});
+        monitorFactories_.push_back(monitorType<M>([] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }));
         return *this;
     }
 
@@ -2870,6 +2870,15 @@ class Game
         Actions actions;
         Sounds sounds;
     };
+    template <class M> static MonitorType monitorType(std::function<std::unique_ptr<Monitor>()> make)
+    {
+        return {std::move(make), declaredActions<M>(), declaredSounds<M>()};
+    }
+    void startMonitor(const MonitorType &type); // made, put at the end of `monitors_`, started
+    // A169 : the monitors of the addons (`ModuleContext::addMonitor`) not started yet, after those of the game. A reload of the scenes
+    // finds its own by their place in `monitorFactories_` : those of the addons stay behind them.
+    void startAddonMonitors();
+    std::vector<std::size_t> addonParts_; // per module of the application : how many are started
     void sampleActions(Actions &actions);
     void publishActions();
     // The places of the objects of the scene and the monitors, around the physics steps, to show them in between.
@@ -2956,6 +2965,7 @@ class Game
     detail::Prepared &preparedOf(Scene &owner); // what was read for `owner` (made when there is none, or for another folder)
     // API-42 (simple_compute.cpp) : compute programs, their buffers and images, effects and height planes, by owner (scene serial).
     friend class detail::ComputeHub;
+    friend class orosmo::app::ModuleContext; // A169 : `addMonitor`
     std::shared_ptr<detail::ComputeHub> compute_;
     detail::ComputeHub *computeHub(const char *call); // made at the first use ; null (logged once) without compute on the device
     // M10 bis L20 : a shape that shows an image of the GPU got a new material (`setTransmission`...) : the swaps of the image
@@ -3329,5 +3339,24 @@ template <class S> S *Monitor::currentScene() const
 }
 
 } // namespace oro
+
+// A169 : declared in module.hpp.
+template <class M> orosmo::core::Result<> orosmo::app::ModuleContext::addMonitor()
+{
+    static_assert(std::is_base_of_v<oro::Monitor, M>, "addMonitor<M>: M derives from oro::Monitor");
+    gameParts_.push_back(
+        [this](oro::Game &game)
+        {
+            game.startMonitor(oro::Game::monitorType<M>(
+                [this]() -> std::unique_ptr<oro::Monitor>
+                {
+                    if constexpr (std::is_constructible_v<M, ModuleContext &>)
+                        return std::make_unique<M>(*this);
+                    else
+                        return std::make_unique<M>();
+                }));
+        });
+    return {};
+}
 
 #include <orosmo/app/simple_reload.hpp> // API-29 : `OROSMO_SCENES`, `OROSMO_KEEP`, `projectScenes`

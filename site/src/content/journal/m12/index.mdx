@@ -1,0 +1,31 @@
+---
+title: "M12 · Registre d'addons"
+description: "Journal du jalon M12 : trouver un addon par son nom, l'installer, publier le sien, et écrire un addon plus simplement."
+jalon: M12
+nom: Registre d'addons
+libelle: Synthèse
+ordre: 0
+etat: en cours
+debut: "2026-12-29T02:42:00-05:00"
+maj: 2026-12-30
+enBref:
+  - "L'outil lit et vérifie une liste d'addons signée."
+  - "Un addon crée et déplace des objets avec l'API simple, sans une ligne dans le jeu."
+  - "Un site à part servira la liste et recevra les addons des auteurs."
+---
+
+## Où en est le jalon
+
+Le jalon a commencé le 29 décembre 2026, sur la branche `milestone/M12`. Les addons existent depuis M11 ; il s'agit maintenant de les trouver par leur
+nom et de les partager, depuis un site à part.
+
+## Les lots
+
+| Lot | Ce qui change | Comment l'utiliser |
+| --- | --- | --- |
+| L1 | Lire et vérifier un registre d'addons signé | `orosmo registry add <nom> <adresse> --key <clé>` |
+| [API simple](/journal/m12/api-simple-addon/) | Un addon agit sur la scène avec l'API simple | `module.addMonitor<Pluie>()` |
+
+## Ce qui vient ensuite
+
+Chercher et installer un addon par son nom, avec `orosmo addon search` et `orosmo addon add <nom>`.

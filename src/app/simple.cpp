@@ -1477,6 +1477,9 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             if (!deliverComputeReads()) // API-42 : the `read` of buffers and images the GPU has finished
                 return;
             detail::Keeper::frameStart(*this); // API-29 : the reload key, the compilation of the scenes
+            startAddonMonitors();              // A169 : those of a module started, or added, since the last picture
+            if (link->game == nullptr || app_ == nullptr)
+                return;
             applySceneRate();
             sampleActions(actions_);
             if (scene_)
@@ -1599,18 +1602,9 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     }
     (void)preloadSounds(commonSounds_, "game.sounds()");
     for (const MonitorType &type : monitorFactories_)
-    {
-        monitors_.push_back(type.make());
-        monitors_.back()->actions_ = type.actions;
-        monitors_.back()->sounds_ = type.sounds;
-        (void)preloadSounds(monitors_.back()->sounds_, "a monitor");
-        monitors_.back()->game_ = this;
-        monitors_.back()->serial_ = nextSerial_++;
-        openLink(*monitors_.back());
-        prepareShapes(*monitors_.back());
-        monitors_.back()->started_ = true;
-        monitors_.back()->start();
-    }
+        startMonitor(type);
+    addonParts_.clear();
+    startAddonMonitors();
     nextScene_.clear();
     nextChange_ = {};
     nextPrepare_ = false;
@@ -1624,6 +1618,38 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     }
     detail::Keeper::attached(*this); // API-29
     return {};
+}
+
+void Game::startMonitor(const MonitorType &type)
+{
+    monitors_.push_back(type.make());
+    Monitor &made = *monitors_.back(); // its place in memory stays when the list grows
+    made.actions_ = type.actions;
+    made.sounds_ = type.sounds;
+    (void)preloadSounds(made.sounds_, "a monitor");
+    made.game_ = this;
+    made.serial_ = nextSerial_++;
+    openLink(made);
+    prepareShapes(made);
+    made.started_ = true;
+    made.start();
+}
+
+void Game::startAddonMonitors()
+{
+    // By index, and `app_` read again : the start of a monitor may start a module, add a monitor or detach the game.
+    for (std::size_t m = 0; app_ != nullptr && m < app_->modules().size(); ++m)
+    {
+        if (addonParts_.size() <= m)
+            addonParts_.resize(m + 1, 0);
+        app::ModuleContext &module = *app_->modules()[m];
+        module.gameSeen_ = true;
+        while (app_ != nullptr && addonParts_[m] < module.gameParts_.size())
+        {
+            const std::function<void(Game &)> part = module.gameParts_[addonParts_[m]++];
+            part(*this);
+        }
+    }
 }
 
 void Game::detach()

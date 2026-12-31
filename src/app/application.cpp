@@ -1554,6 +1554,8 @@ bool Application::moduleStarted(std::string_view name) const noexcept
     return std::ranges::any_of(impl_->modules, [&](const auto &module) { return module->name() == name; });
 }
 
+std::span<const std::unique_ptr<ModuleContext>> Application::modules() const noexcept { return impl_->modules; }
+
 core::Result<renderer::RenderFeature *> Application::addSceneFeature(std::unique_ptr<renderer::RenderFeature> feature)
 {
     Impl &s = *impl_;
@@ -1733,6 +1735,10 @@ core::Result<bool> Application::frame()
     time.simulationStep = s.simulation->stepIndex();
 
     // 3. Logique de l'application.
+    if (s.frame == 0)
+        for (const auto &module : s.modules)
+            if (!module->gameParts_.empty() && !module->gameSeen_)
+                LOG_WARNING("Module ", module->name(), ": its monitors need the simple API (oro::Game), which this program does not use");
     for (std::size_t i = 0; i < s.modules.size(); ++i) // par indice : un rappel peut démarrer un module
         if (const auto callback = s.modules[i]->onUpdate_)
             (*callback)(*this, time);

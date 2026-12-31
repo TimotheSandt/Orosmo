@@ -114,6 +114,7 @@ namespace orosmo::app
 {
 
 class Application;
+class ModuleContext;
 
 // Logique de jeu facultative (`GameModule`), démarrée par `create` sur la simulation et les actions de l'interface. Deux sources,
 // choisies dans le programme (pas dans le moteur : la version finale ne lie ainsi ni `platform::DynamicLibrary` ni le code de
@@ -411,6 +412,8 @@ class Application
     // fonction d'entrée (il n'est alors pas démarré, et un nouvel essai est permis).
     core::Result<> startModule(std::string_view name);
     bool moduleStarted(std::string_view name) const noexcept;
+    // Modules démarrés, dans l'ordre. Un module n'en part jamais : la liste ne fait que grandir.
+    std::span<const std::unique_ptr<ModuleContext>> modules() const noexcept;
 
     // Arrête l'avance de la simulation (`steps` = 0) ; le rendu et les rappels continuent.
     void pauseSimulation(bool paused) noexcept;
