@@ -273,7 +273,10 @@ struct Pluie : oro::Monitor
     }
 };
 
-orosmo::core::Result<> pluie::registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+namespace pluie
+{
+orosmo::core::Result<> registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+}
 ```
 
 - Un `oro::Monitor` fait tout ce que fait une scène. Il démarre après les moniteurs du jeu, avant la première scène, passe après elle à chaque image, et

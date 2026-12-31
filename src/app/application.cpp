@@ -1736,9 +1736,9 @@ core::Result<bool> Application::frame()
     time.simulationStep = s.simulation->stepIndex();
 
     // 3. Logique de l'application.
-    if (s.frame == 0)
-        for (const auto &module : s.modules)
-            if (!module->gameParts_.empty() && !module->gameSeen_)
+    for (const auto &module : s.modules) // une image entière laissée à `oro::Game`, qui les prend au début de la suivante
+        if (!module->gameParts_.empty() && !module->gameSeen_ && module->unseenFrames_ < 2)
+            if (++module->unseenFrames_ == 2)
                 LOG_WARNING("Module ", module->name(), ": its monitors need the simple API (oro::Game), which this program does not use");
     for (std::size_t i = 0; i < s.modules.size(); ++i) // par indice : un rappel peut démarrer un module
         if (const auto callback = s.modules[i]->onUpdate_)

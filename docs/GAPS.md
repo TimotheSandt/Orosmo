@@ -2137,8 +2137,9 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | G1364 | Lumières de surface dans leur propre boucle | **Corrigé** : `mesh.frag` et `mesh_pbr.frag` les calculent avant l'éclairage global et les ombres (`OROSMO_AREA_LIGHTS_APART`), pour ne pas partager leurs registres. Hors du forward+, et seulement pour celles qui n'ont pas d'ombre (une seule ombrée les ramenait toutes dans la boucle commune : corrigé par G1400). Donner ou retirer l'ombre de la dernière lumière de surface ombrée recompile les programmes (comme la cinquième lumière ombrée de G1314). | fait |
 | G1365 | Point dans le plan d'une lumière de surface, presque sur elle | Constaté en écrivant le test de G1363, présent depuis G1306 : quand l'arête qui ferme le polygone sur l'horizon vaut un demi-tour à moins de 3e-4 radian près, `ltcEdge` (simple précision, `1 - x²` borné à 1e-7) se trompe, jusqu'à la moitié de l'intensité. Il faut être à moins d'un dix-millième de la taille de la lampe de son plan, et à l'intérieur de son contour : aucun cas vu à l'image. Non corrigé (le produit vectoriel entier coûterait à chaque arête). | plus tard |
 
-## M11 : l'API simple dans un addon (`feat/M11-addon-simple-api`) (G1523)
+## M11 : l'API simple dans un addon (`feat/M11-addon-simple-api`) (G1523, G1524)
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
 | G1523 | Services et scènes d'un addon | Un addon n'apporte tout seul que des `Monitor`. Une scène ou un `Service` (fil à part) demande encore une ligne au jeu (`game.addScene<...>`, `game.addService<...>`). | Sur demande |
+| G1524 | Rechargement des scènes (F5) et addon | En développement, F5 oublie le `Sound::onEnd` et les lectures `read` d'un compute en attente, même demandés par le moniteur d'un addon : le moteur ne sait pas qui les a posés. Ses travaux `background` et ses `Animation::onEnd` continuent. Rien en version finale. | Sur demande |

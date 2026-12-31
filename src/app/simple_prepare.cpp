@@ -2128,19 +2128,21 @@ void Game::deliverBackground()
     }
 }
 
-void Game::dropBackground(std::uint64_t owner)
+void Game::dropBackground(std::uint64_t owner, std::span<const std::uint64_t> kept)
 {
+    const auto dropped = [&](const detail::BackgroundTask &task)
+    { return owner == 0 ? std::ranges::find(kept, task.owner) == kept.end() : task.owner == owner; };
     if (!background_)
         return;
     const std::shared_ptr<detail::Background> keep = background_;
     detail::Background &pool = *keep;
     for (const std::shared_ptr<detail::BackgroundTask> &task : pool.all)
-        if (owner == 0 || task->owner == owner)
+        if (dropped(*task))
             task->cancel.store(true); // all told first : their `Loader` calls stop while the first ones are waited for
     for (auto it = pool.all.begin(); it != pool.all.end();)
     {
         detail::BackgroundTask &task = **it;
-        if (owner != 0 && task.owner != owner)
+        if (!dropped(task))
         {
             ++it;
             continue;

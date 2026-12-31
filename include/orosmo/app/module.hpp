@@ -65,7 +65,10 @@ class ModuleContext
     // `showView`...), à côté de la scène en cours (`currentScene()`) et pendant tout le jeu. Rien à écrire dans le jeu :
     //
     //     struct Pluie : oro::Monitor { void start() override { cube({.color = oro::Color::blue}); } };
-    //     orosmo::core::Result<> pluie::registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+    //     namespace pluie
+    //     {
+    //     orosmo::core::Result<> registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+    //     }
     //
     // Un `M` qui se construit avec un `ModuleContext &` le reçoit (`resourcePath` de ses modèles et sons). Il démarre après les moniteurs
     // du jeu et avant la première scène, ou à l'image suivante si le jeu tourne déjà. Programme sans `oro::Game` : jamais démarré, avec
@@ -85,6 +88,7 @@ class ModuleContext
     // Ce que le module ajoute au jeu de l'API simple, dans l'ordre ; `gameSeen_` : un `oro::Game` les prend.
     std::vector<std::function<void(oro::Game &)>> gameParts_;
     bool gameSeen_ = false;
+    int unseenFrames_ = 0; // images passées sans lui : l'avertissement vient à la deuxième, une fois
 };
 
 // Module lié dans le programme : une ligne d'addons/addons.cpp, écrit par `orosmo addon`.

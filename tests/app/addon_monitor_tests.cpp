@@ -7,6 +7,7 @@
 #include "support/test_support.hpp"
 
 #include <orosmo/app/module.hpp>
+#include <orosmo/core/log.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 
@@ -238,10 +239,28 @@ TEST_SUITE("app/addon_monitor/gpu")
             CAPTURE(rhi::toString(backend));
             Modules modules([](app::ModuleContext &module) { return module.addMonitor<Plain>(); });
             core::ManualClock clock;
-            auto application = app::Application::create(headless(backend, &clock));
-            REQUIRE(application.has_value());
-            CHECK((*application)->frame().has_value());
-            CHECK(gLog.empty());
+            for (const bool late : {false, true}) // started with the application, then by the program while it runs
+            {
+                CAPTURE(late);
+                app::ApplicationSettings settings = headless(backend, &clock);
+                if (late)
+                    settings.manualModules = {"rain"};
+                auto application = app::Application::create(settings);
+                REQUIRE(application.has_value());
+                core::Logger::Clear(); // a message said again within 3 seconds is counted in the first one
+                for (int i = 0; i < 6; ++i)
+                {
+                    if (late && i == 2)
+                        CHECK((*application)->startModule("rain").has_value());
+                    CHECK((*application)->frame().has_value());
+                }
+                int said = 0;
+                for (const core::Logger::Record &record : core::Logger::RecordsSince(0))
+                    if (record.message.find("its monitors need the simple API") != std::string::npos)
+                        said += static_cast<int>(record.repetition);
+                CHECK(said == 1);
+                CHECK(gLog.empty());
+            }
         }
     }
 

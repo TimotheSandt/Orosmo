@@ -896,9 +896,14 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
     // again). The waits of `after` go with the scenes rebuilt or restarted below. API-39 : the `onEnd` of the animations too.
     game.dropSoundCallbacks();
     // API-37 : the works of `background` are code of the old library, and their `then` would reach the old object of the scene :
-    // cancelled, the running ones waited for (`reloaded()` asks again).
-    game.dropBackground(0);
-    game.dropAnimationCallbacks();
+    // cancelled, the running ones waited for (`reloaded()` asks again). A169 : but those of the monitors out of the list (an addon) :
+    // their code is in the program, they go on and nothing would ask again.
+    std::vector<std::uint64_t> addons;
+    for (std::size_t i = 0; i < game.monitors_.size(); ++i)
+        if (i < r.firstMonitor || i >= r.firstMonitor + r.monitorCount)
+            addons.push_back(game.monitors_[i]->serial_);
+    game.dropBackground(0, addons);
+    game.dropAnimationCallbacks(addons);
     game.dropComputeCallbacks(); // API-42 : the `read` callbacks of buffers and images not called yet
     if (std::shared_ptr<const void> code = module.retainCode())
         r.retained.push_back(std::move(code));

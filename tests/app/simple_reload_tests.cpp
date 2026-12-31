@@ -152,7 +152,18 @@ struct AddonMonitor : Monitor
 {
     static inline int starts = 0;
     static inline int ticks = 0;
-    void start() override { ++starts; }
+    static inline int thens = 0;
+    void start() override
+    {
+        ++starts;
+        background(
+            [](Loader &)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200)); // still running at the reload
+                return 7;
+            })
+            .then([this](int value) { thens += value; });
+    }
     void update(float) override { ++ticks; }
 };
 orosmo::core::Result<> addonEntry(app::ModuleContext &module) { return module.addMonitor<AddonMonitor>(); }
@@ -486,7 +497,7 @@ TEST_SUITE("app/simple/gpu")
             {
                 CAPTURE(rhi::toString(backend));
                 const WithAddon addon;
-                AddonMonitor::starts = AddonMonitor::ticks = 0;
+                AddonMonitor::starts = AddonMonitor::ticks = AddonMonitor::thens = 0;
                 Driven29 d(backend);
                 d.install("test_scenes_v1");
                 d.game.addScenes({.fromLibrary = true}).setReloadScene(mode);
@@ -500,6 +511,12 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.probe().monitorStarts == (mode == ReloadScene::KeepState ? 1 : 2));
                 CHECK(AddonMonitor::starts == 1);
                 CHECK(AddonMonitor::ticks == 4);
+                for (int i = 0; i < 400 && AddonMonitor::thens == 0; ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    d.frame();
+                }
+                CHECK(AddonMonitor::thens == 7); // its work went on through the reload
                 CHECK(d.game.error().empty());
             }
     }

@@ -2818,7 +2818,7 @@ class Game
     void dropSoundCallbacks(); // reload of the scenes : no code of the old library is kept
     // API-39 (simple_animation.cpp) : the `Animation::onEnd` due (false when one of them detached the game) ; dropped at a reload.
     bool endAnimations();
-    void dropAnimationCallbacks();
+    void dropAnimationCallbacks(std::span<const std::uint64_t> kept = {}); // `kept` : as `dropBackground`
     // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
     bool runWaits(Scene &scene);
     void closeAudio(); // detach
@@ -2964,8 +2964,9 @@ class Game
     std::shared_ptr<detail::Background> background_;
     unsigned backgroundThreads_ = 2;
     void deliverBackground(); // start of a picture : `then` / `onError` of the works done
-    // The works of `owner` (0 : all) cancelled ; the running ones waited for ; nothing of them is called afterwards.
-    void dropBackground(std::uint64_t owner);
+    // The works of `owner` (0 : all, but those of the serials `kept`) cancelled ; the running ones waited for ; nothing of them is
+    // called afterwards.
+    void dropBackground(std::uint64_t owner, std::span<const std::uint64_t> kept = {});
     void stopBackground(); // detach : the works dropped, the threads stopped
     // The objects and data that `loaded` holds, made in `owner` (`Scene::use`) ; false when it fails (the game stops).
     bool adopt(Scene &owner, detail::LoadedData &loaded, const char *call);
@@ -3352,13 +3353,14 @@ template <class M> orosmo::core::Result<> orosmo::app::ModuleContext::addMonitor
 {
     static_assert(std::is_base_of_v<oro::Monitor, M>, "addMonitor<M>: M derives from oro::Monitor");
     gameParts_.push_back(
-        [this](oro::Game &game)
+        [&module = *this](oro::Game &game)
         {
             game.startMonitor(oro::Game::monitorType<M>(
-                [this]() -> std::unique_ptr<oro::Monitor>
+                [&module]() -> std::unique_ptr<oro::Monitor>
                 {
+                    (void)module; // clang : unused by a monitor that does not ask for it
                     if constexpr (std::is_constructible_v<M, ModuleContext &>)
-                        return std::make_unique<M>(*this);
+                        return std::make_unique<M>(module);
                     else
                         return std::make_unique<M>();
                 }));

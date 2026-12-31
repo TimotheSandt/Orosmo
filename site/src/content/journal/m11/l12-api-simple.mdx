@@ -24,7 +24,10 @@ struct Pluie : oro::Monitor
     void update(float dt) override { position(goutte).y -= 2.0 * dt; }
 };
 
-orosmo::core::Result<> pluie::registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+namespace pluie
+{
+orosmo::core::Result<> registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+}
 ```
 
 Installer l'addon suffit : la sphère est dans le jeu. L'addon voit aussi les objets de la scène en cours, avec `currentScene()->objects()`, et peut les
