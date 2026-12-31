@@ -12,7 +12,7 @@ use semver::{Version, VersionReq};
 use serde_json::json;
 
 use crate::addon_set::{self, Set, Source};
-use crate::index::{self, AddonEntry, ArchiveEntry, PublicKey, VersionEntry};
+use crate::index::{self, AddonEntry, ArchiveEntry, Level, PublicKey, VersionEntry};
 use crate::manifest;
 use crate::registry::{self, Load, OFFICIAL_NAME, Opened, Registry};
 
@@ -301,8 +301,14 @@ pub fn sources(catalog: &Catalog, chosen: &[Chosen]) -> Result<(Vec<Source>, Vec
             eprintln!("warning: {} {} was withdrawn by its author", c.name, c.version);
         }
         let bytes = index::fetch_archive(&from.bases, &c.archive).map_err(|e| format!("{} {}: {e}\nnothing was installed", c.name, c.version))?;
-        lines.push(format!("{} {} from {} ({})", c.name, c.version, from.registry.name, if from.signed { "signed" } else { "NOT SIGNED" }));
-        out.push(Source::of_registry(bytes, origin(&from.registry), &c.name, &c.version));
+        let entry = from.index.addons[&c.name].versions.iter().find(|v| v.version == c.version).ok_or("a chosen version left its index")?;
+        let level = from.trust.as_ref().map(|t| t.level(&c.name, entry, &c.archive));
+        let said = level.map_or(if from.signed { "signed" } else { "NOT SIGNED" }, Level::text);
+        lines.push(format!("{} {} from {} ({said})", c.name, c.version, from.registry.name));
+        if level == Some(Level::Unchecked) {
+            eprintln!("warning: {} {} was checked by nobody at {}", c.name, c.version, from.registry.name);
+        }
+        out.push(Source::of_registry(bytes, origin(&from.registry), &c.name, &c.version, entry.author_key.clone(), level == Some(Level::Verified)));
     }
     Ok((out, lines))
 }
@@ -334,6 +340,21 @@ fn failures(catalog: &Catalog) -> Vec<serde_json::Value> {
     catalog.failed.iter().map(|(n, e)| json!({"registry": n, "error": e})).collect()
 }
 
+/// Ce que le registre dit de cette version ; `None` : il n'a pas de liste de confiance, ou pas d'archive pour cette plateforme.
+fn level_of(o: &Opened, name: &str, v: &VersionEntry, target: &Target) -> Option<Level> {
+    let archive = v.archive_for(target.platform).or(v.archives.first())?;
+    o.trust.as_ref().map(|t| t.level(name, v, archive))
+}
+
+/// Rien pour une version que personne n'a vérifiée : c'est le cas courant.
+fn tag(level: Option<Level>) -> String {
+    level.filter(|l| *l != Level::Unchecked).map_or(String::new(), |l| format!("  [{}]", l.text()))
+}
+
+fn level_json(level: Option<Level>) -> serde_json::Value {
+    level.map_or(serde_json::Value::Null, |l| json!(l.text()))
+}
+
 /// Addons dont le nom, le titre ou la description contient tous les mots de `words` (tous les addons sans mot).
 pub fn search(catalog: &Catalog, words: &[String], target: &Target, json_mode: bool) -> String {
     let words: Vec<String> = words.iter().flat_map(|w| w.split_whitespace()).map(str::to_lowercase).collect();
@@ -343,14 +364,14 @@ pub fn search(catalog: &Catalog, words: &[String], target: &Target, json_mode: b
             let text = format!("{name} {} {}", a.title, a.description).to_lowercase();
             let (version, installable) = shown_version(a, target);
             if let Some(v) = version && words.iter().all(|w| text.contains(w)) {
-                rows.push((name, a, v, installable, &o.registry.name));
+                rows.push((name, a, v, installable, &o.registry.name, level_of(o, name, v, target)));
             }
         }
     }
     if json_mode {
         let list: Vec<_> = rows
             .iter()
-            .map(|(name, a, v, installable, registry)| json!({"name": name, "registry": registry, "title": a.title, "description": a.description, "authors": a.authors, "license": a.license, "thumbnail": a.thumbnail, "version": v.version.to_string(), "installable": installable}))
+            .map(|(name, a, v, installable, registry, level)| json!({"name": name, "registry": registry, "title": a.title, "description": a.description, "authors": a.authors, "license": a.license, "thumbnail": a.thumbnail, "version": v.version.to_string(), "installable": installable, "trust": level_json(*level)}))
             .collect();
         return serde_json::to_string_pretty(&json!({"addons": list, "failed": failures(catalog)})).unwrap_or_default() + "\n";
     }
@@ -359,10 +380,10 @@ pub fn search(catalog: &Catalog, words: &[String], target: &Target, json_mode: b
     }
     let several = catalog.opened.len() > 1;
     let mut out = String::new();
-    for (name, a, v, installable, registry) in rows {
+    for (name, a, v, installable, registry, level) in rows {
         let shown = if several { format!("{registry}/{name}") } else { name.clone() };
         let note = if installable { "" } else { "  (not for this engine or platform)" };
-        out += &format!("{shown:<28} {:<10} {}{note}\n", v.version.to_string(), if a.description.is_empty() { &a.title } else { &a.description });
+        out += &format!("{shown:<28} {:<10} {}{note}{}\n", v.version.to_string(), if a.description.is_empty() { &a.title } else { &a.description }, tag(level));
     }
     out + "`orosmo addon add <name>` installs one\n"
 }
@@ -378,6 +399,7 @@ pub fn info(catalog: &Catalog, request: &Request, target: &Target, json_mode: bo
             .map(|v| {
                 let archive = v.archive_for(target.platform);
                 json!({"version": v.version.to_string(), "engine": v.engine.to_string(), "yanked": v.yanked, "installable": installable(v), "vcpkg": v.vcpkg,
+                       "trust": level_json(level_of(o, &request.name, v, target)), "authorKey": v.author_key.as_ref().map(PublicKey::to_text),
                        "dependencies": v.dependencies.iter().map(|(n, r)| (n.clone(), json!(r.to_string()))).collect::<serde_json::Map<_, _>>(),
                        "size": archive.map(|x| x.size), "sha256": archive.map(|x| x.sha256.clone())})
             })
@@ -400,7 +422,7 @@ pub fn info(catalog: &Catalog, request: &Request, target: &Target, json_mode: bo
             line += &format!(", needs {}", v.dependencies.iter().map(|(n, r)| format!("{n} {r}")).collect::<Vec<_>>().join(", "));
         }
         line += if v.yanked { "  withdrawn" } else if installable(v) { "" } else { "  not for this engine or platform" };
-        out += &(line + "\n");
+        out += &(line + &tag(level_of(o, &request.name, v, target)) + "\n");
         if let Some(x) = v.archive_for(target.platform) {
             out += &format!("             sha256 {}\n", x.sha256);
         }
@@ -433,7 +455,7 @@ mod tests {
             let mut entries: BTreeMap<&str, Vec<String>> = BTreeMap::new();
             for (addon, version, manifest_keys, index_keys) in addons {
                 let made = module(&root.join(format!("{name}-src")), addon, version, manifest_keys);
-                let (zip, sha256, _) = addon_set::pack(&made, &dir.join("archives")).unwrap();
+                let (zip, sha256, _) = addon_set::pack(&made, &dir.join("archives"), None).unwrap();
                 let bytes = fs::read(&zip).unwrap();
                 assert_eq!(sha256, sha256_hex(&bytes));
                 let file = zip.file_name().unwrap().to_string_lossy().into_owned();
@@ -537,6 +559,131 @@ mod tests {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// Registre servi comme par le site : l'index est signé par la clé du serveur (graine 9), la liste de confiance par celle du propriétaire.
+    fn serve(site: &Site, serial: u64, server: u8, index_changes: &[(&str, &str)], trust: &str) {
+        let mut text = fs::read_to_string(site.dir.join(index::INDEX_FILE)).unwrap();
+        for (old, new) in index_changes {
+            assert!(text.contains(old), "{old}");
+            text = text.replace(old, new);
+        }
+        fs::write(site.dir.join(index::INDEX_FILE), &text).unwrap();
+        fs::write(site.dir.join(index::SIGNATURE_FILE), sign(&key_pair(server), text.as_bytes())).unwrap();
+        let key = public_key(&key_pair(server)).to_text();
+        let text = format!(r#"{{"schema": 1, "serial": {serial}, "updated": "2026-12-30T00:00:00Z", "index_key": "{key}", {trust}}}"#);
+        fs::write(site.dir.join(index::TRUST_FILE), &text).unwrap();
+        fs::write(site.dir.join(index::TRUST_SIGNATURE_FILE), sign(&key_pair(site.seed), text.as_bytes())).unwrap();
+    }
+
+    #[test]
+    fn a_registry_says_what_its_owner_verified_and_whom_it_trusts() {
+        let root = temp_dir("resolve-trust");
+        let author = public_key(&key_pair(5)).to_text();
+        let site = Site::new(&root, "site", 1, &[("fog", "1.0.0", "", ""), ("fog", "1.1.0", "", ""), ("rain", "1.0.0", "", &format!(r#""author_key": "{author}","#))]);
+        let sha = {
+            let c = catalog(&[("site", &site)], None);
+            assert!(!search(&c, &[], &Target { engine: None, platform: PLATFORM }, false).contains('['), "sans liste de confiance, rien n'est dit");
+            c.opened[0].index.addons["fog"].versions[1].archives[0].sha256.clone()
+        };
+        serve(&site, 1, 9, &[], &format!(r#""verified": {{"fog": {{"1.0.0": ["{sha}"]}}}}, "trusted_authors": {{"ada": "{author}"}}"#));
+        let c = catalog(&[("site", &site)], None);
+        let target = Target { engine: None, platform: PLATFORM };
+        let shown = search(&c, &[], &target, false);
+        let line = |n: &str| shown.lines().find(|l| l.starts_with(n)).unwrap().to_string();
+        assert!(line("rain").ends_with("[trusted author]") && !line("fog").contains('['), "{shown}");
+        let fog = info(&c, &ask(&["fog"])[0], &target, false).unwrap();
+        assert!(fog.lines().any(|l| l.contains("1.0.0") && l.ends_with("[verified]")), "{fog}");
+        assert!(fog.lines().any(|l| l.contains("1.1.0") && !l.contains('[')), "la version suivante n'est pas vérifiée d'office : {fog}");
+        let all: serde_json::Value = serde_json::from_str(&search(&c, &[], &target, true)).unwrap();
+        assert_eq!((all["addons"][0]["trust"].as_str(), all["addons"][1]["trust"].as_str()), (Some("not verified"), Some("trusted author")));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_hacked_server_cannot_lie_about_trust_and_loses_its_hold_with_a_new_key() {
+        let root = temp_dir("resolve-hacked");
+        let site = Site::new(&root, "site", 1, &[("fog", "1.0.0", "", "")]);
+        serve(&site, 2, 9, &[], r#""verified": {}"#);
+        let known = registry::open(&site.known("site"), 0, &index::load).unwrap().registry;
+        assert_eq!((known.serial, known.trust_serial, known.index_key.clone()), (1, 2, Some(public_key(&key_pair(9)))));
+        let open = || registry::open(&known, 0, &index::load);
+        let trust = site.dir.join(index::TRUST_FILE);
+        let good = fs::read_to_string(&trust).unwrap();
+
+        // Une liste de confiance écrite par le serveur, une ancienne, ou plus de liste du tout.
+        fs::write(&trust, good.replace("{}", r#"{"fog": {"1.0.0": []}}"#)).unwrap();
+        assert!(open().err().unwrap().contains("trust.json does not match"));
+        fs::remove_file(&trust).unwrap();
+        assert!(open().is_err(), "l'index du serveur ne vaut rien sans elle");
+        let index_text = fs::read_to_string(site.dir.join(index::INDEX_FILE)).unwrap();
+        fs::write(site.dir.join(index::SIGNATURE_FILE), sign(&key_pair(1), index_text.as_bytes())).unwrap();
+        assert!(open().err().unwrap().contains("no longer gives trust.json"));
+        serve(&site, 1, 9, &[], r#""verified": {}"#);
+        assert!(open().err().unwrap().contains("older than the 2"));
+
+        // Le serveur ne peut pas annoncer une autre adresse ; le propriétaire, si.
+        serve(&site, 2, 9, &[("\"addons\"", "\"moved_to\": \"https://evil.example.org\", \"addons\"")], r#""verified": {}"#);
+        assert_eq!(open().unwrap().registry.moving, None);
+        // Le pirate a poussé la série au plus haut : la nouvelle clé du serveur la fait repartir.
+        serve(&site, 2, 9, &[("\"serial\": 1", "\"serial\": 9000000")], r#""verified": {}"#);
+        let stuck = open().unwrap().registry;
+        assert_eq!(stuck.serial, 9_000_000);
+        serve(&site, 3, 8, &[("\"serial\": 9000000", "\"serial\": 2"), ("https://evil.example.org", "https://ok.example.org")], r#""verified": {}"#);
+        let back = registry::open(&stuck, 0, &index::load).unwrap().registry;
+        assert_eq!((back.serial, back.trust_serial, back.index_key.clone()), (2, 3, Some(public_key(&key_pair(8)))));
+        let home = root.join("home");
+        registry::save_config(&home, &registry::Config { registries: vec![stuck.clone()], ..Default::default() }).unwrap();
+        registry::remember(&home, &[(stuck, back.clone())]).unwrap();
+        assert_eq!(registry::load_config(&home).unwrap().registries[0], back, "retenu, clé comprise");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn an_update_must_come_from_the_same_author() {
+        let root = temp_dir("resolve-author");
+        let project = game(&root);
+        let author = public_key(&key_pair(5)).to_text();
+        let publish = |version: &str, key: Option<u8>, announced: &str| {
+            let _ = fs::remove_file(root.join("site").join(index::TRUST_FILE)); // celle de la publication d'avant
+            let site = Site::new(&root, "site", 1, &[("fog", version, "", announced)]);
+            let made = root.join("site-src/modules").join(format!("fog-{version}"));
+            let (zip, sha, _) = addon_set::pack(&made, &site.dir.join("archives"), key.map(key_pair).as_ref()).unwrap();
+            let old = catalog(&[("site", &site)], None).opened[0].index.addons["fog"].versions[0].archives[0].clone();
+            let size = fs::metadata(zip).unwrap().len();
+            let sha = [(old.sha256.as_str(), sha.as_str()), (&format!("\"size\": {}", old.size), &format!("\"size\": {size}"))].map(|(a, b)| (a.to_string(), b.to_string()));
+            let changes: Vec<(&str, &str)> = sha.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            (site, changes.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>())
+        };
+        let add = |(site, changes): &(Site, Vec<(String, String)>), verified: bool, force: bool| {
+            let changes: Vec<(&str, &str)> = changes.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+            serve(site, 1, 9, &changes, r#""verified": {}"#);
+            let mut c = catalog(&[("site", site)], None);
+            if verified {
+                let v = c.opened[0].index.addons["fog"].versions[0].clone();
+                c.opened[0].trust.as_mut().unwrap().verified.insert("fog".into(), BTreeMap::from([(v.version.to_string(), vec![v.archives[0].sha256.clone()])]));
+            }
+            let (sources, _) = install(&project, &c, &ask(&["fog"]), None, PLATFORM)?;
+            addon_set::add(&project, &sources, PLATFORM, force)
+        };
+        let by = |seed: u8| format!(r#""author_key": "{}","#, public_key(&key_pair(seed)).to_text());
+        add(&publish("1.0.0", Some(5), &by(5)), false, false).unwrap();
+        assert_eq!(addon_set::read_lock(&project).unwrap()["fog"].author.as_deref(), Some(author.as_str()));
+        assert!(!project.join("addons/fog").join(crate::author::FILE).exists());
+        add(&publish("1.1.0", Some(5), &by(5)), false, false).unwrap();
+        // Le serveur annonce la bonne clé, mais l'archive n'est pas signée par elle.
+        let e = add(&publish("1.2.0", Some(6), &by(5)), false, false).unwrap_err();
+        assert!(e.contains("not signed by the author its registry announces"), "{e}");
+        // Il annonce la clé du pirate, ou aucune : l'outil se souvient de l'auteur.
+        let e = add(&publish("1.3.0", Some(6), &by(6)), false, false).unwrap_err();
+        assert!(e.contains("taken the place of its author") && e.contains(&author), "{e}");
+        assert!(add(&publish("1.4.0", None, ""), false, false).unwrap_err().contains("is not signed"));
+        assert!(addon_set::sync(&project).unwrap().is_empty());
+        // Clé perdue par l'auteur : le propriétaire du registre a vérifié la version, ou l'utilisateur force.
+        add(&publish("1.5.0", Some(6), &by(6)), true, false).unwrap();
+        add(&publish("1.6.0", Some(7), &by(7)), false, true).unwrap();
+        assert_eq!(addon_set::read_lock(&project).unwrap()["fog"].author, Some(public_key(&key_pair(7)).to_text()));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     fn a_module_of_the_engine_brings_what_it_needs() {
         let root = temp_dir("resolve-engine");
@@ -597,8 +744,8 @@ mod tests {
     fn an_archive_that_is_not_the_announced_version_is_refused() {
         let root = temp_dir("resolve-version");
         let project = game(&root);
-        let (zip, ..) = addon_set::pack(&module(&root, "fog", "1.0.0", ""), &root).unwrap();
-        let source = Source::of_registry(fs::read(zip).unwrap(), "registry:mine".to_string(), "fog", &Version::new(1, 1, 0));
+        let (zip, ..) = addon_set::pack(&module(&root, "fog", "1.0.0", ""), &root, None).unwrap();
+        let source = Source::of_registry(fs::read(zip).unwrap(), "registry:mine".to_string(), "fog", &Version::new(1, 1, 0), None, false);
         assert!(addon_set::add(&project, &[source], PLATFORM, false).unwrap_err().contains("not the one its registry announces"));
         fs::remove_dir_all(&root).unwrap();
     }

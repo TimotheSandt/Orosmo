@@ -45,7 +45,8 @@ Addons
   orosmo addon update [nom…] [-C projet] [--force]   reprend les addons au moteur, à leur registre ou à leur adresse
   orosmo addon remove <nom> [-C projet] [--force]
   orosmo addon sync [-C projet]                  accorde orosmo.lock à addons/ après un changement à la main
-  orosmo addon pack [dossier] [-o dossier]       écrit orosmo-addon-<nom>-<version>.zip, pour partager un module
+  orosmo addon pack [dossier] [-o dossier] [--no-signature]   écrit orosmo-addon-<nom>-<version>.zip, pour partager un module
+  orosmo addon key [new]                         votre clé d'auteur ; new : la crée
   orosmo addon check [dossier] [--json]          vérifie le module.json d'un module et ses fichiers
 Registres d'addons
   orosmo registry add <nom> <adresse> --key ed25519:<hex> [--default] [--no-check]
@@ -209,6 +210,22 @@ Le code d'un addon tourne dans votre jeu avec tous ses droits : n'installez que 
 Pour partager un module, `orosmo addon pack fog` écrit une archive que `orosmo addon add` sait installer, et donne son empreinte SHA-256.
 
 Vous pouvez modifier un addon, ou en écrire un directement dans `addons/` : `orosmo addon sync` met ensuite `orosmo.lock` d'accord.
+
+Une clé d'auteur prouve que vos mises à jour viennent de vous. `orosmo addon key new` la crée une fois, et `pack` signe ensuite vos archives. Gardez une
+copie du fichier `author.key` : sans lui, vos joueurs seront avertis que l'auteur a changé.
+
+### Un addon est-il sûr ?
+
+Un addon est du code qui tourne avec tous les droits de votre jeu : installez seulement ceux en qui vous avez confiance. L'outil affiche ce que le registre
+en sait :
+
+| Mention | Ce qu'elle veut dire |
+| --- | --- |
+| `verified` | le responsable du registre a vérifié cette version |
+| `trusted author` | il fait confiance à l'auteur, sans avoir vérifié cette version |
+| aucune | personne ne l'a vérifiée |
+
+L'outil retient aussi la clé de l'auteur. Si une mise à jour n'est pas signée par la même personne, il la refuse.
 
 ## registry
 

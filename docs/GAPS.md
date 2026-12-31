@@ -2159,3 +2159,11 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | G1525 | Registre officiel sans adresse | `OFFICIAL` (`registry.rs`) est vide : il faut le domaine et la clé publique de l'auteur. D'ici là, `orosmo addon add <nom>` ne trouve que les modules du moteur et les registres ajoutés à la main. | M12 L7 |
 | G1526 | Choix des versions sans retour en arrière | La plus haute version de chaque addon est prise ; si elle entre en conflit alors qu'une plus ancienne irait, l'outil refuse et nomme le conflit au lieu de chercher. Demander `nom@version` règle le cas. | Sur demande |
 | G1527 | Utilisateur absent pendant un déménagement | Qui n'a lancé aucune commande tant que l'ancien domaine répondait ne connaît pas la nouvelle adresse : il doit mettre l'outil à jour (registre officiel) ou ajouter le registre de nouveau. | Limite assumée |
+
+## M12 lot L2b : confiance et clés d'auteur (`feat/M12-L2b-confiance`) (G1528 à G1530)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1528 | Première installation d'un auteur inconnu | La clé d'un auteur prouve que deux versions viennent de la même personne, pas qui elle est. À la première installation, un site piraté peut donner une fausse clé, sauf pour un auteur de confiance. | Limite assumée |
+| G1529 | Mentions en anglais seulement | `verified`, `trusted author`, `not verified` : comme toute la ligne de commande. | Sans objet |
+| G1530 | Liste de confiance figée | Un serveur piraté peut resservir la dernière `trust.json` : une mention retirée depuis reste montrée. Même limite que G1520. | Avec G1520 |

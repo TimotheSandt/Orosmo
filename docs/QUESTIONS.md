@@ -1318,3 +1318,10 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   - (a) **L'annonce est dans l'index signé** (`moved_to`), pas dans une réponse du serveur : sinon, celui qui reprend l'ancien domaine enverrait les joueurs chez lui.
   - (b) **30 jours** de bon fonctionnement de la nouvelle adresse, ou **7 jours** de silence de l'ancienne. Pas dès le premier échec : une panne d'une heure ne doit pas faire oublier une adresse.
   - (c) **Rien n'est suivi sans signature.**
+
+- **A172. M12 L2b : publier sans l'auteur du registre, mentions de confiance, clés d'auteur (2026-12-30 ; décidé).** Demandes de l'auteur : un addon est « publié et accessible par tout le monde sans être validé » ; une mention dit qu'il est vérifié, une autre que son auteur est de confiance, « et rien autrement » ; « il faut indiquer que les addon peuvent faire tourner du code donc il faut avoir confiance » ; les auteurs ont leur propre clé, « sans passer par mon PC ». Cela remplace A168 point 5 (publication par l'administrateur). Choix d'écriture :
+  - (a) **Deux clés pour le registre.** Publier sans lui demande une clé sur le serveur. La sienne reste chez lui et signe seulement `trust.json` : les mentions, la clé du serveur et un changement d'adresse. Un site piraté ne peut donc pas mentir sur la confiance.
+  - (b) **« Vérifié » vaut pour une version**, par son empreinte ; la suivante n'en hérite pas.
+  - (c) **« Auteur de confiance » vaut pour une clé**, pas pour un nom de compte : un compte volé ne suffit pas.
+  - (d) **La clé d'un auteur est retenue à la première installation** (`orosmo.lock`). Un changement est refusé, sauf `--force` ou version vérifiée.
+  - (e) Cela règle aussi le remplacement de la clé de l'index (A168 point 3), sans deuxième clé de secours.

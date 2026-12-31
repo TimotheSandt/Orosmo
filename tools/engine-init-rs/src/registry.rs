@@ -14,7 +14,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value, json};
 
-use crate::index::{self, Index, Loaded, PublicKey};
+use crate::index::{self, Index, Loaded, PublicKey, Trust};
 use crate::manifest;
 
 const FILE: &str = "registries.json";
@@ -44,6 +44,10 @@ pub struct Registry {
     pub key: Option<PublicKey>,
     /// Plus grand numéro de série vu : un index plus ancien est refusé.
     pub serial: u64,
+    /// Le même, pour la liste de confiance. 0 : jamais vue ; une fois vue, elle ne peut plus manquer.
+    pub trust_serial: u64,
+    /// Clé du serveur donnée par la liste de confiance. `serial` compte pour elle : avec une nouvelle clé, il repart.
+    pub index_key: Option<PublicKey>,
     /// Changement d'adresse en cours.
     pub moving: Option<Moving>,
     /// Adresses quittées : `orosmo.lock` d'un jeu peut encore en nommer une.
@@ -63,7 +67,7 @@ pub struct Moving {
 
 impl Registry {
     pub fn new(name: &str, address: String, key: Option<PublicKey>) -> Self {
-        Registry { name: name.to_string(), address, key, serial: 0, moving: None, former: Vec::new(), builtin: None }
+        Registry { name: name.to_string(), address, key, serial: 0, trust_serial: 0, index_key: None, moving: None, former: Vec::new(), builtin: None }
     }
 
     pub fn has_address(&self, address: &str) -> bool {
@@ -141,7 +145,7 @@ fn parse_config(text: &str) -> Result<Config, String> {
     for (i, item) in o.get("registries").and_then(Value::as_array).ok_or("expected a \"registries\" array")?.iter().enumerate() {
         let at = format!("registries[{i}]");
         let Value::Object(r) = item else { return Err(format!("{at}: expected an object")) };
-        if let Some(key) = r.keys().find(|k| !["name", "address", "key", "serial", "movingTo", "former", "builtin"].contains(&k.as_str())) {
+        if let Some(key) = r.keys().find(|k| !["name", "address", "key", "serial", "trustSerial", "indexKey", "movingTo", "former", "builtin"].contains(&k.as_str())) {
             return Err(format!("{at}: unknown key \"{key}\""));
         }
         let text = |key: &str| r.get(key).and_then(Value::as_str).map(str::to_string).ok_or_else(|| format!("{at}.{key}: expected a string"));
@@ -156,6 +160,8 @@ fn parse_config(text: &str) -> Result<Config, String> {
             Some(_) => return Err(format!("{at}.key: expected a string or null")),
         };
         let serial = r.get("serial").and_then(Value::as_u64).ok_or_else(|| format!("{at}.serial: expected a whole number"))?;
+        let trust_serial = r.get("trustSerial").and_then(Value::as_u64).unwrap_or(0);
+        let index_key = r.get("indexKey").and_then(Value::as_str).map(PublicKey::parse).transpose().map_err(|e| format!("{at}.indexKey: {e}"))?;
         let moving = match r.get("movingTo") {
             None => None,
             Some(m) => Some(Moving {
@@ -166,7 +172,7 @@ fn parse_config(text: &str) -> Result<Config, String> {
         };
         let former = r.get("former").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
         let builtin = r.get("builtin").and_then(Value::as_str).map(str::to_string);
-        config.registries.push(Registry { name, address: text("address")?, key, serial, moving, former, builtin });
+        config.registries.push(Registry { name, address: text("address")?, key, serial, trust_serial, index_key, moving, former, builtin });
     }
     config.official_off = o.get("official") == Some(&Value::Bool(false));
     config.no_default = o.get("default") == Some(&Value::Bool(false));
@@ -182,6 +188,10 @@ fn parse_config(text: &str) -> Result<Config, String> {
 fn config_json(config: &Config) -> Value {
     let registry = |r: &Registry| {
         let mut o = json!({"name": r.name, "address": r.address, "key": r.key.as_ref().map(PublicKey::to_text), "serial": r.serial});
+        if r.trust_serial > 0 {
+            o["trustSerial"] = json!(r.trust_serial);
+            o["indexKey"] = json!(r.index_key.as_ref().map(PublicKey::to_text));
+        }
         if let Some(m) = &r.moving {
             o["movingTo"] = json!({"address": m.address, "workingSince": m.working_since, "oldDownSince": m.old_down_since});
         }
@@ -395,7 +405,21 @@ struct Summary {
 }
 
 /// Le numéro de série ne recule jamais : un index plus ancien que le dernier vu est refusé, il pourrait être un vieil index rejoué.
-fn check_serial(registry: &Registry, index: &Index) -> Result<(), String> {
+/// De même pour la liste de confiance. Une nouvelle clé du serveur, donnée par une liste plus récente, fait repartir la série de l'index :
+/// après un piratage, le propriétaire change la clé, et un index du pirate au numéro immense ne bloque personne.
+fn check_serial(registry: &Registry, loaded: &Loaded) -> Result<(), String> {
+    let index = &loaded.index;
+    let trust = loaded.trust.as_ref().map_or(0, |t| t.serial);
+    if trust < registry.trust_serial {
+        return Err(if trust == 0 {
+            format!("the registry no longer gives {}, seen before: refused (it says which key signs the index)", index::TRUST_FILE)
+        } else {
+            format!("{} has serial {trust}, older than the {} already seen from this registry: refused (an old list replayed)", index::TRUST_FILE, registry.trust_serial)
+        });
+    }
+    if trust > registry.trust_serial && loaded.trust.as_ref().and_then(|t| t.index_key.as_ref()) != registry.index_key.as_ref() {
+        return Ok(());
+    }
     if index.serial < registry.serial {
         return Err(format!(
             "the index has serial {}, older than the {} already seen from this registry: refused (an old index replayed, or a registry that went back)",
@@ -415,6 +439,8 @@ pub struct Opened {
     pub registry: Registry,
     pub index: Index,
     pub signed: bool,
+    /// Ce que le propriétaire du registre a vérifié ; absent : il n'en dit rien.
+    pub trust: Option<Trust>,
     /// Adresses qui viennent de répondre, celle de `index` d'abord.
     pub bases: Vec<String>,
     /// À montrer à l'utilisateur.
@@ -425,13 +451,26 @@ pub fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
+impl Loaded {
+    /// Liste de confiance d'abord : elle peut changer la clé qui signe l'index, et faire repartir sa série.
+    fn age(&self) -> (u64, u64) {
+        (self.trust.as_ref().map_or(0, |t| t.serial), self.index.serial)
+    }
+
+    fn open(self, mut registry: Registry, bases: Vec<String>, notes: Vec<String>) -> Opened {
+        (registry.trust_serial, registry.serial) = self.age();
+        registry.index_key = self.trust.as_ref().and_then(|t| t.index_key.clone());
+        Opened { registry, index: self.index, signed: self.signed, trust: self.trust, bases, notes }
+    }
+}
+
 /// Lit l'index du registre. Pendant un déménagement, les deux adresses sont lues à chaque fois et l'index le plus récent sert.
 pub fn open(registry: &Registry, now: u64, load: Load) -> Result<Opened, String> {
     let mut r = registry.clone();
     let mut notes = Vec::new();
     let attempt = |address: &str| {
         let loaded = load(address, registry.key.as_ref())?;
-        check_serial(registry, &loaded.index)?;
+        check_serial(registry, &loaded)?;
         Ok::<Loaded, String>(loaded)
     };
     let old = attempt(&r.address);
@@ -444,9 +483,8 @@ pub fn open(registry: &Registry, now: u64, load: Load) -> Result<Opened, String>
         }
     }
     let Some(moving) = r.moving.clone() else {
-        let loaded = old?;
-        r.serial = loaded.index.serial;
-        return Ok(Opened { bases: vec![r.address.clone()], registry: r, index: loaded.index, signed: loaded.signed, notes });
+        let bases = vec![r.address.clone()];
+        return Ok(old?.open(r, bases, notes));
     };
     let (old, new) = match (old, attempt(&moving.address)) {
         // Rien ne répond : sans doute le réseau d'ici. Les dates ne bougent pas.
@@ -463,7 +501,7 @@ pub fn open(registry: &Registry, now: u64, load: Load) -> Result<Opened, String>
             let down = if old.is_some() { None } else { Some(moving.old_down_since.unwrap_or(now)) };
             // Un second déménagement, annoncé par un index plus récent que celui de l'ancienne adresse : la nouvelle, qui marche, devient la
             // première. L'ancienne, en retard, serait refusée dès la prochaine fois.
-            let behind = old.as_ref().is_none_or(|o| new.as_ref().is_some_and(|n| o.index.serial < n.index.serial));
+            let behind = old.as_ref().is_none_or(|o| new.as_ref().is_some_and(|n| o.age() < n.age()));
             let next = announced(&new).filter(|to| behind && *to != moving.address && *to != r.address);
             let proven = now.saturating_sub(since) >= TRUSTED_AFTER || down.is_some_and(|d| now.saturating_sub(d) >= GONE_AFTER);
             if proven || next.is_some() {
@@ -482,11 +520,10 @@ pub fn open(registry: &Registry, now: u64, load: Load) -> Result<Opened, String>
     }
     // Le plus récent des deux ; à égalité, la nouvelle adresse.
     let mut answers: Vec<(String, Loaded)> = new.map(|l| (moving.address, l)).into_iter().chain(old.map(|l| (registry.address.clone(), l))).collect();
-    answers.sort_by_key(|(_, l)| std::cmp::Reverse(l.index.serial));
+    answers.sort_by_key(|(_, l)| std::cmp::Reverse(l.age()));
     let bases = answers.iter().map(|(a, _)| a.clone()).collect();
     let (_, best) = answers.swap_remove(0);
-    r.serial = best.index.serial;
-    Ok(Opened { registry: r, index: best.index, signed: best.signed, bases, notes })
+    Ok(best.open(r, bases, notes))
 }
 
 fn check_one(opened: &Opened, archives: bool) -> Result<Summary, String> {
@@ -531,7 +568,9 @@ pub fn remember(home: &Path, opened: &[(Registry, Registry)]) -> Result<(), Stri
         if let Some(r) = config.registries.iter_mut().find(same) {
             // Une autre commande a suivi le déménagement entre-temps : elle a pu voir un échec, son avis reste.
             let known = if r.moving == before.moving { after } else { &*r };
-            let new = Registry { serial: r.serial.max(after.serial), ..known.clone() };
+            // Le plus récent des deux numéros, avec la clé qui va avec.
+            let newest = if (r.trust_serial, r.serial) > (after.trust_serial, after.serial) { &*r } else { after };
+            let new = Registry { serial: newest.serial, trust_serial: newest.trust_serial, index_key: newest.index_key.clone(), ..known.clone() };
             changed |= *r != new;
             *r = new;
         }
@@ -853,7 +892,7 @@ mod tests {
         open(r, day * DAY, &|address, key| {
             let (_, serial, to) = online.iter().find(|(a, ..)| *a == address).ok_or_else(|| format!("{address} is silent"))?;
             let text = to.map_or(index_text(*serial), |to| index_text(*serial).replacen("\"addons\"", &format!("\"moved_to\": \"{to}\", \"addons\""), 1));
-            Ok(Loaded { index: index::parse(&text).unwrap(), signed: key.is_some() })
+            Ok(Loaded { index: index::parse(&text).unwrap(), signed: key.is_some(), trust: None })
         })
     }
 
