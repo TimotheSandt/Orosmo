@@ -184,7 +184,7 @@ TEST_SUITE("app/application-gpu")
             REQUIRE(application.has_value());
             rhi::Device &device = (*application)->renderContext().device();
             const bool hardware = device.capabilities().rayQuery;
-            MESSAGE(rhi::toString(backend) << ": ray queries " << (hardware ? "on" : "off"));
+            MESSAGE(std::string(rhi::toString(backend)) << ": ray queries " << std::string(hardware ? "on" : "off"));
             if (backend == rhi::Backend::kOpenGL)
                 CHECK_FALSE(hardware);
             auto rays = rd::RayTracingScene::create(device);
