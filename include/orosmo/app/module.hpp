@@ -93,6 +93,9 @@ struct ModuleEntry
     const char *name;
     core::Result<> (*registerModule)(ModuleContext &);
     std::span<const char *const> dependencies{}; // modules de cette liste à démarrer avant lui
+    // `"deviceFeatures": ["rayQuery"]` : comme `ApplicationSettings::hardwareRayTracing`. Lu avant la création du périphérique, donc avant
+    // la fonction d'entrée, et même pour un module de `manualModules`.
+    bool rayQuery = false;
 };
 
 // Modules du projet, dans l'ordre de démarrage. Vide sans addon.

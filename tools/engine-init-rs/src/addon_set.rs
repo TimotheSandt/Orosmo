@@ -305,12 +305,19 @@ fn cpp_text(set: &Set) -> Result<Option<String>, String> {
     for (i, m) in modules.iter().enumerate() {
         // Seules les dépendances qui ont elles-mêmes une fonction d'entrée ont quelque chose à démarrer avant.
         let needed: Vec<String> = m.dependencies.iter().filter(|(d, _)| modules.iter().any(|o| o.name == *d)).map(|(d, _)| format!("\"{d}\"")).collect();
-        if needed.is_empty() {
-            lines += &format!("    {{\"{}\", &::{}}},\n", m.name, m.entry);
+        let needs = if needed.is_empty() {
+            String::new()
         } else {
             out += &format!("constexpr const char *kNeeds{i}[] = {{{}}};\n", needed.join(", "));
-            lines += &format!("    {{\"{}\", &::{}, kNeeds{i}}},\n", m.name, m.entry);
-        }
+            format!(", kNeeds{i}")
+        };
+        // Écrit seulement s'il est demandé : le fichier d'un jeu existant ne change pas.
+        let ray_query = match (m.device_features.iter().any(|f| f == manifest::RAY_QUERY), needs.is_empty()) {
+            (false, _) => "",
+            (true, true) => ", {}, true",
+            (true, false) => ", true",
+        };
+        lines += &format!("    {{\"{}\", &::{}{needs}{ray_query}}},\n", m.name, m.entry);
     }
     out += &format!("constexpr ::orosmo::app::ModuleEntry kModules[] = {{\n{lines}}};\n");
     out += "[[maybe_unused]] const bool kKnown = ::orosmo::app::detail::setProjectModules(kModules);\n} // namespace\n";
@@ -1204,6 +1211,18 @@ mod tests {
             remove(&project, name, false).unwrap();
         }
         assert!(!path.exists() && project.join("addons/addons.mk").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn device_features_are_given_to_the_program() {
+        let root = temp_dir("addons-device");
+        let project = game(&root);
+        let rays = module(&root, "rays", "1.0.0", r#", "entry": "rays::start", "deviceFeatures": ["rayQuery"]"#);
+        let glass = module(&root, "glass", "1.0.0", r#", "entry": "glass::start", "deviceFeatures": ["rayQuery"], "dependencies": {"rays": "^1.0"}"#);
+        add_local(&project, &[rays, glass], PLATFORM, false).unwrap();
+        let text = fs::read_to_string(project.join("addons/addons.cpp")).unwrap();
+        assert!(text.contains("{\n    {\"rays\", &::rays::start, {}, true},\n    {\"glass\", &::glass::start, kNeeds1, true},\n};\n"), "{text}");
         fs::remove_dir_all(&root).unwrap();
     }
 

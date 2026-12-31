@@ -13,9 +13,11 @@
 #include <orosmo/app/module.hpp>
 #include <orosmo/app/render_components.hpp>
 #include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/gpu_buffer.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
+#include <orosmo/renderer/ray_tracing_scene.hpp>
 #include <orosmo/renderer/render_context.hpp>
 #include <orosmo/renderer/render_feature.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -129,8 +131,75 @@ class Fill final : public rd::RenderFeature
 
 } // namespace
 
+// A170 : la demande de ray queries, lue par une usine de périphérique qui n'ouvre rien.
+TEST_SUITE("app/module")
+{
+    TEST_CASE("A170 hardware ray tracing is asked by the program or by an addon, and by nobody else")
+    {
+        const auto asked = [](app::ApplicationSettings settings)
+        {
+            std::vector<bool> seen;
+            settings.createDevice = [&seen](const rhi::DeviceDesc &desc) -> core::Result<std::unique_ptr<rhi::Device>>
+            {
+                seen.push_back(desc.enableRayQuery);
+                return core::makeError(ErrorCode::kUnsupported, "no device in this test");
+            };
+            CHECK_FALSE(app::Application::create(settings).has_value());
+            return seen;
+        };
+        app::ApplicationSettings settings = headless(rhi::Backend::kVulkan);
+        CHECK(asked(settings) == std::vector<bool>{false});
+        {
+            Modules modules; // two modules that ask for nothing
+            CHECK(asked(settings) == std::vector<bool>{false});
+        }
+        {
+            static constexpr app::ModuleEntry kRays[] = {{"noise", &noiseEntry}, {"rays", &fogEntry, {}, true}};
+            Modules modules(kRays);
+            CHECK(asked(settings) == std::vector<bool>{true});
+            settings.manualModules = {"rays"}; // started later: the device is made before
+            CHECK(asked(settings) == std::vector<bool>{true});
+        }
+        settings = headless(rhi::Backend::kVulkan);
+        settings.hardwareRayTracing = true;
+        CHECK(asked(settings) == std::vector<bool>{true});
+        settings.backendFallback = true; // asked again of OpenGL, which has none and starts without
+        CHECK(asked(settings) == std::vector<bool>{true, true});
+        oro::Game game("rays");
+        CHECK_FALSE(game.settings().hardwareRayTracing);
+        CHECK(game.enableHardwareRayTracing().settings().hardwareRayTracing);
+    }
+}
+
 TEST_SUITE("app/application-gpu")
 {
+    TEST_CASE("A170 with hardwareRayTracing the application starts on any device, and rays take the hardware path where there is one")
+    {
+        for (rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            app::ApplicationSettings settings = headless(backend);
+            settings.hardwareRayTracing = true;
+            auto application = app::Application::create(settings);
+            REQUIRE(application.has_value());
+            rhi::Device &device = (*application)->renderContext().device();
+            const bool hardware = device.capabilities().rayQuery;
+            MESSAGE(rhi::toString(backend) << ": ray queries " << (hardware ? "on" : "off"));
+            if (backend == rhi::Backend::kOpenGL)
+                CHECK_FALSE(hardware);
+            auto rays = rd::RayTracingScene::create(device);
+            REQUIRE(rays.has_value());
+            CHECK((*rays)->mode() == rd::chooseRayTracingMode(device.capabilities(), rd::RayTracingFallback::kSoftware));
+            CHECK(((*rays)->mode() == rd::RayTracingMode::kHardware) == hardware);
+            CHECK((*application)->frame().has_value());
+
+            settings.hardwareRayTracing = false;
+            auto plain = app::Application::create(settings);
+            REQUIRE(plain.has_value());
+            CHECK_FALSE((*plain)->renderContext().device().capabilities().rayQuery);
+        }
+    }
+
     TEST_CASE("M11 modules start in order, before the program; their callbacks run beside its own")
     {
         for (const rhi::Backend backend : tests::backendsToRun())

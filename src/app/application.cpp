@@ -642,6 +642,7 @@ struct Application::Impl
         desc.threadValidation =
             settings.headless; // en fenêtre, trop chère pour jouer (G1374) ; les contrôles et captures sont sans fenêtre
         desc.vsync = settings.vsync;
+        desc.enableRayQuery = settings.hardwareRayTracing || std::ranges::any_of(projectModules(), &ModuleEntry::rayQuery);
         desc.appName = settings.title;
         if (settings.headless)
         {

@@ -1,0 +1,28 @@
+---
+title: "M11 · L13 : demander le ray tracing de la carte"
+description: "Un jeu ou un addon demande les ray queries de la carte graphique au démarrage ; sans elles, le jeu tourne quand même."
+jalon: M11
+lot: L13
+libelle: "L13 · Ray tracing matériel"
+ordre: 13
+etat: en relecture
+maj: 2026-12-30
+---
+
+Le moteur savait lancer des rayons avec les circuits de ray tracing de la carte graphique, sous Vulkan. Mais il fallait créer le périphérique
+soi-même : ni un jeu ordinaire ni un addon ne pouvaient les demander.
+
+## Ce qui change
+
+- **Un addon** l'écrit dans son `module.json` : `"deviceFeatures": ["rayQuery"]`.
+- **Un jeu** l'écrit dans `main` : `game.enableHardwareRayTracing();`.
+
+## Pourquoi dans le manifeste
+
+Vulkan choisit ses fonctions une seule fois, quand le périphérique est créé. Le code d'un addon démarre après : il serait trop tard. L'outil lit donc le
+manifeste et transmet la demande au programme pendant la compilation.
+
+## Et sans carte compatible ?
+
+Le jeu démarre. Les rayons sont calculés par un shader ordinaire, avec le même résultat et plus lentement. Aucun effet du moteur ne s'allume avec ce
+réglage : il ouvre seulement l'accès, pour les effets écrits dans un addon.

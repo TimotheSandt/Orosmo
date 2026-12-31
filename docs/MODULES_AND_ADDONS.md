@@ -59,6 +59,7 @@ fog/
 | `entry` | non | fonction C++ appelée au démarrage ([Se brancher au démarrage](#se-brancher-au-démarrage)), dans un espace de noms ; demande `sources` ou `libs` |
 | `dependencies` | non | autres modules, `nom: versions` |
 | `vcpkg` | non | paquets vcpkg nécessaires, avec leurs fonctions : `imgui[docking-experimental]` |
+| `deviceFeatures` | non | fonctions de la carte graphique à demander au démarrage : `["rayQuery"]`, son ray tracing ([Ray tracing matériel](#ray-tracing-matériel)) ; demande `entry` |
 | `provides` | non | noms des plugins de rendu et des composants apportés. L'installation refuse deux modules qui annoncent le même nom |
 
 (1) Au moins une de ces clés.
@@ -282,6 +283,15 @@ orosmo::core::Result<> pluie::registerModule(orosmo::app::ModuleContext &module)
 - **Rechargement des scènes** (F5) : le moniteur d'un addon est dans le programme, il continue. Il ne garde donc aucune `Entity` ni adresse d'une scène
   d'une image à l'autre : il les redemande.
 - **Programme sans `oro::Game`** : le moniteur ne démarre pas, un avertissement le dit. Le reste de l'addon marche.
+
+## Ray tracing matériel
+
+Vulkan n'allume les ray queries (les rayons calculés par la carte) qu'à la création du périphérique, avant tout addon. L'addon les demande donc dans son
+manifeste : `"deviceFeatures": ["rayQuery"]`. Un jeu les demande par `game.enableHardwareRayTracing()`, ou `ApplicationSettings::hardwareRayTracing`.
+
+C'est une demande, pas une condition : sur une carte qui ne les a pas, ou sous OpenGL, le jeu démarre et `RayTracingScene` trace par un shader de calcul.
+L'addon lit `capabilities().rayQuery`, ou `RayTracingScene::mode()`. Rien d'autre ne change : aucun effet du moteur ne s'allume. Le guide du site,
+« Tracé de rayons dans un plugin », montre la suite.
 
 ## Une API à soi
 

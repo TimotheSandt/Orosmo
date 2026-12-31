@@ -54,6 +54,7 @@ installer.
 | `libs` | archives `.a` déjà compilées, une entrée par plateforme et par type de build |
 | `dependencies` | autres modules, avec leurs versions |
 | `vcpkg` | paquets vcpkg nécessaires, ajoutés au jeu à l'installation (`make add-dep`) |
+| `deviceFeatures` | fonctions de la carte graphique à demander : `["rayQuery"]`, son [ray tracing](/guides/avance/trace-de-rayons/) ; demandées, jamais exigées |
 | `provides` | noms des plugins de rendu (`renderFeatures`) et des composants (`components`) apportés |
 
 Une clé inconnue est refusée. Si c'est une faute de frappe, la bonne clé est proposée :

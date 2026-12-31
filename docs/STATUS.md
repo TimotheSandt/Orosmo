@@ -46,7 +46,7 @@ Branche `feat/M11-addon-simple-api` (2026-12-30), vers `dev`, pendant la validat
 Même branche, **demande de ray tracing matériel** (A170, EXT-03) : l'accès seulement, aucun effet.
 - **API** : `ApplicationSettings::hardwareRayTracing`, `oro::Game::enableHardwareRayTracing`, clé `deviceFeatures` de `module.json` (`manifest.rs`, écrite
   dans `addons.cpp` par `addon_set.rs`, lue par `ModuleEntry::rayQuery`).
-- **Vérifié** (Linux) : `tests/app/module_tests.cpp` (2 cas A170 : qui demande, et le chemin pris sur OpenGL et Vulkan), `cargo test -p orosmo` 100 / 100.
+- **Vérifié** (Linux) : `tests/app/module_tests.cpp` (2 cas A170 : qui demande, et le chemin pris sur OpenGL et Vulkan), `cargo test -p orosmo`.
 
 ## M11 lot L11 : passe de confirmation, version 0.11.0 (`docs/M11-release`)
 

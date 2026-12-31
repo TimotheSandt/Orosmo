@@ -237,6 +237,12 @@ struct ApplicationSettings
     // la croix et A servent au jeu et ne doivent pas activer un bouton de l'affichage. `setGamepadNavigation` le change.
     bool gamepadNavigation = false;
 
+    // A170 : demande les ray queries matérielles à la création du périphérique (`rhi::DeviceDesc::enableRayQuery`) : `RayTracingScene` et
+    // les shaders d'un plugin s'en servent, aucun effet du moteur ne s'allume. Demande, pas exigence : sans carte ou pilote qui les a (et
+    // toujours sous OpenGL), l'application démarre et `Capabilities::rayQuery` reste faux (tracé logiciel). Un addon la fait aussi par
+    // `"deviceFeatures": ["rayQuery"]` de son module.json. Faux par défaut : périphérique inchangé.
+    bool hardwareRayTracing = false;
+
     bool shadows = false; // plugin d'ombres (ShadowFeature) : `castShadows` des composants
     bool hdr = false;     // couleur de scène RGBA16F + tonemapping (TonemapFeature)
     // G1346 : `readOutput` peut être appelé : l'image est composée dans une texture à part, recopiée dans la fenêtre. Faux : en fenêtre

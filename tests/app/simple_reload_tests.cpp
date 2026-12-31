@@ -481,7 +481,7 @@ TEST_SUITE("app/simple/gpu")
 
     TEST_CASE("A169 a reload of the scenes keeps or restarts its own monitor, and leaves the one of an addon running")
     {
-        for (const ReloadScene mode : {ReloadScene::Keep, ReloadScene::Restart})
+        for (const ReloadScene mode : {ReloadScene::KeepState, ReloadScene::Restart})
             for (const rhi::Backend backend : tests::backendsToRun())
             {
                 CAPTURE(rhi::toString(backend));
@@ -497,7 +497,7 @@ TEST_SUITE("app/simple/gpu")
                 REQUIRE(d.reload());
                 d.frame();
                 CHECK(d.probe().monitorVersion == 2);
-                CHECK(d.probe().monitorStarts == (mode == ReloadScene::Keep ? 1 : 2));
+                CHECK(d.probe().monitorStarts == (mode == ReloadScene::KeepState ? 1 : 2));
                 CHECK(AddonMonitor::starts == 1);
                 CHECK(AddonMonitor::ticks == 4);
                 CHECK(d.game.error().empty());

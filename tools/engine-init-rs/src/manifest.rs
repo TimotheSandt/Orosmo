@@ -18,10 +18,12 @@ pub const SCHEMA: u64 = 1;
 pub const PLATFORMS: [&str; 5] = ["linux-x64", "linux-arm64", "windows-x64", "macos-arm64", "macos-x64"];
 pub const BUILDS: [&str; 2] = ["debug", "release"];
 
-const KEYS: [&str; 18] = [
+const KEYS: [&str; 19] = [
     "schema", "name", "version", "engine", "title", "description", "authors", "license", "homepage", "thumbnail", "entry",
-    "include", "sources", "libs", "shaders", "resources", "dependencies", "vcpkg",
+    "include", "sources", "libs", "shaders", "resources", "dependencies", "vcpkg", "deviceFeatures",
 ];
+/// Fonctions de la carte graphique qu'un module peut demander, sous leur nom dans `rhi::Capabilities`.
+pub const RAY_QUERY: &str = "rayQuery";
 const PROVIDES: &str = "provides";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,8 @@ pub struct Manifest {
     pub resources: Vec<String>,
     pub dependencies: Vec<(String, VersionReq)>,
     pub vcpkg: Vec<String>,
+    /// Demandées à la création du périphérique, sans être exigées (`RAY_QUERY`).
+    pub device_features: Vec<String>,
     /// Noms annoncés, pour voir un conflit entre deux addons avant de compiler.
     pub render_features: Vec<String>,
     pub components: Vec<String>,
@@ -404,6 +408,12 @@ pub fn parse(source: &str) -> Result<(Manifest, Vec<Problem>), Vec<Problem>> {
         Some(v) => p.error("dependencies", format!("expected an object {{\"name\": \"^1.0\"}}, found {}", kind(v))),
     }
 
+    let known = |s: &str| if s == RAY_QUERY { Ok(()) } else { Err(format!("\"{s}\": unknown (expected \"{RAY_QUERY}\")")) };
+    let device_features = list(&o, "deviceFeatures", "deviceFeatures", known, &mut p);
+    if !device_features.is_empty() && !o.contains_key("entry") {
+        p.error("deviceFeatures", "needs \"entry\": only a module started with the application asks for them");
+    }
+
     let (mut render_features, mut components) = (Vec::new(), Vec::new());
     match o.get(PROVIDES) {
         None => {}
@@ -423,7 +433,7 @@ pub fn parse(source: &str) -> Result<(Manifest, Vec<Problem>), Vec<Problem>> {
         description: text(&o, "description", &mut p),
         license: text(&o, "license", &mut p),
         name, version, engine, authors, homepage, thumbnail, entry, include, sources, libs, shaders, resources, dependencies, vcpkg,
-        render_features, components,
+        device_features, render_features, components,
     };
     if has_errors(&p.0) { Err(p.0) } else { Ok((manifest, p.0)) }
 }
@@ -670,6 +680,15 @@ mod tests {
         assert_eq!(error_places(with(r#""sources": ["src"], "dependencies": ["noise"]"#)), ["dependencies"]);
         assert_eq!(error_places(with(r#""sources": ["src"], "vcpkg": ["fmt", "Fmt", "imgui[", "imgui[]"]"#)), ["vcpkg[1]", "vcpkg[2]", "vcpkg[3]"]);
         assert_eq!(error_places(with(r#""sources": ["src"], "provides": {"features": [], "components": [""]}"#)), ["provides.components[0]", "provides.features"]);
+    }
+
+    #[test]
+    fn device_features() {
+        let (m, _) = with(r#""sources": ["src"], "entry": "fog::start", "deviceFeatures": ["rayQuery"]"#).unwrap();
+        assert_eq!(m.device_features, [RAY_QUERY]);
+        assert!(with(r#""sources": ["src"]"#).unwrap().0.device_features.is_empty());
+        assert_eq!(error_places(with(r#""sources": ["src"], "entry": "fog::start", "deviceFeatures": ["rayquery", 1]"#)), ["deviceFeatures[0]", "deviceFeatures[1]"]);
+        assert_eq!(error_places(with(r#""sources": ["src"], "deviceFeatures": ["rayQuery"]"#)), ["deviceFeatures"]);
     }
 
     #[test]

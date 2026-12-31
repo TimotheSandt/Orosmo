@@ -2450,6 +2450,13 @@ class Game
         shadowMaxDistance_ = metres > 0.0f ? metres : 0.0f;
         return *this;
     }
+    // A170 : asks the graphics card for its ray tracing (ray queries, Vulkan), for a plugin or an addon that traces rays in its shaders.
+    // Turns on no effect of the engine. A card without it : the game runs all the same, the rays are traced by a compute shader.
+    Game &enableHardwareRayTracing(bool on = true) noexcept
+    {
+        settings_.hardwareRayTracing = on;
+        return *this;
+    }
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
     // M10 L4 : soft shadows (with `enableShadows`) : the edge of a shadow widens with the distance from what casts it to where it
