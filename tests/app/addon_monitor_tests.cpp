@@ -96,6 +96,16 @@ struct Plain : Monitor // without the module
     void start() override { gLog.push_back("plain.start"); }
 };
 
+struct Leaver : Monitor // leaves the application from its own start
+{
+    static inline Game *game = nullptr;
+    void start() override
+    {
+        gLog.push_back("leaver.start");
+        game->detach();
+    }
+};
+
 app::ApplicationSettings headless(rhi::Backend backend, core::ManualClock *clock)
 {
     app::ApplicationSettings s;
@@ -179,6 +189,30 @@ TEST_SUITE("app/addon_monitor/gpu")
             CHECK(gLog == std::vector<std::string>{"own.start", "rain.start", "next.start"});
             h.frames(1);
             CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("A169 a monitor that detaches the game while it starts : attach refuses, no scene is made")
+    {
+        for (rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Modules modules(
+                [](app::ModuleContext &module)
+                {
+                    (void)module.addMonitor<Leaver>();
+                    return module.addMonitor<Plain>();
+                });
+            core::ManualClock clock;
+            Game game(headless(backend, &clock));
+            Leaver::game = &game;
+            game.addScene<Level>("level");
+            auto application = app::Application::create(game.settings());
+            REQUIRE(application.has_value());
+            CHECK_FALSE(game.attach(**application, "level").has_value());
+            CHECK(gLog == std::vector<std::string>{"leaver.start"});
+            CHECK((*application)->frame().has_value());
+            CHECK(gLog == std::vector<std::string>{"leaver.start"});
         }
     }
 

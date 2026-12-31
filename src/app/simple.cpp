@@ -1602,9 +1602,13 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     }
     (void)preloadSounds(commonSounds_, "game.sounds()");
     for (const MonitorType &type : monitorFactories_)
-        startMonitor(type);
+        if (app_ == &application)
+            startMonitor(type);
     addonParts_.clear();
-    startAddonMonitors();
+    if (app_ == &application)
+        startAddonMonitors();
+    if (app_ != &application) // the `start` of a monitor detached the game : no first scene on what is gone
+        return orosmo::core::makeError(ErrorCode::kInvalidArgument, "the start of a monitor detached the game");
     nextScene_.clear();
     nextChange_ = {};
     nextPrepare_ = false;
@@ -1637,14 +1641,16 @@ void Game::startMonitor(const MonitorType &type)
 
 void Game::startAddonMonitors()
 {
-    // By index, and `app_` read again : the start of a monitor may start a module, add a monitor or detach the game.
-    for (std::size_t m = 0; app_ != nullptr && m < app_->modules().size(); ++m)
+    // By index, and `app_` read again : the start of a monitor may start a module, add a monitor, detach the game, or attach it to
+    // another application, which has started its own.
+    const app::Application *const from = app_;
+    for (std::size_t m = 0; app_ != nullptr && app_ == from && m < app_->modules().size(); ++m)
     {
         if (addonParts_.size() <= m)
             addonParts_.resize(m + 1, 0);
         app::ModuleContext &module = *app_->modules()[m];
         module.gameSeen_ = true;
-        while (app_ != nullptr && addonParts_[m] < module.gameParts_.size())
+        while (app_ == from && m < addonParts_.size() && addonParts_[m] < module.gameParts_.size())
         {
             const std::function<void(Game &)> part = module.gameParts_[addonParts_[m]++];
             part(*this);

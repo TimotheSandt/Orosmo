@@ -20,6 +20,7 @@
 #include <orosmo/platform/dynamic_library.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -153,13 +154,15 @@ struct AddonMonitor : Monitor
     static inline int starts = 0;
     static inline int ticks = 0;
     static inline int thens = 0;
+    static inline std::atomic<bool> finish = false; // its work lasts until then, or until it is cancelled
     void start() override
     {
         ++starts;
         background(
-            [](Loader &)
+            [](Loader &load)
             {
-                std::this_thread::sleep_for(std::chrono::milliseconds(200)); // still running at the reload
+                while (!finish && !load.stopRequested())
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
                 return 7;
             })
             .then([](int value) { thens += value; });
@@ -498,6 +501,7 @@ TEST_SUITE("app/simple/gpu")
                 CAPTURE(rhi::toString(backend));
                 const WithAddon addon;
                 AddonMonitor::starts = AddonMonitor::ticks = AddonMonitor::thens = 0;
+                AddonMonitor::finish = false;
                 Driven29 d(backend);
                 d.install("test_scenes_v1");
                 d.game.addScenes({.fromLibrary = true}).setReloadScene(mode);
@@ -511,6 +515,8 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.probe().monitorStarts == (mode == ReloadScene::KeepState ? 1 : 2));
                 CHECK(AddonMonitor::starts == 1);
                 CHECK(AddonMonitor::ticks == 4);
+                CHECK(AddonMonitor::thens == 0); // still running after the reload
+                AddonMonitor::finish = true;
                 for (int i = 0; i < 400 && AddonMonitor::thens == 0; ++i)
                 {
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
