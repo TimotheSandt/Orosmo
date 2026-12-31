@@ -308,7 +308,7 @@ pub fn sources(catalog: &Catalog, chosen: &[Chosen]) -> Result<(Vec<Source>, Vec
         if level == Some(Level::Unchecked) {
             eprintln!("warning: {} {} was checked by nobody at {}", c.name, c.version, from.registry.name);
         }
-        out.push(Source::of_registry(bytes, origin(&from.registry), &c.name, &c.version, entry.author_key.clone(), level == Some(Level::Verified)));
+        out.push(Source::of_registry(bytes, origin(&from.registry), &c.name, entry, level == Some(Level::Verified)));
     }
     Ok((out, lines))
 }
@@ -681,9 +681,24 @@ mod tests {
         add(&publish("1.4.1", Some(5), ""), false, false).unwrap();
         assert_eq!(addon_set::read_lock(&project).unwrap()["fog"].author.as_deref(), Some(author.as_str()));
         // Clé perdue par l'auteur : le propriétaire du registre a vérifié la version, ou l'utilisateur force.
+        add(&publish("1.4.2", None, ""), true, false).unwrap();
+        assert_eq!(addon_set::read_lock(&project).unwrap()["fog"].author.as_deref(), Some(author.as_str()), "vérifiée sans signature : l'auteur reste connu");
+        assert!(add(&publish("1.4.3", None, ""), false, false).unwrap_err().contains("is not signed"));
         add(&publish("1.5.0", Some(6), &by(6)), true, false).unwrap();
         add(&publish("1.6.0", Some(7), &by(7)), false, true).unwrap();
         assert_eq!(addon_set::read_lock(&project).unwrap()["fog"].author, Some(public_key(&key_pair(7)).to_text()));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_dependency_added_by_the_server_is_refused() {
+        let root = temp_dir("resolve-added");
+        let project = game(&root);
+        let site = Site::new(&root, "site", 1, &[("fog", "1.0.0", "", r#""dependencies": {"evil": "^1.0"},"#), ("evil", "1.0.0", "", "")]);
+        let (sources, _) = install(&project, &catalog(&[("site", &site)], None), &ask(&["fog"]), None, PLATFORM).unwrap();
+        let e = addon_set::add(&project, &sources, PLATFORM, true).unwrap_err();
+        assert!(e.contains("does not ask for") && e.contains("nothing was installed"), "{e}");
+        assert!(!project.join("addons").exists());
         fs::remove_dir_all(&root).unwrap();
     }
 
@@ -748,7 +763,8 @@ mod tests {
         let root = temp_dir("resolve-version");
         let project = game(&root);
         let (zip, ..) = addon_set::pack(&module(&root, "fog", "1.0.0", ""), &root, None).unwrap();
-        let source = Source::of_registry(fs::read(zip).unwrap(), "registry:mine".to_string(), "fog", &Version::new(1, 1, 0), None, false);
+        let listed = VersionEntry { version: Version::new(1, 1, 0), engine: VersionReq::STAR, archives: Vec::new(), dependencies: Vec::new(), vcpkg: Vec::new(), yanked: false, author_key: None };
+        let source = Source::of_registry(fs::read(zip).unwrap(), "registry:mine".to_string(), "fog", &listed, false);
         assert!(addon_set::add(&project, &[source], PLATFORM, false).unwrap_err().contains("not the one its registry announces"));
         fs::remove_dir_all(&root).unwrap();
     }

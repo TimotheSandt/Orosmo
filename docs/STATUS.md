@@ -37,11 +37,13 @@ Mis à jour pour la fin du jalon M11 (`v0.11.0` préparée sur `milestone/M11`, 
 ## M12 lot L2b : confiance et clés d'auteur (`feat/M12-L2b-confiance`, MOD-05, MOD-07, A172)
 
 Branche `feat/M12-L2b-confiance` (2026-12-30), vers `milestone/M12`. Rien ne change dans le moteur ; un registre sans `trust.json` marche comme avant.
-- **Mentions** : `trust.json` signé par la clé du registre (`index.rs` `parse_trust`, `Trust::level`) ; `verified`, `trusted author` ou un avertissement, dans
-  `add`, `search`, `info`.
+- **Mentions** : `trust.json` signé par la clé du registre (`index.rs` `parse_trust`, `Trust::level`) ; `verified` ou `trusted author` dans
+  `add`, `search`, `info` ; pour une version que personne n'a vérifiée, un avertissement à l'installation.
 - **Clé du serveur** : donnée par `trust.json`, elle signe l'index ; remplacée, la série repart (`registry.rs` `check_serial`).
-- **Clé d'auteur** : `orosmo addon key`, signature dans l'archive (`author.rs`), gardée dans `orosmo.lock` et exigée à la mise à jour (`addon_set.rs`).
-- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 121 / 121 (4 nouveaux : mentions, serveur piraté, changement d'auteur, clé).
+- **Clé d'auteur** : `orosmo addon key`, signature dans l'archive (`author.rs`), gardée dans `orosmo.lock` et exigée à la mise à jour, sauf
+  `--force` ou version vérifiée par le registre (`addon_set.rs`).
+- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 123 / 123 (6 nouveaux : mentions, serveur piraté, changement d'auteur, clé,
+  dépendance ajoutée, séries).
 
 ## M12 lot L2 : installer par nom, changer de domaine (`feat/M12-L2-par-nom`, MOD-07, A171)
 

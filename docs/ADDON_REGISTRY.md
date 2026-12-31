@@ -48,6 +48,7 @@ orosmo addon pack fog     # l'archive porte alors votre signature (--no-signatur
 - La signature (`signature.json`, dans l'archive) couvre le nom, la version et chaque fichier. Une archive changée ensuite est refusée.
 - L'outil garde la clé dans `orosmo.lock` à la première installation. La version suivante doit être signée **par la même** : sinon elle est refusée, même
   si le registre est piraté. Exceptions : `--force`, ou une version vérifiée par le propriétaire du registre (un auteur qui a perdu sa clé).
+- Les dépendances annoncées par l'index doivent être dans le `module.json` signé : un serveur piraté ne peut pas en ajouter une à un addon honnête.
 - À la première installation, rien ne dit qui est derrière une clé, sauf si le registre la connaît (`trusted author`).
 
 ## Changer de domaine

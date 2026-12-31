@@ -8,13 +8,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ring::signature::Ed25519KeyPair;
-use semver::Version;
+use semver::{Version, VersionReq};
 use serde_json::{Value, json};
 
 use crate::addon;
 use crate::author;
 use crate::home::normalize_version;
-use crate::index::PublicKey;
+use crate::index::{PublicKey, VersionEntry};
 use crate::install::{MODULE_LIMITS, extract_module_zip, sha256_hex};
 use crate::manifest::{self, FILE_NAME, Level, Manifest};
 use crate::project;
@@ -399,6 +399,8 @@ pub struct Source {
     /// Clé de l'auteur annoncée par ce même index, et si le propriétaire du registre a vérifié cette version.
     author: Option<PublicKey>,
     verified: bool,
+    /// Dépendances annoncées par l'index : celles que l'outil a choisi d'installer avec.
+    needs: Vec<(String, VersionReq)>,
 }
 
 /// Adresse d'une archive : `https` seulement, et sans mot de passe, puisque le verrou qui la garde est publié avec le jeu.
@@ -421,22 +423,23 @@ impl Source {
     pub fn local(path: impl Into<PathBuf>) -> Self {
         let path = path.into();
         let name = path.canonicalize().ok().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned())).unwrap_or_default();
-        Source { content: Content::Path(path), origin: format!("local:{name}"), expected: None, version: None, author: None, verified: false }
+        Source { content: Content::Path(path), origin: format!("local:{name}"), expected: None, version: None, author: None, verified: false, needs: Vec::new() }
     }
 
     fn of_engine(path: PathBuf) -> Self {
-        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string(), expected: None, version: None, author: None, verified: false }
+        Source { content: Content::Path(path), origin: FROM_ENGINE.to_string(), expected: None, version: None, author: None, verified: false, needs: Vec::new() }
     }
 
     fn url(url: &str, download: Download) -> Result<Self, String> {
         check_url(url)?;
-        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string(), expected: None, version: None, author: None, verified: false })
+        Ok(Source { content: Content::Archive(download(url)?), origin: url.to_string(), expected: None, version: None, author: None, verified: false, needs: Vec::new() })
     }
 
-    /// Archive d'un registre (`resolve.rs`), déjà vérifiée avec l'index signé. `author` : clé que l'index annonce ; `verified` : le
+    /// Archive d'un registre (`resolve.rs`), déjà vérifiée avec l'index signé. `listed` : ce que l'index annonce ; `verified` : le
     /// propriétaire du registre a vérifié cette version lui-même.
-    pub fn of_registry(bytes: Vec<u8>, origin: String, name: &str, version: &Version, author: Option<PublicKey>, verified: bool) -> Self {
-        Source { content: Content::Archive(bytes), origin, expected: Some(name.to_string()), version: Some(version.clone()), author, verified }
+    pub fn of_registry(bytes: Vec<u8>, origin: String, name: &str, listed: &VersionEntry, verified: bool) -> Self {
+        let (version, author, needs) = (Some(listed.version.clone()), listed.author_key.clone(), listed.dependencies.clone());
+        Source { content: Content::Archive(bytes), origin, expected: Some(name.to_string()), version, author, verified, needs }
     }
 
     /// Module `name` livré avec le moteur `engine`, s'il existe.
@@ -675,6 +678,10 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
             Ok(s) if source.author.is_some() && s.author != source.author => {
                 broken.push(format!("{} {}: the archive is not signed by the author its registry announces", s.manifest.name, s.manifest.version));
             }
+            // Un serveur piraté pourrait ajouter la sienne à un addon honnête : seul le manifeste, signé par l'auteur, fait foi.
+            Ok(s) if source.needs.iter().any(|n| !s.manifest.dependencies.contains(n)) => {
+                broken.push(format!("{} {}: its registry announces dependencies that the addon does not ask for", s.manifest.name, s.manifest.version));
+            }
             Ok(s) if staged.iter().any(|o| o.manifest.name == s.manifest.name) => broken.push(format!("\"{}\" is given twice", s.manifest.name)),
             Ok(s) => staged.push(s),
             Err(e) => broken.push(e),
@@ -733,7 +740,10 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
         let (name, version) = (s.manifest.name.clone(), s.manifest.version.to_string());
         let count = module_files(&s.dir, &s.manifest)?.len();
         let sha256 = fingerprint(&s.dir)?;
-        let author = s.author.as_ref().map(PublicKey::to_text);
+        // Vérifiée sans être signée : cette version passe, mais la suivante devra toujours être signée par l'auteur connu.
+        let verified = sources.iter().any(|x| x.verified && x.expected.as_ref() == Some(&name));
+        let kept = before.1.get(&name).filter(|_| verified).and_then(|l| l.author.clone());
+        let author = s.author.as_ref().map(PublicKey::to_text).or(kept);
         // Les mêmes fichiers : rien à écrire, donc rien à recompiler.
         let same = before.1.get(&name).is_some_and(|l| l.sha256 == sha256)
             && before.0.get(&name).is_some_and(|m| state(project, m, before.1) == Ok(State::Ok));

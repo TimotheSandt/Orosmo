@@ -650,7 +650,8 @@ fn fetch_optional(address: &str, relative: &str, max: u64) -> Result<Option<Vec<
     let url = format!("{}/{relative}", address.trim_end_matches('/'));
     match get(&url) {
         Ok(response) => read_limited(response.into_reader(), max, &url).map(Some),
-        Err(e) if matches!(*e, ureq::Error::Status(404, _)) => Ok(None),
+        // 403 : ce que répond un stockage de fichiers (S3) pour un fichier absent, quand il ne laisse pas lister.
+        Err(e) if matches!(*e, ureq::Error::Status(403 | 404, _)) => Ok(None),
         Err(e) => Err(format!("download of {url} failed: {e}")),
     }
 }

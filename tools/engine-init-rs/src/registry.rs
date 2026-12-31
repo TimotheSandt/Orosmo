@@ -70,6 +70,25 @@ impl Registry {
         Registry { name: name.to_string(), address, key, serial: 0, trust_serial: 0, index_key: None, moving: None, former: Vec::new(), builtin: None }
     }
 
+    /// Clé qui signe l'index : celle du serveur, sinon celle du registre.
+    fn signer(&self) -> Option<&PublicKey> {
+        self.index_key.as_ref().or(self.key.as_ref())
+    }
+
+    /// Retient ce que `seen` a vu de plus récent. Sous la même clé, aucune des deux séries ne recule ; avec une autre, celle de l'index
+    /// suit la clé donnée par la liste de confiance la plus récente.
+    fn keep_newest(&mut self, seen: &Registry) {
+        if self.signer() == seen.signer() {
+            self.serial = self.serial.max(seen.serial);
+        } else if seen.trust_serial > self.trust_serial {
+            self.serial = seen.serial;
+        }
+        if seen.trust_serial > self.trust_serial {
+            self.trust_serial = seen.trust_serial;
+            self.index_key = seen.index_key.clone();
+        }
+    }
+
     pub fn has_address(&self, address: &str) -> bool {
         self.address == address || self.moving.as_ref().is_some_and(|m| m.address == address) || self.former.iter().any(|f| f == address)
     }
@@ -417,7 +436,7 @@ fn check_serial(registry: &Registry, loaded: &Loaded) -> Result<(), String> {
             format!("{} has serial {trust}, older than the {} already seen from this registry: refused (an old list replayed)", index::TRUST_FILE, registry.trust_serial)
         });
     }
-    if trust > registry.trust_serial && loaded.trust.as_ref().and_then(|t| t.index_key.as_ref()) != registry.index_key.as_ref() {
+    if trust > registry.trust_serial && loaded.signer(registry) != registry.signer() {
         return Ok(());
     }
     if index.serial < registry.serial {
@@ -455,6 +474,10 @@ impl Loaded {
     /// Liste de confiance d'abord : elle peut changer la clé qui signe l'index, et faire repartir sa série.
     fn age(&self) -> (u64, u64) {
         (self.trust.as_ref().map_or(0, |t| t.serial), self.index.serial)
+    }
+
+    fn signer<'a>(&'a self, registry: &'a Registry) -> Option<&'a PublicKey> {
+        self.trust.as_ref().and_then(|t| t.index_key.as_ref()).or(registry.key.as_ref())
     }
 
     fn open(self, mut registry: Registry, bases: Vec<String>, notes: Vec<String>) -> Opened {
@@ -522,7 +545,12 @@ pub fn open(registry: &Registry, now: u64, load: Load) -> Result<Opened, String>
     let mut answers: Vec<(String, Loaded)> = new.map(|l| (moving.address, l)).into_iter().chain(old.map(|l| (registry.address.clone(), l))).collect();
     answers.sort_by_key(|(_, l)| std::cmp::Reverse(l.age()));
     let bases = answers.iter().map(|(a, _)| a.clone()).collect();
-    let (_, best) = answers.swap_remove(0);
+    // La liste de confiance la plus récente, et l'index le plus récent signé par la clé qu'elle donne : pas toujours la même réponse.
+    let (_, mut best) = answers.remove(0);
+    let newest = answers.into_iter().map(|(_, l)| l).filter(|l| l.signer(registry) == best.signer(registry)).max_by_key(|l| l.index.serial);
+    if let Some(other) = newest.filter(|l| l.index.serial > best.index.serial) {
+        best.index = Index { moved_to: best.index.moved_to, ..other.index };
+    }
     Ok(best.open(r, bases, notes))
 }
 
@@ -568,9 +596,8 @@ pub fn remember(home: &Path, opened: &[(Registry, Registry)]) -> Result<(), Stri
         if let Some(r) = config.registries.iter_mut().find(same) {
             // Une autre commande a suivi le déménagement entre-temps : elle a pu voir un échec, son avis reste.
             let known = if r.moving == before.moving { after } else { &*r };
-            // Le plus récent des deux numéros, avec la clé qui va avec.
-            let newest = if (r.trust_serial, r.serial) > (after.trust_serial, after.serial) { &*r } else { after };
-            let new = Registry { serial: newest.serial, trust_serial: newest.trust_serial, index_key: newest.index_key.clone(), ..known.clone() };
+            let mut new = Registry { serial: r.serial, trust_serial: r.trust_serial, index_key: r.index_key.clone(), ..known.clone() };
+            new.keep_newest(after);
             changed |= *r != new;
             *r = new;
         }
@@ -979,6 +1006,36 @@ mod tests {
         let done = visit(&after, 130, &[(OLD, 5, Some(NEW)), (NEW, 5, Some(NEW))]).unwrap().registry;
         remember(&home, &[(after, done.clone())]).unwrap();
         assert_eq!(load_config(&home).unwrap().registries[0], done);
+    }
+
+    #[test]
+    fn both_serials_only_go_up_under_the_same_key() {
+        let (own, server, other) = (public_key(&key_pair(1)), public_key(&key_pair(9)), public_key(&key_pair(8)));
+        let state = |trust_serial, serial, key: Option<&PublicKey>| Registry { trust_serial, serial, index_key: key.cloned(), ..at_old() };
+        let kept = |mut r: Registry, seen: Registry| {
+            r.keep_newest(&seen);
+            (r.trust_serial, r.serial, r.index_key)
+        };
+        // Deux commandes à la fois, dans un ordre ou dans l'autre.
+        assert_eq!(kept(state(1, 10, Some(&server)), state(2, 5, Some(&server))), (2, 10, Some(server.clone())));
+        assert_eq!(kept(state(2, 5, Some(&server)), state(1, 10, Some(&server))), (2, 10, Some(server.clone())));
+        // Une nouvelle clé : la série de l'ancienne ne compte plus.
+        assert_eq!(kept(state(2, 9_000_000, Some(&server)), state(3, 2, Some(&other))), (3, 2, Some(other.clone())));
+        assert_eq!(kept(state(3, 2, Some(&other)), state(2, 9_000_000, Some(&server))), (3, 2, Some(other)));
+
+        let loaded = |trust: Option<(u64, Option<&PublicKey>)>, serial| Loaded {
+            index: index::parse(&index_text(serial)).unwrap(),
+            signed: true,
+            trust: trust.map(|(serial, key)| Trust { serial, index_key: key.cloned(), ..Trust::default() }),
+        };
+        // La clé du registre, écrite ou non dans la liste de confiance, est la même : un vieil index reste refusé.
+        assert!(check_serial(&state(0, 100, None), &loaded(Some((1, Some(&own))), 5)).is_err());
+        assert!(check_serial(&state(0, 100, None), &loaded(Some((1, Some(&server))), 5)).is_ok());
+        // Pendant un déménagement : la confiance d'une adresse, l'index de l'autre.
+        let moving = Registry { moving: Some(Moving { address: NEW.to_string(), working_since: None, old_down_since: None }), ..state(1, 5, Some(&server)) };
+        let seen = open(&moving, 0, &|address, _| Ok(if address == OLD { loaded(Some((2, Some(&server))), 5) } else { loaded(Some((1, Some(&server))), 10) })).unwrap();
+        assert_eq!((seen.trust.unwrap().serial, seen.index.serial), (2, 10));
+        assert_eq!((seen.registry.trust_serial, seen.registry.serial), (2, 10));
     }
 
     #[test]
