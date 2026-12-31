@@ -114,6 +114,7 @@ namespace orosmo::app
 {
 
 class Application;
+class ModuleContext;
 
 // Logique de jeu facultative (`GameModule`), démarrée par `create` sur la simulation et les actions de l'interface. Deux sources,
 // choisies dans le programme (pas dans le moteur : la version finale ne lie ainsi ni `platform::DynamicLibrary` ni le code de
@@ -235,6 +236,12 @@ struct ApplicationSettings
     // Une manette navigue dans l'interface (croix, stick, A, B, LB / RB : `ui::GamepadNavigator`). Faux par défaut : en jeu,
     // la croix et A servent au jeu et ne doivent pas activer un bouton de l'affichage. `setGamepadNavigation` le change.
     bool gamepadNavigation = false;
+
+    // A170 : demande les ray queries matérielles à la création du périphérique (`rhi::DeviceDesc::enableRayQuery`) : `RayTracingScene` et
+    // les shaders d'un plugin s'en servent, aucun effet du moteur ne s'allume. Demande, pas exigence : sans carte ou pilote qui les a (et
+    // toujours sous OpenGL), l'application démarre et `Capabilities::rayQuery` reste faux (tracé logiciel). Un addon la fait aussi par
+    // `"deviceFeatures": ["rayQuery"]` de son module.json. Faux par défaut : périphérique inchangé.
+    bool hardwareRayTracing = false;
 
     bool shadows = false; // plugin d'ombres (ShadowFeature) : `castShadows` des composants
     bool hdr = false;     // couleur de scène RGBA16F + tonemapping (TonemapFeature)
@@ -411,6 +418,8 @@ class Application
     // fonction d'entrée (il n'est alors pas démarré, et un nouvel essai est permis).
     core::Result<> startModule(std::string_view name);
     bool moduleStarted(std::string_view name) const noexcept;
+    // Modules démarrés, dans l'ordre. Un module n'en part jamais : la liste ne fait que grandir.
+    std::span<const std::unique_ptr<ModuleContext>> modules() const noexcept;
 
     // Arrête l'avance de la simulation (`steps` = 0) ; le rendu et les rappels continuent.
     void pauseSimulation(bool paused) noexcept;

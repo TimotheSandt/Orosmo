@@ -41,7 +41,7 @@ Branche `feat/M12-L2-par-nom` (2026-12-30), vers `milestone/M12`. MOD-07 passe �
 - **Registre officiel** : connu d'office et préféré (`registry.rs` `with_official`), retirable ; plusieurs registres à côté. Son adresse reste à donner (G1525).
 - **Changement de domaine** : `moved_to` dans l'index signé ; `registry.rs` `open` lit les deux adresses et oublie l'ancienne après 30 jours de bon
   fonctionnement de la nouvelle, ou 7 jours de silence.
-- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 113 / 113 (15 nouveaux) ; à la main, `film-grain` cherché, installé, mis à jour et
+- **Vérifié** (Linux) : `cargo test --manifest-path tools/Cargo.toml -p orosmo` 115 / 115 (17 nouveaux) ; à la main, `film-grain` cherché, installé, mis à jour et
   retiré depuis un registre signé par OpenSSL. Le changement de domaine n'est essayé que par les tests, avec des adresses simulées.
 
 ## M12 lot L1 : index et registres (`feat/M12-L1-index`, MOD-05)
@@ -63,6 +63,20 @@ Branche `docs/M12-plan` (2026-12-29), vers `milestone/M12` (depuis `dev` à `5dd
   publication, registres multiples, gestionnaire, hébergement officiel). Seul le point 8 attend une action de l'auteur (dépôt et clé), au dernier lot.
 - **Ce qui existe déjà** (M11) : `ureq` en `https` seulement, `semver`, `ring` (SHA-256, et Ed25519 pour la signature), `orosmo.lock`, `addon pack`,
   `add` depuis une adresse avec `--sha256`.
+
+## M11 : l'API simple dans un addon (`feat/M11-addon-simple-api`, MOD-01, A169)
+
+Branche `feat/M11-addon-simple-api` (2026-12-30), vers `dev`, pendant la validation de M11 : demande de l'auteur, pour que la 0.11.0 l'ait. Rien ne change pour un jeu ou un addon existant.
+- **API** : `ModuleContext::addMonitor<M>()` (`include/orosmo/app/module.hpp`, défini dans `simple.hpp`) ; `Game::startAddonMonitors` (`src/app/simple.cpp`),
+  `Application::modules()`.
+- **Vérifié** (Linux, OpenGL et Vulkan) : `tests/app/addon_monitor_tests.cpp` (4 cas) et un cas de `simple_reload_tests.cpp` ; un addon d'essai installé
+  dans un projet. Totaux de `docs/02` inchangés.
+- **Limite** : G1523.
+
+Même branche, **demande de ray tracing matériel** (A170, EXT-03) : l'accès seulement, aucun effet.
+- **API** : `ApplicationSettings::hardwareRayTracing`, `oro::Game::enableHardwareRayTracing`, clé `deviceFeatures` de `module.json` (`manifest.rs`, écrite
+  dans `addons.cpp` par `addon_set.rs`, lue par `ModuleEntry::rayQuery`).
+- **Vérifié** (Linux) : `tests/app/module_tests.cpp` (2 cas A170 : qui demande, et le chemin pris sur OpenGL et Vulkan), `cargo test -p orosmo`.
 
 ## M11 lot L11 : passe de confirmation, version 0.11.0 (`docs/M11-release`)
 

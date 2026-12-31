@@ -1307,6 +1307,13 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
 
   **Limite à connaître** : un addon est du code qui tourne avec les droits du jeu. L'empreinte et la signature disent que l'archive est celle que le registre a publiée, pas qu'elle est sûre. `orosmo addon info` montre l'auteur, le registre et l'empreinte avant l'installation, et `add` rappelle l'avertissement de M11.
 
+- **A169. L'API simple dans un addon (2026-12-30 ; décidé).** Réponse de l'auteur : **« oui ajoute l'API simple dans les addons »**. Un addon donne un `oro::Monitor` par `module.addMonitor<M>()`, et peut ainsi créer, lire et modifier des objets sans une ligne dans le jeu. Choix d'écriture : le moniteur, qui existe déjà et fait tout ce que fait une scène, plutôt qu'une API nouvelle comme `module.scene().cube(...)`, qui aurait demandé à qui appartiennent les objets quand la scène change.
+
+- **A170. Demander le ray tracing matériel depuis un jeu ou un addon (2026-12-30 ; décidé).** Réponse de l'auteur : **« oui ajoute le réglage pour le ray tracing matériel »**. Seulement l'accès : les effets restent des addons de l'auteur (EXT-04). Choix d'écriture :
+  - (a) **Une clé de `module.json`**, `"deviceFeatures": ["rayQuery"]`, pour un addon : le périphérique est créé avant sa fonction d'entrée, un appel C++ viendrait trop tard.
+  - (b) **Une demande, jamais une exigence** (règle 11) : sans matériel, le jeu démarre et `RayTracingScene` prend la voie logicielle.
+  - (c) **Faux par défaut** : sans demande, le périphérique est celui d'avant.
+
 - **A171. M12 L2 : adresse par défaut et changement de domaine (2026-12-30 ; décidé).** Demande de l'auteur : une adresse par défaut pour installer par le seul nom, une adresse complète possible pour un autre registre, plusieurs registres ; et, si le domaine change, un registre qui annonce le nouveau, un outil qui essaie les deux, puis oublie l'ancien quand le nouveau marche « depuis suffisamment longtemps » ou quand l'ancien ne marche plus. Choix d'écriture :
   - (a) **L'annonce est dans l'index signé** (`moved_to`), pas dans une réponse du serveur : sinon, celui qui reprend l'ancien domaine enverrait les joueurs chez lui.
   - (b) **30 jours** de bon fonctionnement de la nouvelle adresse, ou **7 jours** de silence de l'ancienne. Pas dès le premier échec : une panne d'une heure ne doit pas faire oublier une adresse.

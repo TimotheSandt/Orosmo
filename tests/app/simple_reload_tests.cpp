@@ -147,6 +147,35 @@ struct Driven29
     ReloadProbe29 &probe() { return game.data<ReloadProbe29>(); }
 };
 
+// A169 : a monitor of an addon, in the program : a reload of the game library leaves it alone.
+struct AddonMonitor : Monitor
+{
+    static inline int starts = 0;
+    static inline int ticks = 0;
+    static inline int thens = 0;
+    void start() override
+    {
+        ++starts;
+        background(
+            [](Loader &)
+            {
+                std::this_thread::sleep_for(std::chrono::milliseconds(200)); // still running at the reload
+                return 7;
+            })
+            .then([](int value) { thens += value; });
+    }
+    void update(float) override { ++ticks; }
+};
+orosmo::core::Result<> addonEntry(app::ModuleContext &module) { return module.addMonitor<AddonMonitor>(); }
+constexpr app::ModuleEntry kAddon[] = {{"addon", &addonEntry}};
+struct WithAddon
+{
+    WithAddon() { app::detail::setProjectModules(kAddon); }
+    ~WithAddon() { app::detail::setProjectModules({}); }
+    WithAddon(const WithAddon &) = delete;
+    WithAddon &operator=(const WithAddon &) = delete;
+};
+
 bool said(const ReloadStats &stats, const std::string &part)
 {
     return std::any_of(stats.lastMessages.begin(), stats.lastMessages.end(),
@@ -459,6 +488,37 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.game.error().empty());
             }
         }
+    }
+
+    TEST_CASE("A169 a reload of the scenes keeps or restarts its own monitor, and leaves the one of an addon running")
+    {
+        for (const ReloadScene mode : {ReloadScene::KeepState, ReloadScene::Restart})
+            for (const rhi::Backend backend : tests::backendsToRun())
+            {
+                CAPTURE(rhi::toString(backend));
+                const WithAddon addon;
+                AddonMonitor::starts = AddonMonitor::ticks = AddonMonitor::thens = 0;
+                Driven29 d(backend);
+                d.install("test_scenes_v1");
+                d.game.addScenes({.fromLibrary = true}).setReloadScene(mode);
+                d.start("level");
+                for (int i = 0; i < 3; ++i)
+                    d.frame();
+                d.install("test_scenes_v2");
+                REQUIRE(d.reload());
+                d.frame();
+                CHECK(d.probe().monitorVersion == 2);
+                CHECK(d.probe().monitorStarts == (mode == ReloadScene::KeepState ? 1 : 2));
+                CHECK(AddonMonitor::starts == 1);
+                CHECK(AddonMonitor::ticks == 4);
+                for (int i = 0; i < 400 && AddonMonitor::thens == 0; ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    d.frame();
+                }
+                CHECK(AddonMonitor::thens == 7); // its work went on through the reload
+                CHECK(d.game.error().empty());
+            }
     }
 
     TEST_CASE("API-29 (b) restart: stop, then start with the new code ; data<T> stays")

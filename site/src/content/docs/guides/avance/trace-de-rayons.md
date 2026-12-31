@@ -154,8 +154,19 @@ voie disponible.
 - Il ne modifie pas `ray_query.glsl` : définir les macros `ORO_RT_SET`, `ORO_RT_BINDING` (ou `ORO_RT_STACK_SIZE`) avant l'`#include`
   suffit.
 
-Pour activer la voie matérielle, l'application crée son périphérique Vulkan avec `DeviceDesc::enableRayQuery = true` (voir
-[Périphérique](/guides/application/peripherique/)). Sans cela, la voie logicielle est prise : le résultat est le même, plus lent.
+## Activer la voie matérielle
+
+Elle se demande au démarrage, à un seul endroit au choix :
+
+| Qui demande | Comment |
+| --- | --- |
+| un jeu de l'API simple | `game.enableHardwareRayTracing();` avant `run` |
+| un [addon](/reference/manifeste-module/) | `"deviceFeatures": ["rayQuery"]` dans son `module.json` : le jeu n'a rien à écrire |
+| un programme avec `Application` | `settings.hardwareRayTracing = true;` |
+| un programme qui crée son [périphérique](/guides/application/peripherique/) | `DeviceDesc::enableRayQuery = true` |
+
+Sans demande, sous OpenGL, ou sur une carte qui n'a pas de ray tracing, la voie logicielle est prise : le résultat est le même, plus lent. Le jeu démarre
+dans tous les cas.
 
 Limites connues : `docs/GAPS.md`, G1105 à G1114 (pas de test alpha, maillages immuables, mémoire des triangles doublée en
 logiciel, etc.).

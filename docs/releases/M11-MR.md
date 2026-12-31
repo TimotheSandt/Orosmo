@@ -15,6 +15,7 @@ change. Notes complètes : `docs/releases/M11.md`.
 - **Preuves** : module pilote `film-grain`, de bout en bout en CI (L7) ; même effet dans le moteur et en addon, même image, mêmes instructions, même temps (L8).
 - **Écrire le sien** : guide du site et exemple `examples/render-addon`, un million de colonnes calculées, triées et dessinées par la carte graphique (L10).
 - **Modèles de départ** : `orosmo init --template minimal`, `starter`, `simple`, `demo`, ou un de vos projets (L9).
+- **Pendant la validation** (demandes de l'auteur) : l'API simple dans un addon, `module.addMonitor<M>()` (L12) ; demander le ray tracing de la carte (L13).
 
 ## Identifiants
 
