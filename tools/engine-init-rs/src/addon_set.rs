@@ -671,7 +671,8 @@ fn add_staged(project: &Path, sources: &[Source], platform: &str, force: bool, b
             Ok(s) if source.version.as_ref().is_some_and(|v| *v != s.manifest.version) => {
                 broken.push(format!("{}: the archive holds the version {}, not the one its registry announces", s.manifest.name, s.manifest.version));
             }
-            Ok(s) if source.version.is_some() && s.author != source.author => {
+            // Un index qui n'annonce pas de clé ne dit rien de l'auteur : la clé de l'archive est retenue comme les autres.
+            Ok(s) if source.author.is_some() && s.author != source.author => {
                 broken.push(format!("{} {}: the archive is not signed by the author its registry announces", s.manifest.name, s.manifest.version));
             }
             Ok(s) if staged.iter().any(|o| o.manifest.name == s.manifest.name) => broken.push(format!("\"{}\" is given twice", s.manifest.name)),

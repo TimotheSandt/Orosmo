@@ -677,6 +677,9 @@ mod tests {
         assert!(e.contains("taken the place of its author") && e.contains(&author), "{e}");
         assert!(add(&publish("1.4.0", None, ""), false, false).unwrap_err().contains("is not signed"));
         assert!(addon_set::sync(&project).unwrap().is_empty());
+        // Un index sans la clé, mais l'archive est signée par le même auteur : rien à redire.
+        add(&publish("1.4.1", Some(5), ""), false, false).unwrap();
+        assert_eq!(addon_set::read_lock(&project).unwrap()["fog"].author.as_deref(), Some(author.as_str()));
         // Clé perdue par l'auteur : le propriétaire du registre a vérifié la version, ou l'utilisateur force.
         add(&publish("1.5.0", Some(6), &by(6)), true, false).unwrap();
         add(&publish("1.6.0", Some(7), &by(7)), false, true).unwrap();
