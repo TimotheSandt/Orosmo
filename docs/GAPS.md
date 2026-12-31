@@ -2160,10 +2160,11 @@ Mesures : `docs/PERF_BUDGETS.md`, « Boucle des lumières ».
 | G1526 | Choix des versions sans retour en arrière | La plus haute version de chaque addon est prise ; si elle entre en conflit alors qu'une plus ancienne irait, l'outil refuse et nomme le conflit au lieu de chercher. Demander `nom@version` règle le cas. | Sur demande |
 | G1527 | Utilisateur absent pendant un déménagement | Qui n'a lancé aucune commande tant que l'ancien domaine répondait ne connaît pas la nouvelle adresse : il doit mettre l'outil à jour (registre officiel) ou ajouter le registre de nouveau. | Limite assumée |
 
-## M12 lot L2b : confiance et clés d'auteur (`feat/M12-L2b-confiance`) (G1528 à G1530)
+## M12 lot L2b : confiance et clés d'auteur (`feat/M12-L2b-confiance`) (G1528 à G1531)
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
 | G1528 | Première installation d'un auteur inconnu | La clé d'un auteur prouve que deux versions viennent de la même personne, pas qui elle est. À la première installation, un site piraté peut donner une fausse clé, sauf pour un auteur de confiance. | Limite assumée |
 | G1529 | Mentions en anglais seulement | `verified`, `trusted author`, `not verified` : comme toute la ligne de commande. | Sans objet |
 | G1530 | Liste de confiance figée | Un serveur piraté peut resservir la dernière `trust.json` : une mention retirée depuis reste montrée. Même limite que G1520. | Avec G1520 |
+| G1531 | `trusted author` avant l'installation | `search` et `info` ne téléchargent pas l'archive : ils montrent la mention sur la clé que l'index annonce. Un serveur piraté peut donc la faire apparaître à tort dans une recherche ; l'installation est refusée, car l'archive n'est pas signée par cette clé. | Limite assumée |

@@ -33,7 +33,7 @@ orosmo addon add film-grain --registry https://addons.example.org --key ed25519:
 | Mention | Ce qu'elle veut dire |
 | --- | --- |
 | `verified` | le propriétaire du registre a vérifié **cette version** |
-| `trusted author` | il fait confiance à son auteur ; cette version-là n'a pas été vérifiée |
+| `trusted author` | il fait confiance à son auteur ; cette version-là n'a pas été vérifiée. `search` et `info` croient la clé annoncée par l'index ; l'installation contrôle la signature et refuse une fausse |
 | rien (`not verified`) | publiée sans que personne l'ait regardée : un avertissement le dit à l'installation |
 
 Un registre sans `trust.json` n'en dit rien. Les mentions sont aussi dans `search`, `info` et leur `--json` (`trust`).
@@ -156,8 +156,8 @@ Pour qu'un site publie tout seul, son serveur doit signer l'index. Un pirate du 
 | `verified` | non | par addon et par version, les empreintes SHA-256 des archives vérifiées |
 | `trusted_authors` | non | nom et clé des auteurs de confiance ; c'est la clé qui est comparée |
 
-**Ce qu'un pirate du serveur peut faire** : publier un addon sans mention, retirer ou cacher une version. **Ce qu'il ne peut pas** : écrire `verified` ou
-`trusted author`, envoyer les utilisateurs à une autre adresse, mettre à jour un addon signé par son auteur. Pour le chasser : une nouvelle clé du serveur
+**Ce qu'un pirate du serveur peut faire** : publier un addon sans mention, retirer ou cacher une version. **Ce qu'il ne peut pas** : écrire `verified`,
+faire installer un addon comme venant d'un auteur de confiance, envoyer les utilisateurs à une autre adresse, mettre à jour un addon signé par son auteur. Pour le chasser : une nouvelle clé du serveur
 dans un `trust.json` plus récent ; la série de l'index repart alors, quel que soit le numéro qu'il avait donné.
 
 Un registre qui a eu un `trust.json` doit toujours le servir : l'outil refuse son absence.
