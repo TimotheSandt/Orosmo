@@ -59,6 +59,7 @@ fog/
 | `entry` | non | fonction C++ appelée au démarrage ([Se brancher au démarrage](#se-brancher-au-démarrage)), dans un espace de noms ; demande `sources` ou `libs` |
 | `dependencies` | non | autres modules, `nom: versions` |
 | `vcpkg` | non | paquets vcpkg nécessaires, avec leurs fonctions : `imgui[docking-experimental]` |
+| `deviceFeatures` | non | fonctions de la carte graphique à demander au démarrage : `["rayQuery"]`, son ray tracing ([Ray tracing matériel](#ray-tracing-matériel)) ; demande `entry` |
 | `provides` | non | noms des plugins de rendu et des composants apportés. L'installation refuse deux modules qui annoncent le même nom |
 
 (1) Au moins une de ces clés.
@@ -233,6 +234,7 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 | `module.app().world().registerComponent<T>("fog.Volume")` | un composant, que le jeu emploie par son nom |
 | `module.app().simulation().addSystem(...)` | un système, au pas fixe de la simulation |
 | `module.onUpdate`, `onRender`, `onExit` | un rappel par image, dans la passe de la scène, à la fin ; à côté de ceux du programme |
+| `module.addMonitor<Pluie>()` | des objets, des touches, une interface avec l'[API simple](#lapi-simple-dans-un-addon) |
 | `module.shaderPath("fog.comp")`, `resourcePath("noise.png")` | ses fichiers ; ses shaders incluent ceux du moteur (`frame_data.glsl`, `orosmo/noise.glsl`) |
 
 - **Ordre** : chaque module après ceux dont il dépend, avant le jeu et le premier maillage. Les rappels `onExit` vont dans l'ordre inverse.
@@ -249,6 +251,55 @@ orosmo::core::Result<> fog::registerModule(orosmo::app::ModuleContext &module)
 `orosmo addon` écrit la liste de ces fonctions dans `addons/addons.cpp`, compilé avec le jeu ; il se garde dans le dépôt du jeu, comme
 `addons.mk`. Deux modules ne peuvent pas nommer la même fonction. Aucune bibliothèque dynamique, aucune recherche par nom à l'exécution : le
 coût d'un addon est celui de ces appels, une fois ou une fois par image.
+
+## L'API simple dans un addon
+
+Un addon peut agir sur la scène avec l'API simple (`oro::`), sans une ligne dans le jeu :
+
+```cpp
+#include <orosmo/orosmo.hpp>
+
+struct Pluie : oro::Monitor
+{
+    oro::Entity goutte;
+    void start() override { goutte = sphere({.position = {0.0f, 5.0f, 0.0f}, .color = oro::Color::blue}); } // créer
+    void update(float dt) override
+    {
+        position(goutte).y -= 2.0 * dt;                      // modifier
+        if (oro::Scene *scene = currentScene())
+            for (const oro::ObjectInfo &objet : scene->objects()) // lire les objets du jeu
+                if (objet.name == "ballon")
+                    objet.entity.setPosition({0.0, 1.0, 0.0});    // et les modifier
+    }
+};
+
+namespace pluie
+{
+orosmo::core::Result<> registerModule(orosmo::app::ModuleContext &module) { return module.addMonitor<Pluie>(); }
+}
+```
+
+- Un `oro::Monitor` fait tout ce que fait une scène. Il démarre après les moniteurs du jeu, avant la première scène, passe après elle à chaque image, et
+  reste quand elle change. Ce qu'il crée est à lui : `scene->objects()` ne le montre pas.
+- **Fichiers de l'addon** : un constructeur `explicit Pluie(orosmo::app::ModuleContext &module)` reçoit le module, pour
+  `model(module.resourcePath("goutte.glb").string())`.
+- **Rechargement des scènes** (F5) : le moniteur d'un addon est dans le programme, il continue. Il ne garde donc aucune `Entity` ni adresse d'une scène
+  d'une image à l'autre : il les redemande.
+- **Programme sans `oro::Game`** : le moniteur ne démarre pas, un avertissement le dit. Le reste de l'addon marche.
+
+## Ray tracing matériel
+
+Vulkan n'allume les ray queries (les rayons calculés par la carte) qu'à la création du périphérique, avant tout addon. L'addon les demande donc dans son
+manifeste : `"deviceFeatures": ["rayQuery"]`. Un jeu les demande par `game.enableHardwareRayTracing()`, ou `ApplicationSettings::hardwareRayTracing`.
+
+C'est une demande, pas une condition : sur une carte qui ne les a pas, ou sous OpenGL, le jeu démarre et `RayTracingScene` trace par un shader de calcul.
+L'addon lit `capabilities().rayQuery`, ou `RayTracingScene::mode()`. Rien d'autre ne change : aucun effet du moteur ne s'allume. Le guide du site,
+« Tracé de rayons dans un plugin », montre la suite.
+
+## Une API à soi
+
+Les en-têtes d'`include/` sont une API que le jeu et les autres addons emploient (`#include <fog/fog.hpp>`). Un addon ajoute donc des fonctions, des
+composants, une scène de base (`struct SceneVoxels : oro::Scene`), ou tout un système. Il ne change pas les fonctions du moteur : il en ajoute à côté.
 
 ## Écrire un addon de rendu
 

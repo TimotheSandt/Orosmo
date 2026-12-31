@@ -312,7 +312,7 @@ fn report(ok: bool, m: Option<&Manifest>, compatible: Option<bool>, problems: &[
             "homepage": m.homepage, "thumbnail": m.thumbnail, "entry": m.entry,
             "include": m.include, "sources": m.sources, "shaders": m.shaders, "resources": m.resources,
             "libs": m.libs.iter().map(|l| json!({"platform": l.platform, "build": l.build, "files": l.files})).collect::<Vec<_>>(),
-            "dependencies": requirements(&m.dependencies), "vcpkg": m.vcpkg,
+            "dependencies": requirements(&m.dependencies), "vcpkg": m.vcpkg, "deviceFeatures": m.device_features,
             "provides": {"renderFeatures": m.render_features, "components": m.components},
         })
     });

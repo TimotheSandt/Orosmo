@@ -1274,12 +1274,13 @@ bool Game::endAnimations()
     return attached();
 }
 
-void Game::dropAnimationCallbacks()
+void Game::dropAnimationCallbacks(std::span<const std::uint64_t> kept)
 {
     if (scene_)
         scene_->plays().dropCode();
     for (const auto &monitor : monitors_)
-        monitor->plays().dropCode();
+        if (std::ranges::find(kept, monitor->serial_) == kept.end())
+            monitor->plays().dropCode();
 }
 
 } // namespace oro
